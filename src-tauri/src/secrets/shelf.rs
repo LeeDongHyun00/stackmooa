@@ -33,7 +33,7 @@ pub struct Sure<S> {
     pub pause: Duration,
 }
 
-const PAUSE: Duration = Duration::from_millis(150);
+pub const PAUSE: Duration = Duration::from_millis(150);
 const TRIES: usize = 5;
 
 impl<S: Shelf> Sure<S> {

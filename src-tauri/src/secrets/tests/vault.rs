@@ -1,8 +1,8 @@
 //! What the vault does when the store fails, waits or holds foreign entries. The store is a fake one behind the real worker.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use keyring_core::Error;
 
@@ -10,7 +10,7 @@ use super::{APP, FakeShelf, Slow, made_up_token, secret, shown, wait};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{AppError, ErrorCode};
 use crate::secrets::name::{Name, Owner};
-use crate::secrets::shelf::{Shelf, Sure};
+use crate::secrets::shelf::{PAUSE, Shelf, Sure, SystemShelf};
 use crate::secrets::{Cleanup, Held, SecretError, SecretKind, Vault};
 
 fn foreign_names() -> Vec<String> {
@@ -166,6 +166,25 @@ fn counts_the_leftovers_that_could_not_be_removed() {
     assert_eq!(shelf.entries().len(), 4);
 }
 
+/// One entry that doesn't let go keeps none of the others.
+#[test]
+fn goes_on_after_a_leftover_that_could_not_be_removed() {
+    let (shelf, _, first, _) = after_a_crash();
+    let second = wait(shelf.vault().save(SecretKind::Slack, &secret("token"))).unwrap();
+    let (calls, inner) = (AtomicUsize::new(0), shelf.clone());
+    // The list, then the removals: only the first of them is refused.
+    let refuse_once = move || match calls.fetch_add(1, Ordering::Relaxed) {
+        1 => inner.fail_with(|| Error::PlatformFailure("refused".into())),
+        _ => inner.work_again(),
+    };
+    let vault = Vault::with_shelf(APP, Box::new(Slow(shelf.clone(), Box::new(refuse_once)))).unwrap();
+    assert_eq!(wait(vault.remove_leftovers(Some(Vec::new()))).unwrap(), Cleanup::Done { removed: 3, failed: 1 });
+    // Sorted by name, a Discord entry comes first.
+    let left = shelf.entries();
+    assert!(!left.contains_key(&first) && !left.contains_key(&second));
+    assert_eq!(left.len(), 2);
+}
+
 #[test]
 fn works_in_the_order_of_the_calls_and_one_at_a_time() {
     let shelf = FakeShelf::default();
@@ -214,7 +233,7 @@ fn a_dialog_of_the_system_holds_up_nobody_else() {
 fn says_so_when_the_worker_is_gone() {
     let vault = Vault::with_shelf(APP, Box::new(Slow(FakeShelf::default(), Box::new(|| panic!("the store broke"))))).unwrap();
     for _ in 0..2 {
-        assert!(matches!(wait(vault.list()), Err(SecretError::Unavailable(_))));
+        assert_eq!(wait(vault.list()).unwrap_err(), SecretError::Stopped);
     }
 }
 
@@ -222,11 +241,217 @@ fn says_so_when_the_worker_is_gone() {
 fn tells_the_window_what_happened() {
     let told = |error: SecretError| {
         let shown = AppError::from(error);
+        assert!(!shown.retryable, "trying again doesn't help");
         (shown.code, shown.message.key)
     };
+    assert_eq!(told(SecretError::Stopped), (ErrorCode::SecretStoreUnavailable, "error.secret_store_unavailable".to_owned()));
     assert_eq!(told(SecretError::NotFound), (ErrorCode::NotFound, "error.not_found".to_owned()));
     assert_eq!(told(SecretError::Expired), (ErrorCode::Expired, "error.expired".to_owned()));
     assert_eq!(told(SecretError::NotOurs), (ErrorCode::Internal, "error.internal".to_owned()));
+}
+
+#[test]
+fn says_what_kind_of_refusal_it_was() {
+    let texts = [
+        Error::TooLong("password".to_owned(), 2_560),
+        Error::Invalid("target".to_owned(), "odd".to_owned()),
+        Error::NoDefaultStore,
+        Error::NotSupportedByStore("search".to_owned()),
+    ]
+    .map(|error| SecretError::from(error).to_string());
+    let different: std::collections::HashSet<_> = texts.iter().collect();
+    assert_eq!(different.len(), texts.len(), "{texts:?}");
+    assert!(texts.iter().all(|text| !text.contains("odd") && !text.contains("request was refused")), "{texts:?}");
+}
+
+/// A store whose looking fails from the first write on, as long as `is_broken` says so.
+struct Blind {
+    shelf: FakeShelf,
+    is_broken: Arc<AtomicBool>,
+    can_remove: bool,
+}
+
+impl Blind {
+    fn vault(shelf: &FakeShelf, can_remove: bool) -> (Vault, Arc<AtomicBool>) {
+        let is_broken = Arc::new(AtomicBool::new(true));
+        let blind = Self { shelf: shelf.clone(), is_broken: Arc::clone(&is_broken), can_remove };
+        (Vault::with_shelf(APP, Box::new(Sure { shelf: blind, pause: Duration::ZERO })).unwrap(), is_broken)
+    }
+
+    fn look(&self) -> keyring_core::Result<()> {
+        if self.is_broken.load(Ordering::SeqCst) { Err(Error::NoStorageAccess("locked meanwhile".into())) } else { Ok(()) }
+    }
+}
+
+impl Shelf for Blind {
+    fn write(&self, name: &Name, value: &str) -> keyring_core::Result<()> {
+        self.shelf.write(name, value)
+    }
+
+    fn read(&self, name: &Name) -> keyring_core::Result<String> {
+        self.look()?;
+        self.shelf.read(name)
+    }
+
+    fn remove(&self, name: &Name) -> keyring_core::Result<()> {
+        if !self.can_remove {
+            self.look()?;
+        }
+        self.shelf.remove(name)
+    }
+
+    fn names(&self, owner: &Owner) -> keyring_core::Result<Vec<Name>> {
+        self.shelf.names(owner)
+    }
+}
+
+/// Nobody would ever learn its name, and an AI key would stay for good.
+#[test]
+fn a_failed_save_leaves_no_entry_behind() {
+    let shelf = FakeShelf::default();
+    let (vault, _) = Blind::vault(&shelf, true);
+    let error = wait(vault.save(SecretKind::Ai, &secret("ai-key"))).unwrap_err();
+    assert_eq!(error, SecretError::Unavailable("locked meanwhile".to_owned()));
+    assert_eq!(shelf.calls()[0], "write ai-key");
+    assert!(shelf.entries().is_empty());
+}
+
+#[test]
+fn removes_the_entry_of_a_failed_save_as_soon_as_the_store_works_again() {
+    let again: [fn(&Vault) -> usize; 2] = [
+        |vault| wait(vault.save(SecretKind::Ai, &secret("second"))).map(|_| 1).unwrap(),
+        |vault| wait(vault.remove_leftovers(Some(Vec::new()))).map(|_| 0).unwrap(),
+    ];
+    for use_again in again {
+        let shelf = FakeShelf::default();
+        let (vault, is_broken) = Blind::vault(&shelf, false);
+        assert!(wait(vault.save(SecretKind::Ai, &secret("first"))).is_err());
+        assert_eq!(shelf.entries().len(), 1);
+        is_broken.store(false, Ordering::SeqCst);
+        let expected = use_again(&vault);
+        let left: Vec<_> = shelf.entries().into_values().collect();
+        assert_eq!(left, ["second"][..expected]);
+    }
+}
+
+/// Five questions from macOS after one refusal would be four too many.
+#[test]
+fn asks_a_store_that_refuses_only_once_and_says_why() {
+    let shelf = FakeShelf::default();
+    let name = wait(shelf.vault().save(SecretKind::Vercel, &secret("token"))).unwrap();
+    let vault = Vault::with_shelf(APP, Box::new(Sure { shelf: shelf.clone(), pause: Duration::ZERO })).unwrap();
+    shelf.fail_with(|| Error::PlatformFailure("User canceled the operation.".into()));
+    let refused = SecretError::Unavailable("User canceled the operation.".to_owned());
+    let count = |word: &str| shelf.calls().iter().filter(|call| call.starts_with(word)).count();
+    assert_eq!(wait(vault.remove(&name)).unwrap_err(), refused);
+    assert_eq!(count("remove"), 1);
+    assert_eq!(wait(vault.save(SecretKind::Vercel, &secret("other"))).unwrap_err(), refused);
+    assert_eq!(count("write other"), 1);
+}
+
+/// Keeps something else than what it was given.
+struct Garbling(FakeShelf);
+
+impl Shelf for Garbling {
+    fn write(&self, name: &Name, _: &str) -> keyring_core::Result<()> {
+        self.0.write(name, "something else")
+    }
+
+    fn read(&self, name: &Name) -> keyring_core::Result<String> {
+        self.0.read(name)
+    }
+
+    fn remove(&self, name: &Name) -> keyring_core::Result<()> {
+        self.0.remove(name)
+    }
+
+    fn names(&self, owner: &Owner) -> keyring_core::Result<Vec<Name>> {
+        self.0.names(owner)
+    }
+}
+
+#[test]
+fn only_the_same_value_counts_as_saved() {
+    let shelf = FakeShelf::default();
+    let vault = Vault::with_shelf(APP, Box::new(Sure { shelf: Garbling(shelf.clone()), pause: Duration::ZERO })).unwrap();
+    assert!(matches!(wait(vault.save(SecretKind::Vercel, &secret("token"))), Err(SecretError::Unavailable(_))));
+    assert!(shelf.entries().is_empty());
+}
+
+/// On macOS a read could open a dialog for nobody. A change is still made.
+#[test]
+fn skips_a_read_nobody_waits_for_any_more() {
+    let (answer, dialog) = mpsc::channel::<()>();
+    let shelf = FakeShelf::default();
+    let (calls, first) = (shelf.clone(), AtomicBool::new(true));
+    let hold_the_first = move || {
+        if first.swap(false, Ordering::SeqCst) {
+            dialog.recv().unwrap();
+        }
+    };
+    let vault = Vault::with_shelf(APP, Box::new(Slow(shelf, Box::new(hold_the_first)))).unwrap();
+    let name = format!("StackMooa/{APP}/vercel/{}", "0".repeat(32));
+    let holding = vault.list();
+    drop(vault.read(&name));
+    drop(vault.list());
+    drop(vault.save(SecretKind::Vercel, &secret("token")));
+    answer.send(()).unwrap();
+    wait(holding).unwrap();
+    // The last call is in line behind all the others.
+    assert_eq!(wait(vault.read(&name)).unwrap_err(), SecretError::NotFound);
+    assert_eq!(calls.calls(), ["names".to_owned(), "write token".to_owned(), format!("read {name}")]);
+}
+
+/// Reports success, shows the value for a moment and then loses it, once. That is how Windows loses a change when
+/// another program finishes its own a little later.
+struct Fading {
+    shelf: FakeShelf,
+    written: Mutex<Option<Instant>>,
+    has_lost: AtomicBool,
+}
+
+impl Fading {
+    const MOMENT: Duration = Duration::from_millis(50);
+
+    fn fade(&self, name: &Name) {
+        let is_over = self.written.lock().unwrap().is_some_and(|since| since.elapsed() >= Self::MOMENT);
+        if is_over && !self.has_lost.swap(true, Ordering::SeqCst) {
+            self.shelf.remove(name).unwrap();
+        }
+    }
+}
+
+impl Shelf for Fading {
+    fn write(&self, name: &Name, value: &str) -> keyring_core::Result<()> {
+        *self.written.lock().unwrap() = Some(Instant::now());
+        self.shelf.write(name, value)
+    }
+
+    fn read(&self, name: &Name) -> keyring_core::Result<String> {
+        self.fade(name);
+        self.shelf.read(name)
+    }
+
+    fn remove(&self, name: &Name) -> keyring_core::Result<()> {
+        self.shelf.remove(name)
+    }
+
+    fn names(&self, owner: &Owner) -> keyring_core::Result<Vec<Name>> {
+        self.shelf.names(owner)
+    }
+}
+
+/// Without the pause every look comes too early. Then the real vault loses changes, and hardly a test notices.
+#[test]
+fn waits_long_enough_to_see_a_change_that_is_lost_a_moment_later() {
+    let shelf = FakeShelf::default();
+    let pause = SystemShelf::open().unwrap().pause;
+    assert_eq!(pause, PAUSE);
+    let fading = Fading { shelf: shelf.clone(), written: Mutex::new(None), has_lost: AtomicBool::new(false) };
+    let vault = Vault::with_shelf(APP, Box::new(Sure { shelf: fading, pause })).unwrap();
+    let name = wait(vault.save(SecretKind::Vercel, &secret("token"))).unwrap();
+    std::thread::sleep(Fading::MOMENT);
+    assert_eq!(shown(&wait(vault.read(&name)).unwrap()), "token");
 }
 
 /// Windows may report success and lose the change.

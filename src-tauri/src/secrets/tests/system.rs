@@ -24,6 +24,12 @@ impl TestVault {
         Vault::open(&self.identifier).unwrap()
     }
 
+    fn clean_up(&self) -> Result<(), SecretError> {
+        let shelf = SystemShelf::open()?;
+        let removals: Vec<_> = shelf.names(&Owner::new(&self.identifier)?)?.iter().map(|name| shelf.remove(name)).collect();
+        Ok(removals.into_iter().collect::<keyring_core::Result<()>>()?)
+    }
+
     fn save(&self, value: &str) -> String {
         wait(self.vault.save(SecretKind::Supabase, &secret(value))).unwrap()
     }
@@ -31,11 +37,11 @@ impl TestVault {
 
 impl Drop for TestVault {
     fn drop(&mut self) {
-        let shelf = SystemShelf::open().unwrap();
         // Wait for work that is still in line, so that nothing is written after the cleaning.
         let _ = wait(self.vault.list());
-        for name in shelf.names(&Owner::new(&self.identifier).unwrap()).unwrap() {
-            let _ = shelf.remove(&name);
+        // A panic during another panic would end the whole run, and the other tests could not clean up.
+        if let Err(error) = self.clean_up() {
+            eprintln!("entries of {} may still be in the vault: {error}", self.identifier);
         }
     }
 }

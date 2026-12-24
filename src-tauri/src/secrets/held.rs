@@ -6,6 +6,8 @@ use super::{Secret, SecretError};
 use crate::contracts::ingest::Provider;
 
 const KEEP_MS: i64 = 10 * 60 * 1000;
+/// Clocks are set right by a moment now and then, and two calls can read the time in one order and arrive in the other.
+const CLOCK_STEP_MS: i64 = 5_000;
 
 /// Checked tokens that wait to be saved. The window gets only the `checkId`; the token never goes back to it.
 ///
@@ -17,8 +19,10 @@ pub struct Held(Mutex<HashMap<String, Slot>>);
 #[derive(Debug)]
 enum Slot {
     Waiting(Arc<Waiting>),
-    /// Taken, saved or too old. Only the id is remembered, so that the answer can be "check again".
-    Over,
+    /// Of the rest only the id is remembered, for the right answer.
+    Taken,
+    Saved,
+    Expired,
 }
 
 #[derive(Debug)]
@@ -29,9 +33,9 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// If the clock went backwards nobody knows how long it has been. Then the time counts as over.
+    /// If the clock went far back nobody knows how long it has been. Then the time counts as over.
     fn is_over(&self, now_ms: i64) -> bool {
-        !(0..KEEP_MS).contains(&now_ms.saturating_sub(self.since_ms))
+        !(-CLOCK_STEP_MS..KEEP_MS).contains(&now_ms.saturating_sub(self.since_ms))
     }
 }
 
@@ -44,21 +48,26 @@ impl Held {
         Ok(check_id)
     }
 
-    /// `Expired` if its time is over or someone took it before, `NotFound` if there never was such a check.
+    /// `Expired` if its time is over, `BeingSaved` or `Saved` if someone took it before, `NotFound` if there never
+    /// was such a check.
     pub fn take(&self, check_id: &str, now_ms: i64) -> Result<Taken<'_>, SecretError> {
         self.drop_expired(now_ms);
         let mut slots = self.slots();
         let slot = slots.get_mut(check_id).ok_or(SecretError::NotFound)?;
-        match std::mem::replace(slot, Slot::Over) {
-            Slot::Waiting(waiting) => Ok(Taken { held: self, check_id: check_id.to_owned(), waiting, is_saved: false }),
-            Slot::Over => Err(SecretError::Expired),
-        }
+        let waiting = match slot {
+            Slot::Waiting(waiting) => Arc::clone(waiting),
+            Slot::Taken => return Err(SecretError::BeingSaved),
+            Slot::Saved => return Err(SecretError::Saved),
+            Slot::Expired => return Err(SecretError::Expired),
+        };
+        *slot = Slot::Taken;
+        Ok(Taken { held: self, check_id: check_id.to_owned(), waiting, is_saved: false })
     }
 
     pub fn drop_expired(&self, now_ms: i64) {
         for slot in self.slots().values_mut() {
             if matches!(slot, Slot::Waiting(waiting) if waiting.is_over(now_ms)) {
-                *slot = Slot::Over;
+                *slot = Slot::Expired;
             }
         }
     }
@@ -96,8 +105,7 @@ impl Taken<'_> {
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        if !self.is_saved {
-            self.held.slots().insert(self.check_id.clone(), Slot::Waiting(Arc::clone(&self.waiting)));
-        }
+        let slot = if self.is_saved { Slot::Saved } else { Slot::Waiting(Arc::clone(&self.waiting)) };
+        self.held.slots().insert(self.check_id.clone(), slot);
     }
 }

@@ -13,9 +13,16 @@ pub enum SecretError {
     /// The only answer that means a secret is gone.
     #[error("there is no such secret")]
     NotFound,
-    /// The check was used up or its time is over.
-    #[error("this check is over")]
+    /// The thread that does all the work is gone. Only a new start of the app helps.
+    #[error("the thread for the secure storage has stopped")]
+    Stopped,
+    #[error("the time of this check is over")]
     Expired,
+    /// Someone clicked twice. Whoever saves a checked token answers this and `Saved` in its own words.
+    #[error("this token is being saved right now")]
+    BeingSaved,
+    #[error("this token has been saved already")]
+    Saved,
     #[error("this name is not one of this app's entries")]
     NotOurs,
     #[error("{0}")]
@@ -33,6 +40,12 @@ impl From<keyring_core::Error> for SecretError {
                 bytes.zeroize();
                 "the stored value can't be read".to_owned()
             }
+            Error::TooLong(..) => "the value is too long for it".to_owned(),
+            Error::Invalid(..) => "it doesn't take this name or value".to_owned(),
+            Error::Ambiguous(_) => "it has several entries with this name".to_owned(),
+            Error::BadStoreFormat(_) => "its data is broken".to_owned(),
+            Error::NoDefaultStore => "there is none".to_owned(),
+            Error::NotSupportedByStore(_) => "it can't do this".to_owned(),
             _ => "the request was refused".to_owned(),
         };
         Self::Unavailable(why)
@@ -43,9 +56,13 @@ impl From<SecretError> for AppError {
     fn from(error: SecretError) -> Self {
         let (code, key, retryable) = match error {
             SecretError::Unavailable(_) => (ErrorCode::SecretStoreUnavailable, "error.secret_store_unavailable", true),
+            SecretError::Stopped => (ErrorCode::SecretStoreUnavailable, "error.secret_store_unavailable", false),
             SecretError::NotFound => (ErrorCode::NotFound, "error.not_found", false),
             SecretError::Expired => (ErrorCode::Expired, "error.expired", false),
-            SecretError::NotOurs | SecretError::Internal(_) => return errors::internal(),
+            // Trying again changes none of these.
+            SecretError::BeingSaved | SecretError::Saved | SecretError::NotOurs | SecretError::Internal(_) => {
+                return Self { retryable: false, ..errors::internal() };
+            }
         };
         Self { code, message: Message::new(key), retryable, reason: None }
     }
