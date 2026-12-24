@@ -15,11 +15,29 @@ use crate::window::Visits;
 
 const NEWER: &str = "9.9.9";
 
-fn app(dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+/// 시험이 끝나면 저장소를 닫는다. Tauri의 앱은 제 상태(PathResolver) 안에 자기를 가리키는 손잡이를 두어, 시험이 끝나도 상태를 놓지 않는다.
+/// 저장소가 열려 있으면 Windows에서는 시험 폴더를 지우지 못한다. 진짜 앱은 프로세스와 함께 끝나므로 상관없다.
+struct TestApp(App<MockRuntime>);
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        self.0.state::<AppState>().close();
+    }
+}
+
+impl std::ops::Deref for TestApp {
+    type Target = App<MockRuntime>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+fn app(dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     app_trusting("", dir, endpoint)
 }
 
-fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     let mut context = mock_context(noop_assets());
     let endpoints: Vec<&str> = endpoint.into_iter().collect();
     let config = serde_json::json!({ "pubkey": pubkey, "requireSignedVersion": true, "endpoints": endpoints, "dangerousInsecureTransportProtocol": true });
@@ -28,7 +46,7 @@ fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<Mock
     app.manage(AppState::new(dir.path().join("a.db")));
     app.manage(Updates::default());
     app.manage(Visits::default());
-    app
+    TestApp(app)
 }
 
 /// 설치 파일의 주소는 늘 404인 latest.json
