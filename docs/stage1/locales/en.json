@@ -120,7 +120,7 @@
   },
   "answer.intended": "Yes, on purpose",
   "answer.not_intended": "No",
-  "answer.public_intended": "Yes, it can be public",
+  "answer.public_intended": "Yes, it's open on purpose",
   "answer.unsure": "I'm not sure",
   "blind.app_off": "Anything that happens while this app or your PC is off. When you reopen it, we look back through up to a day of Supabase logs",
   "blind.client_errors": "Alerts for requests turned away because the address doesn't exist or access isn't allowed (4xx). You can still see the count",
@@ -504,7 +504,7 @@
     "other": "{count} hidden as intended"
   },
   "question.intended": "Is this on purpose?",
-  "question.public": "Is this data meant to be public?",
+  "question.public": "Is it open on purpose?",
   "reading.ok": "Read",
   "reading.unavailable": "Can't check",
   "reason.app_was_off": "The app was closed",
