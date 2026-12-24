@@ -14,7 +14,7 @@ type Failure = (typeof FAILURES)[number];
 
 export interface Source {
   target: string;
-  /** 요청과 겹쳐 그릴 실패. 요청 수만 근거로 든 문제는 null */
+  /** 요청과 겹쳐 그릴 실패. 그곳의 실패를 근거로 들지 않은 문제는 null */
   failure: Failure | null;
 }
 
@@ -35,14 +35,11 @@ export interface Chart {
   deployedAt: number | null;
 }
 
-/** 이 문제의 막대를 어디에서 읽을까. 요청이나 실패를 근거로 들지 않았으면 null */
-export function seriesOf({ evidence }: Pick<Finding, "evidence">): Source | null {
-  for (const { metric, target } of evidence) {
-    const failure = FAILURES.find((one) => one === metric);
-    if (failure && target) return { target, failure };
-  }
-  const requests = evidence.find((one) => one.metric === "http.requests" && one.compare);
-  return requests?.target ? { target: requests.target, failure: null } : null;
+/** 이 문제의 막대를 읽어 볼 곳들. 근거에 적힌 차례다. 실패는 그곳의 근거로 든 것만 겹쳐 그린다. */
+export function sourcesOf({ evidence }: Pick<Finding, "evidence">): Source[] {
+  const targets = [...new Set(evidence.flatMap(({ target }) => (target ? [target] : [])))];
+  const failureAt = (target: string): Failure | null => FAILURES.find((failure) => evidence.some((one) => one.target === target && one.metric === failure)) ?? null;
+  return targets.map((target) => ({ target, failure: failureAt(target) }));
 }
 
 /** 1분마다의 값. 읽지 못한 1분은 넣지 않는다. */
@@ -69,23 +66,35 @@ export function barsOf({ trends }: TargetDetail, { failure }: Source, finding: F
   return { bars, failure, isEstimated: [requests, failures].some((one) => one?.quality === "estimated"), from, to: end, deployedAt: deployedAt.length ? Math.max(...deployedAt) : null };
 }
 
-/** 근거의 곳을 물어 온다. 새 화면이 오면 다시 묻고, 답이 올 때까지 앞의 것을 둔다. 답이 화면보다 늦어도 버리지 않고, 순서가 뒤바뀐 것만 버린다. */
-function useDetail(serviceId: string, target: string | null, asOf: string): TargetDetail | null {
-  const [detail, setDetail] = useState<TargetDetail | null>(null);
+/** 근거의 곳들을 물어 온다. 새 화면이 오면 다시 묻고, 답이 올 때까지 앞의 것을 둔다. 답이 화면보다 늦어도 버리지 않고, 순서가 뒤바뀐 것만 버린다. */
+function useDetails(serviceId: string, targets: string[], asOf: string): TargetDetail[] {
+  const [details, setDetails] = useState<TargetDetail[]>([]);
   const asked = useRef(0);
   const shown = useRef(0);
+  const wanted = JSON.stringify(targets);
   useEffect(() => {
-    if (target === null) return;
+    const places = JSON.parse(wanted) as string[];
+    if (places.length === 0) return;
     const turn = ++asked.current;
-    const keep = (next: TargetDetail | null): void => {
+    // 막대는 근거를 거드는 그림이다. 읽지 못한 곳은 건너뛰고, 숫자는 위에 그대로 있다.
+    const ask = (target: string): Promise<TargetDetail | null> => call("target_detail", { serviceId, target }).catch(() => null);
+    void Promise.all(places.map(ask)).then((replies) => {
       if (turn < shown.current) return;
       shown.current = turn;
-      setDetail(next);
-    };
-    // 막대는 근거를 거드는 그림이다. 읽지 못하면 그리지 않고, 숫자는 위에 그대로 있다.
-    call("target_detail", { serviceId, target }).then(keep, () => keep(null));
-  }, [serviceId, target, asOf]);
-  return detail?.target === target ? detail : null;
+      setDetails(replies.filter((one) => one !== null));
+    });
+  }, [serviceId, wanted, asOf]);
+  return details;
+}
+
+/** 근거의 차례에서 1분마다의 값이 있는 첫 곳을 그린다. */
+function firstChart(sources: Source[], details: TargetDetail[], finding: Finding, snapshot: HomeSnapshot): (Chart & { target: string }) | null {
+  for (const source of sources) {
+    const detail = details.find((one) => one.target === source.target);
+    const chart = detail && barsOf(detail, source, finding, snapshot);
+    if (chart) return { ...chart, target: source.target };
+  }
+  return null;
 }
 
 function Drawing({ chart: { bars, from, to, deployedAt } }: { chart: Chart }) {
@@ -119,18 +128,18 @@ interface MinuteBarsProps {
 
 /** 1분마다 온 요청과 실패. 언제부터 달라졌는지 보인다. 자료가 없으면 아무것도 그리지 않는다. */
 export function MinuteBars({ serviceId, finding, snapshot }: MinuteBarsProps) {
-  const { t, show } = useSpeech();
-  const source = seriesOf(finding);
-  const detail = useDetail(serviceId, source?.target ?? null, snapshot.asOf);
-  const chart = source && detail && barsOf(detail, source, finding, snapshot);
+  const { t, show, nameOf } = useSpeech();
+  const sources = sourcesOf(finding);
+  const details = useDetails(serviceId, sources.map((one) => one.target), snapshot.asOf);
+  const chart = firstChart(sources, details, finding, snapshot);
   if (!chart) return null;
-  const { failure, isEstimated, from, to, deployedAt } = chart;
+  const { target, failure, isEstimated, from, to, deployedAt } = chart;
   const timeOf = (at: number): string => show({ type: "time", value: new Date(at).toISOString() });
   const failureName: TextKey | null = failure && `metric.${failure}`;
   return (
     <figure className="lead-minutes">
       <figcaption className="small soft">
-        <span><span>{t("ui.chart_requests")}</span>{isEstimated && ` (${t("ui.estimated")})`}</span>
+        <span><b>{nameOf(target)}</b> <span>{t("ui.chart_requests")}</span>{isEstimated && ` (${t("ui.estimated")})`}</span>
         {failureName && <span className="lead-legend">{t(failureName)}</span>}
       </figcaption>
       <Drawing chart={chart} />

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { Finding, HomeSnapshot, TargetDetail, Trend } from "../../../docs/stage1/contracts/screen.ts";
 import { homeOf, stepOf } from "../../test/home.ts";
 import { answer, later } from "../../test/rust.ts";
-import { barsOf, MinuteBars, seriesOf } from "./MinuteBars.tsx";
+import { barsOf, MinuteBars, sourcesOf } from "./MinuteBars.tsx";
 
 const snapshot = homeOf(stepOf("deploy-regression", 3));
 const finding = snapshot.findings[0]!;
@@ -38,7 +38,7 @@ test("자료가 없거나 읽지 못하면 막대를 그리지 않는다", async
   expect(container.innerHTML).toBe("");
 });
 
-test("요청을 근거로 들지 않은 문제는 묻지도 않는다", () => {
+test("곳을 근거로 들지 않은 문제는 묻지도 않는다", () => {
   const asked = answer();
   render(show({ ...finding, evidence: [] }));
   expect(asked).toHaveLength(0);
@@ -67,8 +67,43 @@ test("답이 다음 화면보다 늦어도 그리고, 순서가 뒤바뀐 답은
   expect(container.querySelectorAll(".lead-bar-fail").length).toBe(5);
 });
 
+describe("근거가 여러 곳일 때", () => {
+  /** 중복 요청 장면의 근거. 맨 앞의 데이터베이스에는 1분마다의 값이 없다. */
+  const cited = [["db.errors", "database@r2"], ["repeat.same_posts", "data_api@r2"], ["repeat.after_timeout", "functions@r1"]] as const;
+  const repeated: Finding = { ...finding, evidence: cited.map(([metric, target]) => ({ ...finding.evidence[1]!, metric, target })) };
+  const reply = (having: string[]) => ({ target }: { target: string }): TargetDetail => ({ ...(having.includes(target) ? both : detail([trend("db.errors", errors, { stepSec: 300 })])), target });
+  const caption = async (): Promise<string | null | undefined> => (await screen.findByText("1분마다 온 요청")).closest("figcaption")?.textContent;
+
+  test("1분마다의 값이 있는 첫 곳을 그리고, 어느 곳인지 적는다", async () => {
+    answer({ target_detail: reply(["data_api@r2", "functions@r1"]) });
+    const { container } = render(show(repeated));
+    expect(await caption()).toBe("data_api@r2 1분마다 온 요청");
+    // 실패를 근거로 들지 않았으므로 요청만 그린다.
+    expect(container.querySelector(".lead-bar-fail")).toBeNull();
+  });
+
+  test("한 곳을 읽지 못해도 다음 곳을 그린다", async () => {
+    answer({ target_detail: (args) => { if (args.target === "data_api@r2") throw new Error("없음"); return reply(["functions@r1"])(args); } });
+    render(show(repeated));
+    expect(await caption()).toBe("functions@r1 1분마다 온 요청");
+  });
+
+  test("값이 있는 곳이 없으면 그리지 않는다", async () => {
+    const asked = answer({ target_detail: reply([]) });
+    const { container } = render(show(repeated));
+    await waitFor(() => expect(asked).toHaveLength(3));
+    await act(async () => undefined);
+    expect(container.innerHTML).toBe("");
+  });
+
+  test("겹쳐 그리는 실패는 그곳의 근거로 든 것이다", () => {
+    const evidence = [["http.requests", "data_api@r2"], ["http.timeouts", "functions@r1"]].map(([metric, target]) => ({ ...finding.evidence[1]!, metric: metric!, target: target! }));
+    expect(sourcesOf({ evidence })).toEqual([{ target: "data_api@r2", failure: null }, { target: "functions@r1", failure: "http.timeouts" }]);
+  });
+});
+
 describe("막대의 약속", () => {
-  const source = seriesOf(finding)!;
+  const source = sourcesOf(finding)[0]!;
   const asks = trend("http.requests", requests);
   const fails = trend("http.server_errors", errors);
   const barsFor = (trends: Trend[]) => barsOf(detail(trends), source, finding, snapshot);
