@@ -5,7 +5,7 @@ import type { CoverageCounts, CoverageRow, MonitorStatus } from "../../../docs/s
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { objectsDef } from "./conditions.ts";
-import type { EngineInput, EngineState } from "./engine.ts";
+import { visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
 import { expireCoverage, lastCheckedAt, nearest, readObjects, related, seconds, targetsOf, USUAL_STEP_SEC, type CoverageState, type World } from "./world.ts";
 
 const DAY = 86400;
@@ -61,8 +61,21 @@ interface Verdicts { verdict: Verdict; reason: StatusReason | null }
 /** 앞의 것이 하나라도 있으면 그것을 말한다. "이상 없음"은 덜 미더운 판단이 하나도 없을 때만 나온다. 그 돌을 판단하는 규칙이 있으면 이 순서보다 그 답이 먼저다(verdictOf). */
 const DOUBTFUL_FIRST: Verdict[] = ["unavailable", "learning", "insufficient", "clear", "not_applicable"];
 
-const readsItem = (rule: Rule, itemId: string): boolean =>
-  rule.requires.includes(itemId as Rule["requires"][number]) || (typeof rule.source === "string" ? rule.source === itemId : Object.values(rule.source).includes(itemId as never));
+/** 요금제는 규칙을 돌릴지 정할 때만 본다. 백업이 없다는 문제를 "무료 플랜 정지 예고"의 답으로 적지 않는다. */
+const PLAN = "supabase.plan";
+
+/** 규칙이 이 항목이 보는 곳의 값으로 판단하는가. 배포 시각이나 요금제처럼 알아 두기만 하는 것은 아니다. */
+function usesValueOf({ vocabulary }: MonitorInput, rule: Rule, on: string): boolean {
+  const has = (entries: { name: string; on: string[] }[], name: string) => name !== PLAN && entries.some((one) => one.name === name && one.on.includes(on));
+  return Object.values(rule.values).some((value) => ("metric" in value && has(vocabulary.metrics, value.metric))
+    || ("fact" in value && has(vocabulary.facts, value.fact)) || ("objects" in value && has(vocabulary.objectSets, value.objects)));
+}
+
+/** 이 규칙의 답이 이 항목의 답이기도 한가 */
+function judges(input: MonitorInput, rule: Rule, item: ItemRegistry["items"][number]): boolean {
+  if (typeof rule.source === "string" ? rule.source === item.id : Object.values(rule.source).includes(item.id as never)) return true;
+  return rule.requires.includes(item.id) && usesValueOf(input, rule, item.coverageOn);
+}
 
 /** 묶음마다 보는 규칙은 목록이 비면 돌린 흔적이 없다. 목록을 읽었으면 이상 없음이고, 읽은 적이 없으면 모름이다. */
 function emptyListVerdict({ world, now }: MonitorInput, rule: Rule, place: string): Verdicts[] {
@@ -72,15 +85,22 @@ function emptyListVerdict({ world, now }: MonitorInput, rule: Rule, place: strin
   return [isRead ? { verdict: "clear", reason: null } : { verdict: "unavailable", reason: "not_checked_yet" }];
 }
 
+type Item = ItemRegistry["items"][number];
+
+/** 이 곳에서 돌린 규칙의 답이 이 돌의 답이기도 한가. 같은 곳이거나, 한쪽이 다른 쪽의 묶음이거나, 규칙이 그 돌도 함께 짚는다(highlight). */
+function speaksOf({ world }: MonitorInput, rule: Rule, place: string, target: string): boolean {
+  if (related(world, place, target)) return true;
+  return rule.highlight.some((ref) => ref !== "self" && targetsOf(world, ref.kind).includes(target) && nearest(world, place, targetsOf(world, ref.kind)).includes(target));
+}
+
 /** 이 항목의 자료로 돌린 규칙들의 판단을 하나로 모은다. 돌의 글과 어긋나지 않게, 그 돌을 판단하는 규칙(decides)이 있으면 그 답을 따른다. */
-function verdictOf(input: MonitorInput, state: EngineState, row: CoverageState, target: string): Verdicts {
-  const { rules, world } = input;
+function verdictOf(input: MonitorInput, state: EngineState, item: Item, row: CoverageState, target: string): Verdicts {
   if (row.capability === "not_applicable") return { verdict: "not_applicable", reason: row.reason ?? "not_checked_yet" };
   if (row.capability !== "on" || row.reading !== "ok") return { verdict: "unavailable", reason: row.reason ?? "not_checked_yet" };
-  const mine = rules.filter((rule) => readsItem(rule, row.itemId));
+  const mine = input.rules.filter((rule) => judges(input, rule, item));
   if (!mine.length) return { verdict: "not_applicable", reason: "no_rule" };
   const judgedOn = (place: string) => mine.flatMap((rule) => {
-    const run: Verdicts[] = Object.entries(state).filter(([id]) => id.split("|")[0] === rule.id && related(world, id.split("|")[1]!, place)).map(([, entry]) => entry);
+    const run: Verdicts[] = Object.entries(state).filter(([id]) => id.split("|")[0] === rule.id && speaksOf(input, rule, id.split("|")[1]!, place)).map(([, entry]) => entry);
     return (run.length ? run : emptyListVerdict(input, rule, place)).map(({ verdict, reason }) => ({ rule, verdict, reason }));
   });
   const near = judgedOn(target);
@@ -90,16 +110,34 @@ function verdictOf(input: MonitorInput, state: EngineState, row: CoverageState, 
   return worst ? { verdict: worst.verdict, reason: worst.reason } : { verdict: "unavailable", reason: "not_checked_yet" };
 }
 
-/** 이 돌에 결과가 보이는 감시 항목(registry/items.json의 showOn) */
+function rowFor(input: MonitorInput, state: EngineState, item: Item, target: string): CoverageRow[] {
+  const rows = expireCoverage(input.world, input.now).coverage.filter((row) => row.itemId === item.id);
+  const near = nearest(input.world, target, rows.map((row) => row.target))[0];
+  const row = rows.find((one) => one.target === near);
+  if (!row) return [];
+  const { verdict, reason } = verdictOf(input, state, item, row, target);
+  const { capability, reading, missingPermissions = [], lastSuccessAt } = row;
+  return [{ itemId: item.id, target: row.target, capability, reading, reason: row.reason, missingPermissions, lastSuccessAt, verdict, verdictReason: reason }];
+}
+
+/** 돌을 물들인 문제를 본 항목. 요청이 몰린 사용자 돌처럼 제 항목으로는 볼 수 없는 문제면 그것을 본 항목의 줄을 더한다. */
+function rowsBehind(input: MonitorInput, state: EngineState, target: string): CoverageRow[] {
+  const groupOf = (id: string) => input.world.topology.nodes.find((node) => node.id === id)?.groupId;
+  const loud = visibleFindings(input, state).filter((one) => one.status === "open" && one.nature === "incident" && one.unconfirmedSince === null
+    && one.targets.some((place) => place === target || groupOf(place) === target));
+  return loud.flatMap(({ id, ruleId }) => {
+    const rule = input.rules.find((one) => one.id === ruleId);
+    const place = id.split("|")[1]!;
+    const rows = rule ? input.registry.items.filter((item) => judges(input, rule, item)).flatMap((item) => rowFor(input, state, item, place)) : [];
+    // PC-7처럼 항목을 직접 가리키지 않는 점검은 그 돌의 대표 항목으로 말한다.
+    const kind = input.world.topology.nodes.find((node) => node.id === place)?.kind;
+    const main = input.registry.items.filter((item) => kind && (item.mainFor as string[]).includes(kind)).flatMap((item) => rowFor(input, state, item, place));
+    return [...rows, ...main].filter((row) => row.verdict === "firing");
+  }).toSorted((a, b) => Number(related(input.world, b.target, target)) - Number(related(input.world, a.target, target))).slice(0, 1);
+}
+
+/** 이 돌에 결과가 보이는 감시 항목(registry/items.json의 showOn). 돌에 문제가 있으면 적어도 한 줄은 그 문제를 말한다. */
 export function coverageRows(input: MonitorInput, state: EngineState, target: string, kind: string): CoverageRow[] {
-  const { coverage } = expireCoverage(input.world, input.now);
-  return input.registry.items.filter((item) => (item.showOn as string[]).includes(kind)).flatMap((item): CoverageRow[] => {
-    const rows = coverage.filter((row) => row.itemId === item.id);
-    const near = nearest(input.world, target, rows.map((row) => row.target))[0];
-    const row = rows.find((one) => one.target === near);
-    if (!row) return [];
-    const { verdict, reason } = verdictOf(input, state, row, target);
-    const { capability, reading, missingPermissions = [], lastSuccessAt } = row;
-    return [{ itemId: item.id, target: row.target, capability, reading, reason: row.reason, missingPermissions, lastSuccessAt, verdict, verdictReason: reason }];
-  });
+  const own = input.registry.items.filter((item) => (item.showOn as string[]).includes(kind)).flatMap((item) => rowFor(input, state, item, target));
+  return own.some((row) => row.verdict === "firing") ? own : [...own, ...rowsBehind(input, state, target)];
 }

@@ -222,6 +222,6 @@ function partList(states, trends, asOf, onPick) {
     const mine = trends[state.target] ?? {};
     const points = ((mine["http.requests"] ?? Object.values(mine)[0])?.points ?? []).filter(([at]) => at <= until);
     return h("li", {}, h("button", { type: "button", "data-focus": `part|${state.target}`, onclick: () => onPick(state.target) },
-      h("span", {}, h("b", {}, nodeName(state.target)), h("span", { class: "small soft" }, isLoud(state) ? mark(state.health, word(`health.${state.health}`)) : null, say(state.summary))), points.length > 1 ? sparkline(points) : null));
+      h("span", {}, h("b", {}, nodeName(state.target)), h("span", { class: "small soft" }, isLoud(state) ? mark(state.health, word(`health.${state.health}`)) : null, say(state.summary))), points.length > 1 && !isUnread(state) ? sparkline(points) : null));
   }));
 }

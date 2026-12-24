@@ -8,7 +8,8 @@ import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { EdgeFlow, Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import { SEVERITY_RANK, type EngineInput, type EngineState } from "./engine.ts";
 import { failingEdge, isFailingNow, isOffline, looksBad, mayStillFail, probeTrouble, seen, type Seen } from "./seen.ts";
-import { isFailing, judgeTarget, type Judged } from "./verdict.ts";
+import { lastHour, partlyUnread } from "./unread.ts";
+import { isFailing, judgeTarget, unreadable, type Judged } from "./verdict.ts";
 import { expireCoverage, nearest, readEvents, readMetric, readUsual, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
@@ -52,17 +53,26 @@ function isSlow(input: HomeInput, target: string, latency: number | null): boole
   return usual !== "learning" && latency >= SLOW_TIMES * usual.value;
 }
 
-export function flowOf(input: HomeInput, edge: FlowEdge): EdgeFlow {
+/** 연결선의 값을 준 노드를 지금 읽고 있는가. 읽지 못하면 끊기기 전의 값이 남아 있어도 지금의 값이 아니다. */
+function isReadable(input: HomeInput, place: string): boolean {
+  const kind = input.world.topology.nodes.find((one) => one.id === place)?.kind;
+  return !kind || unreadable(input, place, kind) === null;
+}
+
+export function flowOf(given: HomeInput, edge: FlowEdge): EdgeFlow {
+  const input = { ...given, world: expireCoverage(given.world, given.now) };
   const own = metric(input, "http.requests", edge.id, "sum", FLOW_WINDOW_SEC);
-  const source = own === null ? borrowed(input, edge) : { target: edge.id, basis: "measured" as const };
+  const found = own === null ? borrowed(input, edge) : { target: edge.id, basis: "measured" as const };
+  const source = found && isReadable(input, found.target === edge.id ? edge.to : found.target) ? found : null;
   const requests = source && metric(input, "http.requests", source.target, "sum", FLOW_WINDOW_SEC);
   if (!source || requests === null) return { edge: edge.id, perMinute: null, errorRatio: null, latencyMs: null, windowSec: FLOW_WINDOW_SEC, failing: false, slow: false, basis: "unknown" };
   const errors = metric(input, "http.server_errors", source.target, "sum", FLOW_WINDOW_SEC);
-  const latency = metric(input, "http.latency_ms", edge.to, "avg", FLOW_WINDOW_SEC);
+  // 요청이 없으면 실패율도 응답 시간도 잴 것이 없다. "0%"나 앞서 잰 시간을 적으면 괜찮다는 말이 된다.
+  const latency = requests > 0 && isReadable(input, edge.to) ? metric(input, "http.latency_ms", edge.to, "avg", FLOW_WINDOW_SEC) : null;
   return {
     edge: edge.id,
     perMinute: Math.round((requests * 600) / FLOW_WINDOW_SEC) / 10,
-    errorRatio: errors === null ? null : requests === 0 ? 0 : Math.round((errors / requests) * 1000) / 1000,
+    errorRatio: errors === null || requests === 0 ? null : Math.round((errors / requests) * 1000) / 1000,
     latencyMs: latency === null ? null : Math.round(latency),
     windowSec: FLOW_WINDOW_SEC,
     failing: errors !== null && looksBad(requests, errors),
@@ -90,6 +100,13 @@ function counted(key: string, value: number): Message {
 const failedSummary = ({ requests, serverErrors, clientErrors }: Seen): Message =>
   ({ key: "summary.failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: serverErrors + clientErrors } } });
 
+/** 1시간 가운데 일부를 읽지 못했으면 읽은 시간만큼만 말한다. */
+function ofLastHour(input: HomeInput, target: string, message: Message): Message {
+  const { readSec, isPart } = lastHour(input, "http.requests", target);
+  if (readSec === 0) return UNREAD;
+  return isPart ? { key: `${message.key}_part`, params: { duration: { type: "duration", value: readSec }, ...message.params } } : message;
+}
+
 /** "문제 없어요"는 판단을 마쳤고(clear), 눈에 보이는 실패도 없을 때만 붙인다. */
 function requestSummary(input: HomeInput, target: string, judged: Judged): Message {
   if (judged.reason === "requests_stopped") return { key: "summary.stopped" };
@@ -98,12 +115,12 @@ function requestSummary(input: HomeInput, target: string, judged: Judged): Messa
   if (isFailing(input, target)) {
     // 노드의 수에는 실패가 없고 들어오는 연결선에만 있으면 그 연결선의 수를 적는다. "0건이 실패했어요"라고 하지 않는다.
     const edge = serverErrors + clientErrors === 0 ? failingEdge(input, target, FLOW_WINDOW_SEC) : null;
-    if (edge) return failedSummary(seen(input, edge, HOUR));
-    return failedSummary({ requests, serverErrors, clientErrors });
+    if (edge) return ofLastHour(input, edge, failedSummary(seen(input, edge, HOUR)));
+    return ofLastHour(input, target, failedSummary({ requests, serverErrors, clientErrors }));
   }
-  if (requests === 0) return { key: "summary.quiet" };
-  if (judged.verdict === "insufficient") return counted("summary.undecided", requests);
-  return counted(judged.verdict === "clear" && requests >= FEW_REQUESTS ? "summary.requests" : "summary.few", requests);
+  if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
+  if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
+  return ofLastHour(input, target, counted(judged.verdict === "clear" && requests >= FEW_REQUESTS ? "summary.requests" : "summary.few", requests));
 }
 
 function databaseSummary(input: HomeInput, target: string, judged: Judged): Message {
@@ -310,7 +327,8 @@ export function headlineOf(given: HomeInput, findings: Finding[], states: Target
   const loud = open.filter((finding) => finding.acknowledgedAt === null && finding.unconfirmedSince === null
     && (finding.severity === "critical" || (finding.severity === "warning" && finding.nature === "incident")));
   const todo = open.filter((finding) => finding.nature === "preventive" && finding.severity !== "critical");
-  const later = gapMessage(input) ?? (todo.length ? counted("headline.todo", todo.length) : null);
+  // 꺼져 있던 시간, 그다음 못 읽은 시간. 둘 다 "괜찮아요"가 어디까지 맞는 말인지를 정하므로 미리 챙길 일보다 먼저 적는다.
+  const later = gapMessage(input) ?? partlyUnread(input) ?? (todo.length ? counted("headline.todo", todo.length) : null);
   const top = loud[0];
   if (!top) {
     const quiet = quietHeadline(input, states, open, later);

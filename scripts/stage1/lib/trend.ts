@@ -5,7 +5,8 @@ import type { MessageParam } from "../../../docs/stage1/contracts/common.ts";
 import type { MetricSeries } from "../../../docs/stage1/contracts/ingest.ts";
 import type { MetricEntry, Unit, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Trend } from "../../../docs/stage1/contracts/screen.ts";
-import { readMetric, readUsual, seconds, STALE_FLOOR_SEC, USUAL_STEP_SEC, type World } from "./world.ts";
+import { lastHour } from "./unread.ts";
+import { readKnown, readMetric, readUntil, readUsual, seconds, STALE_FLOOR_SEC, USUAL_STEP_SEC, whyNoMetric, type World } from "./world.ts";
 
 const MINUTE = 60;
 const FIVE_MINUTES = 300;
@@ -84,6 +85,16 @@ function currentOf(input: TrendInput, entry: MetricEntry, target: string, step: 
     const value = readMetric(input.world, input.vocabulary, { metric: entry.name, target }, { agg, windowSec, offsetSec: 0, now: input.now });
     return typeof value === "number" ? value : null;
   };
+  if (entry.kind === "count" && step <= FIVE_MINUTES) {
+    // 칸이 넓으면 1시간의 끝에 걸친 칸을 나눌 수 없어 읽은 만큼을 셀 수 없다. 그때는 아래에서 모름이 된다.
+    // 일부를 읽지 못한 시간은 돌의 글과 같이 읽은 만큼만 세고, 구간도 읽은 만큼이라고 적는다.
+    const query = { metric: entry.name, target };
+    const { readSec, isPart } = lastHour(input, entry.name, target);
+    if (isPart && readSec > 0 && whyNoMetric(input.world, input.vocabulary, query, input.now) === null) {
+      const end = readUntil(input.world, input.vocabulary, query, input.now);
+      return { value: readKnown(input.world, input.vocabulary, query, end - HOUR, end).sum, windowSec: readSec };
+    }
+  }
   if (entry.kind === "count") return { value: read("sum", Math.max(HOUR, step)), windowSec: Math.max(HOUR, step) };
   if (AVERAGED.includes(entry.name)) return { value: read("avg", FIVE_MINUTES), windowSec: FIVE_MINUTES };
   return { value: read("last", Math.max(STALE_FLOOR_SEC, 2 * step)), windowSec: null };
@@ -112,8 +123,11 @@ function perDayOf(cells: Cell[], { name }: MetricEntry, current: number | null, 
   return before && upTo - before.from - before.step <= Math.max(before.step, HOUR) ? round(current - before.value) : null;
 }
 
-/** 한 번도 받지 못한 지표와 예, 아니요인 지표는 추세가 없다(null). */
-export function trendOf(input: TrendInput, name: string, target: string): Trend | null {
+/**
+ * 한 번도 받지 못한 지표와 예, 아니요인 지표는 추세가 없다(null).
+ * isRead가 거짓이면 이 값을 주는 항목을 지금 읽지 못하는 것이다. 지난 칸은 그리되 지금 값은 모른다고 한다.
+ */
+export function trendOf(input: TrendInput, name: string, target: string, isRead = true): Trend | null {
   const entry = input.vocabulary.metrics.find((one) => one.name === name);
   if (!entry || entry.unit === "bool") return null;
   const series = seriesOf(input, entry, target);
@@ -121,7 +135,8 @@ export function trendOf(input: TrendInput, name: string, target: string): Trend 
   if (!cells.length) return null;
   const step = cells.at(-1)!.step;
   const { start, stepSec, values } = drawn(cells, entry, input.now);
-  const { value, windowSec } = currentOf(input, entry, target, step);
+  const now = currentOf(input, entry, target, step);
+  const { value, windowSec } = isRead ? now : { ...now, value: null };
   const usual = usualOf(input, entry, target, windowSec);
   const perDay = perDayOf(cells, entry, value, step, input.now);
   const show = (number: number | null) => (number === null ? null : paramOf(entry.unit, rounded(entry.unit, number)));
