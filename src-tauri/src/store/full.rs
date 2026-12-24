@@ -1,85 +1,147 @@
 //! Going on while the disk is full: new batches wait in memory and every reading sees them as if they were stored.
+//!
+//! Only a full disk makes a batch wait. Any other trouble goes to the caller as what it is, and what waits stays.
+//! `held` is locked for moments only, never while a batch is written to the disk or the memory is built anew, so that readings go on.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
-use super::convert::{HOUR, MINUTE};
+use super::convert::{HOUR, MINUTE, millis};
 use super::copy::copy_table;
 use super::take_in::{Incoming, Skipped, TakeInError, TakenIn, write};
 use super::{Store, StoreError, in_memory, locked};
+use crate::contracts::ingest::{IngestBatch, IngestItem};
 
-/// Older batches are given up. That time then counts as not read.
+/// Older batches are given up if they still don't fit. That time then counts as not read.
 const KEEP: i64 = 2 * HOUR;
-/// Giving up means building the memory anew, so it is done for several minutes at once.
+/// The most values that wait. A normal collection brings about 15,000 in two hours.
+pub(super) const MOST: usize = 200_000;
+/// Giving up means building the memory anew, so it is done for several minutes, or for a part of the values, at once.
 const GIVE_UP: i64 = 10 * MINUTE;
+const GIVE_UP_PART: usize = 10;
 const TRY_AGAIN: i64 = MINUTE;
-/// Everything that is read back, except points: those are looked up on the disk and in memory.
-const SMALL_TABLES: [&str; 6] = ["service", "fact", "event", "coverage", "collector_state", "monitor_run"];
+/// What is read back except points: those are looked up on the disk and in memory. The services come first, the others point to them.
+const FROM_DISK: [&str; 4] = ["service", "event", "coverage", "collector_state"];
+/// One row for each run and each fact. The memory knows the latest, also from batches that were given up.
+const FROM_MEMORY: [&str; 2] = ["monitor_run", "fact"];
+
+/// What was thrown away for one service because the disk stayed full. That time counts as not read.
+///
+/// The collectors it came from find their earlier cursor in `progress` and fetch it again if the provider still has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenUp {
+    pub service_id: String,
+    pub batches: usize,
+    /// Values of metrics, and everything else that was in the batches.
+    pub values: usize,
+    /// The time the lost data was about, in UTC milliseconds.
+    pub from: i64,
+    pub to: i64,
+}
+
+impl GivenUp {
+    fn of(incoming: &Incoming, taken_at: i64) -> Self {
+        let (from, to) = span_of(&incoming.batch).unwrap_or((taken_at, taken_at));
+        Self { service_id: incoming.service_id.clone(), batches: 1, values: size_of(&incoming.batch), from, to }
+    }
+
+    fn add_to(self, all: &mut Vec<Self>) {
+        let Some(known) = all.iter_mut().find(|one| one.service_id == self.service_id) else { return all.push(self) };
+        known.batches += self.batches;
+        known.values += self.values;
+        known.from = known.from.min(self.from);
+        known.to = known.to.max(self.to);
+    }
+}
+
+/// How much memory a batch needs, in values.
+pub(super) fn size_of(batch: &IngestBatch) -> usize {
+    let size = |item: &IngestItem| match item {
+        IngestItem::Metric(series) => series.values.len(),
+        IngestItem::Topology(map) => map.groups.len() + map.nodes.len() + map.edges.len(),
+        IngestItem::Objects(list) => list.objects.len(),
+        IngestItem::Fact(_) | IngestItem::Event(_) | IngestItem::Coverage(_) => 1,
+    };
+    batch.items.iter().map(|item| size(item).max(1)).sum()
+}
+
+/// From the first to the last moment the batch says something about.
+fn span_of(batch: &IngestBatch) -> Option<(i64, i64)> {
+    let mut times: Vec<i64> = Vec::new();
+    for item in &batch.items {
+        match item {
+            IngestItem::Metric(series) => {
+                let length = i64::try_from(series.values.len()).unwrap_or(i64::MAX).saturating_mul(i64::from(series.step_sec) * 1000);
+                times.extend(millis(&series.start).into_iter().flat_map(|start| [start, start.saturating_add(length)]));
+            }
+            IngestItem::Fact(fact) => times.extend(millis(&fact.at)),
+            IngestItem::Event(event) => times.extend(millis(&event.at)),
+            IngestItem::Coverage(update) => times.extend(update.last_attempt_at.as_ref().and_then(millis)),
+            IngestItem::Topology(_) | IngestItem::Objects(_) => times.extend(millis(&batch.sent_at)),
+        }
+    }
+    Some((times.iter().copied().min()?, times.iter().copied().max()?))
+}
+
+#[derive(Debug, Clone)]
+struct Batch {
+    taken_at: i64,
+    incoming: Arc<Incoming>,
+}
 
 #[derive(Debug)]
 pub(super) struct Held {
     /// The small tables as they would be, and the points that wait.
     memory: Connection,
-    queue: VecDeque<(i64, Incoming)>,
+    queue: VecDeque<Batch>,
     since: i64,
-    tried: i64,
+    /// When the disk was last found full. None if the last try met another trouble: then every call tries, and is told.
+    tried: Option<i64>,
 }
 
 impl Held {
-    fn new(disk: &Connection, now: i64) -> Result<Self, StoreError> {
-        Ok(Self { memory: copy_of(disk, disk)?, queue: VecDeque::new(), since: now, tried: now })
-    }
-
     pub(super) fn memory(&self) -> &Connection {
         &self.memory
     }
 
-    fn add(&mut self, incoming: Incoming, now: i64) -> Result<Skipped, TakeInError> {
-        let skipped = write_whole(&mut self.memory, &incoming)?;
-        self.queue.push_back((now, incoming));
-        Ok(skipped)
+    fn values(&self) -> usize {
+        self.queue.iter().map(|batch| size_of(&batch.incoming.batch)).sum()
     }
 
-    /// A service that was added since then is known to the disk only.
-    fn catch_up(&mut self, disk: &Connection, now: i64) -> Result<(), StoreError> {
-        copy_table(disk, &self.memory, "service")?;
-        self.give_up_old(disk, now)
+    /// After the clock was set back the last try lies in the future.
+    fn is_due(&self, now: i64) -> bool {
+        self.tried.is_none_or(|tried| !(0..TRY_AGAIN).contains(&(now - tried)))
     }
 
-    fn give_up_old(&mut self, disk: &Connection, now: i64) -> Result<(), StoreError> {
+    /// How many of the oldest batches have to go: those that waited too long, and as many as it takes for `more` values to fit.
+    fn too_many(&mut self, now: i64, more: usize) -> usize {
         // After the clock was set back the two hours count from now.
-        for (at, _) in &mut self.queue {
-            *at = now.min(*at);
+        for batch in &mut self.queue {
+            batch.taken_at = batch.taken_at.min(now);
         }
-        if self.queue.front().is_none_or(|(at, _)| now - at <= KEEP) {
-            return Ok(());
+        let is_late = self.queue.front().is_some_and(|batch| now - batch.taken_at > KEEP);
+        let late = if is_late { self.queue.iter().take_while(|batch| now - batch.taken_at > KEEP - GIVE_UP).count() } else { 0 };
+        let mut values = self.values() + more;
+        if values <= MOST {
+            return late;
         }
-        let count = self.queue.iter().take_while(|(at, _)| now - at > KEEP - GIVE_UP).count();
-        // The app was on all the same, so its runs come from the old memory.
-        let mut memory = copy_of(disk, &self.memory)?;
-        for (_, incoming) in self.queue.iter().skip(count) {
-            // Any other error means that the service was removed meanwhile.
-            if let Err(TakeInError::Store(error)) = write_whole(&mut memory, incoming) {
-                return Err(error);
+        let mut count = 0;
+        for batch in &self.queue {
+            if values <= MOST - MOST / GIVE_UP_PART {
+                break;
             }
+            values -= size_of(&batch.incoming.batch);
+            count += 1;
         }
-        self.memory = memory;
-        self.queue.drain(..count);
-        log::warn!("the disk is full: {count} batches older than two hours were given up");
-        Ok(())
+        late.max(count)
     }
 }
 
-fn copy_of(disk: &Connection, runs: &Connection) -> Result<Connection, StoreError> {
-    let memory = in_memory()?;
-    for table in SMALL_TABLES {
-        let from = if table == "monitor_run" { runs } else { disk };
-        if !copy_table(from, &memory, table)?.is_complete {
-            return Err(StoreError::Other(format!("the table {table} can't be read")));
-        }
-    }
-    Ok(memory)
+/// Every row, or the reason why not.
+fn copy_all(from: &Connection, to: &Connection, tables: &[&str]) -> Result<(), StoreError> {
+    tables.iter().try_for_each(|table| copy_table(from, to, table)?.trouble.map_or(Ok(()), Err))
 }
 
 /// All of a batch or nothing.
@@ -96,44 +158,62 @@ impl Store {
         locked(&self.held).as_ref().map(|held| held.since)
     }
 
-    pub(super) fn write_or_hold(&self, incoming: Incoming, now: i64) -> Result<TakenIn, TakeInError> {
+    /// The batches that wait, oldest first.
+    pub(super) fn waiting(&self) -> Vec<Arc<Incoming>> {
+        locked(&self.held).iter().flat_map(|held| &held.queue).map(|batch| Arc::clone(&batch.incoming)).collect()
+    }
+
+    pub(super) fn write_or_hold(&self, incoming: Arc<Incoming>, now: i64) -> Result<TakenIn, TakeInError> {
         let _turn = locked(&self.writing);
-        self.try_again(now);
-        if locked(&self.held).is_none() {
+        self.try_again(now, size_of(&incoming.batch))?;
+        if self.waiting_since().is_none() {
             match self.write_to_disk(&incoming) {
-                Err(TakeInError::Store(StoreError::Full)) => {}
-                result => return result.map(|skipped| TakenIn { skipped, is_waiting: false }),
+                Err(TakeInError::Store(StoreError::Full)) => self.start_holding(now)?,
+                result => return result.map(|skipped| TakenIn { skipped, is_waiting: false, given_up: self.told() }),
             }
         }
-        let skipped = self.hold(now, |held| held.add(incoming, now))?;
-        Ok(TakenIn { skipped, is_waiting: true })
+        let skipped = self.in_held(|held| {
+            // A service that was added since then is known to the disk only.
+            self.with(|disk| copy_all(disk, &held.memory, &["service"]))?;
+            let skipped = write_whole(&mut held.memory, &incoming)?;
+            held.queue.push_back(Batch { taken_at: now, incoming });
+            Ok::<_, TakeInError>(skipped)
+        })?;
+        Ok(TakenIn { skipped, is_waiting: true, given_up: self.told() })
     }
 
     /// For small notes of the store itself: they go to memory too while the disk is full.
-    pub(super) fn write_or_note(&self, now: i64, note: impl Fn(&Connection) -> Result<(), StoreError>) -> Result<(), StoreError> {
+    pub(super) fn write_or_note(&self, now: i64, note: impl Fn(&Connection) -> Result<(), StoreError>) -> Result<Vec<GivenUp>, StoreError> {
         let _turn = locked(&self.writing);
-        self.try_again(now);
-        if locked(&self.held).is_none() {
+        self.try_again(now, 0)?;
+        if self.waiting_since().is_none() {
             match self.with(|connection| note(connection)) {
-                Err(StoreError::Full) => {}
-                result => return result,
+                Err(StoreError::Full) => self.start_holding(now)?,
+                result => return result.map(|()| self.told()),
             }
         }
-        self.hold(now, |held| note(&held.memory))
+        self.in_held(|held| note(&held.memory))?;
+        Ok(self.told())
     }
 
-    fn hold<T, E: From<StoreError>>(&self, now: i64, work: impl FnOnce(&mut Held) -> Result<T, E>) -> Result<T, E> {
-        let mut held = locked(&self.held);
-        let mut waiting = match held.take() {
-            Some(waiting) => waiting,
-            None => {
-                log::warn!("the disk is full: new data waits in memory");
-                self.with(|disk| Held::new(disk, now))?
-            }
-        };
-        let result = self.with(|disk| waiting.catch_up(disk, now)).map_err(E::from).and_then(|()| work(&mut waiting));
-        *held = Some(waiting);
-        result
+    /// What was given up and nobody was told yet. A call that fails leaves it for the next one.
+    fn told(&self) -> Vec<GivenUp> {
+        std::mem::take(&mut *locked(&self.given_up))
+    }
+
+    fn start_holding(&self, now: i64) -> Result<(), StoreError> {
+        let memory = in_memory()?;
+        self.with(|disk| copy_all(disk, &memory, &FROM_DISK).and_then(|()| copy_all(disk, &memory, &FROM_MEMORY)))?;
+        log::warn!("the disk is full: new data waits in memory");
+        *locked(&self.held) = Some(Held { memory, queue: VecDeque::new(), since: now, tried: Some(now) });
+        Ok(())
+    }
+
+    fn in_held<T, E: From<StoreError>>(&self, work: impl FnOnce(&mut Held) -> Result<T, E>) -> Result<T, E> {
+        match &mut *locked(&self.held) {
+            Some(held) => work(held),
+            None => Err(StoreError::Other("nothing waits in memory".to_owned()).into()),
+        }
     }
 
     fn write_to_disk(&self, incoming: &Incoming) -> Result<Skipped, TakeInError> {
@@ -145,59 +225,108 @@ impl Store {
         written?
     }
 
-    /// Writes what waits, in order, one batch at a time so that readings get their turn in between.
-    ///
-    /// Trouble with what waits is no trouble of the batch that comes now: that one can still wait too.
-    fn try_again(&self, now: i64) {
-        match &mut *locked(&self.held) {
-            // After the clock was set back the last try lies in the future.
-            Some(held) if !(0..TRY_AGAIN).contains(&(now - held.tried)) => held.tried = now,
-            _ => return,
+    /// Tries to write what waits, once a minute or if `more` values would be too many. Only what still doesn't fit then can be given up.
+    fn try_again(&self, now: i64, more: usize) -> Result<(), StoreError> {
+        let is_due = locked(&self.held).as_ref().is_some_and(|held| held.is_due(now) || held.values() + more > MOST);
+        if !is_due {
+            return Ok(());
         }
-        loop {
-            match self.write_next(now) {
-                Ok(true) => {}
-                Ok(false) => return,
-                Err(error) => return log::warn!("what waits in memory can't be stored yet: {error}"),
-            }
+        let written = self.write_waiting();
+        if let Some(held) = &mut *locked(&self.held) {
+            held.tried = written.is_ok().then_some(now);
         }
+        if written? { Ok(()) } else { self.give_up(now, more) }
     }
 
-    /// Whether there is more to write.
-    fn write_next(&self, now: i64) -> Result<bool, StoreError> {
-        let mut slot = locked(&self.held);
-        let Some(held) = &mut *slot else { return Ok(false) };
-        self.with(|disk| held.give_up_old(disk, now))?;
-        let Some((_, incoming)) = held.queue.front() else {
-            match self.with(|disk| write_runs(disk, &held.memory)) {
-                Err(StoreError::Full) => return Ok(false),
-                result => result?,
+    /// Writes what waits, in order, one batch at a time. False if the disk is still full.
+    fn write_waiting(&self) -> Result<bool, StoreError> {
+        while let Some(next) = self.waiting_first() {
+            match self.write_to_disk(&next) {
+                Err(TakeInError::Store(StoreError::Full)) => return Ok(false),
+                Err(TakeInError::Store(error)) => return Err(error),
+                // It was fine when it came, so its service was removed meanwhile.
+                Err(_) | Ok(_) => {}
             }
-            log::info!("the disk has room again: everything that waited is stored");
-            *slot = None;
-            return Ok(false);
-        };
-        match self.write_to_disk(incoming) {
-            Err(TakeInError::Store(StoreError::Full)) => return Ok(false),
-            Err(TakeInError::Store(error)) => return Err(error),
-            // It was fine when it came, so its service was removed meanwhile.
-            Err(_) | Ok(_) => {}
+            self.in_held(|held| Ok::<_, StoreError>(held.queue.pop_front()))?;
         }
-        held.queue.pop_front();
+        let latest = self.in_held(|held| Latest::of(&held.memory))?;
+        match self.with(|disk| latest.write(disk)) {
+            Err(StoreError::Full) => return Ok(false),
+            result => result?,
+        }
+        log::info!("the disk has room again: everything that waited is stored");
+        *locked(&self.held) = None;
         Ok(true)
+    }
+
+    fn waiting_first(&self) -> Option<Arc<Incoming>> {
+        locked(&self.held).as_ref()?.queue.front().map(|batch| Arc::clone(&batch.incoming))
+    }
+
+    /// Throws the oldest batches away if they waited too long or `more` values don't fit any more.
+    fn give_up(&self, now: i64, more: usize) -> Result<(), StoreError> {
+        let count = self.in_held(|held| Ok::<_, StoreError>(held.too_many(now, more)))?;
+        if count == 0 {
+            return Ok(());
+        }
+        let mut memory = in_memory()?;
+        self.with(|disk| copy_all(disk, &memory, &FROM_DISK))?;
+        self.in_held(|held| copy_all(&held.memory, &memory, &FROM_MEMORY))?;
+        for incoming in self.waiting().iter().skip(count) {
+            // Any other error means that the service was removed meanwhile.
+            if let Err(TakeInError::Store(error)) = write_whole(&mut memory, incoming) {
+                return Err(error);
+            }
+        }
+        let lost: Vec<Batch> = self.in_held(|held| {
+            held.memory = memory;
+            Ok::<_, StoreError>(held.queue.drain(..count).collect())
+        })?;
+        log::warn!("the disk is still full: the oldest {count} batches were given up");
+        let mut given_up = locked(&self.given_up);
+        lost.iter().for_each(|batch| GivenUp::of(&batch.incoming, batch.taken_at).add_to(&mut given_up));
+        Ok(())
     }
 }
 
-/// Nothing else wrote runs meanwhile, so the numbers of the rows are the same in both.
-fn write_runs(disk: &mut Connection, memory: &Connection) -> Result<(), StoreError> {
-    let mut query = memory.prepare("SELECT id, started_ms, alive_ms FROM monitor_run")?;
-    let runs = query.query_map([], |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]))?.collect::<Result<Vec<[i64; 3]>, _>>()?;
-    let transaction = disk.transaction()?;
-    for run in runs {
-        transaction.execute(
-            "INSERT INTO monitor_run (id, started_ms, alive_ms) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET alive_ms = excluded.alive_ms",
-            run,
-        )?;
+/// The rows of `FROM_MEMORY`. They can be newer than everything that was written.
+struct Latest {
+    runs: Vec<[i64; 3]>,
+    facts: Vec<([String; 5], [i64; 2])>,
+}
+
+impl Latest {
+    fn of(memory: &Connection) -> Result<Self, StoreError> {
+        let mut query = memory.prepare("SELECT id, started_ms, alive_ms FROM monitor_run")?;
+        let runs = query.query_map([], |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]))?.collect::<Result<_, _>>()?;
+        let mut query = memory.prepare("SELECT service_id, fact, target_id, domain, value_json, changed_ms, seen_ms FROM fact")?;
+        let facts = query
+            .query_map([], |row| Ok(([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?], [row.get(5)?, row.get(6)?])))?
+            .collect::<Result<_, _>>()?;
+        Ok(Self { runs, facts })
     }
-    Ok(transaction.commit()?)
+
+    fn write(&self, disk: &mut Connection) -> Result<(), StoreError> {
+        let transaction = disk.transaction()?;
+        for run in &self.runs {
+            // Nothing else wrote runs meanwhile, so the numbers of the rows are the same in both.
+            transaction
+                .prepare_cached(
+                    "INSERT INTO monitor_run (id, started_ms, alive_ms) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET alive_ms = excluded.alive_ms",
+                )?
+                .execute(*run)?;
+        }
+        for ([service, fact, target, domain, value], [changed, seen]) in &self.facts {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO fact (service_id, fact, target_id, domain, value_json, changed_ms, seen_ms)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM service WHERE id = ?1)
+                     ON CONFLICT (service_id, fact, target_id, domain) DO UPDATE SET
+                         value_json = excluded.value_json, changed_ms = excluded.changed_ms, seen_ms = excluded.seen_ms
+                     WHERE excluded.seen_ms > seen_ms",
+                )?
+                .execute(params![service, fact, target, domain, value, changed, seen])?;
+        }
+        Ok(transaction.commit()?)
+    }
 }

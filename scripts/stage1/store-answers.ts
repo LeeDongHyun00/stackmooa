@@ -41,6 +41,27 @@ const isMixed = (world: World, query: MetricQuery): boolean =>
 const isMany = (world: World, query: MetricQuery): boolean =>
   !query.dims && world.series.some((one) => one.metric === query.metric && one.target === query.target && one.dims);
 
+/**
+ * The model forgives one missing cell at a split, even if it is the only one, and then says 0. The store says "unknown".
+ * With one added to every value a 0 can only mean that there was no cell. A span shorter than a cell is 0 on purpose: that one answers
+ * even if three times of it has to be known.
+ */
+function isUnread(world: World, query: MetricQuery, span: Parameters<typeof readMetric>[3]): boolean {
+  if (!span.split || span.agg === "last") return false;
+  const whole = kindOf(query.metric) === "count" ? { metric: query.metric, target: query.target } : query;
+  const read = (minKnown?: number) => readMetric(lifted(world), vocabulary, whole, { ...span, agg: "max", minKnown: minKnown ?? span.minKnown });
+  return read() === 0 && read(3) === undefined;
+}
+
+const LIFTED = new WeakMap<World, World>();
+function lifted(world: World): World {
+  const known = LIFTED.get(world);
+  if (known) return known;
+  const made = { ...world, series: world.series.map((one) => ({ ...one, values: one.values.map((value) => (value === null ? null : value + 1)) })) };
+  LIFTED.set(world, made);
+  return made;
+}
+
 function askMetric(world: World, query: MetricQuery, now: number, thin: number) {
   const splits = [undefined, { at: now - 420, side: "before" as const }, { at: now - 420, side: "after" as const }];
   const asked = SPANS.flatMap(([windowSec, offsetSec], i) => AGGREGATIONS.flatMap((agg, j) => splits.flatMap((split, k) => {
@@ -48,7 +69,7 @@ function askMetric(world: World, query: MetricQuery, now: number, thin: number) 
     if ((agg === "avg" && isMixed(world, query)) || (agg === "last" && isMany(world, query))) return [];
     const minKnown = (i + k) % 4 === 0 ? 0.15 : undefined;
     const span = { agg, windowSec, offsetSec, now, minKnown, split };
-    const answer = told(readMetric(world, vocabulary, query, span));
+    const answer = told(isUnread(world, query, span) ? undefined : readMetric(world, vocabulary, query, span));
     return [{ kind: "metric", query, span: { ...span, minKnown: minKnown ?? null, split: split ?? null }, answer }];
   })));
   const [from, to] = [now - 2 * HOUR, now - 5 * MINUTE];
@@ -66,9 +87,10 @@ function askMetric(world: World, query: MetricQuery, now: number, thin: number) 
 const SHARES: [beforeSec: number, atLeast: number, withinSec: number][] = [[0, 20, HOUR], [600, 100, DAY], [HOUR, 500, 7 * DAY]];
 
 function askShares(world: World, now: number) {
-  const targets = [...new Set(world.series.filter((one) => one.metric === "http.server_errors").map((one) => one.target))];
-  return targets.flatMap((target) => SHARES.map(([beforeSec, atLeast, withinSec]) => {
-    const asked = { part: "http.server_errors", whole: "http.requests", target, beforeSec, atLeast, withinSec, now };
+  const places = world.series.filter((one) => one.metric === "http.server_errors").flatMap(({ target, dims }) => [{ target }, ...(dims ? [{ target, dims }] : [])]);
+  const single = [...new Map(places.map((place) => [JSON.stringify(place), place])).values()];
+  return single.flatMap((place) => SHARES.map(([beforeSec, atLeast, withinSec]) => {
+    const asked = { part: "http.server_errors", whole: "http.requests", ...place, beforeSec, atLeast, withinSec, now };
     return { kind: "share", ...asked, answer: told(readShareBefore(world, vocabulary, asked)) };
   }));
 }

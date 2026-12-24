@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::StoreError;
 use super::convert::{DAY, HOUR, MINUTE, from_json};
@@ -97,6 +97,20 @@ impl Snapshot<'_> {
             return Ok(Some(*cell));
         }
         Ok(self.cells(asked, i64::MIN, now)?.last().copied())
+    }
+
+    /// The time of the last row above zero before a moment.
+    pub(super) fn last_above_zero(&self, asked: &Asked<'_>, before: i64) -> Result<Option<i64>, StoreError> {
+        let mut last = None;
+        for (place, id) in asked.series.iter().flat_map(|series| &series.places) {
+            for step in STEPS {
+                let mut query = self.place(*place)?.prepare_cached(
+                    "SELECT at_ms FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms < ?3 AND value > 0 ORDER BY at_ms DESC LIMIT 1",
+                )?;
+                last = last.max(query.query_row(params![id, step / 1000, before], |row| row.get(0)).optional()?);
+            }
+        }
+        Ok(last)
     }
 
     /// The cells that lie wholly between two moments, in order of their end. Where cells overlap only the finer ones are left.

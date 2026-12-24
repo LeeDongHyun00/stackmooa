@@ -26,9 +26,10 @@ mod vocabulary;
 
 pub use awake::OffTime;
 pub use cells::Labels;
+pub use full::GivenUp;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
 pub use removal::SecretRefs;
-pub use rescue::{StartOverError, StartedOver, TableKept};
+pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
@@ -78,13 +79,22 @@ impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         let extended = error.sqlite_error().map(|error| error.extended_code);
         if matches!(extended, Some(SQLITE_IOERR_SHMSIZE | SQLITE_IOERR_TRUNCATE)) {
-            return Self::Io(error.to_string());
+            return Self::Io(text_of(&error));
         }
         match error.sqlite_error_code() {
-            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt(error.to_string()),
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt(text_of(&error)),
             Some(ErrorCode::DiskFull) => Self::Full,
-            _ => Self::Other(error.to_string()),
+            _ => Self::Other(text_of(&error)),
         }
+    }
+}
+
+/// 파일을 열지 못했다는 글에는 이 PC의 경로가 들어 있다. 앱 로그에 적힐 수 있으므로 뺀다.
+fn text_of(error: &rusqlite::Error) -> String {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _) if code.code == ErrorCode::CannotOpen => code.to_string(),
+        rusqlite::Error::InvalidPath(_) => "the path can't be used".to_owned(),
+        other => other.to_string(),
     }
 }
 
@@ -114,7 +124,11 @@ pub struct Store {
     writing: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
+    /// 버렸지만 아직 아무에게도 알리지 않은 것.
+    given_up: Mutex<Vec<GivenUp>>,
     connection: Mutex<Connection>,
+    /// 연결이 모두 닫힌 뒤에 지워지도록 맨 끝에 둔다.
+    _open: rescue::OpenMark,
 }
 
 impl Store {
@@ -130,7 +144,15 @@ impl Store {
         let told = |error| tell_full(error, || is_full(&folder));
         let connection = connect(path, migrations).map_err(told)?;
         let reader = open_reader(path).map_err(told)?;
-        Ok(Self { folder, reader: Mutex::new(reader), writing: Mutex::new(()), held: Mutex::new(None), connection: Mutex::new(connection) })
+        Ok(Self {
+            folder,
+            reader: Mutex::new(reader),
+            writing: Mutex::new(()),
+            held: Mutex::new(None),
+            given_up: Mutex::default(),
+            connection: Mutex::new(connection),
+            _open: rescue::OpenMark::new(path),
+        })
     }
 
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.

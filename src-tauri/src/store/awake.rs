@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::convert::MINUTE;
+use super::full::GivenUp;
 use super::snapshot::Snapshot;
 use super::{Store, StoreError};
 
@@ -18,7 +19,9 @@ pub struct OffTime {
 
 impl Store {
     /// To be called at the start and then every minute. This is also when a full disk is tried again.
-    pub fn alive(&self, now: i64) -> Result<(), StoreError> {
+    ///
+    /// Returns what had to be given up meanwhile, once.
+    pub fn alive(&self, now: i64) -> Result<Vec<GivenUp>, StoreError> {
         self.write_or_note(now, |connection| mark(connection, now))
     }
 }

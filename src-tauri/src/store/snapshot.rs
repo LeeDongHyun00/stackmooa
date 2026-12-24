@@ -1,6 +1,7 @@
 //! One consistent look at everything stored. All questions of one judgement see the same moment.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
 
 use super::convert::{from_json, from_name, iso, name_of};
 use super::take_in::Progress;
@@ -43,6 +44,8 @@ pub struct CoverageNow {
 
 impl Store {
     /// Runs several questions on one state of the data. Writing goes on meanwhile: this uses a connection of its own.
+    ///
+    /// The questions may only ask the snapshot, never the store itself: another `read` inside would wait for this one for ever.
     pub fn read<T>(&self, questions: impl FnOnce(&Snapshot<'_>) -> Result<T, StoreError>) -> Result<T, StoreError> {
         // Always the reader first, then what is held in memory. The other way round a long reading would stop the taking in.
         let mut reader = locked(&self.reader);
@@ -134,6 +137,8 @@ impl Snapshot<'_> {
     }
 
     /// The oldest of the last successes among the items the answer of the home screen needs. None if one of them never succeeded.
+    ///
+    /// As in the model, an item without any row of coverage is not looked at.
     pub fn last_checked_at(&self, service: &str, main_items: &[ItemId]) -> Result<Option<i64>, StoreError> {
         let rows = self.coverage(service, i64::MIN)?;
         let main = rows.iter().filter(|row| row.capability == Capability::On && main_items.contains(&row.item_id));
@@ -141,14 +146,21 @@ impl Snapshot<'_> {
         Ok(successes.and_then(|all| all.into_iter().min()))
     }
 
-    /// Where a collector goes on. None if it never ran.
+    /// Where a collector goes on: its next step is `on_to` of this. None if it never ran.
     pub fn progress(&self, service: &str, collector: &str, target: &str) -> Result<Option<Progress>, StoreError> {
         let mut query = self
             .small()
             .prepare_cached("SELECT next_ms, cursor_json, failures FROM collector_state WHERE service_id = ?1 AND collector_id = ?2 AND target_id = ?3")?;
         let found = query.query_row([service, collector, target], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))).optional()?;
         let Some((next_ms, cursor, failures)) = found else { return Ok(None) };
-        Ok(Some(Progress { collector_id: collector.to_owned(), target_id: target.to_owned(), next_ms, cursor: from_json(&cursor)?, failures }))
+        Ok(Some(Progress {
+            collector_id: collector.to_owned(),
+            target_id: target.to_owned(),
+            next_ms,
+            cursor: from_json(&cursor)?,
+            follows: Value::Null,
+            failures,
+        }))
     }
 }
 
