@@ -161,9 +161,9 @@ const MUTANTS: Mutant[] = [
   { name: "a guessed road goes to a place nobody knows about", file: `${LIB}map.ts`, from: "to.presence === \"present\" && !Object", to: "!Object" },
   { name: "there is no guessed road while the log is missing", file: `${LIB}map.ts`, from: "isLogMissing ? { evidence: \"assumed\" } : null", to: "isLogMissing ? null : null" },
   { name: "everything found in the first look-back is news", file: `${LIB}place-events.ts`, from: "old === \"absent\" && node", to: "old !== \"present\" && node" },
-  { name: "a place from a list says that a request came", file: `${LIB}place-events.ts`, from: "return [byRequest ?", to: "return [byRequest || node ?" },
+  { name: "a place from a list says that a request came", file: `${LIB}place-events.ts`, from: "byRequest ? \"event.place.first_seen\"", to: "byRequest || node ? \"event.place.first_seen\"" },
   { name: "nobody hears that a place is gone", file: `${LIB}place-events.ts`, from: "old === \"present\" && node.presence === \"absent\"", to: "old === \"present\" && node.presence === \"unknown\"" },
-  { name: "the app's own checks count as use", file: `${LIB}from-provider.ts`, from: "Array.from({ length: each }, () => time)", to: "Array.from({ length: 0 * each }, () => time)" },
+  { name: "the app's own checks count as use", file: `${LIB}from-provider.ts`, from: "Array.from({ length: each }, () => at)", to: "Array.from({ length: 0 * each }, () => at)" },
   { name: "the app's own checks take away more than there was", file: `${LIB}from-provider.ts`, from: "i < counts.length && counts[i]! > own[i]!", to: "i < counts.length" },
   { name: "a check is taken out of every minute", file: `${LIB}from-provider.ts`, from: "(i === step ? value + 1 : value)", to: "(step !== undefined && counts[i]! > value ? value + 1 : value)" },
   { name: "a daily total says midnight", file: `${LIB}from-provider.ts`, from: "if (!seen || !isDaily)", to: "if (!seen || isDaily || !isDaily)" },
@@ -200,6 +200,13 @@ const MUTANTS: Mutant[] = [
   { name: "a log a little behind is called missing", file: `${LIB}map.ts`, from: "const LOG_LATE_MS = 3600 * 1000;", to: "const LOG_LATE_MS = 0;" },
   { name: "a check just before the next minute makes login used", file: `${LIB}from-provider.ts`, from: "const CLOCK_SLACK_SEC = 60;", to: "const CLOCK_SLACK_SEC = 0;" },
   { name: "the card does not say that direct connections are not seen", file: `${LIB}card.ts`, from: "...(DIRECT.includes(node.kind) ? [{ key: \"note.direct_database\" }] : [])", to: "" },
+  { name: "a failed check of the app is a user's failure", file: `${LIB}from-provider.ts`, from: "takenFrom(counts.serverErrors, \"failed\")", to: "takenFrom(counts.serverErrors, \"ok\").map(() => 0)" },
+  { name: "there are more failures than requests", file: `${LIB}from-provider.ts`, from: "\"failed\")), requests);", to: "\"failed\")), counts.requests);" },
+  { name: "a minute with only the app's check has a time", file: `${LIB}from-provider.ts`, from: "requests: one.requests[step]! })));", to: "requests: row.requests })));" },
+  { name: "requests over the limit are not counted", file: `${LIB}from-provider.ts`, from: "LIMITED_PLACES.includes(kind) ?", to: "LIMITED_PLACES.includes(kind) && !kind ?" },
+  { name: "an old part that comes late is news", file: `${LIB}place-events.ts`, from: "if (isFromBefore(before.memory, node, at)) return [];", to: "" },
+  { name: "a line the log wrote a little late is no news", file: `${LIB}place-events.ts`, from: "const LOG_LAG_MS = 600 * 1000;", to: "const LOG_LAG_MS = -600 * 1000;" },
+  { name: "a road is slow because of another caller", file: `${LIB}flow.ts`, from: "isSlow(ms, { caller }) ?? false", to: "isSlow(ms, { caller }) ?? wholeSlow" },
 ];
 
 function run(folder: string): Promise<number> {

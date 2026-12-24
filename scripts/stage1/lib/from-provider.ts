@@ -12,6 +12,8 @@ const iso = (time: number): IsoTime => new Date(time * 1000).toISOString().repla
 
 /** The project a collector asked about. */
 export interface Asked { id: string; provider: Provider; label?: Label; region?: string }
+/** One health check of the app and what it got. A check that failed must not look like a user whose request failed. */
+export interface HealthCheck { at: number; answer: "ok" | "refused" | "failed" }
 export interface Span { from: number; stepSec: number; steps: number }
 
 const targetOf = (kind: NodeKind, { id }: Asked): string => `${kind.split(".").at(-1)}@${id.split("@").at(-1)}`;
@@ -33,9 +35,9 @@ function whenSeen(counts: number[], { from, stepSec }: Span): { firstSeenAt: Iso
 const inStep = ({ from, stepSec }: Span, time: number): number => Math.floor((time - from) / stepSec);
 
 /** The app's own health checks ask Supabase too. Returns how many requests of each step were the app's own. Never more than there were. */
-function ownRequests(countedIn: string, place: NodeKind, counts: number[], span: Span, healthChecks: number[]): number[] {
+function ownRequests(countedIn: string, place: NodeKind, counts: number[], span: Span, healthChecks: HealthCheck[]): number[] {
   const each = ROADS.ownChecks.filter((one) => one.by === HEALTH_CHECK && one.countedIn === countedIn && one.place === place).reduce((sum, one) => sum + one.requests, 0);
-  return healthChecks.flatMap((time) => Array.from({ length: each }, () => time)).reduce((own, time) => {
+  return healthChecks.flatMap(({ at }) => Array.from({ length: each }, () => at)).reduce((own, time) => {
     // The provider writes its own time. Near the edge of a step the request may be in the next one or the one before.
     const step = [time, time + CLOCK_SLACK_SEC, time - CLOCK_SLACK_SEC].map((one) => inStep(span, one)).find((i) => i >= 0 && i < counts.length && counts[i]! > own[i]!);
     return own.map((value, i) => (i === step ? value + 1 : value));
@@ -47,7 +49,7 @@ const minus = (a: number[], b: number[]): number[] => a.map((value, i) => value 
 const series = (metric: string, target: string, { from, stepSec }: Span, values: (number | null)[], dims?: Record<string, string>): MetricSeries =>
   ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(from), stepSec, values, quality: "measured" });
 
-export interface UsageAnswer { group: Asked; asOf: number; span: Span; /** Requests of each step, by place. */ rows: Partial<Record<NodeKind, number[]>>; healthChecks: number[]; complete: boolean }
+export interface UsageAnswer { group: Asked; asOf: number; span: Span; /** Requests of each step, by place. */ rows: Partial<Record<NodeKind, number[]>>; healthChecks: HealthCheck[]; complete: boolean }
 
 /** usage.api-counts: one number for each place, nobody knows who asked. */
 export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_daily", { group, asOf, span, rows, healthChecks, complete }: UsageAnswer): IngestItem[] {
@@ -70,38 +72,57 @@ export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_d
 }
 
 /** One line of the gateway query: requests of one step, one place and one caller. */
-export interface GatewayRow { step: number; place: NodeKind; caller: Caller; requests: number; serverErrors?: number; clientErrors?: number; p95Ms?: number }
-export interface GatewayAnswer { group: Asked; asOf: number; span: Span; rows: GatewayRow[]; healthChecks: number[]; /** The whole look-back of one day has been read. */ complete: boolean }
+export interface GatewayRow { step: number; place: NodeKind; caller: Caller; requests: number; serverErrors?: number; clientErrors?: number; rateLimited?: number; p95Ms?: number }
+export interface GatewayAnswer { group: Asked; asOf: number; span: Span; rows: GatewayRow[]; healthChecks: HealthCheck[]; /** The whole look-back of one day has been read. */ complete: boolean }
 
 const GATEWAY_PLACES = ROADS.places.filter((one) => one.decidedBy === "request").map((one) => one.kind);
 const CALLERS = ROADS.callers.map((one) => one.caller);
-type Counted = "requests" | "serverErrors" | "clientErrors";
+type Counted = "requests" | "serverErrors" | "clientErrors" | "rateLimited";
+type Counts = Record<Counted, number[]>;
+/** The places whose limits a rule watches (vocabulary.json). */
+const LIMITED_PLACES: NodeKind[] = ["supabase.data_api", "supabase.auth"];
+
+const atMost = (values: number[], limits: number[]): number[] => values.map((value, i) => Math.min(value, limits[i]!));
+
+/** Takes the app's own checks out, with what they got. What is left never has more failures than requests. */
+function withoutOwn(counts: Counts, own: number[], takenFrom: (values: number[], answer: HealthCheck["answer"]) => number[]): Counts {
+  const requests = minus(counts.requests, own);
+  const serverErrors = atMost(minus(counts.serverErrors, takenFrom(counts.serverErrors, "failed")), requests);
+  const clientErrors = atMost(minus(counts.clientErrors, takenFrom(counts.clientErrors, "refused")), minus(requests, serverErrors));
+  return { requests, serverErrors, clientErrors, rateLimited: atMost(counts.rateLimited, clientErrors) };
+}
 
 export function fromGatewayLog({ group, asOf, span, rows, healthChecks, complete }: GatewayAnswer): IngestItem[] {
   const steps = Array.from({ length: span.steps }, (_, i) => i);
   const perStep = (kind: NodeKind, caller: Caller, field: Counted) =>
     steps.map((step) => rows.filter((row) => row.step === step && row.place === kind && row.caller === caller).reduce((sum, row) => sum + (row[field] ?? 0), 0));
   const read = GATEWAY_PLACES.map((kind) => {
-    const byCaller = CALLERS.map((caller) => ({ caller, requests: perStep(kind, caller, "requests"), serverErrors: perStep(kind, caller, "serverErrors") }));
+    const byCaller = CALLERS.map((caller) => ({
+      caller, requests: perStep(kind, caller, "requests"), serverErrors: perStep(kind, caller, "serverErrors"), clientErrors: perStep(kind, caller, "clientErrors"), rateLimited: perStep(kind, caller, "rateLimited"),
+    }));
     // The app's own check carries no label.
-    const own = ownRequests("supabase.logs.edge", kind, byCaller.find((one) => one.caller === "unknown")!.requests, span, healthChecks);
-    return { kind, own, byCaller: byCaller.map((one) => (one.caller === "unknown" ? { ...one, requests: minus(one.requests, own) } : one)) };
+    const takenFrom = (values: number[], checks: HealthCheck[]) => ownRequests("supabase.logs.edge", kind, values, span, checks);
+    const own = takenFrom(byCaller.find((one) => one.caller === "unknown")!.requests, healthChecks);
+    return { kind, own, byCaller: byCaller.map((one) => (one.caller === "unknown" ? { caller: one.caller, ...withoutOwn(one, own, (values, answer) => takenFrom(values, healthChecks.filter((check) => check.answer === answer))) } : one)) };
   });
   const sum = (lists: number[][]) => steps.map((i) => lists.reduce((total, list) => total + list[i]!, 0));
-  const latency = (kind: NodeKind, caller?: Caller) => steps.map((step) => {
-    const mine = rows.filter((row) => row.step === step && row.place === kind && row.p95Ms !== undefined && (!caller || row.caller === caller));
-    const requests = mine.reduce((total, row) => total + row.requests, 0);
-    return requests ? Math.round(mine.reduce((total, row) => total + row.p95Ms! * row.requests, 0) / requests) : null;
+  // Weighted by what is left without the app's own checks. A minute with nothing but a check has no time.
+  const latency = (kind: NodeKind, byCaller: { caller: Caller; requests: number[] }[]) => steps.map((step) => {
+    const mine = rows.filter((row) => row.step === step && row.place === kind && row.p95Ms !== undefined)
+      .flatMap((row) => byCaller.filter((one) => one.caller === row.caller).map((one) => ({ ms: row.p95Ms!, requests: one.requests[step]! })));
+    const requests = mine.reduce((total, one) => total + one.requests, 0);
+    return requests ? Math.round(mine.reduce((total, one) => total + one.ms * one.requests, 0) / requests) : null;
   });
   // A gauge carries the time it was measured, the end of its step.
   const measured = { ...span, from: span.from + span.stepSec };
   const values = read.flatMap(({ kind, own, byCaller }): MetricSeries[] => {
     const target = targetOf(kind, group);
     const heard = byCaller.filter((one) => one.requests.some(Boolean));
-    const timed = (caller?: Caller) => latency(kind, caller);
+    const timed = (caller?: Caller) => latency(kind, byCaller.filter((one) => !caller || one.caller === caller));
     return [
       series("http.requests", target, span, sum(byCaller.map((one) => one.requests))), series("http.server_errors", target, span, sum(byCaller.map((one) => one.serverErrors))),
-      ...(kind === "supabase.realtime" ? [] : [series("http.client_errors", target, span, sum(CALLERS.map((caller) => perStep(kind, caller, "clientErrors"))))]),
+      ...(kind === "supabase.realtime" ? [] : [series("http.client_errors", target, span, sum(byCaller.map((one) => one.clientErrors)))]),
+      ...(LIMITED_PLACES.includes(kind) ? [series("http.rate_limited", target, span, sum(byCaller.map((one) => one.rateLimited)))] : []),
       ...(own.some(Boolean) ? [series("http.own_checks", target, span, own)] : []),
       ...heard.flatMap(({ caller, requests, serverErrors }) => [series("http.requests", target, span, requests, { caller }), ...(serverErrors.some(Boolean) ? [series("http.server_errors", target, span, serverErrors, { caller })] : [])]),
       ...(kind !== "supabase.realtime" && timed().some((one) => one !== null)

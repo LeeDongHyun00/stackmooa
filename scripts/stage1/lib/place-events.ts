@@ -2,7 +2,10 @@
 
 import type { IsoTime } from "../../../docs/stage1/contracts/common.ts";
 import type { EventKind, FlowNode, MonitorEvent } from "../../../docs/stage1/contracts/ingest.ts";
-import { ROADS } from "./map.ts";
+import { ROADS, type MapMemory } from "./map.ts";
+
+/** A request may show up in the log this much later than it came. */
+const LOG_LAG_MS = 600 * 1000;
 
 function event(kind: EventKind, message: string, target: string, at: IsoTime): MonitorEvent {
   const sourceId = `${target}@${Date.parse(at) / 1000}`;
@@ -12,16 +15,25 @@ function event(kind: EventKind, message: string, target: string, at: IsoTime): M
   };
 }
 
+/** An old part of the look-back that arrives late is not news: what was read as "none" had only missed it. */
+function isFromBefore(memory: MapMemory, node: FlowNode, at: IsoTime): boolean {
+  const collectors = ROADS.places.find((one) => one.kind === node.kind)?.collectors ?? [];
+  const reads = collectors.flatMap((one) => memory[node.groupId!]?.reads[one]?.newest ?? []);
+  return Date.parse(at) < Math.min(...reads.map((one) => Date.parse(one))) - LOG_LAG_MS;
+}
+
 /**
  * A place is new only if the app knew before that it was not there. While the app looks back for the first time it does not know yet,
  * so everything it finds then was there all along and is not news.
  */
-export function placeEvents(before: FlowNode[], after: FlowNode[], asOf: IsoTime): MonitorEvent[] {
+export function placeEvents(before: { nodes: FlowNode[]; memory: MapMemory }, after: FlowNode[], asOf: IsoTime): MonitorEvent[] {
   return after.flatMap((node): MonitorEvent[] => {
-    const old = before.find((one) => one.id === node.id)?.presence;
+    const old = before.nodes.find((one) => one.id === node.id)?.presence;
     if (old === "absent" && node.presence === "present") {
       const byRequest = ROADS.places.find((one) => one.kind === node.kind)?.decidedBy === "request";
-      return [byRequest ? event("place.first_seen", "event.place.first_seen", node.id, node.firstSeenAt!) : event("place.first_seen", "event.place.added", node.id, node.lastSeenAt!)];
+      const at = byRequest ? node.firstSeenAt! : node.lastSeenAt!;
+      if (isFromBefore(before.memory, node, at)) return [];
+      return [event("place.first_seen", byRequest ? "event.place.first_seen" : "event.place.added", node.id, at)];
     }
     return old === "present" && node.presence === "absent" ? [event("place.gone", "event.place.gone", node.id, asOf)] : [];
   });

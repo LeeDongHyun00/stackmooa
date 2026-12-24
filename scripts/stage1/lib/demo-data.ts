@@ -186,8 +186,8 @@ export class DemoData {
   history(startAt: number): MetricSeries[] {
     const recentFrom = startAt - RECENT_SEC;
     // 평소(A-10)를 계산하는 지표만 길게 둔다. 파일을 작게 유지한다.
-    const needsUsual = (one: MetricSeries) => one.dims?.["caller"] === undefined && (
-      (one.metric === "http.requests" && one.target !== NODE.storage) || (one.metric === "http.latency_ms" && one.target === NODE.api) || ["probe.total_ms", "auth.token_refreshes", "db.commits"].includes(one.metric));
+    const needsUsual = (one: MetricSeries) => (one.metric === "http.latency_ms" && one.target === NODE.api) || (one.dims?.["caller"] === undefined && (
+      (one.metric === "http.requests" && one.target !== NODE.storage) || ["probe.total_ms", "auth.token_refreshes", "db.commits"].includes(one.metric)));
     const long = this.span(recentFrom - HISTORY_DAYS * DAY, recentFrom, USUAL_STEP_SEC).filter(needsUsual)
       .map((one) => ({ ...one, values: one.values.map((value) => value === null ? null : Math.round(value)) }));
     return [...long, ...this.span(recentFrom, startAt - FINE_SEC, RECENT_STEP), ...this.span(startAt - FINE_SEC, startAt, 60)];

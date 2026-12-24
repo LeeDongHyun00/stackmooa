@@ -9,7 +9,7 @@ import type { Caller, FlowEdge, IngestItem, MetricSeries, NodeKind, TopologyUpda
 import type { EdgeFlow } from "../../docs/stage1/contracts/screen.ts";
 import { baseline, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { flowOf } from "./lib/flow.ts";
-import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow } from "./lib/from-provider.ts";
+import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow, type HealthCheck } from "./lib/from-provider.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, readJson } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type FlowMap, type MapMemory } from "./lib/map.ts";
@@ -315,6 +315,13 @@ test("a count that is a little newer than the log does not bring a guessed road"
   assert.equal(road(mapFrom([...read, usage(T + 7200, ["supabase.realtime"])]), CLIENT, REALTIME)?.evidence, "assumed", "the log has been missing for two hours");
 });
 
+test("an old part of the look-back that comes late is not news", () => {
+  const known = [...projects(T), functionList(T, false), usage(T), logs(T)];
+  const old = seenMessage("supabase.logs.edge", supabase, T, false, [], [{ caller: "browser", to: "supabase.realtime", firstSeenAt: at(T - 660), lastSeenAt: at(T - 660) }]);
+  assert.deepEqual(eventsOf([known, [old]]), []);
+  assert.equal(eventsOf([known, [logs(T + 30, [["browser", "supabase.realtime"]])]]).length, 1, "a line the log wrote a little late is");
+});
+
 test("a guessed road is withdrawn when the logs answer, a seen one is not", () => {
   const before = [...projects(T), deployment(T, true), usage(T, ["supabase.data_api"])];
   assert.equal(road(mapFrom(before), CLIENT, API)?.evidence, "assumed");
@@ -363,6 +370,17 @@ test("a road nobody used has no time, even if one was read", () => {
 test("the time of browsers and phones together is weighted by their requests", () => {
   const world = withCalls(false, false, everyMinute({ ...API_CALL, caller: "browser", requests: 9, p95Ms: 100 }, { ...API_CALL, caller: "phone", requests: 1, p95Ms: 600 }));
   assert.equal(flow(flowsOf(world), CLIENT, API).latencyMs, 150);
+});
+
+test("a road is not called slow because of another caller", () => {
+  // The place has a usual time. The callers have none yet.
+  const cells = 9 * 48;
+  const past = (metric: string, value: number, dims?: Record<string, string>): MetricSeries => ({ type: "metric", metric, target: API, ...(dims ? { dims } : {}), start: at(T - cells * 1800), stepSec: 1800, values: Array(cells).fill(value), quality: "measured" });
+  const world = withCalls(true, false, everyMinute({ ...API_CALL, caller: "browser", requests: 10, p95Ms: 100 }, { ...API_CALL, caller: "server_page", requests: 10, p95Ms: 1900 }), [past("http.latency_ms", 140, { stat: "p95" })]);
+  const users = flow(flowsOf(world), CLIENT, API);
+  assert.deepEqual([users.latencyMs, users.slow], [100, false]);
+  const learned = addItems(world, [past("http.latency_ms", 150, { stat: "p95", caller: "server_page" })]);
+  assert.deepEqual([flow(flowsOf(learned), FUNCTIONS, API).slow, flow(flowsOf(learned), CLIENT, API).slow], [true, false], "each road by its own usual");
 });
 
 test("failures of one kind of caller are not lost among the others", () => {
@@ -465,7 +483,8 @@ test("a direct road to the database is never drawn, and the cards say so", () =>
 
 // ── 14. The app's own checks ────────────────────────────────────────
 
-const checks = [T + 30, T + 330];
+const check = (time: number, answer: HealthCheck["answer"] = "ok"): HealthCheck => ({ at: time, answer });
+const checks = [check(T + 30), check(T + 330)];
 const FEW = { from: T, stepSec: 60, steps: 10 };
 const valuesOf = (items: IngestItem[], metric: string, target: string): (number | null)[] | undefined =>
   items.find((item): item is MetricSeries => item.type === "metric" && item.metric === metric && item.target === target && !item.dims)?.values;
@@ -482,7 +501,7 @@ test("the app's own health checks are taken out, kept apart, and do not make log
 });
 
 test("a check near the edge of a minute is found in the minute next to it", () => {
-  const counted = (step: number, check: number) => fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows: [{ step, place: "supabase.auth", caller: "unknown", requests: 1 }], healthChecks: [check], complete: true });
+  const counted = (step: number, time: number) => fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows: [{ step, place: "supabase.auth", caller: "unknown", requests: 1 }], healthChecks: [check(time)], complete: true });
   assert.deepEqual(placesOf(counted(1, T + 59)), [], "the next one");
   assert.deepEqual(placesOf(counted(0, T + 61)), [], "the one before");
   assert.deepEqual(placesOf(counted(5, T + 59)), ["supabase.auth", "supabase.auth"], "but not any other");
@@ -490,8 +509,26 @@ test("a check near the edge of a minute is found in the minute next to it", () =
 
 test("a check takes nothing out of the other minutes", () => {
   const rows = [0, 3, 8].map((step): GatewayRow => ({ step, place: "supabase.auth", caller: "unknown", requests: 2 }));
-  const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows, healthChecks: [T + 30], complete: true });
+  const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows, healthChecks: [check(T + 30)], complete: true });
   assert.deepEqual(valuesOf(items, "http.requests", AUTH), [1, 0, 0, 2, 0, 0, 0, 0, 2, 0]);
+});
+
+test("a check that failed does not look like a user whose request failed", () => {
+  const of = (rows: GatewayRow[], healthChecks: HealthCheck[]) => {
+    const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows, healthChecks, complete: true });
+    return ["http.requests", "http.server_errors", "http.client_errors", "http.latency_ms"].map((metric) => items.find((item): item is MetricSeries => item.type === "metric" && item.metric === metric && item.target === AUTH && !item.dims?.["caller"])?.values[0]);
+  };
+  const row = { step: 0, place: "supabase.auth", caller: "unknown" } as const;
+  assert.deepEqual(of([{ ...row, requests: 4, serverErrors: 3 }], [10, 20, 30].map((second) => check(T + second, "failed"))), [1, 0, 0, undefined]);
+  assert.deepEqual(of([{ ...row, requests: 2, clientErrors: 1 }], [check(T + 30, "refused")]), [1, 0, 0, undefined]);
+  assert.deepEqual(of([{ ...row, requests: 2, serverErrors: 1 }], [check(T + 30)]), [1, 1, 0, undefined], "a user's failure stays");
+  assert.deepEqual(of([{ ...row, requests: 1, serverErrors: 1, p95Ms: 900 }], [check(T + 30)]), [0, 0, 0, undefined], "never more failures than requests, and no time of a check");
+});
+
+test("requests over the limit are counted for the rule that watches them", () => {
+  const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows: [{ step: 2, ...API_CALL, caller: "browser", requests: 9, clientErrors: 7, rateLimited: 6 }], healthChecks: [], complete: true });
+  assert.deepEqual(valuesOf(items, "http.rate_limited", API), [0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(valuesOf(items, "http.rate_limited", AUTH), Array(10).fill(0), "none is a number too");
 });
 
 test("the counts of the last minutes are not a whole look-back", () => {
@@ -506,7 +543,7 @@ test("in the usage totals a check adds one login and one Data API request, and n
   assert.deepEqual([AUTH, API, STORAGE].map((id) => valuesOf(items, "http.requests", id)), [list(0, 0), list(2, 0), list(1, 0)]);
   assert.deepEqual(placesOf(items).toSorted(), ["supabase.data_api", "supabase.storage"]);
   const day = { from: T - 6 * 3600, stepSec: DAY, steps: 1 };
-  const week = fromUsage("supabase.usage_daily", { group: supabase, asOf: T, span: day, rows: { "supabase.auth": [1] }, healthChecks: [T - 60], complete: true });
+  const week = fromUsage("supabase.usage_daily", { group: supabase, asOf: T, span: day, rows: { "supabase.auth": [1] }, healthChecks: [check(T - 60)], complete: true });
   assert.deepEqual([placesOf(week), week.find((item) => item.type === "topology")!.complete], [[], true]);
 });
 

@@ -78,7 +78,10 @@ function count(input: FlowInput, edge: FlowEdge, place: string, windowSec: numbe
   return requests === null ? null : { requests, errors: read(input, "http.server_errors", place, windowSec), isGuessed: false };
 }
 
-/** The road's own time, or the place's if the log does not split it. Each compared with its own usual. */
+/**
+ * The road's own time, or the place's if the log does not split it. Each compared with its own usual.
+ * While that is still being learned the road is not called slow: the place may be slow because of somebody else.
+ */
 function timeOf(input: FlowInput, edge: FlowEdge, windowSec: number): { latency: number | null; slow: boolean } {
   const road = roadEntry(input.world.topology.nodes, edge)!;
   const isSlow = (latency: number, dims?: Record<string, string>): boolean | null => {
@@ -95,7 +98,7 @@ function timeOf(input: FlowInput, edge: FlowEdge, windowSec: number): { latency:
   });
   if (!parts.length) return { latency: whole, slow: wholeSlow };
   const all = parts.reduce((sum, one) => sum + one.requests, 0);
-  return { latency: parts.reduce((sum, one) => sum + one.ms * one.requests, 0) / all, slow: parts.some(({ caller, ms }) => isSlow(ms, { caller }) ?? wholeSlow) };
+  return { latency: parts.reduce((sum, one) => sum + one.ms * one.requests, 0) / all, slow: parts.some(({ caller, ms }) => isSlow(ms, { caller }) ?? false) };
 }
 
 const thousandth = (value: number): number => Math.round(value * 1000) / 1000;
