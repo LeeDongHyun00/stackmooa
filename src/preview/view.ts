@@ -1,0 +1,36 @@
+// 미리보기에서 고른 것. 주소에 적어 두어 같은 화면을 다시 열거나 사진을 찍을 수 있다.
+//   /preview.html?demo=open-table&step=2&locale=en&theme=dark&motion=reduced&bar=off
+
+import type { Locale, Motion, Theme } from "../../docs/stage1/contracts/ipc.ts";
+import { DEMOS } from "../test/home.ts";
+
+export interface View {
+  demo: string;
+  /** 1부터 센다. */
+  step: number;
+  locale: Locale;
+  theme: Theme;
+  motion: Motion;
+  /** 아래의 고르는 줄. 사진을 찍을 때 끈다. */
+  bar: "on" | "off";
+}
+
+export const CHOICES = { locale: ["ko", "en"], theme: ["system", "light", "dark"], motion: ["system", "reduced"], bar: ["on", "off"] } as const;
+
+const oneOf = <Value extends string>(values: readonly Value[], wanted: string | null): Value => values.find((value) => value === wanted) ?? values[0]!;
+
+export const stepCount = (demo: string): number => DEMOS.find((one) => one.id === demo)?.steps.length ?? 1;
+
+/** 모르는 값은 처음 값으로 바꾼다. */
+export function readView(search: string): View {
+  const query = new URLSearchParams(search);
+  const demo = oneOf(["normal", ...DEMOS.map((one) => one.id)], query.get("demo"));
+  const step = Math.trunc(Number(query.get("step"))) || 1;
+  return {
+    demo, step: Math.min(Math.max(step, 1), stepCount(demo)),
+    locale: oneOf(CHOICES.locale, query.get("locale")), theme: oneOf(CHOICES.theme, query.get("theme")),
+    motion: oneOf(CHOICES.motion, query.get("motion")), bar: oneOf(CHOICES.bar, query.get("bar")),
+  };
+}
+
+export const writeView = (view: View): string => `?${new URLSearchParams({ ...view, step: String(view.step) })}`;
