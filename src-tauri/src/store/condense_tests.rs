@@ -218,6 +218,9 @@ fn a_condensed_cell_doesnt_claim_more_than_was_read() {
     };
     assert_eq!((read(Aggregation::Avg), read(Aggregation::Max)), (Answer::Known(0.5), Answer::Known(0.9)));
     assert_eq!(read(Aggregation::Min), Answer::Unknown(Why::TooCoarse), "the lowest value is not kept");
+    let span = Span { agg: Aggregation::Avg, window: 5 * MINUTE, offset: 0, now, min_known: 0.0, split: None };
+    let average = store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap();
+    assert_eq!(average, Answer::Unknown(Why::TooCoarse), "nor of how many cells a count was made");
 }
 
 #[test]
@@ -284,6 +287,41 @@ fn it_doesnt_matter_how_late_values_are_cut_into_batches() {
     }
 }
 
+/// Tidying keeps the time it began with, and a batch the time it was sent.
+#[test]
+fn a_batch_and_a_tidying_can_overtake_each_other() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let now = START + 20 * DAY;
+    take(&store, json!([requests(now - HOUR, 60, &[Some(1.0)])]), now);
+    tidy(&store, now);
+    take(&store, json!([requests(START, 60, &[Some(1.0); 3])]), now + 1000);
+    tidy(&store, now);
+    take(&store, json!([requests(START + 3 * MINUTE, 60, &[Some(1.0); 2])]), now + 2000);
+    assert_eq!(known(&store, START, START + HOUR), (5.0, 5 * MINUTE));
+
+    let start = now + HOUR;
+    take(&store, json!([requests(start, 60, &[Some(1.0); 23])]), start + 23 * MINUTE);
+    tidy(&store, start + 31 * MINUTE);
+    take(&store, json!([requests(start + 23 * MINUTE, 60, &[Some(1.0); 7])]), start + 30 * MINUTE - 1);
+    assert_eq!(cells(&store, 1800), 1, "the half hour was over for the tidying, not for the batch");
+}
+
+#[test]
+fn what_came_late_before_a_break_doesnt_hurry_what_comes_after_it() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let now = START + 20 * DAY;
+    take(&store, json!([requests(now, 60, &[Some(1.0)])]), now);
+    tidy(&store, now);
+    take(&store, json!([requests(START + DAY, 60, &[Some(1.0)])]), now);
+    let back = now + 8 * DAY;
+    take(&store, json!([requests(START, 60, &[Some(1.0); 3])]), back);
+    tidy(&store, back);
+    take(&store, json!([requests(START + 3 * MINUTE, 60, &[Some(1.0); 2])]), back);
+    assert_eq!(known(&store, START, START + HOUR), (5.0, 5 * MINUTE));
+}
+
 #[test]
 fn a_clock_that_was_ahead_costs_no_new_value() {
     for ahead in [10 * DAY, 20 * DAY] {
@@ -327,10 +365,29 @@ fn a_late_minute_hides_nothing_while_the_disk_is_full() {
 fn a_disk_that_fills_up_while_tidying_loses_nothing() {
     let dir = TempDir::new();
     let store = new_store(&dir);
-    take(&store, json!([requests(START, 60, &[Some(1.0); 1440])]), START);
-    store.fill_up();
-    assert!(!store.tidy(START + 20 * DAY).unwrap());
-    assert_eq!(known(&store, START, START + DAY), (1440.0, DAY));
+    // Little at first, so that a later piece is the one that needs too much room.
+    take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
+    for day in 8..19 {
+        take(&store, json!([requests(START + day * DAY, 60, &[Some(1.0); 1440])]), START);
+    }
+    let limit = |spare: i64| {
+        let set = |connection: &mut rusqlite::Connection| {
+            let pages: i64 = connection.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+            Ok(connection.pragma_update(None, "max_page_count", pages + spare)?)
+        };
+        store.with(set).unwrap();
+    };
+    // A little more room each time, until the first piece goes in and the next one doesn't.
+    let begun = (1..100).any(|spare| {
+        limit(spare);
+        assert!(!store.tidy(START + 20 * DAY).unwrap());
+        cells(&store, 1800) > 0
+    });
+    assert!(begun);
+    assert_eq!(known(&store, START, START + 19 * DAY), (60.0 + 11.0 * 1440.0, HOUR + 11 * DAY));
+    limit(1000);
+    tidy(&store, START + 20 * DAY);
+    assert_eq!((known(&store, START, START + 19 * DAY), cells(&store, 60)), ((60.0 + 11.0 * 1440.0, HOUR + 11 * DAY), 1440));
 }
 
 #[test]
@@ -496,6 +553,8 @@ fn an_empty_list_an_unread_one_and_an_old_one_are_told_apart() {
 
 const KILLED: &str = "STACKMOOA_TEST_KILLED_TIDYING";
 const DAYS: i64 = 24;
+/// The days before are too old when it is tidied, 80 days after the last one.
+const FIRST_KEPT: i64 = 14;
 
 fn filled(path: &Path) -> Store {
     let store = Store::open(path).unwrap();
@@ -549,7 +608,8 @@ fn tidying_that_is_killed_again_and_again_ends_up_the_same() {
         if done != before {
             // It got further and isn't finished. Nothing is lost or counted twice in between either.
             halfway += 1;
-            assert_same(&calm, &store, START + (halfway % DAYS) * DAY, START + (halfway % DAYS + 1) * DAY);
+            let day = START + (FIRST_KEPT + halfway % (DAYS - FIRST_KEPT)) * DAY;
+            assert_same(&calm, &store, day, day + DAY);
             before = done;
         }
     }

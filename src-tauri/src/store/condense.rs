@@ -43,9 +43,13 @@ struct Late {
 }
 
 impl Late {
-    /// A clock that was set back must not make them wait for ever.
     fn waits(&self, now: i64) -> bool {
-        (0..QUIET).contains(&now.saturating_sub(self.last)) && (0..LONGEST_WAIT).contains(&now.saturating_sub(self.first))
+        !self.is_quiet(now) && now.saturating_sub(self.first) < LONGEST_WAIT
+    }
+
+    /// While tidying goes on, values come that are a little newer than its `now`. Only a clock that was set back makes them much newer.
+    fn is_quiet(&self, now: i64) -> bool {
+        now.saturating_sub(self.last).saturating_abs() >= QUIET
     }
 }
 
@@ -121,8 +125,8 @@ impl Condensing<'_> {
     /// Condenses one piece of time. The caller has opened a transaction and calls again until this says that nothing is left.
     pub fn go_on(&self, now: i64) -> Result<bool, StoreError> {
         let before = progress(self.connection, self.series)?;
-        // If the clock was ahead, go back with it. Otherwise everything new would pass for late.
-        let Some(start) = before.map_or_else(|| self.oldest(), |before| Ok(Some(before.to)))?.map(|start| start.min(now)) else { return Ok(false) };
+        let Some(start) = before.map_or_else(|| self.oldest(), |before| Ok(Some(before.to)))? else { return Ok(false) };
+        // If the clock was ahead, this goes back with it. Otherwise everything new would pass for late.
         let to = now.min(start.saturating_add(AT_ONCE));
         self.write_halves(slot(start, USUAL_STEP), slot(to, USUAL_STEP))?;
 
@@ -146,14 +150,16 @@ impl Condensing<'_> {
     /// New cells came. Where a half hour is over already it is made anew, and what came too late to be condensed is noted.
     pub fn came(&self, starts: impl Iterator<Item = i64>, now: i64) -> Result<(), StoreError> {
         let Some(before) = progress(self.connection, self.series)? else { return Ok(()) };
-        let condensed_to = before.to.min(now);
+        // A batch can be a little older than the last condensing. Only if it is much older the clock was ahead.
+        let at_most = |time: i64| if time.saturating_sub(now) < DAY { time } else { now };
+        let condensed_to = at_most(before.to);
         let is_over = |half: &i64| half + USUAL_STEP <= condensed_to;
         let halves: BTreeSet<i64> = starts.map(|start| slot(start, USUAL_STEP)).filter(is_over).collect();
         for half in &halves {
             self.write_halves(*half, half + USUAL_STEP)?;
         }
-        if halves.first().is_some_and(|half| *half < Folded::at(before.folded.min(now)).minutes) {
-            let first = before.late.map_or(now, |late| late.first);
+        if halves.first().is_some_and(|half| *half < Folded::at(at_most(before.folded)).minutes) {
+            let first = before.late.filter(|late| !late.is_quiet(now)).map_or(now, |late| late.first);
             self.save(Progress { late: Some(Late { first, last: now }), ..before })?;
         }
         Ok(())
