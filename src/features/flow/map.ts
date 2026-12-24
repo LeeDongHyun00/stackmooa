@@ -59,9 +59,11 @@ export function waysOf({ nodes, edges, flows }: Pick<HomeSnapshot, "nodes" | "ed
 }
 
 export function mapOf(snapshot: HomeSnapshot, width: number, height: number, speech: Speech): FlowPicture {
-  const { nodes, states, groups } = snapshot;
+  const { nodes, states, groups, findings } = snapshot;
   const layout = placeStones(width, height, nodes);
-  const stateOf = new Map(states.map((state) => [state.target, state]));
+  // 접어 둔 일은 돌에 알리지 않는다. 노드 카드가 찾을 수 있게 findingIds에는 남아서 온다.
+  const folded = new Set(findings.filter(({ foldedAt }) => foldedAt !== null).map(({ id }) => id));
+  const stateOf = new Map(states.map((state) => [state.target, { ...state, findingIds: state.findingIds.filter((id) => !folded.has(id)) }]));
   // 자리를 모르는 공급자의 묶음은 그리지 않는다.
   const zones = groups.filter(({ provider }) => provider in layout.zones).map(({ id, provider }) => ({ id, provider, ...layout.zones[provider] }));
   const ways = waysOf(snapshot);

@@ -520,10 +520,11 @@ const DEFAULT_ICON = "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z";
 /** 이보다 좁거나 낮으면 줄이지 않고 틀 안에서 굴려 본다. 글자를 줄이지 않기 위해서다. */
 const LEAST = { width: 540, height: 340 };
 const MOST_HEIGHT = 780;
+/** 큰 돌은 세 줄이 겹치지 않을 만큼 높을 때만 쓴다(tall). 넓어도 낮으면 작은 돌을 쓴다. */
 const SIZES = [
-  { from: 940, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
-  { from: 700, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
-  { from: 0, stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 },
+  { from: 940, tall: 440, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
+  { from: 700, tall: 420, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
+  { from: 0, tall: 0, stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 },
 ];
 
 /**
@@ -533,7 +534,7 @@ const SIZES = [
 function placeStones(frameWidth, frameHeight, nodes) {
   const width = Math.max(LEAST.width, frameWidth);
   const height = Math.max(LEAST.height, frameHeight);
-  const { stone: [sw, sh], pad, inset, drop, gap } = SIZES.find((one) => width >= one.from);
+  const { stone: [sw, sh], pad, inset, drop, gap } = SIZES.find((one) => width >= one.from && height >= one.tall);
   const tall = Math.min(height, MOST_HEIGHT);
   const start = (height - tall) / 2;
   const free = (width - 4 * sw - pad - 10) / 3;
@@ -711,7 +712,7 @@ class Stage {
     const label = `${nodeName(node.id)}, ${word(`health.${loud ? state.health : "ok"}`)}. ${say(state.summary)}`;
     return h("button", { class: "stone", type: "button", "data-node": node.id, "data-health": loud ? state.health : "ok", style: `left:${x}px;top:${y}px;width:${sw}px;height:${sh}px`, "aria-label": label, onclick: () => this.onPick?.(node.id) },
       h("svg:svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, h("svg:path", { d: ICONS[node.kind] ?? DEFAULT_ICON, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round" })),
-      h("b", {}, nodeName(node.id)), loud ? mark(state.health) : null, !loud && state.findingIds.length ? h("span", { class: "todo" }) : null);
+      h("b", {}, nodeName(node.id)), loud ? mark(state.health) : null, !loud && state.findingIds.some((id) => !putAway.has(id)) ? h("span", { class: "todo" }) : null);
   }
 
   #setRoutes(routes, isSolid) {

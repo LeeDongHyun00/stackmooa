@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
-import { type Box, curveBetween, drawn, LEAST, overlaps, placeStones, sample } from "./layout.ts";
+import { type Box, curveBetween, drawn, LEAST, overlaps, placeStones, sample, STONE_SIDE } from "./layout.ts";
 
 const { nodes, edges } = homeOf(stepOf("normal", 0));
-const SIZES = [[0, 0], [540, 340], [564, 476], [700, 500], [784, 604], [1000, 800], [1400, 1100]] as const;
+const SIZES = [[0, 0], [540, 340], [564, 476], [700, 340], [700, 500], [784, 340], [784, 420], [784, 604], [1000, 340], [1000, 440], [1000, 800], [1400, 1100]] as const;
 const node = (id: string, kind: string, presence: FlowNode["presence"] = "present"): FlowNode => ({ id, kind: kind as FlowNode["kind"], groupId: null, label: { text: id }, presence });
 
 describe("돌의 자리", () => {
@@ -17,7 +17,7 @@ describe("돌의 자리", () => {
       expect(box.top).toBeGreaterThanOrEqual(0);
       expect(box.right).toBeLessThanOrEqual(layout.width);
       expect(box.bottom).toBeLessThanOrEqual(layout.height);
-      boxes.slice(i + 1).forEach((other) => expect(overlaps(box, other)).toBe(false));
+      boxes.slice(i + 1).forEach((other) => expect(overlaps({ ...box, bottom: box.bottom + STONE_SIDE }, other)).toBe(false));
     });
   });
 

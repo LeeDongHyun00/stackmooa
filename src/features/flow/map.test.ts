@@ -40,6 +40,13 @@ describe("돌의 모습", () => {
     expect(labelOf(state({ findingIds: ["f"] }), speech)).toContain("a, 미리 챙길 일.");
   });
 
+  test("접어 둔 일은 점도 달지 않고 읽지도 않는다", () => {
+    const home = homeOf(stepOf("pause-risk", 0));
+    const todosOf = (snapshot: typeof home): string[] => mapOf(snapshot, 784, 598, speech).stones.filter(({ look, label }) => look.hasTodo || label.includes("미리 챙길 일")).map(({ id }) => id);
+    expect(todosOf(home)).not.toEqual([]);
+    expect(todosOf({ ...home, findings: home.findings.map((finding) => ({ ...finding, foldedAt: home.asOf })) })).toEqual([]);
+  });
+
   test("상태를 받지 못한 돌은 확인 불가다", () => {
     const { stones } = mapOf({ ...calm, states: [] }, 784, 598, withNames(speech, calm.nodes));
     expect(stones[0]).toMatchObject({ label: "사용자, 확인 불가", look: { mark: "unknown" } });

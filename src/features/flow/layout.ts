@@ -10,7 +10,7 @@ export interface Box { left: number; top: number; right: number; bottom: number 
 export interface Layout {
   width: number;
   height: number;
-  /** 좁아서 아이콘을 빼고 작은 돌을 쓴다. */
+  /** 좁거나 낮아서 아이콘을 빼고 작은 돌을 쓴다. */
   isCompact: boolean;
   /** 노드 ID마다의 돌 */
   stones: ReadonlyMap<string, Box>;
@@ -22,10 +22,11 @@ export interface Layout {
 /** 이보다 좁거나 낮으면 줄이지 않고 틀 안에서 굴려 본다. 글자를 줄이지 않기 위해서다. */
 export const LEAST = { width: 540, height: 340 };
 const MOST_HEIGHT = 780;
-const COMPACT = { from: 0, stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 } as const;
+const COMPACT = { stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 } as const;
+/** 큰 돌은 세 줄이 겹치지 않을 만큼 높을 때만 쓴다(tall). 넓어도 낮으면 작은 돌을 쓴다. */
 const SIZES = [
-  { from: 940, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
-  { from: 700, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
+  { from: 940, tall: 440, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
+  { from: 700, tall: 420, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
 ] as const;
 const NAME_HEIGHT = 20;
 
@@ -39,7 +40,7 @@ export const overlaps = (a: Box, b: Box): boolean => a.left < b.right && a.right
 export function placeStones(frameWidth: number, frameHeight: number, nodes: FlowNode[]): Layout {
   const width = Math.max(LEAST.width, frameWidth);
   const height = Math.max(LEAST.height, frameHeight);
-  const size = SIZES.find((one) => width >= one.from) ?? COMPACT;
+  const size = SIZES.find((one) => width >= one.from && height >= one.tall) ?? COMPACT;
   const { stone: [sw, sh], pad, inset, drop, gap } = size;
   const tall = Math.min(height, MOST_HEIGHT);
   const start = (height - tall) / 2;

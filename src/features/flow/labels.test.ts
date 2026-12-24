@@ -5,8 +5,8 @@ import { boxAt, clearance, widthOf } from "./labels.ts";
 import { BED, overlaps, STONE_SIDE } from "./layout.ts";
 import { mapOf, smallFont } from "./map.ts";
 
-// 창 960×640, 1280×800, 1600×1000의 흐름도와 가장 작은 그림
-const SIZES = [[540, 340], [564, 470], [784, 598], [992, 782]] as const;
+// 창 960×640, 1280×800, 1600×1000의 흐름도, 가장 작은 그림, 넓지만 낮은 그림
+const SIZES = [[540, 340], [564, 470], [784, 598], [992, 782], [784, 340], [784, 420], [992, 440]] as const;
 const cases = DEMOS.flatMap((demo) => demo.steps.flatMap((step, i) => (["ko", "en"] as const).map((locale) => ({ name: `${demo.id} ${i + 1} ${locale}`, step, locale }))));
 
 test.each(cases)("$name: 요청 수 글자가 물길의 바닥, 돌, 다른 글자에 닿지 않는다", ({ step, locale }) => {
