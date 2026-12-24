@@ -110,7 +110,7 @@ function databaseSummary(input: HomeInput, target: string, judged: Judged): Mess
   if (judged.reason === "no_rule" && judged.verdict === "unavailable") return { key: "summary.database_errors" };
   const disk = metric(input, "disk.used_ratio", target, "last", 2 * 86400);
   const connections = metric(input, "db.connection_ratio", target, "last", 600);
-  if (disk === null || connections === null) return { key: "summary.unavailable" };
+  if (disk === null || connections === null) return UNREAD;
   return { key: "summary.database", params: { disk: { type: "percent", value: disk }, connections: { type: "percent", value: connections } } };
 }
 
@@ -118,12 +118,19 @@ function summaryOf(input: HomeInput, node: FlowNode, judged: Judged): Message {
   if (node.kind === "client") return { key: "summary.client" };
   if (node.kind === "supabase.database") return databaseSummary(input, node.id, judged);
   if (node.kind !== "vercel.site") return requestSummary(input, node.id, judged);
-  if (isOffline(input)) return { key: "summary.unavailable" };
+  if (isOffline(input)) return UNREAD;
   const trouble = probeTrouble(input, node.id);
   if (trouble) return { key: `summary.${trouble}_failing` };
   const load = metric(input, "probe.total_ms", node.id, "last", 600);
   return load === null ? { key: "summary.probe_only" } : { key: "summary.site", params: { load: { type: "ms", value: load } } };
 }
+
+const UNREAD: Message = { key: "summary.unavailable" };
+const saysUnread = ({ key }: Message): boolean => key === UNREAD.key;
+
+/** 규칙은 괜찮다고 해도 화면에 적을 값을 읽지 못했으면 괜찮다고 하지 않는다. 인터넷이 끊긴 동안의 사이트가 그렇다. */
+const unlessUnread = (input: HomeInput, judged: Judged, calm: Message): Judged =>
+  (judged.verdict === "clear" && saysUnread(calm) ? { verdict: "unavailable", reason: isOffline(input) ? "network_down" : "no_new_data" } : judged);
 
 const isAlarm = ({ nature, severity }: Finding): boolean => nature === "incident" || severity === "critical";
 
@@ -144,15 +151,16 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
     const old = mine.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
     const isFiring = mine.some((finding) => finding.nature === "incident" && finding.unconfirmedSince === null);
     const final: Judged = isFiring ? { verdict: "firing", reason: null }
-      : old && !isUnsure(judged) ? { verdict: "unavailable", reason: "warming_up" } : judged;
+      : old && !isUnsure(judged) ? { verdict: "unavailable", reason: "warming_up" } : unlessUnread(input, judged, calm);
     const isUnread = final.verdict === "unavailable" && !["requests_stopped", "no_rule", "warming_up", "not_checked_yet"].includes(final.reason!);
+    const summary = loud?.title ?? (isUnread ? UNREAD : old ? { key: "summary.unconfirmed" } : calm);
     return {
       target,
-      health: healthOf(mine.filter((finding) => finding.foldedAt === null && finding.unconfirmedSince === null), isUnsure(final), isFailing(input, target) || probeTrouble(input, target) !== null),
+      health: healthOf(mine.filter((finding) => finding.foldedAt === null && finding.unconfirmedSince === null), isUnsure(final) || saysUnread(summary), isFailing(input, target) || probeTrouble(input, target) !== null),
       verdict: final.verdict,
       reason: final.reason,
       confidence: loud?.confidence ?? "confirmed",
-      summary: loud?.title ?? (isUnread ? { key: "summary.unavailable" } : old ? { key: "summary.unconfirmed" } : calm),
+      summary,
       findingIds: mine.map((finding) => finding.id),
     };
   };

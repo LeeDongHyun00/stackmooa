@@ -71,7 +71,6 @@
     "default-src": "'none'",
     "script-src": "'self'",
     "style-src": "'self'",
-    "style-src-attr": "'unsafe-inline'",     // React Flow가 위치를 style 속성으로 넣는다
     "img-src": "'self' data:",
     "font-src": "'self'",
     "connect-src": "ipc: http://ipc.localhost",

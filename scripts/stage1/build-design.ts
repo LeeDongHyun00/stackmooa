@@ -27,7 +27,7 @@ const PAGES: Page[] = [
   { name: "index", title: "시안 목록", css: [], js: [], demos: [] },
   { name: "design-system", title: "디자인 시스템", css: ["stage"], js: ["stage"], demos: [] },
   { name: "splash", title: "시작 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["normal"] },
-  { name: "home", title: "홈 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk", "traffic-surge", "normal", "recording"] },
+  { name: "home", title: "홈 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk", "traffic-surge", "few-requests", "lost-connection", "normal", "recording"] },
   { name: "check-cards", title: "점검 카드", css: ["cards"], js: ["cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk"] },
 ];
 
