@@ -95,17 +95,14 @@ impl Internet {
     pub async fn works(&self, answers: u64) -> Option<bool> {
         // Whoever comes while somebody asks waits for the same result.
         let _asking = self.asking.lock().await;
-        let on_way = self.known().on_way;
-        let mut pages = [0, 1];
-        pages.sort_by_key(|page| on_way[*page] > 0);
-        for page in pages {
+        for (page, host) in PAGES.into_iter().enumerate() {
             self.landing(page).await;
             if let Some(works) = self.recently(answers) {
                 return Some(works);
             }
             let silent = self.known().silent[page];
             if !self.is_younger(silent, COUNTS_FOR_MS) {
-                self.ask(PAGES[page]).await;
+                self.ask(host).await;
             }
         }
         // A page that couldn't be asked again was silent a moment ago, and nobody has answered since.

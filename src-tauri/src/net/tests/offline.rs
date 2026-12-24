@@ -117,11 +117,6 @@ fn a_page_that_is_being_asked_is_waited_for_and_not_asked_again() {
         });
         (server, hang_up)
     };
-    let until = |server: &Server| {
-        while server.count() == 0 {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
     for id in ["status.supabase", "status.vercel"] {
         let (provider, (supabase, end_supabase), (vercel, end_vercel)) = (mute(), hanging(), hanging());
         let mut setup = Setup::at(&provider.url, &supabase.url, &vercel.url);
@@ -129,15 +124,13 @@ fn a_page_that_is_being_asked_is_waited_for_and_not_asked_again() {
         let setup = &setup;
         std::thread::scope(|threads| {
             let page = threads.spawn(move || fail_page(setup, id).reason);
-            let (its_own, end_its_own, other, end_other) =
-                if id == "status.supabase" { (&supabase, end_supabase, &vercel, end_vercel) } else { (&vercel, end_vercel, &supabase, end_supabase) };
-            until(its_own);
+            while supabase.count() + vercel.count() == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let run = threads.spawn(move || setup.fail(&collector("supabase.projects")).reason);
-            until(other);
-            drop(end_other);
-            // The run now knows one page and waits for the other. Too early here only makes the test easier.
-            std::thread::sleep(Duration::from_millis(50));
-            drop(end_its_own);
+            // Enough for the run to start looking. Too little would only make it easier.
+            std::thread::sleep(Duration::from_millis(100));
+            drop((end_supabase, end_vercel));
             assert_eq!(run.join().unwrap(), StatusReason::NetworkDown, "{id}");
             assert_eq!(page.join().unwrap(), StatusReason::NetworkDown, "{id}");
         });
