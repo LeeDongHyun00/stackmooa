@@ -60,7 +60,7 @@ static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     let shapes = [
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
         r"eyJ[A-Za-z0-9_-]{6,}(?:(?:\.|%2[Ee])[A-Za-z0-9_-]*)*",
-        r"(?:sbp_oauth|sbp|sb_secret|sb_publishable|vcp|vci|vca|vcr|vck)_[A-Za-z0-9_-]{6,}",
+        r"(?:sbp|sb_secret|sb_publishable|vcp|vci|vca|vcr|vck)_[A-Za-z0-9_-]{6,}",
         // Other services whose keys turn up in the logs of the same app.
         r"(?:[srp]k_(?:live|test)|whsec|gh[pousr]|github_pat)_[A-Za-z0-9_]{6,}",
         r"\bsk-[A-Za-z0-9_-]{16,}",

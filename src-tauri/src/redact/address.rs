@@ -128,7 +128,7 @@ fn v6(text: &str, counts: &mut Counts) -> String {
     let (mut copied, mut at) = (0, 0);
     while let Some(found) = V6.find_at(text, at) {
         let Some((ip, length)) = longest_v6(found.as_str()) else {
-            at = found.start() + 1;
+            at = found.end();
             continue;
         };
         let address_end = found.start() + length;

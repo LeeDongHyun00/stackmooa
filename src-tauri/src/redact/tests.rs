@@ -68,6 +68,7 @@ fn masks_tokens_of_every_shape() {
         ("half eyJhbGciOiJIUzI1NiJ9.eyJyb2xl".into(), "half [토큰]"),
         (format!("Authorization: Bearer {KEY}"), "Authorization: Bearer [토큰]"),
         ("authorization: Basic dXNlcjpwYXNz".into(), "authorization: Basic [토큰]"),
+        ("Basic dXNlcjpwYXNz failed".into(), "Basic [토큰] failed"),
         ("bearer abc123".into(), "bearer [토큰]"),
         (format!("got {KEY}."), "got [토큰]."),
         ("hash 9f86d081-884c7d65-9a2feaa0-c55ad015 end".into(), "hash [토큰] end"),
@@ -213,6 +214,7 @@ fn an_unknown_project_never_shows() {
         (format!("cookie sb-{OTHER_REF}-auth-token"), "cookie sb-[프로젝트]-auth-token"),
         (format!("user postgres.{OTHER_REF}"), "user postgres.[프로젝트]"),
         (format!("/v1/projects/{OTHER_REF}/health"), "/v1/projects/[프로젝트]/health"),
+        ("team_aBcDeFgHiJkLmNoPqRsTuVwX".into(), "[프로젝트]"),
         ("prj_9z8Y7x6W5v dpl_9z8Y7x6W5v team_9z8Y7x6W5v".into(), "[프로젝트] [프로젝트] [프로젝트]"),
     ]);
 }
@@ -312,8 +314,8 @@ fn long_and_odd_lines_take_no_time() {
 fn leaves_out_the_end_of_an_endless_line_without_halving_a_word() {
     let long = "가 ".repeat(MAX_INPUT / 2 - 3);
     assert!(!clean::shorten(format!("{long}sbp_{KEY}")).contains("sbp"));
-    let password = format!("{long}://a:b c d");
-    assert!(!clean::shorten(password).contains("://"));
+    let long = "가 ".repeat(MAX_INPUT / 2 - 6);
+    assert!(!clean::shorten(format!("{long}://a:b c d e f")).contains("://"));
     assert_eq!(stored(&"a".repeat(MAX_INPUT + 1)), "[토큰]");
 }
 
@@ -332,6 +334,12 @@ fn counts_every_kind() {
         count(MaskKind::UrlQuery, 1),
     ];
     assert_eq!(masked, expected);
+}
+
+#[test]
+fn counts_only_what_was_not_masked_yet() {
+    let masked = redact(&format!(r#"{{"password":"[토큰]"}} sbp_{KEY}"#), Purpose::Store, &[]).masked;
+    assert_eq!(masked, [MaskCount { kind: MaskKind::Token, count: 1 }]);
 }
 
 /// The same numbers on every run, so that a failure can be repeated.
