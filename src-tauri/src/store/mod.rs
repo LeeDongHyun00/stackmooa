@@ -3,6 +3,9 @@
 mod awake;
 mod backup;
 mod cells;
+mod condense;
+#[cfg(test)]
+mod condense_tests;
 mod convert;
 mod copy;
 mod full;
@@ -11,6 +14,7 @@ mod measure;
 mod metrics;
 #[cfg(test)]
 mod model;
+mod objects;
 mod removal;
 mod rescue;
 mod settings;
@@ -20,6 +24,7 @@ mod take_in;
 mod take_in_tests;
 #[cfg(test)]
 mod tests;
+mod tidy;
 #[cfg(test)]
 mod trouble_tests;
 mod vocabulary;
@@ -27,6 +32,7 @@ mod vocabulary;
 pub use awake::OffTime;
 pub use cells::Labels;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
+pub use objects::{ObjectNow, ObjectsNow};
 pub use removal::SecretRefs;
 pub use rescue::{StartOverError, StartedOver, TableKept};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};

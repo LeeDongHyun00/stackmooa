@@ -24,6 +24,10 @@ pub struct Cell {
     pub to: i64,
     pub step: i64,
     pub value: f64,
+    /// The highest value inside. Only a condensed cell knows another one than `value`.
+    pub peak: Option<f64>,
+    /// How much of it was really read.
+    pub known: i64,
 }
 
 /// A series and its number in every place that has it. Later places win.
@@ -57,8 +61,9 @@ pub fn labelled<'a>(all: &'a [Series], kind: &Kind, dims: &Labels) -> Asked<'a> 
     if dims.is_empty() { whole(all, kind, dims) } else { part(all, kind, dims) }
 }
 
+/// How much time was really read.
 pub fn length(cells: &[Cell]) -> i64 {
-    cells.iter().map(|cell| cell.step).sum()
+    cells.iter().map(|cell| cell.known).sum()
 }
 
 fn slot(time: i64, step: i64) -> i64 {
@@ -147,9 +152,9 @@ impl Snapshot<'_> {
                     read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
                 }
             }
-            result.extend(merged.into_iter().map(|((step, at), value)| {
+            result.extend(merged.into_iter().map(|((step, at), Row { value, peak, known })| {
                 let from = if asked.is_count { at } else { at - step };
-                Cell { from, to: from + step, step, value }
+                Cell { from, to: from + step, step, value, peak, known }
             }));
         }
         result.sort_by_key(|cell| cell.to);
@@ -157,12 +162,19 @@ impl Snapshot<'_> {
     }
 }
 
+struct Row {
+    value: f64,
+    peak: Option<f64>,
+    known: i64,
+}
+
 /// Puts the values of one series and step under (step, time).
-fn read_rows(connection: &Connection, (id, step): (i64, i64), (low, high): (i64, i64), into: &mut BTreeMap<(i64, i64), f64>) -> Result<(), StoreError> {
-    let mut query = connection.prepare_cached("SELECT at_ms, value FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms BETWEEN ?3 AND ?4")?;
+fn read_rows(connection: &Connection, (id, step): (i64, i64), (low, high): (i64, i64), into: &mut BTreeMap<(i64, i64), Row>) -> Result<(), StoreError> {
+    let mut query = connection
+        .prepare_cached("SELECT at_ms, value, peak, known_sec FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms BETWEEN ?3 AND ?4")?;
     let mut rows = query.query(params![id, step / 1000, low, high])?;
     while let Some(row) = rows.next()? {
-        into.insert((step, row.get(0)?), row.get(1)?);
+        into.insert((step, row.get(0)?), Row { value: row.get(1)?, peak: row.get(2)?, known: row.get::<_, i64>(3)? * 1000 });
     }
     Ok(())
 }

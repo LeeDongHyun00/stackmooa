@@ -1,7 +1,8 @@
 //! Which secrets the rows still need, and the row half of removing a service or a connection.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 
+use super::condense::CONDENSED;
 use super::{Store, StoreError, locked};
 
 /// Set when rows with names of secrets may have been lost. It is never taken back.
@@ -41,7 +42,13 @@ impl Store {
             Ok(ids.collect::<Result<Vec<i64>, _>>()?)
         })?;
         for one in series {
-            self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1", [one])?))?;
+            self.with(|connection| {
+                let transaction = connection.transaction()?;
+                // The next series can get the same number.
+                transaction.execute("DELETE FROM setting WHERE name = ?1 || ?2", params![CONDENSED, one])?;
+                transaction.execute("DELETE FROM metric_series WHERE id = ?1", [one])?;
+                Ok(transaction.commit()?)
+            })?;
         }
         const DELETE: &str = "DELETE FROM service WHERE id = ?1";
         let removed = self.with(|connection| Ok(connection.execute(DELETE, [id])?))?;

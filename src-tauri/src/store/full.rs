@@ -15,7 +15,7 @@ const KEEP: i64 = 2 * HOUR;
 const GIVE_UP: i64 = 10 * MINUTE;
 const TRY_AGAIN: i64 = MINUTE;
 /// Everything that is read back, except points: those are looked up on the disk and in memory.
-const SMALL_TABLES: [&str; 6] = ["service", "fact", "event", "coverage", "collector_state", "monitor_run"];
+const SMALL_TABLES: [&str; 8] = ["service", "fact", "event", "object_set", "inventory_object", "coverage", "collector_state", "monitor_run"];
 
 #[derive(Debug)]
 pub(super) struct Held {

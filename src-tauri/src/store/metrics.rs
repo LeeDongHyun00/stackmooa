@@ -139,6 +139,17 @@ impl Snapshot<'_> {
         Ok(KnownSum { sum: sum_of(&cells), known_ms: length(&cells) })
     }
 
+    /// The sum of one part, for example of one caller, in what was read.
+    pub fn known_part(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<f64, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        Ok(sum_of(&self.cells(&part(&all, kind, &query.dims), from, to)?))
+    }
+
+    /// How long the newest cell is. Some providers give only one value an hour.
+    pub fn step_of(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
+        Ok(self.newest_known(service, query, now)?.map(|cell| cell.step))
+    }
+
     /// Up to when the metric was read. If nothing came for ten minutes this is `now`.
     pub fn read_until(&self, service: &str, query: &MetricQuery, now: i64) -> Result<i64, StoreError> {
         let newest = self.newest_known(service, query, now)?;
@@ -229,8 +240,10 @@ fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
     let values = cells.iter().map(|cell| cell.value);
     Answer::Known(match agg {
         Aggregation::Sum => sum_of(cells),
-        Aggregation::Avg => cells.iter().map(|cell| cell.value * seconds(cell.step)).sum::<f64>() / seconds(length(cells)),
-        Aggregation::Max => values.fold(f64::NEG_INFINITY, f64::max),
+        Aggregation::Avg => cells.iter().map(|cell| cell.value * seconds(cell.known)).sum::<f64>() / seconds(length(cells)),
+        Aggregation::Max => cells.iter().map(|cell| cell.peak.unwrap_or(cell.value)).fold(f64::NEG_INFINITY, f64::max),
+        // A condensed cell remembers its highest value but not its lowest.
+        Aggregation::Min if cells.iter().any(|cell| cell.peak.is_some_and(|peak| peak > cell.value)) => return Answer::Unknown(Why::TooCoarse),
         Aggregation::Min => values.fold(f64::INFINITY, f64::min),
         Aggregation::Last => cells.last().map_or(0.0, |cell| cell.value),
         Aggregation::Minutes if cells.iter().any(|cell| cell.step > MINUTE) => return Answer::Unknown(Why::TooCoarse),
@@ -238,27 +251,36 @@ fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
     })
 }
 
+/// The usual value of one half hour, and what it is made of.
+pub(super) struct Usual {
+    pub median: f64,
+    /// How many earlier days had a value. With fewer than seven it is still being learnt.
+    pub days: usize,
+    pub is_by_weekday: bool,
+}
+
 /// The median of the same half hour on earlier days: of the last seven, or of the last four of this weekday once there are 28 days.
-fn usual_at(slots: &[Cell], time: i64) -> Option<f64> {
+/// `slots` are the starts of half hours with their values, in order.
+pub(super) fn usual_of(slots: impl Iterator<Item = (i64, f64)>, time: i64) -> Option<Usual> {
     let half_hour = |time: i64| time.rem_euclid(DAY) / USUAL_STEP;
     let day = |time: i64| time.div_euclid(DAY);
-    let same: Vec<&Cell> = slots.iter().filter(|cell| half_hour(cell.from) == half_hour(time) && day(cell.from) < day(time)).collect();
-    let days = same.iter().map(|cell| day(cell.from)).collect::<BTreeSet<_>>().len();
-    if days < LEARNING_DAYS {
-        return None;
-    }
-    let is_same_weekday = |cell: &Cell| day(cell.from).rem_euclid(WEEK) == day(time).rem_euclid(WEEK);
+    let same: Vec<(i64, f64)> = slots.filter(|(from, _)| half_hour(*from) == half_hour(time) && day(*from) < day(time)).collect();
+    let days = same.iter().map(|(from, _)| day(*from)).collect::<BTreeSet<_>>().len();
+    let is_same_weekday = |from: i64| day(from).rem_euclid(WEEK) == day(time).rem_euclid(WEEK);
     let latest = same.iter().rev();
-    let mut values: Vec<f64> = if days >= WEEKDAY_DAYS {
-        latest.filter(|cell| is_same_weekday(cell)).take(WEEKDAY_SAMPLES).map(|cell| cell.value).collect()
+    let is_by_weekday = days >= WEEKDAY_DAYS;
+    let mut values: Vec<f64> = if is_by_weekday {
+        latest.filter(|(from, _)| is_same_weekday(*from)).take(WEEKDAY_SAMPLES).map(|(_, value)| *value).collect()
     } else {
-        latest.take(LEARNING_DAYS).map(|cell| cell.value).collect()
+        latest.take(LEARNING_DAYS).map(|(_, value)| *value).collect()
     };
     values.sort_by(f64::total_cmp);
     let half = values.len() / 2;
     let upper = *values.get(half)?;
-    if values.len() % 2 == 1 {
-        return Some(upper);
-    }
-    values.get(half.checked_sub(1)?).map(|lower| f64::midpoint(*lower, upper))
+    let median = if values.len() % 2 == 1 { upper } else { f64::midpoint(*values.get(half.checked_sub(1)?)?, upper) };
+    Some(Usual { median, days, is_by_weekday })
+}
+
+fn usual_at(slots: &[Cell], time: i64) -> Option<f64> {
+    usual_of(slots.iter().map(|cell| (cell.from, cell.value)), time).filter(|usual| usual.days >= LEARNING_DAYS).map(|usual| usual.median)
 }

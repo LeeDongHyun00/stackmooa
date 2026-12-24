@@ -5,8 +5,8 @@ import type { CoverageUpdate, IngestItem, MetricSeries } from "../../docs/stage1
 import type { Aggregation } from "../../docs/stage1/contracts/rules.ts";
 import { loadDemos, loadDesign } from "./lib/load.ts";
 import {
-  addItems, EMPTY, expireCoverage, lastCheckedAt, lastSeenAt, readEvents, readFact, readKnown, readMetric, readShareBefore, readUntil, readUsual, seconds,
-  spanSeen, whyNoMetric, type MetricQuery, type Value, type World,
+  addItems, EMPTY, expireCoverage, lastCheckedAt, lastSeenAt, readEvents, readFact, readKnown, readMetric, readObjects, readPart, readShareBefore, readUntil, readUsual, seconds,
+  spanSeen, stepOf, whyNoMetric, type MetricQuery, type Value, type World,
 } from "./lib/world.ts";
 
 const RANDOM_CASES = 60;
@@ -55,6 +55,9 @@ function askMetric(world: World, query: MetricQuery, now: number, thin: number) 
   const around = {
     kind: "around", query, now, from, to, why: whyNoMetric(world, vocabulary, query, now), known: readKnown(world, vocabulary, query, from, to),
     until: readUntil(world, vocabulary, query, now), seen: spanSeen(world, vocabulary, query, from, to), lastSeen: lastSeenAt(world, vocabulary, query, now),
+    // The model reads parts only of counts.
+    part: kindOf(query.metric) === "count" ? readPart(world, vocabulary, query, from, to) : null,
+    step: stepOf(world, vocabulary, query, now),
   };
   const usual = (["max", "min"] as const).map((pick) => {
     const answer = readUsual(world, vocabulary, query, { windowSec: 1800, now, pick });
@@ -75,8 +78,11 @@ function askShares(world: World, now: number) {
 
 function askRest(world: World, now: number) {
   const facts = [...new Map(world.facts.map((one) => [`${one.fact}|${one.target}`, one])).values()];
-  const events = [...new Map(world.events.map((one) => [`${one.kind}|${one.target}`, one])).values()];
+  // Events about places come from the map, which the store doesn't keep yet.
+  const events = [...new Map(world.events.filter((one) => !one.kind.startsWith("place.")).map((one) => [`${one.kind}|${one.target}`, one])).values()];
+  const lists = [...new Map(world.objects.map((one) => [`${one.set}|${one.target}`, one])).values()];
   return [
+    ...lists.map(({ set, target }) => ({ kind: "objects", set, target, now, list: readObjects(world, set, target, now) ?? null })),
     ...facts.map(({ fact, target }) => ({ kind: "fact", fact, target, now, answer: told(readFact(world, fact, target, now)) })),
     ...events.flatMap(({ kind, target }) => [HOUR, 7 * DAY].map((withinSec) =>
       ({ kind: "events", event: kind, target, withinSec, now, answer: readEvents(world, kind, target, withinSec, now) }))),
@@ -184,10 +190,21 @@ function randomEvent(random: Random, at: number): IngestItem {
   };
 }
 
+/** Whole and partial lists, some with the same time. */
+function randomObjects(random: Random, now: number): IngestItem {
+  const keys = ["a", "b", "c", "d"].filter(() => random() < 0.5);
+  return {
+    type: "objects", set: "advisor.security", target: pick(random, ["supabase@r2", "supabase@r3"]), complete: random() < 0.5,
+    asOf: iso(now - Math.floor(random() * 12) * 5 * HOUR),
+    objects: keys.map((key) => ({ key, groupKey: "g", level: pick(random, ["ERROR", "WARN"] as const), label: `${key}${Math.floor(random() * 9)}` })),
+  };
+}
+
 function randomItem(random: Random, steps: number[], now: number): IngestItem {
   const at = now - Math.floor(random() * 3 * HOUR);
   const dice = random();
-  if (dice < 0.6) return randomSeries(random, steps, now);
+  if (dice < 0.5) return randomSeries(random, steps, now);
+  if (dice < 0.6) return randomObjects(random, now);
   if (dice < 0.75) return randomFact(random, at);
   return dice < 0.85 ? randomCoverage(random, at) : randomEvent(random, at);
 }

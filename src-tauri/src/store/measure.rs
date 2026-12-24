@@ -38,7 +38,7 @@ fn fill(store: &Store) {
                     let until = if step == 30 * MINUTE { 0 } else { finer };
                     transaction.execute(
                         "WITH RECURSIVE cell (at) AS (SELECT ?3 UNION ALL SELECT at + ?2 FROM cell WHERE at + 2 * ?2 <= ?4)
-                         INSERT INTO metric_point (series_id, step_sec, at_ms, value) SELECT ?1, ?2 / 1000, at, abs(random() % 1000) / 7.0 FROM cell",
+                         INSERT INTO metric_point (series_id, step_sec, at_ms, value, known_sec) SELECT ?1, ?2 / 1000, at, abs(random() % 1000) / 7.0, ?2 / 1000 FROM cell",
                         params![index + 1, step, NOON - back, NOON - until],
                     )?;
                     finer = back;
@@ -76,6 +76,34 @@ fn sums(store: &Store, window: i64, now: i64) -> Duration {
     start.elapsed()
 }
 
+/// How long the work takes, and the slowest of what goes on beside it.
+fn beside(other: impl Fn() -> Duration + Sync, work: impl FnOnce() -> bool) -> (Duration, Duration) {
+    let is_done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let beside = scope.spawn(|| {
+            let mut slowest = other();
+            while !is_done.load(Ordering::Relaxed) {
+                slowest = slowest.max(other());
+            }
+            slowest
+        });
+        let start = Instant::now();
+        assert!(work());
+        let took = start.elapsed();
+        is_done.store(true, Ordering::Relaxed);
+        (took, beside.join().unwrap())
+    })
+}
+
+fn a_whole_hour(store: &Store, start: i64) {
+    let items: Vec<_> = (0..SERIES)
+        .map(|index| {
+            json!({ "type": "metric", "metric": "http.requests", "target": target(index), "start": iso(start).unwrap(), "stepSec": 60, "values": vec![7; 60], "quality": "measured" })
+        })
+        .collect();
+    store.take_in(batch(start + HOUR, json!(items)), start + HOUR).unwrap();
+}
+
 fn usual(store: &Store, now: i64) -> Duration {
     let query = MetricQuery { metric: "http.requests".into(), target: target(5), dims: Labels::new() };
     let start = Instant::now();
@@ -99,21 +127,32 @@ fn a_full_store_is_fast_enough() {
     println!("sums of an hour: {:?}, of a day: {:?}, of a week: {:?}", sums(&store, HOUR, now), sums(&store, DAY, now), sums(&store, 7 * DAY, now));
     println!("one usual value: {:?}", usual(&store, now));
 
-    let is_done = AtomicBool::new(false);
-    let slowest = std::thread::scope(|scope| {
-        let reading = scope.spawn(|| {
-            let mut slowest = Duration::ZERO;
-            while !is_done.load(Ordering::Relaxed) {
-                slowest = slowest.max(sums(&store, HOUR, now));
+    let (_, slowest) = beside(
+        || sums(&store, HOUR, now),
+        || {
+            for minute in 21..=120 {
+                collect(&store, NOON + minute * MINUTE);
             }
-            slowest
-        });
-        for minute in 21..=120 {
-            collect(&store, NOON + minute * MINUTE);
-        }
-        is_done.store(true, Ordering::Relaxed);
-        reading.join().unwrap()
-    });
+            true
+        },
+    );
     println!("all sums of an hour while collecting: {slowest:?} at most");
     assert!(slowest < ALLOWED);
+
+    // The first time everything is worked through, afterwards only what a day brought.
+    let now = NOON + 2 * HOUR;
+    let (first, slowest) = beside(|| sums(&store, HOUR, now), || store.tidy(now).unwrap());
+    println!("tidying for the first time: {first:?}, meanwhile all sums of an hour: {slowest:?} at most");
+    assert!(slowest < ALLOWED);
+    for hour in 1..=24 {
+        a_whole_hour(&store, NOON + (hour + 1) * HOUR);
+    }
+    let now = NOON + 26 * HOUR;
+    let (daily, slowest) = beside(|| sums(&store, HOUR, now), || store.tidy(now).unwrap());
+    println!("tidying after a day: {daily:?}, meanwhile all sums of an hour: {slowest:?} at most");
+    assert!(slowest < ALLOWED);
+    let (daily, slowest) = beside(|| collect(&store, now), || store.tidy(now + DAY).unwrap());
+    println!("tidying after a day without values: {daily:?}, meanwhile one collection: {slowest:?} at most");
+    assert!(slowest < ALLOWED);
+    println!("{} points at the end", super::take_in_tests::count(&store, "metric_point"));
 }

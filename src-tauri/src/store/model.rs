@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::convert::{iso, millis, name_of};
 use super::{Answer, CoverageNow, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Snapshot, Span, Store, Why};
 use crate::contracts::common::{IsoTime, ItemId};
-use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MonitorEvent, SourceKind};
+use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind};
 use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
 use crate::testing::TempDir;
 
@@ -80,13 +80,66 @@ enum Told {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 enum Question {
-    Metric { query: Query, span: AskedSpan, answer: Told },
-    Around { query: Query, now: i64, from: i64, to: i64, why: Option<String>, known: Known, until: i64, seen: Option<Seen>, last_seen: Option<i64> },
-    Usual { query: Query, window_sec: i64, now: i64, pick: UsualPick, value: Option<f64> },
-    Share { part: String, whole: String, target: String, before_sec: i64, at_least: f64, within_sec: i64, now: i64, answer: Told },
-    Fact { fact: String, target: String, now: i64, answer: Told },
-    Events { event: EventKind, target: String, within_sec: i64, now: i64, answer: Vec<MonitorEvent> },
-    Coverage { now: i64, rows: Vec<Value>, last_checked: Option<IsoTime>, main_items: Vec<ItemId> },
+    Metric {
+        query: Query,
+        span: AskedSpan,
+        answer: Told,
+    },
+    Around {
+        query: Query,
+        now: i64,
+        from: i64,
+        to: i64,
+        why: Option<String>,
+        known: Known,
+        until: i64,
+        seen: Option<Seen>,
+        last_seen: Option<i64>,
+        part: Option<f64>,
+        step: Option<i64>,
+    },
+    Usual {
+        query: Query,
+        window_sec: i64,
+        now: i64,
+        pick: UsualPick,
+        value: Option<f64>,
+    },
+    Share {
+        part: String,
+        whole: String,
+        target: String,
+        before_sec: i64,
+        at_least: f64,
+        within_sec: i64,
+        now: i64,
+        answer: Told,
+    },
+    Fact {
+        fact: String,
+        target: String,
+        now: i64,
+        answer: Told,
+    },
+    Events {
+        event: EventKind,
+        target: String,
+        within_sec: i64,
+        now: i64,
+        answer: Vec<MonitorEvent>,
+    },
+    Objects {
+        set: String,
+        target: String,
+        now: i64,
+        list: Option<ObjectSet>,
+    },
+    Coverage {
+        now: i64,
+        rows: Vec<Value>,
+        last_checked: Option<IsoTime>,
+        main_items: Vec<ItemId>,
+    },
 }
 
 fn ask_the_model() -> Vec<Case> {
@@ -223,6 +276,16 @@ fn compare(view: &Snapshot<'_>, question: &Question) -> Option<String> {
             expected.sort_by_key(|event| (millis(&event.at), event.id.clone()));
             (got != expected).then(|| format!("events {event:?} {target} {now}: {got:?}, the model says {expected:?}"))
         }
+        Question::Objects { set, target, now, list } => {
+            let got = view.objects(SERVICE, set, target, now * 1000).unwrap();
+            let sorted = |mut objects: Vec<InventoryObject>| {
+                objects.sort_by(|left, right| left.key.cmp(&right.key));
+                objects
+            };
+            let got = got.map(|list| (list.read_ms, list.is_complete, list.objects.into_iter().map(|one| one.object).collect::<Vec<_>>()));
+            let expected = list.as_ref().map(|list| (millis(&list.as_of).unwrap(), list.complete, sorted(list.objects.clone())));
+            (got != expected).then(|| format!("objects {set} {target} {now}: {got:?}, the model says {expected:?}"))
+        }
         Question::Coverage { now, rows, last_checked, main_items } => {
             let got = view.last_checked_at(SERVICE, main_items).unwrap();
             if got != last_checked.as_ref().and_then(millis) {
@@ -241,7 +304,7 @@ fn say(told: &Told) -> String {
 }
 
 fn compare_around(view: &Snapshot<'_>, question: &Question) -> Option<String> {
-    let Question::Around { query, now, from, to, why, known, until, seen, last_seen } = question else { return None };
+    let Question::Around { query, now, from, to, why, known, until, seen, last_seen, part, step } = question else { return None };
     let query = metric_query(query);
     let (now, from, to) = (now * 1000, from * 1000, to * 1000);
     let got_why = view.why_no_metric(SERVICE, &query, now).unwrap().map(|why| match why {
@@ -255,6 +318,8 @@ fn compare_around(view: &Snapshot<'_>, question: &Question) -> Option<String> {
         && sum.known_ms == known.known_sec * 1000
         && view.read_until(SERVICE, &query, now).unwrap() == until * 1000
         && view.span_seen(SERVICE, &query, from, to).unwrap() == seen.as_ref().map(|seen| (seen.from * 1000, seen.to * 1000))
+        && part.is_none_or(|part| is_close(view.known_part(SERVICE, &query, from, to).unwrap(), part))
+        && view.step_of(SERVICE, &query, now).unwrap() == step.map(|step| step * 1000)
         && view.last_seen_at(SERVICE, &query, now).unwrap() == last_seen.map(|time| time * 1000);
     (!is_right).then(|| format!("around {now} of {query:?} differs"))
 }

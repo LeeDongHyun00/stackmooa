@@ -158,16 +158,15 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
 }
 
 #[test]
-fn lists_and_the_map_are_reported_as_skipped_and_the_rest_goes_in() {
+fn the_map_is_reported_as_skipped_and_the_rest_goes_in() {
     let dir = TempDir::new();
     let store = new_store(&dir);
     let items = json!([
-        { "type": "topology", "groups": [], "nodes": [], "edges": [] },
-        { "type": "objects", "set": "advisors.security", "target": "supabase@r2", "complete": true, "asOf": iso(NOON).unwrap(), "objects": [] },
+        { "type": "topology", "collector": "c", "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(NOON).unwrap(), "complete": true, "places": [], "calls": [] },
         fact("pro", NOON),
     ]);
     let taken = store.take_in(batch(NOON, items), NOON).unwrap();
-    assert_eq!(taken.skipped, Skipped { topology: 1, objects: 1 });
+    assert_eq!(taken.skipped, Skipped { topology: 1, late: 0 });
     assert_eq!(count(&store, "fact"), 1);
 }
 

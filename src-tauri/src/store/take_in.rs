@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::condense::Condensing;
 use super::convert::{json_of, millis, name_of};
+use super::objects::write_objects;
 use super::snapshot::source_of;
 use super::vocabulary::kind_of;
 use super::{Store, StoreError};
@@ -41,14 +43,13 @@ pub struct TakenIn {
     pub is_waiting: bool,
 }
 
-/// Items that have no place in the store yet.
+/// What of a batch was not stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Skipped {
-    /// The tables `node` and `edge` are being changed by another piece.
+    /// The map comes with a later piece. The cursor of the collector is stored all the same.
     pub topology: usize,
-    /// The cursor of the collector is stored all the same.
-    /// Lists need a table that says when a list was last read. Without it "nothing found" and "never read" look the same.
-    pub objects: usize,
+    /// Longer cells that were kept because they know more than the finer ones that came days late.
+    pub late: usize,
 }
 
 /// Why nothing of a batch was stored.
@@ -96,8 +97,8 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
     for item in &batch.items {
         match item {
             IngestItem::Topology(_) => skipped.topology += 1,
-            IngestItem::Objects(_) => skipped.objects += 1,
-            IngestItem::Metric(series) => write_series(connection, service_id, series)?,
+            IngestItem::Objects(list) => write_objects(connection, service_id, list)?,
+            IngestItem::Metric(series) => skipped.late += write_series(connection, service_id, series)?,
             IngestItem::Fact(fact) => write_fact(connection, service_id, fact)?,
             IngestItem::Event(event) => write_event(connection, service_id, event)?,
             // Two answers for one place in one batch are one step in time: only the last one counts.
@@ -123,10 +124,8 @@ fn optional_time(time: Option<&IsoTime>) -> Result<Option<i64>, TakeInError> {
     time.map(time_of).transpose()
 }
 
-fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<(), TakeInError> {
-    if kind_of(&series.metric)?.is_none() {
-        return Err(TakeInError::Invalid("the name of a metric"));
-    }
+fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<usize, TakeInError> {
+    let kind = kind_of(&series.metric)?.ok_or(TakeInError::Invalid("the name of a metric"))?;
     if !STEPS.contains(&series.step_sec) {
         return Err(TakeInError::Invalid("the length of a cell"));
     }
@@ -138,17 +137,18 @@ fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries
     // An unknown cell gets no row. It must never look like a zero, and it doesn't erase what was read before.
     let known: Vec<(i64, f64)> = (0..).zip(&series.values).filter_map(|(index, value)| value.map(|value| (start + index * step, value))).collect();
     if known.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let id = series_id(connection, service_id, series)?;
     let mut insert = connection.prepare_cached(
-        "INSERT INTO metric_point (series_id, step_sec, at_ms, value) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = NULL",
+        "INSERT INTO metric_point (series_id, step_sec, at_ms, value, known_sec) VALUES (?1, ?2, ?3, ?4, ?2)
+         ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = NULL, known_sec = excluded.known_sec",
     )?;
-    for (at, value) in known {
+    for (at, value) in &known {
         insert.execute(params![id, series.step_sec, at, value])?;
     }
-    Ok(())
+    let condensing = Condensing { connection, series: id, is_count: kind.is_count };
+    Ok(condensing.came_late(step, known.iter().map(|(at, _)| *at))?)
 }
 
 fn series_id(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<i64, TakeInError> {
