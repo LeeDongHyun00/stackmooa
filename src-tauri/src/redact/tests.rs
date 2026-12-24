@@ -635,6 +635,19 @@ fn names_and_error_words_stay() {
         "https://myapp-7x9k2m1qp-myteam.vercel.app/api/users",
         "static/chunks/4bd1b696-9a2f3c4d5e6f7a8b.js",
         "https://next-auth.js.org/errors#jwt_session_error",
+        "resetPassword: sendResetEmail failed",
+        "verifyToken: JsonWebTokenError",
+        "forgotPassword: TypeError: fetch failed",
+        "refreshToken: AuthApiError: Invalid Refresh Token",
+        "hashPassword: bcryptjs not installed",
+        "Error: Invalid token: TokenExpiredError",
+        "Error: Request failed: apiKey: InvalidApiKeyError",
+        "signingKey: getSigningKey is not a function",
+        "errors: { password: [ 'Invalid input' ], email: [ 'Invalid email' ] }",
+        "{ password: ['비밀번호는 8자 이상이어야 해요'] }",
+        "{ credentials: 'include' } { sid: 'connect.sid' }",
+        "{ params: { slug: 'my-first-post' } }",
+        "/_next/static/chunks/app/invite/page-9a2f3c4d5e6f7a8b.js",
         "psql -h db -p 5432 -U postgres",
         "docker run -p \"8080:80\" app",
         "/_next/static/chunks/app/page-9a2f3c4d5e6f7a8b9c0d1e2f.js",
@@ -671,6 +684,15 @@ fn masks_secrets_behind_less_usual_names() {
         ),
         ("curl -u kim:hunter http://db".into(), "curl -u kim:[토큰] http://db"),
         ("curl -u kim:12345 --token 482913".into(), "curl -u kim:[토큰] --token [토큰]"),
+        ("resetPassword: hunter2".into(), "resetPassword: [토큰]"),
+        ("command: { name: 'auth', args: [ 'default', 'hunter' ] }".into(), "command: { name: 'auth', args: [토큰] }"),
+        (r"_header: 'GET / HTTP/1.1\r\nCookie: a=1111aaaa; b=2222bbbb'".into(), r"_header: 'GET / HTTP/1.1\r\nCookie: [토큰]'"),
+        ("set-cookie: [ 'token=s3; Path=/', 'session=zz11; Path=/' ]".into(), "set-cookie: [ '[토큰]' ]"),
+        ("set-cookie: a=1; Path=/, session=zz11; Path=/; HttpOnly".into(), "set-cookie: [토큰]; HttpOnly"),
+        ("CREATE ROLE x PASSWORD E'hunter' LOGIN".into(), "CREATE ROLE x PASSWORD E'[토큰]' LOGIN"),
+        ("CREATE USER x IDENTIFIED BY 'hunter'".into(), "CREATE USER x IDENTIFIED BY '[토큰]'"),
+        ("Authorization: ApiKey 9a8b7c6d5e4f".into(), "Authorization: ApiKey [토큰]"),
+        ("GET /api/reset-password/8f3kq9zLm2Pq4Rt6 404".into(), "GET /api/reset-password/[토큰] 404"),
         ("supabase link -p 'Harbor^Mist*62'".into(), "supabase link -p '[토큰]'"),
         (r"PGPASSWORD=quartz\&Moss31 pg_restore".into(), "PGPASSWORD=[토큰] pg_restore"),
         ("line 3: db.example.com:5432:postgres:app:Pine;Cone~4410".into(), "line 3: db.example.com:5432:postgres:app:[토큰]"),
@@ -679,6 +701,20 @@ fn masks_secrets_behind_less_usual_names() {
         ("ALTER ROLE app PASWORD 'hunter' VALID".into(), "ALTER ROLE app PASWORD '[토큰]' VALID"),
         ("SELECT pgp_sym_encrypt('my note', 'hunter') FROM a".into(), "SELECT pgp_sym_encrypt('[토큰]', '[토큰]') FROM a"),
         ("hash $2b$10$abcdefghijklmnopqrstuv".into(), "hash [토큰]"),
+    ]);
+}
+
+/// Without the names of the columns nobody knows which value is the password.
+#[test]
+fn masks_values_without_their_names() {
+    check(&[
+        (
+            "Failed query: insert into \"users\" (\"name\") values ($1, $2) params: kim,hunter     at async run (a.js:1:2)".into(),
+            "Failed query: insert into \"users\" (\"name\") values ($1, $2) params: [토큰]     at async run (a.js:1:2)",
+        ),
+        ("query failed, params: [ 'hunter', 7 ] code 23505".into(), "query failed, params: [토큰] code 23505"),
+        ("DETAIL: parameters: $1 = 'hun''ter', $2 = NULL".into(), "DETAIL: parameters: $1 = '[토큰]', $2 = NULL"),
+        ("DETAIL: Failing row contains (12, kim, hunter, null).".into(), "DETAIL: Failing row contains ([토큰])."),
     ]);
 }
 
