@@ -7,6 +7,8 @@ use regex::Regex;
 use super::tokens::TOKEN;
 use super::{MAX_CHARS, MAX_INPUT, pattern};
 
+const LONGEST_PASSWORD: usize = 256;
+
 /// Colours and other commands for a terminal. Without the escape character their rest would stick to the next word.
 static TERMINAL: LazyLock<Regex> = LazyLock::new(|| pattern(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]"));
 
@@ -33,10 +35,14 @@ fn is_invisible(letter: char) -> bool {
     )
 }
 
-/// Ten times what is kept. The last word goes too: it may be half a token.
+/// Ten times what is kept. The last word goes too: it may be half a token. So does an address at the end whose
+/// password has a space in it.
 pub fn shorten(text: String) -> String {
     let Some((end, _)) = text.char_indices().nth(MAX_INPUT) else { return text };
-    text[..end].rsplit_once(' ').map_or_else(|| TOKEN.to_owned(), |(whole_words, _)| whole_words.to_owned())
+    let Some((whole_words, _)) = text[..end].rsplit_once(' ') else { return TOKEN.to_owned() };
+    let is_open = |start: &usize| whole_words.len() - start < LONGEST_PASSWORD && !whole_words[*start..].contains('@');
+    let end = whole_words.rfind("://").filter(is_open).unwrap_or(whole_words.len());
+    whole_words[..end].to_owned()
 }
 
 /// Never leaves half a mask, because the next round would mask and count it again.

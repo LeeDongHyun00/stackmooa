@@ -32,8 +32,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 const PASSWORD: &str = "(?:password|passwd|pwd|passphrase)";
-const NAME: &str =
-    "(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|(?:access|private|secret|service|role|anon|signing|encryption)[_-]?key)(?:_hash|_base)?";
+const NAME: &str = "(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|(?:access|private|secret|service|role|anon|signing|encryption)[_-]?key)(?:_?(?:hash|base|confirmation|confirm|again|new|old|[0-9]))?";
 
 /// `"password":"…"`, `password: '…'`, `password => "…"` and `PASSWORD '…'`. Escaped quotes don't end the value,
 /// and a value without an end goes to the end of the line.
@@ -45,13 +44,13 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// How Postgres names the values of a key: `Key (email, password)=(…)`.
-static IN_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)({NAME}[^()=]{{0,80}}\)=\()([^)]*)")));
+static IN_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)({NAME}[^()=]{{0,80}}\)+=\()(.*?)(\)(?:[^\w)]|$)|$)")));
 
 /// `password=…` up to the next space, `&` or quote.
-static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=|%3D))([^\s&"=>][^\s&"]*)"#)));
+static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=>|={{1,3}}|%3D))((?:[^\s&"=>]|"\w)(?:[^\s&"]|"\w)*)"#)));
 
-/// JSON without quotes around the value: a number or a list.
-static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)(\[[^\]]*\]?|[^\s,}}\]"'`\\\[][^\s,}}\]]*)"#)));
+/// JSON without quotes around the value: a number, a list or an object.
+static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)(\[[^\]]*\]?|\{{[^}}]*\}}?|[^\s,}}\]"'`\\\[{{][^\s,}}\]]*)"#)));
 
 /// `password: hunter2` and `password = hunter2`. Here an ordinary sentence can follow too.
 static LOOSE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\s?([:=])\s*)([^\s&"'`=>][^\s&"'`]*)(\s*$)?"#)));
@@ -107,7 +106,8 @@ pub fn named(text: &str, counts: &mut Counts) -> String {
 
 fn mask_second(found: &Captures<'_>) -> Option<String> {
     let value = &found[2];
-    (!value.is_empty() && value != TOKEN).then(|| format!("{}{TOKEN}", &found[1]))
+    let rest = found.get(3).map_or("", |rest| rest.as_str());
+    (!value.is_empty() && value != TOKEN).then(|| format!("{}{TOKEN}{rest}", &found[1]))
 }
 
 pub fn shapes(text: &str, counts: &mut Counts) -> String {
@@ -128,11 +128,11 @@ pub fn long_and_random(text: &str, counts: &mut Counts) -> String {
 fn looks_made_up(value: &str) -> bool {
     const SHORTEST: usize = 6;
     const CAPITALS: usize = 2;
-    let has_sign = value.contains(['~', '+', '=', '%']);
+    let has_sign = value.contains(['~', '+', '=', '%', '!', '@', '#', '$', '^', '*']);
     let has_digit = value.contains(|letter: char| letter.is_ascii_digit());
     let capitals = value.as_bytes().windows(2).filter(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase()).count();
-    let is_plain = value.contains(['(', '[']);
-    value.len() >= SHORTEST && !is_plain && (has_digit || has_sign || capitals >= CAPITALS)
+    let is_call = value.contains(['(', '[']);
+    value.len() >= SHORTEST && (has_digit || has_sign || capitals >= CAPITALS && !is_call)
         || value.len() >= LONG_RUN && !value.contains(['_', '-', '.', '(', '['])
 }
 

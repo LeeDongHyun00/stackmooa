@@ -14,8 +14,8 @@ const V4_PREFIX: u8 = 24;
 const V6_PREFIX: u8 = 48;
 
 /// `postgres://user:password@host`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even
-/// a space. The last `@` of the word ends it.
-static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(:(?:\\*/){2})[^\s"'<>`/:@?#]*:([^\s"'<>`]*|[^\s"'<>`]+ [^\s"'<>`]*)@"#));
+/// spaces. The last `@` of the word ends it. A quote inside goes on with a letter.
+static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(:(?:\\*/){2})([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,3}[^\s"'<>`]*)@"#));
 /// `https://token@host`
 static USER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(:(?:\\*/){2})([^\s"'<>`/:@?#]+)@"#));
 /// `http://localhost:3000/@kim` has a port there, not a password.
@@ -31,7 +31,7 @@ const PARAMETER: &str = r"[\w.%\[\]-]+=";
 static QUERIES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let between = |quote: char| {
         let start = format!(r"{ADDRESS}[?#]|{PATH}(?:\?[^\s{quote}]|#[^\s{quote}]*=)|[^\s{quote}?#]*\?{PARAMETER}");
-        pattern(&format!(r"({quote}(?:{start}))(?:[^{quote}]|{quote}[\w&%=])*?(\\*{quote}(?:$|[^\w&%=]))"))
+        pattern(&format!(r"({quote}(?:{start}))(?:[^{quote}]|{quote}[()\[\]]*[\w&%=])*?(\\*{quote}[()\[\]]*(?:$|[^\w&%=()\[\]]))"))
     };
     let open = pattern(&format!(r"({ADDRESS}[?#]|{PATH}(?:\?[A-Za-z0-9_%.~&=\[$-]|#[^\s=]*=)|\?{PARAMETER})\S*"));
     vec![between('"'), between('\''), between('`'), open]
@@ -61,13 +61,16 @@ static V4: LazyLock<Regex> = LazyLock::new(|| {
 static V4_IN_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(ip-)([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})-[0-9]{1,3}\b"));
 /// Only public addresses and those of a local network are in use. Both start with four digits, so times and
 /// `std::a1::b2` don't get in the way.
-static V6: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:[23][0-9a-f]|f[c-e])[0-9a-f]{2}(?::[0-9a-f]{0,4}){2,8}"));
+static V6: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:[23][0-9a-f]|f[c-e])[0-9a-f]{2}(?::[0-9a-f]{0,4}){2,8}(?:(?:\.[0-9]{1,3}){3})?"));
 static V6_ENCODED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:[23][0-9a-f]|f[c-e])[0-9a-f]{2}(?:%(?:25)*3a[0-9a-f]{0,4}){2,8}"));
 static ENCODED_COLON: LazyLock<Regex> = LazyLock::new(|| pattern(r"%(?:25)*3[Aa]"));
 static PREFIX: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/[0-9]{1,3}"));
 
 pub fn passwords(text: &str, counts: &mut Counts) -> String {
-    let text = replace(&PASSWORD, text, counts, |found| (!PORT.is_match(&found[2])).then(|| format!("{}{TOKEN}@", &found[1])));
+    let text = replace(&PASSWORD, text, counts, |found| {
+        let is_host = found[2].contains('.') || &found[2] == "localhost";
+        (!(is_host && PORT.is_match(&found[3]))).then(|| format!("{}{TOKEN}@", &found[1]))
+    });
     replace(&USER, &text, counts, |found| (&found[2] != TOKEN).then(|| format!("{}{TOKEN}@", &found[1])))
 }
 
@@ -141,9 +144,11 @@ fn v6(text: &str, counts: &mut Counts) -> String {
     masked + &text[copied..]
 }
 
-/// The pattern also takes a colon behind the address. It matches ASCII only and at most 44 letters.
+/// The pattern also takes a colon behind the address. It matches ASCII only and at most 56 letters. `feed::add` is a
+/// path in code: without a digit it is no address.
 fn longest_v6(found: &str) -> Option<(Ipv6Addr, usize)> {
-    (2..=found.len()).rev().find_map(|end| found[..end].parse().ok().map(|ip| (ip, end)))
+    let has_digit = |text: &str| text.contains(|letter: char| letter.is_ascii_digit());
+    (2..=found.len()).rev().find_map(|end| found[..end].parse().ok().map(|ip| (ip, end))).filter(|(_, end)| has_digit(&found[..*end]))
 }
 
 fn shorten(ip: Ipv6Addr) -> String {

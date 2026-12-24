@@ -45,6 +45,8 @@ fn removes_what_follows_the_question_mark() {
         ("code=ab12cd34&state=xyz".into(), ""),
         // `encodeURIComponent` leaves an apostrophe as it is.
         ("https://example.com/s?q=O'Brien&code=ab12 ok".into(), "https://example.com/s ok"),
+        ("'https://example.com/s?q=f('a')&code=ab12' ok".into(), "'https://example.com/s' ok"),
+        ("fetch('https://example.com/s?q=a') ok".into(), "fetch('https://example.com/s') ok"),
         ("users?name=eq.'hong' 400".into(), "users 400"),
         (r#"{"url":"https://example.com/cb?state=x y&code=ab12","n":1}"#.into(), r#"{"url":"https://example.com/cb","n":1}"#),
         (r#"{\"url\":\"https:\/\/example.com\/cb?code=ab12\",\"n\":1}"#.into(), r#"{\"url\":\"https:\/\/example.com\/cb\",\"n\":1}"#),
@@ -92,6 +94,13 @@ fn masks_named_secrets_whatever_they_look_like() {
         ("password%3Dhunter%26x".into(), "password%3D[토큰]"),
         ("password => 'hunter'".into(), "password => '[토큰]'"),
         ("password = hunter".into(), "password = [토큰]"),
+        ("password_confirmation=hunter password2=hunter".into(), "password_confirmation=[토큰] password2=[토큰]"),
+        ("password==hunter token=>abcdef".into(), "password==[토큰] token=>[토큰]"),
+        ("password: P@ssw!rd#x secret: k9(x8y7z6".into(), "password: [토큰] secret: [토큰]"),
+        (r#"password=ab"cd9 ok"#.into(), "password=[토큰] ok"),
+        (r#"{"secret":{"a":1,"b":"hunter"},"n":1}"#.into(), r#"{"secret":[토큰],"n":1}"#),
+        ("Key (password)=(ab)cd9) already exists.".into(), "Key (password)=([토큰]) already exists."),
+        ("Key (lower(token))=(hunter) exists".into(), "Key (lower(token))=([토큰]) exists"),
         (r#"{"token":12345,"n":1}"#.into(), r#"{"token":[토큰],"n":1}"#),
     ]);
 }
@@ -111,10 +120,13 @@ fn masks_a_secret_to_its_end() {
 
 #[test]
 fn masks_passwords_in_addresses() {
-    for password in ["hunter", "hun#ter", "hun?ter", "hun/ter", "hun@ter", "hun:ter", "12345", "hun ter"] {
+    for password in
+        ["hunter", "hun#ter", "hun?ter", "hun/ter", "hun@ter", "hun:ter", "12345", "123#abc", "2024/xyz", "hun ter", "h un ter", "hun'ter", "hun\"ter"]
+    {
         check(&[(format!("postgres://app:{password}@db.example.com:5432/main"), "postgres://[토큰]@db.example.com:5432/main")]);
     }
     check(&[
+        ("postgres://kim@example.com:hunter@db/main".into(), "postgres://[토큰]@db/main"),
         ("redis://:hunter@cache:6379".into(), "redis://[토큰]@cache:6379"),
         ("https://hunter@example.com/a.git".into(), "https://[토큰]@example.com/a.git"),
     ]);
@@ -166,6 +178,7 @@ fn shortens_ips() {
         ("ip:2001:db8:1:2::9".into(), "ip:2001:db8:1::/48"),
         ("::ffff:203.0.113.77".into(), "::ffff:203.0.113.0/24"),
         ("fe80::1c2:3ff:fe04:506%eth0".into(), "fe80::/48%eth0"),
+        ("2001:db8:1:2::203.0.113.77 64:ff9b::203.0.113.77".into(), "2001:db8:1::/48 64:ff9b::203.0.113.0/24"),
         ("addr2001:db8:1:2:3:4:5:6".into(), "addr2001:db8:1::/48"),
         ("2001%3Adb8%3A1%3A2%3A%3A9 203%2E0%2E113%2E77".into(), "2001:db8:1::/48 203.0.113.0/24"),
         ("ip-203-0-113-77.ec2.internal".into(), "ip-203.0.113.0/24.ec2.internal"),
@@ -239,7 +252,7 @@ fn ordinary_sentences_stay() {
         "Unexpected token '<', \"<!DOCTYPE \" is not valid JSON",
         "error token: invalid_grant",
         "Chrome/120.0.0.0 at http://0.0.0.0:3000 and http://localhost:3000/@kim",
-        "std::a1::b2 a::1 [::1]:3000",
+        "std::a1::b2 a::1 [::1]:3000 crate::feed::dead::add",
         "logo@2x.png, react@18.2.0-canary.abc",
         "my team_Settings and myteam_settings",
         "{\"token\":null}",
@@ -299,6 +312,8 @@ fn long_and_odd_lines_take_no_time() {
 fn leaves_out_the_end_of_an_endless_line_without_halving_a_word() {
     let long = "가 ".repeat(MAX_INPUT / 2 - 3);
     assert!(!clean::shorten(format!("{long}sbp_{KEY}")).contains("sbp"));
+    let password = format!("{long}://a:b c d");
+    assert!(!clean::shorten(password).contains("://"));
     assert_eq!(stored(&"a".repeat(MAX_INPUT + 1)), "[토큰]");
 }
 
