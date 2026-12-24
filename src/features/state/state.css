@@ -1,0 +1,3 @@
+/* 공용 표시(src/design)에 없는 상태의 색. 크기는 쓰는 곳에서 정한다. */
+.state-mark-undecided { color: var(--unknown); }
+.state-mark-starting, .state-mark-closed { color: var(--ink-soft); }
