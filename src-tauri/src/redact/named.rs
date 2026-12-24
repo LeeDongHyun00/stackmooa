@@ -20,8 +20,8 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 /// All cookies of a header or a list of them, with `Path=/` and what else belongs to them. Node shows the line break in
 /// front of a header as `\r\n`.
 static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
-    const PAIR: &str = r#"[^\s=;,"'`]+=(?:[^\s;,"'`]|,[^\s;"'`]|["'`]\w)*"#;
-    const NEXT: &str = r#"(?:(?:[;,]|["'`]\s*,\s*["'`])\s*(?:expires=[a-z]{3}, [0-9a-z: -]+?gmt|[^\s=;,"'`]+=(?:[^\s;,"'`]|,[^\s;"'`]|["'`]\w)*))*"#;
+    const PAIR: &str = r#"[^\s=;:,/?"'`]+=(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*"#;
+    const NEXT: &str = r#"(?:(?:[;,]|["'`]\s*,\s*["'`])\s*(?:expires=[a-z]{3}, [0-9a-z: -]+?gmt|[^\s=;:,/?"'`]+=(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*))*"#;
     pattern(&format!(r#"(?i)((?:\b|\\[nr])cookie\\*["'`]?\s*[:=]\s*(?:\[\s*)?\\*["'`]?)({PAIR}{NEXT})"#))
 });
 
