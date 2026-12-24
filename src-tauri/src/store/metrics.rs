@@ -99,7 +99,7 @@ impl Snapshot<'_> {
             return Ok(Answer::Unknown(Why::PartlyRead));
         }
         let chosen = if kind.is_count && !query.dims.is_empty() { self.cells(&part(&all, kind, &query.dims), from, to)? } else { seen };
-        Ok(aggregate(&chosen, span.agg))
+        Ok(aggregate(&chosen, span.agg, kind.is_count))
     }
 
     /// Why the newest value can't be used; None if it can.
@@ -232,7 +232,7 @@ fn range_of(span: &Span, read_to: i64) -> (i64, i64) {
     }
 }
 
-fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
+fn aggregate(cells: &[Cell], agg: Aggregation, is_count: bool) -> Answer {
     // Nothing with this label although the time was read: it didn't happen.
     if cells.is_empty() {
         return Answer::Known(0.0);
@@ -240,10 +240,12 @@ fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
     let values = cells.iter().map(|cell| cell.value);
     Answer::Known(match agg {
         Aggregation::Sum => sum_of(cells),
+        // How many cells a condensed count was made of is not kept.
+        Aggregation::Avg if is_count && cells.iter().any(|cell| cell.peak.is_some()) => return Answer::Unknown(Why::TooCoarse),
         Aggregation::Avg => cells.iter().map(|cell| cell.value * seconds(cell.known)).sum::<f64>() / seconds(length(cells)),
         Aggregation::Max => cells.iter().map(|cell| cell.peak.unwrap_or(cell.value)).fold(f64::NEG_INFINITY, f64::max),
         // A condensed cell remembers its highest value but not its lowest.
-        Aggregation::Min if cells.iter().any(|cell| cell.peak.is_some_and(|peak| peak > cell.value)) => return Answer::Unknown(Why::TooCoarse),
+        Aggregation::Min if cells.iter().any(|cell| cell.peak.is_some_and(|peak| is_count || peak > cell.value)) => return Answer::Unknown(Why::TooCoarse),
         Aggregation::Min => values.fold(f64::INFINITY, f64::min),
         Aggregation::Last => cells.last().map_or(0.0, |cell| cell.value),
         Aggregation::Minutes if cells.iter().any(|cell| cell.step > MINUTE) => return Answer::Unknown(Why::TooCoarse),

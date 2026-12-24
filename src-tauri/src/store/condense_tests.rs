@@ -49,8 +49,39 @@ fn hour_of(random: &mut Random, start: i64) -> Value {
     json!([requests(start, step as u32, &many), cpu(start + step as i64 * 1000, step as u32, &share)])
 }
 
-fn take(store: &Store, items: Value, now: i64) -> usize {
-    store.take_in(batch(now, items), now).unwrap().skipped.late
+fn take(store: &Store, items: Value, now: i64) {
+    store.take_in(batch(now, items), now).unwrap();
+}
+
+fn tidy(store: &Store, now: i64) {
+    assert!(store.tidy(now).unwrap());
+}
+
+fn known(store: &Store, from: i64, to: i64) -> (f64, i64) {
+    let known = store.read(|view| view.known_sum(SERVICE, &query(), from, to)).unwrap();
+    (known.sum, known.known_ms)
+}
+
+/// Cuts every series of a batch into pieces of a few cells and sends some of them twice.
+fn pieces(random: &mut Random, items: &Value) -> Vec<Value> {
+    let mut result = Vec::new();
+    for item in items.as_array().unwrap() {
+        let start = super::convert::millis(&serde_json::from_value(item["start"].clone()).unwrap()).unwrap();
+        let step = item["stepSec"].as_i64().unwrap() * 1000;
+        let values = item["values"].as_array().unwrap();
+        let mut at = 0;
+        while at < values.len() {
+            let end = (at + 1 + random.below(17) as usize).min(values.len());
+            let mut piece = item.clone();
+            piece["start"] = json!(iso(start + at as i64 * step).unwrap());
+            piece["values"] = json!(values[at..end]);
+            for _ in 0..=random.below(3) / 2 {
+                result.insert(random.below(result.len() as u64 + 1) as usize, json!([piece]));
+            }
+            at = end;
+        }
+    }
+    result
 }
 
 /// The rows of a table as text.
@@ -70,16 +101,27 @@ fn cells(store: &Store, step: i64) -> i64 {
     store.with(|connection| Ok(connection.query_row("SELECT count(*) FROM metric_point WHERE step_sec = ?1", [step], |row| row.get(0))?)).unwrap()
 }
 
-fn assert_same_hours(plain: &Store, tidied: &Store, from: i64, to: i64) {
+fn assert_same(plain: &Store, tidied: &Store, from: i64, to: i64) {
     let is_close = |left: f64, right: f64| (left - right).abs() < 1e-6;
     for start in (from..to).step_by(HOUR as usize) {
         let known = |store: &Store| store.read(|view| view.known_sum(SERVICE, &query(), start, start + HOUR)).unwrap();
         let (left, right) = (known(plain), known(tidied));
         assert!(is_close(left.sum, right.sum) && left.known_ms == right.known_ms, "{start}: {left:?} {right:?}");
+        let highest = |store: &Store| {
+            let span = Span { agg: Aggregation::Max, window: HOUR, offset: 0, now: start + HOUR, min_known: 0.0, split: None };
+            store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap()
+        };
+        assert_eq!(highest(plain), highest(tidied), "{start}");
         for agg in [Aggregation::Avg, Aggregation::Max] {
             let span = Span { agg, window: HOUR, offset: 0, now: start + HOUR, min_known: 0.0, split: None };
             let read = |store: &Store| store.read(|view| view.metric(SERVICE, &cpu_query(), &span)).unwrap();
-            let (Answer::Known(left), Answer::Known(right)) = (read(plain), read(tidied)) else { panic!("{start} is unknown") };
+            let (left, right) = match (read(plain), read(tidied)) {
+                (Answer::Known(left), Answer::Known(right)) => (left, right),
+                (left, right) => {
+                    assert_eq!(left, right, "{start}");
+                    continue;
+                }
+            };
             assert!(is_close(left, right), "{agg:?} at {start}: {left} {right}");
         }
     }
@@ -91,41 +133,67 @@ fn condensing_changes_no_sum_no_average_and_no_highest_value() {
     let (plain, tidied, seldom) = (new_store(&dir), new_store(&other), new_store(&third));
     let mut random = Random(7);
     let hours = 20 * 24;
-    let mut late = Vec::new();
+    let mut sent = Vec::new();
     for hour in 0..hours {
         let start = START + hour * HOUR;
         let items = hour_of(&mut random, start);
-        // Some hours come a few hours or up to four days later.
+        // Some hours come up to 17 days later, in pieces, out of order and partly twice.
         if random.below(12) == 0 {
-            late.push((hour + 1 + random.below(96) as i64, items));
-            continue;
+            let late = START + (hour + 1 + random.below(17 * 24) as i64) * HOUR;
+            sent.extend(pieces(&mut random, &items).into_iter().zip(1..).map(|(piece, minutes)| (late + minutes * 11 * MINUTE, piece)));
+        } else {
+            sent.push((start + HOUR, items));
         }
-        late.push((hour, items));
     }
-    late.sort_by_key(|(hour, _)| *hour);
-    let end = START + (hours + 100) * HOUR;
-    for (hour, items) in late {
-        let now = START + (hour + 1) * HOUR;
+    sent.sort_by_key(|(now, _)| *now);
+    let end = START + (hours + 18 * 24) * HOUR;
+    let (mut tidied_at, mut tidied_times) = (START, 0);
+    for (now, items) in sent {
         take(&plain, items.clone(), now);
         take(&seldom, items.clone(), now);
-        assert_eq!(take(&tidied, items, now), 0);
-        if hour % 5 == 0 {
-            tidied.tidy(now).unwrap();
+        take(&tidied, items, now);
+        if now - tidied_at >= 5 * HOUR {
+            tidy(&tidied, now);
+            tidied_at = now;
+            tidied_times += 1;
+            // Where each kind of cell gives way to the next.
+            for age in [14 * DAY, 2 * DAY, 6 * HOUR].into_iter().filter(|_| tidied_times % 5 == 0) {
+                let from = (now - age - 3 * HOUR).max(START) / HOUR * HOUR;
+                assert_same(&plain, &tidied, from, from + 6 * HOUR);
+            }
         }
     }
-    assert_same_hours(&plain, &tidied, START, START + hours * HOUR);
-    tidied.tidy(end).unwrap();
-    assert_same_hours(&plain, &tidied, START, START + hours * HOUR);
-    assert_eq!(cells(&tidied, 60), cells_after(&plain, 60, end - 2 * DAY));
-    assert!(cells(&tidied, 300) > 0 && cells(&tidied, 3600) > 0 && cells(&tidied, 1800) > 0);
+    assert_same(&plain, &tidied, START, START + hours * HOUR);
+    tidy(&tidied, end);
+    assert_same(&plain, &tidied, START, START + hours * HOUR);
+    assert!(cells(&tidied, 3600) > 0 && cells(&tidied, 1800) > 0);
 
-    // Twenty days without tidying end up the same, and doing it twice changes nothing.
-    seldom.tidy(end).unwrap();
-    assert_eq!(dump(&seldom, "metric_point"), dump(&tidied, "metric_point"));
-    assert_eq!(dump(&seldom, "usual"), dump(&tidied, "usual"));
+    // Weeks without tidying end up the same, and doing it twice changes nothing.
+    tidy(&seldom, end);
+    // What is too old goes a day after a break.
+    let end = end + DAY;
+    tidy(&seldom, end);
+    tidy(&tidied, end);
+    assert_same(&plain, &seldom, START, START + hours * HOUR);
+    for table in ["metric_point", "usual"] {
+        assert_eq!(dump(&seldom, table), dump(&tidied, table), "{table}");
+    }
     let before = dump(&tidied, "metric_point");
-    tidied.tidy(end).unwrap();
+    tidy(&tidied, end);
     assert_eq!(dump(&tidied, "metric_point"), before);
+}
+
+#[test]
+fn every_length_is_kept_as_long_as_it_should_be() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let now = START + 16 * DAY;
+    for day in 0..16 {
+        take(&store, json!([requests(START + day * DAY, 60, &[Some(1.0); 1440])]), now);
+    }
+    tidy(&store, now);
+    assert_eq!((cells(&store, 60), cells(&store, 300), cells(&store, 3600)), (2 * 1440, 12 * 288, 2 * 24));
+    assert_eq!(cells_after(&store, 60, now - 2 * DAY - 1), 2 * 1440);
 }
 
 fn cells_after(store: &Store, step: i64, after: i64) -> i64 {
@@ -140,7 +208,7 @@ fn a_condensed_cell_doesnt_claim_more_than_was_read() {
     let store = new_store(&dir);
     take(&store, json!([requests(START, 60, &[Some(10.0)]), requests(START + 4 * MINUTE, 60, &[Some(1.0)]), cpu(START + MINUTE, 60, &[Some(0.9)])]), START);
     take(&store, json!([cpu(START + 5 * MINUTE, 60, &[Some(0.1)])]), START);
-    store.tidy(START + 3 * DAY).unwrap();
+    tidy(&store, START + 3 * DAY);
     assert_eq!((cells(&store, 60), cells(&store, 300), cells(&store, 1800)), (0, 2, 0));
     let now = START + 5 * MINUTE;
     assert_eq!(sum(&store, 5 * MINUTE, now), Answer::Unknown(Why::PartlyRead));
@@ -157,7 +225,7 @@ fn a_half_hour_is_kept_only_if_most_of_it_was_read_and_is_made_anew_when_more_co
     let dir = TempDir::new();
     let store = new_store(&dir);
     take(&store, json!([requests(START, 60, &[Some(1.0); 23])]), START);
-    store.tidy(START + HOUR).unwrap();
+    tidy(&store, START + HOUR);
     assert_eq!(cells(&store, 1800), 0);
     take(&store, json!([requests(START + 23 * MINUTE, 60, &[Some(1.0)])]), START + HOUR);
     assert_eq!(cells(&store, 1800), 1, "24 of 30 minutes");
@@ -174,20 +242,112 @@ fn what_comes_after_its_time_was_condensed_replaces_it_only_if_it_knows_as_much(
         let store = new_store(&dir);
         let now = START + days * DAY;
         take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
-        store.tidy(now).unwrap();
-        let read = || store.read(|view| view.known_sum(SERVICE, &query(), START, START + HOUR)).unwrap();
-        assert_eq!((read().sum, read().known_ms), (60.0, HOUR));
-        assert!(take(&store, json!([requests(START, 60, &[Some(9.0)])]), now) > 0, "one minute can't replace a longer cell");
-        assert_eq!((read().sum, read().known_ms, cells(&store, 60)), (60.0, HOUR, 0));
-        assert_eq!(take(&store, json!([requests(START, 60, &[Some(2.0); 60])]), now), 0);
-        assert_eq!((read().sum, read().known_ms, cells(&store, 60)), (120.0, HOUR, 0));
+        tidy(&store, now);
+        let hour = || known(&store, START, START + HOUR);
+        assert_eq!(hour(), (60.0, HOUR));
+
+        take(&store, json!([requests(START, 60, &[Some(9.0)])]), now);
+        assert_eq!(hour(), (60.0, HOUR), "one minute hides no longer cell");
+        tidy(&store, now + 2 * DAY);
+        assert_eq!((hour(), cells(&store, 60)), ((60.0, HOUR), 0));
+
+        take(&store, json!([requests(START, 60, &[Some(2.0); 60])]), now + 2 * DAY);
+        assert_eq!(hour(), (120.0, HOUR));
+        tidy(&store, now + 4 * DAY);
+        assert_eq!((hour(), cells(&store, 60)), ((120.0, HOUR), 0));
         let half: f64 =
             store.with(|connection| Ok(connection.query_row("SELECT sum(value) FROM metric_point WHERE step_sec = 1800", [], |row| row.get(0))?)).unwrap();
         assert_eq!(half, 120.0);
-        // Time that nothing was known about.
-        assert_eq!(take(&store, json!([requests(START + HOUR, 60, &[Some(3.0); 30])]), now), 0);
-        assert_eq!(store.read(|view| view.known_sum(SERVICE, &query(), START, START + 2 * HOUR)).unwrap().sum, 210.0);
     }
+}
+
+#[test]
+fn it_doesnt_matter_how_late_values_are_cut_into_batches() {
+    for days in [3, 20] {
+        for cut in 1..5 {
+            let dir = TempDir::new();
+            let store = new_store(&dir);
+            let now = START + days * DAY;
+            tidy(&store, now);
+            take(&store, json!([requests(now, 60, &[Some(1.0)])]), now);
+            tidy(&store, now);
+            take(&store, json!([requests(START, 60, &vec![Some(1.0); cut])]), now);
+            tidy(&store, now + HOUR);
+            take(&store, json!([requests(START + cut as i64 * MINUTE, 60, &vec![Some(1.0); 5 - cut])]), now + HOUR);
+            assert_eq!(known(&store, START, START + HOUR), (5.0, 5 * MINUTE));
+            // Waits a day for more, then goes the usual way.
+            tidy(&store, now + DAY);
+            assert_eq!((known(&store, START, START + HOUR), cells(&store, 60)), ((5.0, 5 * MINUTE), 6));
+            tidy(&store, now + 26 * HOUR);
+            assert_eq!((known(&store, START, START + HOUR), cells(&store, 60)), ((5.0, 5 * MINUTE), 1));
+        }
+    }
+}
+
+#[test]
+fn a_clock_that_was_ahead_costs_no_new_value() {
+    for ahead in [10 * DAY, 20 * DAY] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let now = START + 30 * DAY;
+        take(&store, json!([requests(now - HOUR, 60, &[Some(1.0); 60])]), now);
+        tidy(&store, now);
+        tidy(&store, now + ahead);
+        for minute in 0..60 {
+            let at = now + minute * MINUTE;
+            take(&store, json!([requests(at, 60, &[Some(1.0)])]), at + MINUTE);
+            if minute % 20 == 7 {
+                tidy(&store, at + MINUTE);
+            }
+        }
+        assert_eq!(known(&store, now - HOUR, now + HOUR), (120.0, 2 * HOUR));
+        assert_eq!(cells(&store, 60), 60, "the new minutes are kept as minutes");
+        assert_eq!(tidied_day(&store), Some(now / DAY), "the right day is tidied too");
+        tidy(&store, now + 3 * DAY);
+        assert_eq!((known(&store, now - HOUR, now + HOUR), cells(&store, 60)), ((120.0, 2 * HOUR), 0));
+    }
+}
+
+#[test]
+fn a_late_minute_hides_nothing_while_the_disk_is_full() {
+    for days in [3, 20] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let now = START + days * DAY;
+        take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
+        tidy(&store, now);
+        store.fill_up();
+        take(&store, json!([requests(START, 60, &[Some(1.0)])]), now);
+        assert!(store.waiting_since().is_some());
+        assert_eq!(known(&store, START, START + HOUR), (60.0, HOUR));
+    }
+}
+
+#[test]
+fn a_disk_that_fills_up_while_tidying_loses_nothing() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    take(&store, json!([requests(START, 60, &[Some(1.0); 1440])]), START);
+    store.fill_up();
+    assert!(!store.tidy(START + 20 * DAY).unwrap());
+    assert_eq!(known(&store, START, START + DAY), (1440.0, DAY));
+}
+
+#[test]
+fn a_piece_that_fails_leaves_everything_as_it_was() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
+    let before = dump(&store, "metric_point");
+    let run = |sql: &str| store.with(|connection| Ok(connection.execute_batch(sql)?)).unwrap();
+    run("CREATE TRIGGER fails BEFORE DELETE ON metric_point BEGIN SELECT raise(ABORT, 'made up'); END");
+    // Half hours are made first, on their own. So it is the second round that fails halfway.
+    assert!(store.tidy(START + 3 * DAY).is_err());
+    let after: Vec<_> = dump(&store, "metric_point").into_iter().filter(|row| !row.contains("Integer(1800)")).collect();
+    assert_eq!(after, before);
+    run("DROP TRIGGER fails");
+    tidy(&store, START + 3 * DAY);
+    assert_eq!((known(&store, START, START + HOUR), cells(&store, 60)), ((60.0, HOUR), 0));
 }
 
 #[test]
@@ -219,13 +379,44 @@ fn what_is_too_old_goes_and_what_goes_on_stays() {
 }
 
 #[test]
+fn a_clock_that_was_far_ahead_deletes_nothing() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    take(&store, json!([requests(START, 3600, &[Some(1.0)])]), START);
+    tidy(&store, START + DAY);
+    tidy(&store, START + 200 * DAY);
+    tidy(&store, START + 2 * DAY);
+    assert_eq!(count(&store, "metric_point"), 1);
+    // After a real break it goes a day later.
+    tidy(&store, START + 200 * DAY);
+    tidy(&store, START + 201 * DAY);
+    assert_eq!(count(&store, "metric_point"), 0);
+}
+
+#[test]
+fn late_values_that_never_stop_are_folded_after_a_week() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let begin = START + 30 * DAY;
+    take(&store, json!([requests(begin - HOUR, 60, &[Some(1.0); 60])]), begin);
+    tidy(&store, begin);
+    for hour in 1..=8 * 24 {
+        let now = begin + hour * HOUR;
+        take(&store, json!([requests(START + hour * HOUR, 60, &[Some(1.0); 60])]), now);
+        tidy(&store, now);
+        assert!(cells(&store, 60) <= 60 * (7 * 24 + 1));
+    }
+    assert_eq!(known(&store, START, begin), (60.0 * (8.0 * 24.0 + 1.0), (8 * 24 + 1) * HOUR));
+}
+
+#[test]
 fn half_hours_go_after_35_days() {
     let dir = TempDir::new();
     let store = new_store(&dir);
     take(&store, json!([requests(START, 1800, &[Some(1.0), Some(2.0)])]), START);
-    store.tidy(START + 35 * DAY).unwrap();
+    tidy(&store, START + 35 * DAY);
     assert_eq!(cells(&store, 1800), 2);
-    store.tidy(START + 36 * DAY).unwrap();
+    tidy(&store, START + 36 * DAY);
     assert_eq!(cells(&store, 1800), 0);
 }
 
@@ -235,7 +426,7 @@ fn the_table_of_usual_values_says_what_reading_says() {
         let dir = TempDir::new();
         let store = new_store(&dir);
         let mut random = Random(days as u64);
-        let values: Vec<Option<f64>> = (0..days * 48 + 9).map(|_| (random.below(20) > 0).then(|| random.below(500) as f64)).collect();
+        let values: Vec<Option<f64>> = (0..days * 48 + 9).map(|_| (days == 30 || random.below(20) > 0).then(|| random.below(500) as f64)).collect();
         take(&store, json!([requests(START, 1800, &values)]), START);
         let now = START + days * DAY + 9 * HOUR / 2;
         store.tidy(now).unwrap();
@@ -257,6 +448,8 @@ fn the_table_of_usual_values_says_what_reading_says() {
             assert!(learnt || read.is_none());
         }
         assert_eq!(count(&store, "usual") > 48, days >= 28, "all weekdays once there are 28 days");
+        let most: i64 = store.with(|connection| Ok(connection.query_row("SELECT max(days) FROM usual", [], |row| row.get(0))?)).unwrap();
+        assert!(most <= days, "today isn't over yet");
     }
 }
 
@@ -331,36 +524,36 @@ fn tidying_that_is_killed_again_and_again_ends_up_the_same() {
     std::fs::copy(&path, &calm).unwrap();
     let now = START + (DAYS + 80) * DAY;
     let calm = Store::open(&calm).unwrap();
-    let mut stopped = 0;
-    let mut before = None;
-    for round in 0..30 {
+    let (mut halfway, mut before) = (0, Vec::new());
+    for round in 0..40 {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "store::condense_tests::tidies_until_killed", "--ignored"])
             .env(KILLED, &path)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        // Long enough to get going, too short to finish at once.
-        std::thread::sleep(Duration::from_millis(60 + round * 5));
-        stopped += u32::from(child.try_wait().unwrap().is_none());
+        // As soon as it got further than the one before, and then a little more.
+        let watching = rusqlite::Connection::open(&path).unwrap();
+        let far = || watching.query_row("SELECT group_concat(value_json) FROM setting", [], |row| row.get::<_, Option<String>>(0)).unwrap_or_default();
+        let from = far();
+        while far() == from && child.try_wait().unwrap().is_none() {}
+        std::thread::sleep(Duration::from_millis(round % 5));
+        drop(watching);
         child.kill().unwrap();
         child.wait().unwrap();
         let store = Store::open(&path).unwrap();
         if tidied_day(&store).is_some() {
             break;
         }
-        // Nothing is lost or counted twice in between either.
-        if round % 6 == 0 {
-            let recent = START + (DAYS - 4) * DAY;
-            assert_same_hours(&calm, &store, recent, recent + DAY);
-        }
         let done = dump(&store, "setting");
-        if before.as_ref() == Some(&done) {
-            continue;
+        if done != before {
+            // It got further and isn't finished. Nothing is lost or counted twice in between either.
+            halfway += 1;
+            assert_same(&calm, &store, START + (halfway % DAYS) * DAY, START + (halfway % DAYS + 1) * DAY);
+            before = done;
         }
-        before = Some(done);
     }
-    assert!(stopped >= 3, "only {stopped} were stopped in the middle");
+    assert!(halfway >= 3, "stopped only {halfway} times in the middle");
     let store = Store::open(&path).unwrap();
     store.tidy(now).unwrap();
     calm.tidy(now).unwrap();

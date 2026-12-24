@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::cells::USUAL_STEP;
 use super::condense::Condensing;
@@ -16,6 +16,8 @@ const KEEP_HALF_HOURS: i64 = 35 * DAY;
 const DAYS_OF_A_WEEK: i64 = 7;
 /// The UTC day whose tidying is finished.
 const TIDIED: &str = "records.tidied_day";
+/// In days. More than this since the last tidying is a break.
+const LONGEST_JUMP: i64 = 2;
 /// A lock goes to whoever asks first. Without a pause that would always be the tidying itself.
 const PAUSE: Duration = Duration::from_millis(1);
 
@@ -35,30 +37,35 @@ impl Store {
 
     fn tidy_all(&self, now: i64) -> Result<(), StoreError> {
         let all = self.with(|connection| {
-            let mut query = connection.prepare("SELECT id, metric FROM metric_series ORDER BY id")?;
-            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok(rows.collect::<Result<Vec<(i64, String)>, _>>()?)
+            let mut query = connection.prepare("SELECT id FROM metric_series ORDER BY id")?;
+            Ok(query.query_map([], |row| row.get(0))?.collect::<Result<Vec<i64>, _>>()?)
         })?;
-        let mut series = Vec::new();
-        for (id, metric) in all {
-            // A name that a later version no longer knows can't be condensed, but it still grows too old.
-            series.push((id, kind_of(&metric)?.map(|kind| kind.is_count)));
+        for series in &all {
+            while self.piece(|connection| match is_count(connection, *series)? {
+                Some(is_count) => Condensing { connection, series: *series, is_count }.go_on(now),
+                None => Ok(false),
+            })? {}
         }
-        for (id, is_count) in &series {
-            let Some(is_count) = *is_count else { continue };
-            while self.piece(|connection| Condensing { connection, series: *id, is_count }.go_on(now))? {}
-        }
+        // Not "or later": if the clock was ahead, its day must not keep the right one from being tidied.
         let day = now.div_euclid(DAY);
-        if self.setting::<i64>(TIDIED)?.is_some_and(|tidied| tidied >= day) {
+        let tidied = self.setting::<i64>(TIDIED)?;
+        if tidied == Some(day) {
             return Ok(());
         }
-        for (id, is_count) in &series {
+        // After a long break the clock can also be wrong, and what is deleted stays deleted. So that waits for the next day.
+        let can_delete = tidied.is_none_or(|tidied| day - tidied <= LONGEST_JUMP);
+        for series in &all {
             self.piece(|connection| {
-                remove_old_points(connection, *id, now)?;
-                if let Some(is_count) = is_count { write_usual(connection, *id, *is_count, now) } else { Ok(()) }
+                if can_delete {
+                    remove_old_points(connection, *series, now)?;
+                }
+                let is_count = is_count(connection, *series)?;
+                is_count.map_or(Ok(()), |is_count| write_usual(connection, *series, is_count, now))
             })?;
         }
-        self.piece(|connection| remove_old_records(connection, now))?;
+        if can_delete {
+            self.piece(|connection| remove_old_records(connection, now))?;
+        }
         self.save_setting(TIDIED, &day)
     }
 
@@ -73,6 +80,15 @@ impl Store {
         std::thread::sleep(PAUSE);
         result
     }
+}
+
+/// Asked anew in every piece: in between a service can be removed and its number go to a series of another kind.
+///
+/// None if there is no such series, or for a name that a later version no longer knows. That one can't be condensed, but it still grows too old.
+fn is_count(connection: &Connection, series: i64) -> Result<Option<bool>, StoreError> {
+    let mut query = connection.prepare_cached("SELECT metric FROM metric_series WHERE id = ?1")?;
+    let metric: Option<String> = query.query_row([series], |row| row.get(0)).optional()?;
+    Ok(metric.map(|metric| kind_of(&metric)).transpose()?.flatten().map(|kind| kind.is_count))
 }
 
 fn remove_old_points(connection: &Connection, series: i64, now: i64) -> Result<(), StoreError> {
@@ -123,7 +139,6 @@ fn weekday(time: i64) -> i64 {
 /// None if the store was never tidied.
 #[cfg(test)]
 pub(super) fn tidied_day(store: &Store) -> Option<i64> {
-    use rusqlite::OptionalExtension;
     let read = |connection: &mut Connection| {
         Ok(connection.query_row("SELECT CAST(value_json AS INTEGER) FROM setting WHERE name = ?1", [TIDIED], |row| row.get(0)).optional()?)
     };

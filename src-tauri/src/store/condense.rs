@@ -2,65 +2,111 @@
 //!
 //! The finer cells go in the same transaction that writes the longer one, so nothing is ever counted twice or lost.
 //! Half hours are an extra copy for the usual value. They are made as soon as a half hour is over.
+//!
+//! A longer cell doesn't remember which minutes it is made of. So what comes days late can't be added to it: whoever knows more counts.
+//! For that not to depend on how the late values were cut into batches, nothing is folded until a day has passed without any.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::StoreError;
-use super::convert::{DAY, HOUR, MINUTE};
+use super::cells::{Cell, FIVE_MINUTES, USUAL_STEP, slot, survivors};
+use super::convert::{DAY, HOUR, MINUTE, from_json, json_of};
 
-const FIVE_MINUTES: i64 = 5 * MINUTE;
-const HALF_HOUR: i64 = 30 * MINUTE;
-/// How long the finer cells stay before they are folded into the longer ones.
-const FOLDS: [Fold; 2] = [Fold { from: MINUTE, into: FIVE_MINUTES, after: 2 * DAY }, Fold { from: FIVE_MINUTES, into: HOUR, after: 14 * DAY }];
-/// Of days without running one is caught up at a time, so that others get their turn in between.
-const AT_ONCE: i64 = DAY;
-/// Up to when a series was condensed. Followed by the number of the series.
+const KEEP_MINUTES: i64 = 2 * DAY;
+const KEEP_FIVE_MINUTES: i64 = 14 * DAY;
+/// Late values are folded once none has come for this long.
+const QUIET: i64 = DAY;
+/// Or once they have been coming for this long.
+const LONGEST_WAIT: i64 = 7 * DAY;
+/// After a long break a week is caught up at a time, so that others get their turn in between.
+const AT_ONCE: i64 = 7 * DAY;
+/// How far a series is. Followed by its number.
 pub(super) const CONDENSED: &str = "records.condensed.";
 
-struct Fold {
-    from: i64,
-    into: i64,
-    after: i64,
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Progress {
+    /// Up to here the half hours were made.
+    to: i64,
+    /// What was old enough at this moment was folded. Behind `to` only while late values wait.
+    folded: i64,
+    late: Option<Late>,
 }
 
-impl Fold {
-    /// Slots that end no later than this are folded.
-    fn until(&self, condensed_to: i64) -> i64 {
-        slot(condensed_to.saturating_sub(self.after), self.into)
+/// When values came for a time whose finer cells are already gone.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Late {
+    first: i64,
+    last: i64,
+}
+
+impl Late {
+    /// A clock that was set back must not make them wait for ever.
+    fn waits(&self, now: i64) -> bool {
+        (0..QUIET).contains(&now.saturating_sub(self.last)) && (0..LONGEST_WAIT).contains(&now.saturating_sub(self.first))
     }
+}
+
+/// Cells that end no later than this were already made into longer ones.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Folded {
+    pub minutes: i64,
+    pub five_minutes: i64,
+}
+
+impl Folded {
+    pub const NOTHING: Self = Self { minutes: i64::MIN, five_minutes: i64::MIN };
+
+    fn at(condensed_to: i64) -> Self {
+        Self {
+            minutes: slot(condensed_to.saturating_sub(KEEP_MINUTES), FIVE_MINUTES),
+            five_minutes: slot(condensed_to.saturating_sub(KEEP_FIVE_MINUTES), HOUR),
+        }
+    }
+
+    pub fn of(connection: &Connection, series: i64) -> Result<Self, StoreError> {
+        Ok(progress(connection, series)?.map_or(Self::NOTHING, |progress| Self::at(progress.folded)))
+    }
+
+    /// Whether a longer cell counts although there are finer ones inside it that know this much.
+    ///
+    /// Usually the finer ones win. But where they were folded, or if the cell has gaps, which only condensing makes, they are late ones.
+    pub fn outknows(&self, long: &Cell, finer_known: i64) -> bool {
+        let until = if long.step == FIVE_MINUTES { self.minutes } else { self.five_minutes };
+        long.known > finer_known && (long.known < long.step || long.to <= until)
+    }
+}
+
+/// None if it was never condensed.
+fn progress(connection: &Connection, series: i64) -> Result<Option<Progress>, StoreError> {
+    let mut query = connection.prepare_cached("SELECT value_json FROM setting WHERE name = ?1 || ?2")?;
+    let text: Option<String> = query.query_row(params![CONDENSED, series], |row| row.get(0)).optional()?;
+    text.map(|text| from_json(&text)).transpose()
 }
 
 /// What several cells are together.
 #[derive(Clone, Copy, Default)]
 struct Sum {
-    /// Of a gauge every value times the seconds it stands for.
+    /// Of a gauge every value times the time it stands for.
     total: f64,
     peak: Option<f64>,
     known: i64,
 }
 
 impl Sum {
-    fn with(self, row: &Point, is_count: bool) -> Self {
+    fn with(self, cell: &Cell, is_count: bool) -> Self {
         #[expect(clippy::cast_precision_loss, reason = "a cell is at most a day long")]
-        let weight = if is_count { 1.0 } else { row.known as f64 };
-        let peak = row.peak.unwrap_or(row.value);
-        Self { total: self.total + row.value * weight, peak: Some(self.peak.map_or(peak, |other| other.max(peak))), known: self.known + row.known }
+        let weight = if is_count { 1.0 } else { cell.known as f64 };
+        let peak = cell.peak.unwrap_or(cell.value);
+        Self { total: self.total + cell.value * weight, peak: Some(self.peak.map_or(peak, |other| other.max(peak))), known: self.known + cell.known }
     }
 
     fn value(&self, is_count: bool) -> f64 {
         #[expect(clippy::cast_precision_loss, reason = "a cell is at most a day long")]
         if is_count { self.total } else { self.total / self.known as f64 }
     }
-}
-
-struct Point {
-    /// The start of the cell, also for a gauge.
-    from: i64,
-    value: f64,
-    peak: Option<f64>,
-    known: i64,
 }
 
 /// One series and how its times are meant.
@@ -71,55 +117,53 @@ pub(super) struct Condensing<'a> {
     pub is_count: bool,
 }
 
-fn slot(time: i64, step: i64) -> i64 {
-    time.div_euclid(step) * step
-}
-
 impl Condensing<'_> {
     /// Condenses one piece of time. The caller has opened a transaction and calls again until this says that nothing is left.
     pub fn go_on(&self, now: i64) -> Result<bool, StoreError> {
-        let before = self.condensed_to()?;
-        let Some(start) = before.map_or_else(|| self.oldest(), |before| Ok(Some(before)))? else { return Ok(false) };
-        if start >= now {
-            return Ok(false);
-        }
+        let before = progress(self.connection, self.series)?;
+        // If the clock was ahead, go back with it. Otherwise everything new would pass for late.
+        let Some(start) = before.map_or_else(|| self.oldest(), |before| Ok(Some(before.to)))?.map(|start| start.min(now)) else { return Ok(false) };
         let to = now.min(start.saturating_add(AT_ONCE));
-        self.write_halves(slot(start, HALF_HOUR), slot(to, HALF_HOUR))?;
-        for fold in &FOLDS {
-            self.fold(fold, None, fold.until(to))?;
+        self.write_halves(slot(start, USUAL_STEP), slot(to, USUAL_STEP))?;
+
+        let done = before.map(|before| before.folded.min(now));
+        if let Some(before) = before.filter(|before| before.late.is_some_and(|late| late.waits(now))) {
+            self.save(Progress { to, folded: before.folded.min(now), ..before })?;
+            return Ok(to < now);
         }
-        self.connection
-            .prepare_cached("INSERT INTO setting (name, value_json) VALUES (?1 || ?2, ?3) ON CONFLICT (name) DO UPDATE SET value_json = excluded.value_json")?
-            .execute(params![CONDENSED, self.series, to.to_string()])?;
+        let (folded, until) = (done.map_or(Folded::NOTHING, Folded::at), Folded::at(to));
+        // Late values can lie anywhere before.
+        let from = if before.is_some_and(|before| before.late.is_none()) { folded } else { Folded::NOTHING };
+        let mut kept = self.fold(MINUTE, FIVE_MINUTES, (from.minutes, until.minutes), &folded)?;
+        kept += self.fold(FIVE_MINUTES, HOUR, (from.five_minutes, until.five_minutes), &folded)?;
+        if kept > 0 {
+            log::warn!("{kept} condensed cells were kept, because they know more than what came late");
+        }
+        self.save(Progress { to, folded: to, late: None })?;
         Ok(to < now)
     }
 
-    /// New cells came. Where time was condensed already, its longer cells are made anew.
-    ///
-    /// Returns how many longer cells were kept because they know more than what came late.
-    pub fn came_late(&self, step: i64, times: impl Iterator<Item = i64>) -> Result<usize, StoreError> {
-        let Some(condensed_to) = self.condensed_to()? else { return Ok(0) };
-        let mut slots: BTreeSet<i64> = times.map(|at| slot(self.start_of(at, step), HALF_HOUR)).collect();
-        slots.retain(|half| *half < condensed_to);
-        for half in &slots {
-            if half + HALF_HOUR <= condensed_to {
-                self.write_halves(*half, half + HALF_HOUR)?;
-            }
+    /// New cells came. Where a half hour is over already it is made anew, and what came too late to be condensed is noted.
+    pub fn came(&self, starts: impl Iterator<Item = i64>, now: i64) -> Result<(), StoreError> {
+        let Some(before) = progress(self.connection, self.series)? else { return Ok(()) };
+        let condensed_to = before.to.min(now);
+        let is_over = |half: &i64| half + USUAL_STEP <= condensed_to;
+        let halves: BTreeSet<i64> = starts.map(|start| slot(start, USUAL_STEP)).filter(is_over).collect();
+        for half in &halves {
+            self.write_halves(*half, half + USUAL_STEP)?;
         }
-        let hours: BTreeSet<i64> = slots.into_iter().map(|half| slot(half, HOUR)).collect();
-        let mut kept = 0;
-        for fold in &FOLDS {
-            for hour in &hours {
-                kept += self.fold(fold, Some(*hour), fold.until(condensed_to).min(hour + HOUR))?;
-            }
+        if halves.first().is_some_and(|half| *half < Folded::at(before.folded.min(now)).minutes) {
+            let first = before.late.map_or(now, |late| late.first);
+            self.save(Progress { late: Some(Late { first, last: now }), ..before })?;
         }
-        Ok(kept)
+        Ok(())
     }
 
-    /// None if it was never condensed.
-    fn condensed_to(&self) -> Result<Option<i64>, StoreError> {
-        let mut query = self.connection.prepare_cached("SELECT CAST(value_json AS INTEGER) FROM setting WHERE name = ?1 || ?2")?;
-        Ok(query.query_row(params![CONDENSED, self.series], |row| row.get(0)).optional()?)
+    fn save(&self, progress: Progress) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached("INSERT INTO setting (name, value_json) VALUES (?1 || ?2, ?3) ON CONFLICT (name) DO UPDATE SET value_json = excluded.value_json")?
+            .execute(params![CONDENSED, self.series, json_of(&progress)?])?;
+        Ok(())
     }
 
     fn oldest(&self) -> Result<Option<i64>, StoreError> {
@@ -127,13 +171,9 @@ impl Condensing<'_> {
         for step in [MINUTE, FIVE_MINUTES] {
             let mut query = self.connection.prepare_cached("SELECT min(at_ms) FROM metric_point WHERE series_id = ?1 AND step_sec = ?2")?;
             let at: Option<i64> = query.query_row([self.series, step / 1000], |row| row.get(0))?;
-            oldest = oldest.into_iter().chain(at.map(|at| self.start_of(at, step))).min();
+            oldest = oldest.into_iter().chain(at.map(|at| at - self.at_of(0, step))).min();
         }
         Ok(oldest)
-    }
-
-    fn start_of(&self, at: i64, step: i64) -> i64 {
-        if self.is_count { at } else { at - step }
     }
 
     fn at_of(&self, start: i64, step: i64) -> i64 {
@@ -141,88 +181,83 @@ impl Condensing<'_> {
     }
 
     /// The cells that begin in [from, to).
-    fn points(&self, step: i64, from: i64, to: i64) -> Result<Vec<Point>, StoreError> {
+    fn cells(&self, step: i64, from: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
         let mut query = self.connection.prepare_cached(
             "SELECT at_ms, value, peak, known_sec FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms >= ?3 AND at_ms < ?4 ORDER BY at_ms",
         )?;
         let shift = self.at_of(0, step);
         let rows = query.query_map([self.series, step / 1000, from.saturating_add(shift), to.saturating_add(shift)], |row| {
-            Ok(Point { from: row.get::<_, i64>(0)? - shift, value: row.get(1)?, peak: row.get(2)?, known: row.get(3)? })
+            let from = row.get::<_, i64>(0)? - shift;
+            Ok(Cell { from, to: from + step, step, value: row.get(1)?, peak: row.get(2)?, known: row.get::<_, i64>(3)? * 1000 })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Half hours of which at least 80 % was read. One that exists stays unless the new one knows at least as much.
     fn write_halves(&self, from: i64, to: i64) -> Result<(), StoreError> {
-        let minutes = self.points(MINUTE, from, to)?;
-        let covered: BTreeSet<i64> = minutes.iter().map(|point| slot(point.from, FIVE_MINUTES)).collect();
-        let fives = self.points(FIVE_MINUTES, from, to)?;
-        let visible = minutes.iter().chain(fives.iter().filter(|point| !covered.contains(&slot(point.from, FIVE_MINUTES))));
-        for (start, sum) in self.sums(visible, HALF_HOUR) {
-            if sum.known * 1000 * 5 >= HALF_HOUR * 4 && sum.known >= self.known_of(start, HALF_HOUR)? {
-                self.write(start, HALF_HOUR, &sum)?;
+        if from >= to {
+            return Ok(());
+        }
+        let mut around = Vec::new();
+        for step in [MINUTE, FIVE_MINUTES, HOUR] {
+            around.extend(self.cells(step, slot(from, HOUR), slot(to - 1, HOUR) + HOUR)?);
+        }
+        let finer = survivors(around, &Folded::of(self.connection, self.series)?).into_iter();
+        let finer: Vec<Cell> = finer.filter(|cell| cell.step < USUAL_STEP && (from..to).contains(&cell.from)).collect();
+        for (start, sum) in self.sums(&finer, USUAL_STEP) {
+            let known = self.cells(USUAL_STEP, start, start + 1)?.first().map_or(0, |half| half.known);
+            if sum.known * 5 >= USUAL_STEP * 4 && sum.known >= known {
+                self.write(start, USUAL_STEP, &sum)?;
             }
         }
         Ok(())
     }
 
-    /// Folds what begins before `until`, or only one hour of it that was folded before.
-    fn fold(&self, fold: &Fold, late: Option<i64>, until: i64) -> Result<usize, StoreError> {
-        let from = late.unwrap_or(i64::MIN);
+    /// Replaces the shorter cells that begin in a span by longer ones. Returns how many longer cells were kept because they know more.
+    fn fold(&self, step: i64, into: i64, (from, until): (i64, i64), done: &Folded) -> Result<usize, StoreError> {
         if from >= until {
             return Ok(0);
         }
-        let points = self.points(fold.from, from, until)?;
-        if points.is_empty() {
+        let cells = self.cells(step, from, until)?;
+        if cells.is_empty() {
             return Ok(0);
         }
         let mut kept = 0;
-        for (start, sum) in self.sums(points.iter(), fold.into) {
-            // What was folded before can't be taken apart to add a piece. So the one that knows more stays.
-            // On the regular way there is at most a longer cell of the provider, which gave way to the finer ones all along.
-            let known = if late.is_some() { self.known_of(start, fold.into)? } else { 0 };
-            let is_better = sum.known > known || sum.known * 1000 >= fold.into;
-            if is_better {
-                self.write(start, fold.into, &sum)?;
-            } else {
+        for (start, sum) in self.sums(&cells, into) {
+            if self.cells(into, start, start + into)?.iter().any(|long| done.outknows(long, sum.known.min(into))) {
                 kept += 1;
+            } else {
+                self.write(start, into, &sum)?;
             }
         }
-        let shift = self.at_of(0, fold.from);
-        self.connection.prepare_cached("DELETE FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms >= ?3 AND at_ms < ?4")?.execute([
+        let shift = self.at_of(0, step);
+        self.connection.prepare_cached("DELETE FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms >= ?3 AND at_ms < ?4")?.execute(params![
             self.series,
-            fold.from / 1000,
+            step / 1000,
             from.saturating_add(shift),
-            until.saturating_add(shift),
+            until.saturating_add(shift)
         ])?;
         Ok(kept)
     }
 
-    fn sums<'p>(&self, points: impl Iterator<Item = &'p Point>, step: i64) -> BTreeMap<i64, Sum> {
+    fn sums(&self, cells: &[Cell], step: i64) -> BTreeMap<i64, Sum> {
         let mut sums: BTreeMap<i64, Sum> = BTreeMap::new();
-        for point in points {
-            let sum = sums.entry(slot(point.from, step)).or_default();
-            *sum = sum.with(point, self.is_count);
+        for cell in cells {
+            let sum = sums.entry(slot(cell.from, step)).or_default();
+            *sum = sum.with(cell, self.is_count);
         }
         sums
     }
 
-    /// In seconds. Zero if there is no such cell.
-    fn known_of(&self, start: i64, step: i64) -> Result<i64, StoreError> {
-        let mut query = self.connection.prepare_cached("SELECT known_sec FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms = ?3")?;
-        Ok(query.query_row([self.series, step / 1000, self.at_of(start, step)], |row| row.get(0)).optional()?.unwrap_or(0))
-    }
-
     fn write(&self, start: i64, step: i64, sum: &Sum) -> Result<(), StoreError> {
-        let peak = sum.peak.filter(|_| !self.is_count);
         // A gauge can be measured twice within a minute.
-        let known = sum.known.min(step / 1000);
+        let known = sum.known.min(step) / 1000;
         self.connection
             .prepare_cached(
                 "INSERT INTO metric_point (series_id, step_sec, at_ms, value, peak, known_sec) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = excluded.peak, known_sec = excluded.known_sec",
             )?
-            .execute(params![self.series, step / 1000, self.at_of(start, step), sum.value(self.is_count), peak, known])?;
+            .execute(params![self.series, step / 1000, self.at_of(start, step), sum.value(self.is_count), sum.peak, known])?;
         Ok(())
     }
 }

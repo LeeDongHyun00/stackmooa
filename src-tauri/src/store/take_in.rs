@@ -48,8 +48,6 @@ pub struct TakenIn {
 pub struct Skipped {
     /// The map comes with a later piece. The cursor of the collector is stored all the same.
     pub topology: usize,
-    /// Longer cells that were kept because they know more than the finer ones that came days late.
-    pub late: usize,
 }
 
 /// Why nothing of a batch was stored.
@@ -98,7 +96,7 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
         match item {
             IngestItem::Topology(_) => skipped.topology += 1,
             IngestItem::Objects(list) => write_objects(connection, service_id, list)?,
-            IngestItem::Metric(series) => skipped.late += write_series(connection, service_id, series)?,
+            IngestItem::Metric(series) => write_series(connection, service_id, series, sent)?,
             IngestItem::Fact(fact) => write_fact(connection, service_id, fact)?,
             IngestItem::Event(event) => write_event(connection, service_id, event)?,
             // Two answers for one place in one batch are one step in time: only the last one counts.
@@ -124,7 +122,7 @@ fn optional_time(time: Option<&IsoTime>) -> Result<Option<i64>, TakeInError> {
     time.map(time_of).transpose()
 }
 
-fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<usize, TakeInError> {
+fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries, sent: i64) -> Result<(), TakeInError> {
     let kind = kind_of(&series.metric)?.ok_or(TakeInError::Invalid("the name of a metric"))?;
     if !STEPS.contains(&series.step_sec) {
         return Err(TakeInError::Invalid("the length of a cell"));
@@ -137,7 +135,7 @@ fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries
     // An unknown cell gets no row. It must never look like a zero, and it doesn't erase what was read before.
     let known: Vec<(i64, f64)> = (0..).zip(&series.values).filter_map(|(index, value)| value.map(|value| (start + index * step, value))).collect();
     if known.is_empty() {
-        return Ok(0);
+        return Ok(());
     }
     let id = series_id(connection, service_id, series)?;
     let mut insert = connection.prepare_cached(
@@ -147,8 +145,8 @@ fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries
     for (at, value) in &known {
         insert.execute(params![id, series.step_sec, at, value])?;
     }
-    let condensing = Condensing { connection, series: id, is_count: kind.is_count };
-    Ok(condensing.came_late(step, known.iter().map(|(at, _)| *at))?)
+    let shift = if kind.is_count { 0 } else { step };
+    Ok(Condensing { connection, series: id, is_count: kind.is_count }.came(known.iter().map(|(at, _)| at - shift), sent)?)
 }
 
 fn series_id(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<i64, TakeInError> {

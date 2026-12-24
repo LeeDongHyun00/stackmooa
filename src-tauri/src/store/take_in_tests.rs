@@ -166,7 +166,7 @@ fn the_map_is_reported_as_skipped_and_the_rest_goes_in() {
         fact("pro", NOON),
     ]);
     let taken = store.take_in(batch(NOON, items), NOON).unwrap();
-    assert_eq!(taken.skipped, Skipped { topology: 1, late: 0 });
+    assert_eq!(taken.skipped, Skipped { topology: 1 });
     assert_eq!(count(&store, "fact"), 1);
 }
 
