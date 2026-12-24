@@ -134,7 +134,7 @@ function slim(demo: DemoScenario): object {
   const items = demo.steps.flatMap((step) => step.ingest);
   const series = items.filter((item): item is MetricSeries => item.type === "metric");
   return {
-    id: demo.id, title: demo.title, durationMs: demo.durationMs,
+    id: demo.id, title: demo.title, ...(demo.service ? { service: demo.service } : {}), durationMs: demo.durationMs,
     topology: items.find((item): item is TopologyUpdate => item.type === "topology"),
     events: items.filter((item): item is MonitorEvent => item.type === "event"),
     trends: trendsOf(series), minutes: minutesOf(series),

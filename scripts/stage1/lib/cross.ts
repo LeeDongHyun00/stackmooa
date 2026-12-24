@@ -9,6 +9,7 @@ import { EVENT_KINDS, NODE_KINDS } from "../../../docs/stage1/contracts/ingest.t
 import type { Condition, MessageDef, ParamDef, Rule, TargetKind, TargetRef, ValueDef } from "../../../docs/stage1/contracts/rules.ts";
 import { ANSWERS, HEALTHS } from "../../../docs/stage1/contracts/screen.ts";
 import { windowOf } from "./engine.ts";
+import { usedBy } from "./conditions.ts";
 import { placeholders } from "./format.ts";
 import type { Design } from "./load.ts";
 import { STALE_FLOOR_SEC, STALE_STEPS } from "./world.ts";
@@ -34,7 +35,7 @@ export function checkTexts({ texts: { ko, en }, registry }: Design): string[] {
     ...CAPABILITIES.map((one) => `capability.${one}`), ...READINGS.map((one) => `reading.${one}`), ...VERDICTS.map((one) => `verdict.${one}`),
     ...SEVERITIES.map((one) => `severity.${one}`), ...CONFIDENCES.map((one) => `confidence.${one}`), ...NATURES.map((one) => `nature.${one}`),
     ...HEALTHS.map((one) => `health.${one}`), ...STATUS_REASONS.map((one) => `reason.${one}`), ...ANSWERS.map((one) => `answer.${one}`),
-    ...EVENT_KINDS.map((one) => `event.${one}`), "event.finding.closed", "event.finding.resolved", "event.finding.worse", "event.finding.now_warning", "event.finding.now_critical",
+    ...EVENT_KINDS.map((one) => `event.${one}`), "event.finding.closed", "event.finding.resolved", "event.finding.worse",
     ...registry.blindSpots.map((one) => `blind.${one.id}`),
   ];
   const closings = Object.keys(ko).filter((key) => /^(rule|advisor)\..+\.title$/.test(key)).map((key) => key.replace(/\.title$/, ".resolved"));
@@ -152,14 +153,6 @@ function checkOneSource(rule: Rule, name: string, { def, source }: { def: ValueD
 }
 
 /** 이 값이 쓰는, 앞에서 정해 둔 값의 이름 */
-function usedBy(def: ValueDef): string[] {
-  if ("divide" in def) return def.divide;
-  if ("multiply" in def) return [def.multiply[0]];
-  if ("usual" in def) return [def.usual];
-  if ("least" in def) return def.least;
-  return "metric" in def && def.split ? [def.split.at] : [];
-}
-
 /** 근거의 비율과 건수는 몇 분 동안의 값인지 함께 나와야 한다(10-7). 마지막 값(last)과 목록의 개수는 한순간의 값이다. */
 function checkWindows(rule: Rule): string[] {
   const isMoment = (name: string): boolean => {

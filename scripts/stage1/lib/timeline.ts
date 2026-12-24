@@ -1,6 +1,6 @@
 // 타임라인(H-5). 수집한 사건과 문제를 시간순으로 늘어놓는다. 새것이 위로 온다.
 
-import type { Message, Severity } from "../../../docs/stage1/contracts/common.ts";
+import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { MonitorEvent } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Finding, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { stepKey, type Steps } from "./steps.ts";
@@ -19,18 +19,15 @@ function fromEvent(event: MonitorEvent, all: MonitorEvent[]): TimelineEntry {
   return { id, kind, at, endAt, target, severity, message: isRollback(event, all) ? { key: "event.deployment.rolled_back" } : message, findingId: null, openedAt: null };
 }
 
-/** 제목이 그대로면 무엇이 심해졌는지 알 수 없으므로 어느 등급이 됐는지 적는다. */
-function worse(title: Message, severity: Severity, before: Message): Message {
-  const isSame = JSON.stringify(title) === JSON.stringify(before);
-  return { key: isSame ? `event.finding.now_${severity}` : "event.finding.worse", params: { title: { type: "message", value: title } } };
-}
+/** 심해진 줄은 늘 같은 말로 적는다. 어느 등급이 됐는지는 줄의 표시(severity)가 보여 준다. */
+const worse = (title: Message): Message => ({ key: "event.finding.worse", params: { title: { type: "message", value: title } } });
 
 /** 한 줄은 그때 맞던 말을 적는다. 열릴 때의 제목과 심각도를 그대로 두고, 더 심해지면 그때의 줄을 따로 적는다. 끝난 줄은 가장 높았던 심각도로 적는다. */
 function fromFinding(finding: Finding, steps: Steps): TimelineEntry[] {
   const base = { endAt: null, target: finding.targets[0]!, severity: finding.peakSeverity, findingId: finding.id, openedAt: finding.startedAt };
   const known = steps[stepKey(finding)] ?? [{ at: finding.startedAt, severity: finding.peakSeverity, title: finding.title }];
   const opened = known.map(({ at, severity, title }, i): TimelineEntry =>
-    ({ ...base, id: `${i ? `worse-${severity}` : "opened"}:${stepKey(finding)}`, kind: "finding.opened", at, severity, message: i ? worse(title, severity, known[i - 1]!.title) : title }));
+    ({ ...base, id: `${i ? `worse-${severity}` : "opened"}:${stepKey(finding)}`, kind: "finding.opened", at, severity, message: i ? worse(title) : title }));
   if (finding.status !== "resolved") return opened;
   const message = finding.recovery ?? { key: "event.finding.closed", params: { title: { type: "message" as const, value: finding.title } } };
   return [...opened, { ...base, id: `resolved:${stepKey(finding)}`, kind: "finding.resolved", at: finding.resolvedAt!, message }];

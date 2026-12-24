@@ -102,7 +102,7 @@ export interface EdgeFlow {
    * 거짓인데 실패율이 0보다 크면 몇 건 안 되거나 드문 실패다. 화면은 선을 물들이지 않고 조용한 표시만 한다.
    */
   failing: boolean;
-  /** 평소보다 느린가. 느리면 점이 천천히 간다. */
+  /** 느린가. 도착하는 곳에 `sb-4.slow` 문제가 열려 있고, 이 길의 응답이 아직 그 규칙이 이어진다고 보는 기준(`holdWhen`)을 넘을 때만 참이다. 느리면 점이 천천히 간다. */
   slow: boolean;
   basis: FlowBasis;
 }

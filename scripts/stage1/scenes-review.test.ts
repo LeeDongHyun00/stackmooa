@@ -11,7 +11,7 @@ import { visibleFindings } from "./lib/engine.ts";
 import { flowOf, headlineOf, statesOf } from "./lib/home.ts";
 import { countsOf, learningDaysLeft } from "./lib/monitor.ts";
 import { lookBack } from "./lib/off-gap.ts";
-import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
+import { falselyFine, oldCardValues, oldFlows, quietGroups, silentCards, unsaidSlow } from "./lib/state-check.ts";
 import { atItsWorst, remember, type Steps } from "./lib/steps.ts";
 import { rememberUnread, unreadEntries, unreadTimes, type Unread } from "./lib/unread.ts";
 import {
@@ -561,7 +561,7 @@ test("something to take care of does not hide a problem inside the group", () =>
   const { input, state, findings } = screenAt(steadyWorld({ api: phases(1080, [[-240, 0], [0, 0.5]]) }), 0, 60);
   const inside = findings.find((one) => one.targets.includes(DATA_API))!;
   const onGroup = (patch: Partial<Finding>) => {
-    const states = statesOf(input, [...findings, { ...inside, id: "own", targets: [SUPABASE], title: { key: "own" }, ...patch }], state);
+    const states = statesOf(input, [...findings, { ...inside, id: `own|${SUPABASE}`, targets: [SUPABASE], title: { key: "own" }, ...patch }], state);
     return [SUPABASE, DATA_API].map((target) => { const { verdict, health, summary } = states.find((one) => one.target === target)!; return { verdict, health, summary }; });
   };
   const [group, part] = onGroup({ nature: "preventive", severity: "warning" });
@@ -569,6 +569,107 @@ test("something to take care of does not hide a problem inside the group", () =>
   assert.deepEqual(group, part);
   const [own] = onGroup({ severity: "critical" });
   assert.deepEqual([own!.health, own!.summary.key], ["critical", "own"], "an incident of its own that is as bad stays in front");
+});
+
+test("a group never says it is only watching while something is open in it", () => {
+  const { input, state, findings } = screenAt(steadyWorld({ more: [count("http.requests", NODE.auth, -240, Array(640).fill(3))] }), 0, 30);
+  const base = { id: "r|x", ruleId: "r", status: "open", severity: "warning", nature: "preventive", confidence: "confirmed", foldedAt: null, acknowledgedAt: null, unconfirmedSince: null } as unknown as Finding;
+  const made = (target: string, title: string, patch: Partial<Finding> = {}): Finding => ({ ...base, id: `r-${title}|${target}`, targets: [target], title: { key: title }, ...patch });
+  const groupOf = (more: Finding[], target = SUPABASE, on = state) => { const { health, summary } = statesOf(input, [...findings, ...more], on).find((one) => one.target === target)!; return [health, summary.key]; };
+  assert.deepEqual(groupOf([]), ["ok", "summary.group"]);
+  assert.deepEqual(groupOf([made(DATABASE, "inside")]), ["info", "inside"], "something to take care of in time");
+  assert.deepEqual(groupOf([made(DATABASE, "inside"), made(SUPABASE, "own")]), ["info", "own"], "its own comes first");
+  assert.deepEqual(groupOf([made(SUPABASE, "own"), made(DATABASE, "leak", { severity: "critical" })]), ["critical", "leak"], "unless the one inside is more serious");
+  assert.deepEqual(groupOf([made(DATABASE, "inside", { foldedAt: stamp(1) })]), ["ok", "summary.group"], "the user put it away");
+  assert.deepEqual(groupOf([made(DATABASE, "inside", { unconfirmedSince: stamp(1) })]), ["unknown", "summary.unconfirmed"]);
+  // One problem touches both groups. Each group and place says the one that concerns itself.
+  const both = made(DATABASE, "both", { nature: "incident", targets: [FUNCTIONS, DATABASE] });
+  const timeouts = made(FUNCTIONS, "timeouts", { nature: "incident" });
+  assert.deepEqual([VERCEL, SUPABASE, FUNCTIONS].map((target) => groupOf([both, timeouts], target)[1]), ["timeouts", "both", "timeouts"]);
+  const unread = blocked(steadyWorld(), input.world.coverage.map((row) => row.itemId), "timeout");
+  const cutOff = { ...input, world: unread, now: timeOf(30) };
+  const health = (more: Finding[]) => statesOf(cutOff, more, {}).find((one) => one.target === SUPABASE)!;
+  assert.deepEqual([health([made(DATABASE, "inside")]).health, health([made(DATABASE, "inside")]).summary.key], ["unknown", "summary.unavailable"], "it does not hide that the group can't be read");
+  assert.deepEqual([health([made(DATABASE, "leak", { severity: "critical" })]).summary.key], ["leak"]);
+  // The check that guards every scene can fail.
+  const calm = statesOf(input, findings, state);
+  assert.equal(quietGroups(calm, [made(DATABASE, "inside")], input.world.topology).length, 1);
+  assert.equal(quietGroups(calm, [made(DATABASE, "inside", { foldedAt: stamp(1) })], input.world.topology).length, 0);
+});
+
+const SLOW_ROAD = `${FUNCTIONS}>${DATA_API}`;
+/** Data API answers in 130 ms, and in the given time from minute 0. */
+const slowing = (msAt: (minute: number) => number): World => {
+  const values = (at: (minute: number) => number) => Array.from({ length: 640 }, (_, i) => (i < 240 ? 130 : at(i - 240)));
+  const days = 9;
+  const usual = (target: string): IngestItem =>
+    ({ type: "metric", metric: "http.latency_ms", target, start: stamp(-240 - days * 24 * HOUR), stepSec: USUAL_STEP_SEC, values: Array(days * 48).fill(130), quality: "measured" });
+  return steadyWorld({ more: [...[DATA_API, SLOW_ROAD].map(usual), count("http.latency_ms", DATA_API, -240, values(msAt)), count("http.requests", SLOW_ROAD, -240, Array(640).fill(9)), count("http.latency_ms", SLOW_ROAD, -240, values(msAt))] });
+};
+
+
+test("a road is slow only while an open problem says so and its own answers still are", () => {
+  const slowAt = (world: World, minute: number) => {
+    const { flows, findings } = screenAt(world, 0, minute);
+    assert.deepEqual(unsaidSlow(flows, findings), []);
+    return [flows.find((one) => one.edge === SLOW_ROAD)!.slow, findings.some((one) => one.ruleId === "sb-4.slow" && one.status === "open")];
+  };
+  assert.deepEqual(slowAt(slowing(() => 700), 60), [false, false], "five times the usual, but below the limit of the rule");
+  assert.deepEqual(slowAt(slowing(() => 1500), 5), [false, false], "one slow moment is no problem yet");
+  assert.deepEqual(slowAt(slowing(() => 1500), 60), [true, true]);
+  assert.deepEqual(slowAt(slowing((minute) => (minute < 40 ? 1500 : 130)), 44), [false, true], "fast again for the five minutes the road shows, though the problem is still being watched");
+  assert.deepEqual(slowAt(slowing((minute) => (minute < 40 ? 1500 : 900)), 60), [true, true], "the limits that keep it open, not those that open it");
+  const { input, states, flows } = screenAt(slowing(() => 1500), 0, 60);
+  const edge = input.world.topology.edges.find((one) => one.id === SLOW_ROAD)!;
+  assert.equal(flowOf(input, edge, states.map((one) => ({ ...one, findingIds: [] }))).slow, false);
+  assert.equal(unsaidSlow(flows, []).length, 1, "the check can fail");
+});
+
+test("evidence that has no usual yet does not change what a rule says", () => {
+  // Sign-in has no response time at all. Its rush is judged by the requests alone.
+  const auth = NODE.auth;
+  const world = steadyWorld({ more: [count("http.requests", auth, -240, Array.from({ length: 640 }, (_, i) => (i < 240 ? 3 : 60)))] });
+  const { input, state } = screenAt(world, 0, 60);
+  const id = Object.keys(state).find((one) => one.startsWith("sb-4.traffic-up|") && one.includes(auth))!;
+  assert.notEqual(state[id]!.reason, "learning");
+  assert.ok(input.rules.some((rule) => rule.id === "sb-4.traffic-up" && "latency" in rule.values));
+});
+
+test("a place whose card counts refused requests is not called free of problems", () => {
+  const some: Traffic = (minute) => ({ ...traffic(1080)(minute)!, clientErrors: minute % 10 === 0 ? 1 : 0 });
+  const said = lineOf(play(steadyWorld({ api: some }), 0, 30).moments.at(-1)!, DATA_API);
+  assert.deepEqual([said.key, said.params?.["refused"]], ["summary.refused", { type: "count", value: 6 }]);
+});
+
+test("sign-ins that failed are told, not called no problem", () => {
+  const signIns = (failed: number) => [count("http.requests", NODE.auth, -240, Array(640).fill(3)), count("auth.login_failures", NODE.auth, -240, Array.from({ length: 640 }, (_, i) => (i >= 240 && i < 240 + failed ? 1 : 0)))];
+  const said = (failed: number) => lineOf(play(steadyWorld({ more: signIns(failed) }), 0, 30).moments.at(-1)!, NODE.auth);
+  assert.deepEqual([said(4).key, said(4).params?.["failed"]], ["summary.sign_ins_failed", { type: "count", value: 4 }]);
+  assert.notEqual(said(0).key, "summary.sign_ins_failed");
+});
+
+test("a group is not fine while a place in it has too few requests to tell", () => {
+  const { states } = screenAt(steadyWorld({ functions: traffic(2) }), 0, 30);
+  const of = (target: string) => states.find((one) => one.target === target)!;
+  assert.deepEqual([of(SITE).verdict, of(FUNCTIONS).verdict], ["clear", "insufficient"]);
+  assert.deepEqual([of(VERCEL).verdict, of(VERCEL).health], ["insufficient", "unknown"]);
+});
+
+test("a card gives no response time for five minutes without a request, like the road", () => {
+  const latency = count("http.latency_ms", DATA_API, -240, Array(640).fill(150));
+  const timeOn = (api: Traffic) => screenAt(steadyWorld({ api, more: [latency] }), 0, 30).card(DATA_API).trends.find((one) => one.metric === "http.latency_ms")!.current;
+  assert.equal(timeOn((minute) => ({ requests: minute < 20 ? 5 : 0, errors: 0 })), null);
+  assert.deepEqual(timeOn(traffic(1080)), { type: "ms", value: 150 });
+});
+
+test("three failures spread over three hours open a problem in a quiet place, too", () => {
+  // Nine requests in three hours, two of the failures in the last hour and one in the last ten minutes.
+  const requests = [-130, -110, -95, -80, -70, -30, -10, 25];
+  const errors = [-70, -20, 25];
+  const load: Traffic = (minute) => ({ requests: requests.includes(minute) || errors.includes(minute) ? 1 : 0, errors: errors.includes(minute) ? 1 : 0 });
+  const quietApi: Traffic = (minute) => ({ requests: minute % 30 === 0 ? 1 : 0, errors: 0 });
+  const { moments } = play(worldOf({ from: -240, to: 60, functions: load, api: quietApi }), 0, 28);
+  assert.ok(moments.at(-1)!.open.includes("a-10.failing-now"));
 });
 
 test("a headline that cannot judge still counts the things to take care of", () => {
@@ -694,18 +795,18 @@ test("a timeline entry says what was true at its time, and a rise gets its own e
   assert.deepEqual(lines.map((one) => one.severity), ["warning", "critical"]);
   assert.equal(lines[0]!.at, finding.startedAt);
   assert.ok(seconds(lines[1]!.at) >= timeOf(40), "the rise is told when it happened");
-  assert.equal(lines[1]!.message.key, "event.finding.now_critical", "the same title says which level it rose to");
+  assert.equal(lines[1]!.message.key, "event.finding.worse", "a rise is always told in the same words");
   assert.ok(visibleFindings({ ...engine, world }, {}).length === 0);
 });
 
 test("a rise with a new title shows the new title", () => {
   const finding = { id: "a", ruleId: "r", status: "open", severity: "critical", peakSeverity: "critical", startedAt: stamp(0), updatedAt: stamp(5), targets: [DATA_API], title: { key: "two" } } as unknown as Finding;
-  const steps: Steps = { [`a@${stamp(0)}`]: [{ at: stamp(0), severity: "warning", title: { key: "one" } }, { at: stamp(5), severity: "critical", title: { key: "two" } }] };
+  const steps: Steps = { [`a@${stamp(0)}`]: [{ at: stamp(0), severity: "warning", title: { key: "one" }, worst: { title: { key: "one" }, evidence: [] } }, { at: stamp(5), severity: "critical", title: { key: "two" }, worst: { title: { key: "two" }, evidence: [] } }] };
   assert.ok(timelineOf(steadyWorld(), [finding], timeOf(10), { steps }).some((one) => one.message.key === "event.finding.worse"));
 });
 
 test("a finished problem is remembered by its highest number", () => {
-  const at = (minute: number, times: number, status = "open") => ({ id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity: "warning", title: { key: "up", params: { times: { type: "times", value: times } } }, status }) as unknown as Finding;
+  const at = (minute: number, times: number, status = "open") => ({ id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity: "warning", title: { key: "up", params: { times: { type: "times", value: times } } }, evidence: [], status }) as unknown as Finding;
   const steps = [at(0, 5), at(5, 7.5), at(9, 3)].reduce<Steps>((all, finding) => remember(all, { one: { finding } } as never), {});
   const timesOf = (finding: Finding) => atItsWorst(finding, steps).title.params!["times"];
   assert.deepEqual(timesOf(at(12, 1.6, "resolved")), { type: "times", value: 7.5 });
@@ -714,8 +815,25 @@ test("a finished problem is remembered by its highest number", () => {
   assert.deepEqual(timesOf(at(9, 3)), { type: "times", value: 3 }, "an open one says what is true now");
 });
 
+test("a finished problem keeps title, evidence and severity from one moment, its worst", () => {
+  const evidence = (value: number, key = "evidence.requests", before?: number) =>
+    [{ label: { key }, value: { type: "count", value }, ...(before === undefined ? {} : { compare: { label: { key: "evidence.usual" }, value: { type: "count", value: before } } }) }];
+  const at = (minute: number, title: string, numbers: unknown[], status = "open") => ({ id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity: "warning", peakSeverity: "warning", title: { key: title }, evidence: numbers, status }) as unknown as Finding;
+  const endOf = (moments: Finding[], last: unknown[]) => atItsWorst(at(30, "up", last, "resolved"), moments.reduce<Steps>((all, finding) => remember(all, { one: { finding } } as never), {}));
+  assert.deepEqual(endOf([at(0, "up", evidence(4)), at(5, "up", evidence(16)), at(9, "up", evidence(3))], evidence(1)).evidence, evidence(16));
+  assert.deepEqual(endOf([at(0, "up", evidence(16)), at(5, "up", evidence(4))], evidence(1)).evidence, evidence(16), "also when it opened at its worst");
+  const memory = [at(0, "up", evidence(40, "evidence.memory_free")), at(5, "up", evidence(5, "evidence.memory_free")), at(9, "up", evidence(20, "evidence.memory_free"))];
+  assert.deepEqual(endOf(memory, evidence(60, "evidence.memory_free")).evidence, evidence(5, "evidence.memory_free"), "the less is free, the worse");
+  const falling = [at(0, "up", evidence(80, undefined, 300)), at(5, "up", evidence(10, undefined, 300)), at(9, "up", evidence(90, undefined, 300))];
+  assert.deepEqual(endOf(falling, evidence(280, undefined, 300)).evidence, evidence(10, undefined, 300), "below the usual, the smallest is the worst");
+  const renamed = endOf([at(0, "one", evidence(16)), at(5, "two", evidence(4))], evidence(1));
+  assert.deepEqual([renamed.title.key, renamed.evidence], ["two", evidence(4)], "never the title of one moment with the numbers of another");
+  const rose = remember({}, { one: { finding: { ...at(0, "up", evidence(4)), severity: "warning" } } } as never);
+  assert.equal(atItsWorst({ ...at(9, "up", evidence(1), "resolved"), severity: "info" }, rose).severity, "warning");
+});
+
 test("steps are kept only for a new highest severity", () => {
-  const at = (severity: "warning" | "critical", minute: number) => ({ one: { finding: { id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity, title: { key: severity }, status: "open" } } }) as never;
+  const at = (severity: "warning" | "critical", minute: number) => ({ one: { finding: { id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity, title: { key: severity }, evidence: [], status: "open" } } }) as never;
   const steps = [at("warning", 0), at("critical", 5), at("warning", 9), at("critical", 12)].reduce<Steps>(remember, {});
   assert.deepEqual(steps[`a@${stamp(0)}`]!.map((one) => [one.severity, one.at]), [["warning", stamp(0)], ["critical", stamp(5)]]);
 });

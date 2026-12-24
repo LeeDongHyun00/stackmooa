@@ -8,6 +8,8 @@ import { seconds, USUAL_STEP_SEC } from "./world.ts";
 
 const HOUR = 3600;
 const DAY = 86400;
+/** The usual response time. One number, so that problems that open at different times compare with the same one. */
+const USUAL_LATENCY_MS = 135;
 const HISTORY_DAYS = 8;
 /** 최근 15분과 재생이 시작된 뒤는 1분 칸, 최근 3시간은 5분 칸, 그 전은 30분 칸이다. */
 const RECENT_SEC = 3 * HOUR;
@@ -59,6 +61,9 @@ export interface Mood {
   repeatsPerMin?: Level;
   apiLatencyMs?: Level;
   connectionRatio?: Level;
+  cpuRatio?: Level;
+  /** Leave out the rare failures that belong to nothing the scene is about. */
+  noRareErrors?: boolean;
 }
 
 export function topology(): TopologyUpdate {
@@ -135,6 +140,7 @@ export class DemoData {
     const series = (metric: string, target: string, values: (number | null)[], kind: "count" | "gauge", dims?: Record<string, string>): MetricSeries =>
       ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(kind === "count" ? from : from + stepSec), stepSec, values, quality: "measured" });
 
+    const rare = mood.noRareErrors ? 0 : RARE;
     const functions = perMin(12);
     const [fromServer, browserToApi] = [perMin(10), perMin(8)];
     // 함수가 불리지 않은 칸에는 함수가 보내는 요청도 없고, 실패한 함수는 DB까지 가지 못한다.
@@ -143,8 +149,8 @@ export class DemoData {
     const auth = times.map((time, i) => this.#count((3 * this.#scale * this.#dayShape(time) * (1 + (volume[i]! - 1) * SIGN_INS_FOLLOW) * stepSec) / 60));
     const storage = perMin(4);
     const timeouts = uneven(along(mood.timeoutsPerMin, 0));
-    const functionErrors = add(ratio(functions, mood.functionErrorRatio ?? RARE), timeouts).map((value, i) => Math.min(value, functions[i]!));
-    const [serverErrors, browserErrors] = [ratio(serverToApi, RARE), ratio(browserToApi, RARE)];
+    const functionErrors = add(ratio(functions, mood.functionErrorRatio ?? rare), timeouts).map((value, i) => Math.min(value, functions[i]!));
+    const [serverErrors, browserErrors] = [ratio(serverToApi, rare), ratio(browserToApi, rare)];
     const zero = times.map(() => 0);
     const duplicates = fixed(along(mood.duplicatesPerMin, 0));
     const api = NODE.api;
@@ -163,8 +169,8 @@ export class DemoData {
       series("repeat.after_timeout", NODE.functions, fixed(along(mood.timeoutsPerMin, 0).map((rate) => rate * 0.7)), "count"), series("repeat.same_posts", api, fixed(along(mood.repeatsPerMin, 0)), "count"),
       series("db.errors", NODE.database, duplicates, "count"),
       ...(mood.duplicatesPerMin ? [series("db.errors", NODE.database, duplicates, "count", { sqlstate: "23505", constraint: "orders_request_key" })] : []),
-      series("db.commits", NODE.database, perMin(30), "count"), series("db.connection_ratio", NODE.database, gauge(along(mood.connectionRatio, 0.22), 0.05), "gauge"),
-      series("host.cpu_ratio", NODE.database, gauge(volume.map((times) => 0.025 + Math.min(1, this.#scale) * (0.075 + 0.02 * times))), "gauge"), series("host.memory_free_ratio", NODE.database, gauge(0.46, 0.03), "gauge"),
+      series("db.commits", NODE.database, perMin(30).map((value, i) => Math.max(value, toApi[i]! + auth[i]! + storage[i]!)), "count"), series("db.connection_ratio", NODE.database, gauge(along(mood.connectionRatio, 0.22), 0.05), "gauge"),
+      series("host.cpu_ratio", NODE.database, gauge(volume.map((load, i) => levelAt(mood.cpuRatio, 0.025 + Math.min(1, this.#scale) * (0.075 + 0.02 * load), (times[i]! - from) / 60))), "gauge"), series("host.memory_free_ratio", NODE.database, gauge(0.46, 0.03), "gauge"),
       series("host.io_busy_ratio", NODE.database, gauge(0.05), "gauge"), series("db.size_bytes", NODE.database, times.map(() => 188743680), "gauge"),
       // DB가 막은 중복 저장(23505)을 Data API는 409로 답한다.
       ...[NODE.functions, NODE.api, NODE.auth, NODE.storage].map((target) => series("http.client_errors", target, target === api ? duplicates.map((value, i) => Math.min(value, toApi[i]!)) : zero, "count")),
@@ -179,9 +185,19 @@ export class DemoData {
     const needsUsual = (one: MetricSeries) =>
       (one.metric === "http.requests" && !one.target.includes(">") && one.target !== NODE.storage) || ["http.latency_ms", "probe.total_ms", "auth.token_refreshes", "db.commits"].includes(one.metric);
     const long = this.span(recentFrom - HISTORY_DAYS * DAY, recentFrom, USUAL_STEP_SEC).filter(needsUsual)
-      .map((one) => ({ ...one, values: one.values.map((value) => value === null ? null : Math.round(value)) }));
+      .map((one) => ({ ...one, values: one.values.map((value) => (value === null ? null : one.metric === "http.latency_ms" ? USUAL_LATENCY_MS : Math.round(value))) }));
     return [...long, ...this.span(recentFrom, startAt - FINE_SEC, RECENT_STEP), ...this.span(startAt - FINE_SEC, startAt, 60)];
   }
+}
+
+const BACKUP_AGE_HOURS = 9;
+/** What is read on every full hour from the first screen on: the daily backup, which gets older. A demo starts on a full hour. */
+export function backupReads(startAt: number, from: number, now: number): IngestItem[] {
+  const hours = Array.from({ length: Math.floor((now - startAt) / HOUR) + 1 }, (_, hour) => hour).filter((hour) => startAt + hour * HOUR > from);
+  return hours.flatMap((hour) => {
+    const time = startAt + hour * HOUR;
+    return [fact("backup.mode", SUPABASE, "daily", time), fact("backup.last_status", SUPABASE, "ok", time), gaugeNow("backup.age_hours", SUPABASE, BACKUP_AGE_HOURS + 1 + hour, time)];
+  });
 }
 
 const FIVE = 5;
@@ -292,11 +308,11 @@ export function baseline(registry: ItemRegistry, at: number, free: boolean): Ing
   return [
     topology(),
     ...coverage(registry, at, free),
-    fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", seen), fact("vercel.plan", VERCEL, "pro", seen), fact("vercel.has_functions", VERCEL, true, seen),
+    fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", seen), fact("vercel.plan", VERCEL, free ? "hobby" : "pro", seen), fact("vercel.has_functions", VERCEL, true, seen),
     fact("supabase.has_edge_functions", SUPABASE, false, seen), fact("db.read_only", NODE.database, false, seen), fact("dns.status", NODE.site, "ok", seen),
     fact("tls.problem", NODE.site, null, seen), fact("probe.failure", NODE.site, null, seen),
     gaugeNow("tls.days_left", NODE.site, 67, at - HOUR / 2, HOUR), gaugeNow("disk.used_ratio", NODE.database, 0.19, seen),
-    ...(free ? [fact("supabase.plan", SUPABASE, "free", seen), fact("backup.mode", SUPABASE, "none", seen), fact("backup.last_status", SUPABASE, null, seen)] : [fact("supabase.plan", SUPABASE, "pro", seen), fact("backup.mode", SUPABASE, "daily", seen), fact("backup.last_status", SUPABASE, "ok", seen), gaugeNow("backup.age_hours", SUPABASE, 9, seen)]),
+    ...(free ? [fact("supabase.plan", SUPABASE, "free", seen), fact("backup.mode", SUPABASE, "none", seen), fact("backup.last_status", SUPABASE, null, seen)] : [fact("supabase.plan", SUPABASE, "pro", seen), fact("backup.mode", SUPABASE, "daily", seen), fact("backup.last_status", SUPABASE, "ok", seen), gaugeNow("backup.age_hours", SUPABASE, BACKUP_AGE_HOURS, seen)]),
     ...[NODE.api, NODE.auth, NODE.storage, NODE.database].map((node) => ({ ...gaugeNow("service.healthy", node, 1, seen, 300), values: Array.from({ length: HOUR / 300 + 1 }, () => 1) })),
     { type: "objects", set: "advisor.health", target: SUPABASE, asOf: iso(seen), complete: true, objects: [] },
     { type: "objects", set: "exposed.files", target: NODE.site, asOf: iso(seen), complete: true, objects: [] },

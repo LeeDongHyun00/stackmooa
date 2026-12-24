@@ -313,7 +313,7 @@
           "description": "최근 5분의 분당 요청 수. 모르면 null이고, 화면은 점을 흘리지 않는다."
         },
         "slow": {
-          "description": "평소보다 느린가. 느리면 점이 천천히 간다.",
+          "description": "느린가. 도착하는 곳에 `sb-4.slow` 문제가 열려 있고, 이 길의 응답이 아직 그 규칙이 이어진다고 보는 기준(`holdWhen`)을 넘을 때만 참이다. 느리면 점이 천천히 간다.",
           "type": "boolean"
         },
         "windowSec": {

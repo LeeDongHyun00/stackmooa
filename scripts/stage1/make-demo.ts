@@ -8,7 +8,7 @@ import { ITEM_IDS, type CheckId, type ItemId } from "../../docs/stage1/contracts
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
 import type { Headline } from "../../docs/stage1/contracts/screen.ts";
-import { advisor, at, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Level, type Mood } from "./lib/demo-data.ts";
+import { advisor, at, backupReads, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Level, type Mood } from "./lib/demo-data.ts";
 import { loadDesign, STAGE1 } from "./lib/load.ts";
 import { replay, type Expected, type GivenStep } from "./lib/replay.ts";
 import { carriedDifferences } from "./lib/touched.ts";
@@ -40,6 +40,8 @@ interface Plan {
   /** 재생이 시작되기 몇 분 전에 연결됐던 배포. 뒤에 다시 연결되면 되돌리기다. */
   deployedBefore?: { id: string; minutes: number };
   recording?: { width: number; height: number };
+  /** This scene shows another service than the demo shop. Its name is demo.<id>.service. */
+  otherService?: boolean;
   scenes: Scene[];
 }
 
@@ -57,12 +59,14 @@ const OPEN_TABLES: InventoryObject[] = ["coupons", "order_memos"].map((name) => 
 const OPEN_FUNCTIONS: InventoryObject[] = ["approve_refund", "close_month", "export_orders", "merge_accounts", "recount_stock", "set_role"].map((name) => finding(DEFINER, "WARN", "public", name, ""));
 
 const REGRESSION: Mood = { functionErrorRatio: 0.24 };
+/** The database blocks the first duplicate only after people have waited and pressed again. */
+const FIRST_DUPLICATES: Level = [[0, 0], [1, 0], [2, 0.8]];
 // 기다리다 다시 누른 만큼 요청이 늘어난다.
 const DUPLICATE: Mood = { volume: 1.2, timeoutsPerMin: 1.4, duplicatesPerMin: 0.8, repeatsPerMin: 0.6 };
 /** 다음 단계에서 새 배포가 연결되면 시간 초과와 중복이 멈춘다. */
 const FIXED_AFTER = 3;
 const until = (level: number, minute: number, after = 0): Level => [[0, level], [minute, level], [minute + 1, after]];
-const FIXED_BY_DEPLOY: Mood = { volume: until(1.2, FIXED_AFTER, 1), timeoutsPerMin: until(1.4, FIXED_AFTER), duplicatesPerMin: until(0.8, FIXED_AFTER), repeatsPerMin: until(0.6, FIXED_AFTER) };
+const FIXED_BY_DEPLOY: Mood = { volume: until(1.2, FIXED_AFTER, 1), timeoutsPerMin: until(1.4, FIXED_AFTER), duplicatesPerMin: until(0.8, FIXED_AFTER), repeatsPerMin: until(0.6, FIXED_AFTER), noRareErrors: true };
 
 /** Supabase에 묻는 항목과, 인터넷이 끊기면 읽지 못하는 것 모두 */
 const FROM_SUPABASE: ItemId[] = ITEM_IDS.filter((id) => /^(DB|SB)-/.test(id) || id === "OP-4");
@@ -93,7 +97,7 @@ const PLANS: Plan[] = [
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
       { atMs: 7000, after: 4, mood: { timeoutsPerMin: 1.4 }, wanted: { tone: "change", rules: [] } },
-      { atMs: 14000, after: 5, mood: DUPLICATE, wanted: { tone: "warning", rules: ["ap-4.timeouts"] } },
+      { atMs: 14000, after: 5, mood: { ...DUPLICATE, duplicatesPerMin: FIRST_DUPLICATES }, wanted: { tone: "warning", rules: ["ap-4.timeouts"] } },
       { atMs: 22000, after: 6, mood: DUPLICATE, wanted: { tone: "warning", rules: ["pc-5.duplicate-requests", "ap-4.timeouts"] } },
       { atMs: 32000, after: 55, mood: FIXED_BY_DEPLOY, extra: (from) => [deployed("demo-103", from + minutes(FIXED_AFTER))], wanted: { tone: "calm", rules: [] } },
     ],
@@ -107,7 +111,7 @@ const PLANS: Plan[] = [
     ],
   },
   {
-    id: "pause-risk", checkId: "PC-15", seed: 53, durationMs: 20000, startAt: AFTERNOON, free: true, scale: 0.002,
+    id: "pause-risk", checkId: "PC-15", seed: 53, durationMs: 20000, startAt: AFTERNOON, free: true, scale: 0.002, otherService: true,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "unknown", rules: ["pc-14.no-backup"] } },
       {
@@ -121,9 +125,9 @@ const PLANS: Plan[] = [
     id: "traffic-surge", checkId: null, seed: 67, durationMs: 32000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 20, mood: { volume: [[0, 1], [8, 3], [20, 4.2]], apiLatencyMs: [[0, 140], [20, 260]], connectionRatio: [[0, 0.22], [20, 0.33]] }, wanted: { tone: "change", rules: ["sb-4.traffic-up"] } },
-      { atMs: 15000, after: 30, mood: { volume: [[0, 4.2], [18, 7.6], [30, 8.2]], apiLatencyMs: [[0, 260], [30, 620]], connectionRatio: [[0, 0.33], [30, 0.51]] }, wanted: { tone: "warning", rules: ["sb-4.traffic-up"] } },
-      { atMs: 24000, after: 90, mood: { volume: [[0, 8.2], [22, 1.2], [40, 1]], apiLatencyMs: [[0, 620], [25, 170], [45, 140]], connectionRatio: [[0, 0.51], [25, 0.23], [45, 0.22]] }, wanted: { tone: "calm", rules: [] } },
+      { atMs: 7000, after: 20, mood: { volume: [[0, 1], [8, 3], [20, 4.2]], apiLatencyMs: [[0, 140], [20, 260]], connectionRatio: [[0, 0.22], [20, 0.36]], cpuRatio: [[0, 0.12], [20, 0.36]] }, wanted: { tone: "change", rules: ["sb-4.traffic-up"] } },
+      { atMs: 15000, after: 30, mood: { volume: [[0, 4.2], [18, 7.6], [30, 8.2]], apiLatencyMs: [[0, 260], [10, 1050], [30, 1450]], connectionRatio: [[0, 0.36], [30, 0.7]], cpuRatio: [[0, 0.36], [30, 0.76]] }, wanted: { tone: "warning", rules: ["sb-4.slow", "sb-4.traffic-up"] } },
+      { atMs: 24000, after: 90, mood: { volume: [[0, 8.2], [22, 1.2], [40, 1]], apiLatencyMs: [[0, 1450], [25, 170], [45, 140]], connectionRatio: [[0, 0.7], [25, 0.23], [45, 0.22]], cpuRatio: [[0, 0.76], [25, 0.14], [45, 0.12]] }, wanted: { tone: "calm", rules: [] } },
     ],
   },
   {
@@ -159,8 +163,8 @@ const design = loadDesign();
 const READ_AGO_SEC = 10;
 const HOUR_SEC = 3600;
 const BY_MINUTE = ["http.requests", "http.server_errors", "http.timeouts", "db.commits"];
-/** 지나간 뒤에는 다시 읽을 수 없는 값: 사이트 접속, 헬스, 서버 지표, Vercel 함수 로그 */
-const isMomentary = ({ metric, target }: MetricSeries): boolean => /^(probe|host|service|tls)\.|^db\.(connection|pool|size)/.test(metric) || target === NODE.functions;
+/** 지나간 뒤에는 다시 읽을 수 없는 값: 사이트 접속, 헬스, 서버 지표, DB의 값, Vercel 함수 로그 */
+const isMomentary = ({ metric, target }: MetricSeries): boolean => /^(probe|host|service|tls|db)\./.test(metric) || target === NODE.functions;
 const isFromSupabase = ({ target }: MetricSeries): boolean => target.includes("@r2");
 
 /** 못 읽은 동안의 자료를 뺀다. 인터넷이 끊겼으면 아무것도 오지 않고, 그 사실만 남는다. */
@@ -201,7 +205,7 @@ function ingestFor(plan: Plan): GivenStep[] {
     missed = lost ? [...missed, ...caughtUp(all, lost)] : [];
     const { deployedBefore: earlier } = plan;
     const first = i === 0 ? [...firstReads(now, free), ...(earlier ? [deployed(earlier.id, now - minutes(earlier.minutes))] : [])] : [];
-    const items = [...first, ...rows, ...late, ...received(all, lost, now), ...(scene.extra?.(from, now) ?? [])];
+    const items = [...first, ...rows, ...late, ...received(all, lost, now), ...(free || lost ? [] : backupReads(at(plan.startAt), i === 0 ? from - 1 : from, now)), ...(scene.extra?.(from, now) ?? [])];
     return { atMs: scene.atMs, asOf: iso(now), caption: { key: `demo.${plan.id}.step${i + 1}` }, ingest: items };
   });
 }
@@ -237,9 +241,9 @@ for (const plan of PLANS) {
   const wrong = [...mismatch(plan, answers), ...carriedDifferences(steps, design).map((one) => `${plan.id} ${one}`)];
   problems.push(...wrong);
   if (wrong.length) continue;
-  const { id, checkId, seed, durationMs, startAt, recording } = plan;
+  const { id, checkId, seed, durationMs, startAt, recording, otherService } = plan;
   const scenario: DemoScenario = {
-    schemaVersion: 1, id, title: { key: `demo.${id}.title` }, summary: { key: `demo.${id}.summary` }, checkId, seed, durationMs, startAt,
+    schemaVersion: 1, id, title: { key: `demo.${id}.title` }, summary: { key: `demo.${id}.summary` }, ...(otherService ? { service: { key: `demo.${id}.service` } } : {}), checkId, seed, durationMs, startAt,
     ...(recording ? { recording } : {}), steps: steps.map((step, i) => ({ ...step, expected: answers[i]! })),
   };
   writeFileSync(join(STAGE1, "demo", `${id}.json`), print(scenario));

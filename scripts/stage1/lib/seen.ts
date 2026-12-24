@@ -21,12 +21,12 @@ export interface SeenInput { world: World; vocabulary: Vocabulary; now: number }
 const requestsOf = (target: string) => ({ metric: "http.requests", target });
 
 /** 최근 요청과 실패. 규칙이 있든 없든 보이는 그대로 센다. 자료가 늦게 오면 읽은 끝에서 거슬러 센다. */
-export interface Seen { requests: number; serverErrors: number; clientErrors: number }
+export interface Seen { requests: number; serverErrors: number; clientErrors: number; /** Wrong passwords and the like. Only the sign-in service has them. */ failedSignIns: number }
 
 export function seen(input: SeenInput, target: string, windowSec: number): Seen {
   const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);
   const sum = (metric: string) => readKnown(input.world, input.vocabulary, { metric, target }, end - windowSec, end).sum;
-  return { requests: sum("http.requests"), serverErrors: sum("http.server_errors"), clientErrors: sum("http.client_errors") };
+  return { requests: sum("http.requests"), serverErrors: sum("http.server_errors"), clientErrors: sum("http.client_errors"), failedSignIns: sum("auth.login_failures") };
 }
 
 export const share = (part: number, whole: number): number => (whole > 0 ? part / whole : 0);

@@ -176,6 +176,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "service": {
+          "$ref": "common.schema.json#/$defs/Message",
+          "description": "이 장면의 서비스 이름. 없으면 데모 가게(`demo.service`)다."
+        },
         "startAt": {
           "$ref": "common.schema.json#/$defs/IsoTime",
           "description": "재생을 시작하는 가상 시각"

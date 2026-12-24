@@ -2,7 +2,8 @@
 
 import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
-import type { CoverageRow, EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
+import type { CoverageRow, EdgeFlow, Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 
 /** 글로는 확인하지 못했다고 하면서 상태나 판단으로는 괜찮다고 하는 곳. 화면이 "정상"이라고 읽게 된다. */
 export const falselyFine = (states: TargetState[]): string[] =>
@@ -19,6 +20,20 @@ export function oldFlows(flows: EdgeFlow[], states: TargetState[]): string[] {
     return !hasSource && [perMinute, errorRatio, latencyMs].some((value) => value !== null);
   }).map(({ edge }) => `${edge}: 읽지 못하는데 연결선에 값이 있다`);
 }
+
+/** Does a group say it is only watching while something is open on it or on a place inside it? */
+export function quietGroups(states: TargetState[], findings: Finding[], { groups, nodes }: Pick<TopologyUpdate, "groups" | "nodes">): string[] {
+  return groups.filter((group) => {
+    const places = [group.id, ...nodes.filter((node) => node.groupId === group.id && node.presence !== "absent").map((node) => node.id)];
+    const isOpen = findings.some((one) => one.status === "open" && one.foldedAt === null && one.targets.some((target) => places.includes(target)));
+    return isOpen && states.some((state) => state.target === group.id && state.summary.key === "summary.group");
+  }).map(({ id }) => `${id}: 안에 열린 문제가 있는데 지켜보고 있다고만 한다`);
+}
+
+/** Is a road painted slow while no open problem says that the place at its end is slow? */
+export const unsaidSlow = (flows: EdgeFlow[], findings: Finding[]): string[] =>
+  flows.filter(({ edge, slow }) => slow && !findings.some((one) => one.status === "open" && one.ruleId === "sb-4.slow" && one.targets.includes(edge.split(">")[1]!)))
+    .map(({ edge }) => `${edge}: 느리다는 문제가 없는데 연결선은 느리다`);
 
 /** 읽지 못하는 항목의 값이 카드에 지금의 값으로 있는가 */
 export function oldCardValues({ target, trends, facts, lists, coverage }: DemoDetail, { items }: ItemRegistry): string[] {
