@@ -130,12 +130,16 @@ fn press<R: Runtime>(
     let playing = stage.of(service_id)?;
     let step = playing.step().clone();
     let finding = work(playing, &step)?;
-    publish(app, playing);
+    show(app, playing, Instant::now());
     Ok(finding)
 }
 
-fn publish<R: Runtime>(app: &AppHandle<R>, playing: &Playing) {
+/// The event goes first: it tells the window to expect a picture. One that got lost on the way is then asked for again.
+fn show<R: Runtime>(app: &AppHandle<R>, playing: &Playing, now: Instant) -> DemoState {
+    let state = playing.state(now);
+    events::send(app, &state);
     app.state::<Feed>().publish(DEMO_SERVICE_ID, playing.pressed.screen_of(playing.step()));
+    state
 }
 
 impl Demo {
@@ -162,9 +166,7 @@ impl Stage {
     fn changed<R: Runtime>(&mut self, app: &AppHandle<R>) -> Option<DemoState> {
         self.next_run();
         let playing = self.playing.as_ref()?;
-        let state = playing.state(Instant::now());
-        publish(app, playing);
-        events::send(app, &state);
+        let state = show(app, playing, Instant::now());
         if playing.is_playing() {
             self.waiting = Some(tauri::async_runtime::spawn(play_on(app.clone(), self.run)));
         }
@@ -190,8 +192,7 @@ fn next_step<R: Runtime>(app: &AppHandle<R>, run: u64) -> Option<Duration> {
     let playing = stage.playing.as_mut()?;
     let now = Instant::now();
     if playing.follow(now) {
-        publish(app, playing);
-        events::send(app, &playing.state(now));
+        show(app, playing, now);
     }
     playing.next_in(now)
 }
@@ -345,6 +346,42 @@ pub mod tests {
         let late = now.checked_add(Duration::from_millis(u64::from(second.at_ms) + 20)).unwrap();
         pause_at(&mut playing, late);
         assert_eq!((playing.state(late).caption, playing.is_playing()), (second.caption, false));
+    }
+
+    /// The window asks again if no picture comes after the event. So every new picture needs one, and the event has to come first.
+    #[test]
+    fn every_new_picture_is_announced_before_it_is_sent() {
+        let app = app();
+        let has_picture = |app: &AppHandle<MockRuntime>| app.state::<Feed>().subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))).is_ok();
+        let (sender, had_picture) = channel();
+        let handle = app.handle().clone();
+        app.listen_any(DemoState::NAME, move |_| sender.send(has_picture(&handle)).unwrap());
+        let next = |app: &AppHandle<MockRuntime>| {
+            let run = {
+                let demo = app.state::<Demo>();
+                let mut stage = demo.stage();
+                let (now, due, run) = (Instant::now(), scenes::find("pause-risk").unwrap().steps[1].at_ms, stage.run);
+                let playing = stage.playing.as_mut().unwrap();
+                playing.pause(now.checked_add(Duration::from_millis(due.into())).unwrap());
+                playing.play(now);
+                run
+            };
+            next_step(app, run);
+        };
+        type Change = fn(&AppHandle<MockRuntime>);
+        let changes: [(&str, Change); 5] = [
+            ("start", |app| drop(start(app, "pause-risk").unwrap())),
+            ("press", |app| drop(fold(app, &pause_risk(0), true).unwrap())),
+            ("pause", |app| drop(control(app, DemoAction::Pause).unwrap())),
+            ("restart", |app| drop(control(app, DemoAction::Restart).unwrap())),
+            ("next step", next),
+        ];
+        for (name, change) in changes {
+            app.state::<Feed>().forget(DEMO_SERVICE_ID);
+            change(app.handle());
+            assert_eq!(had_picture.try_iter().collect::<Vec<_>>(), [false], "{name}");
+            assert!(has_picture(app.handle()), "{name}");
+        }
     }
 
     #[test]

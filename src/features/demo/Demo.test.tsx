@@ -96,7 +96,7 @@ describe("opening the demo from the first screen", () => {
   test("a failure that will not go away offers no second try", async () => {
     await openDemo({ home_subscribe: () => { throw refusal("error.not_found", { code: "not_found", retryable: false }); } });
     expect(await screen.findByText("데모를 열지 못했어요")).toBeTruthy();
-    expect(screen.getByText("찾지 못했어요")).toBeTruthy();
+    expect(screen.getByText("데모를 찾지 못했어요")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "다시 시도하기" })).toBeNull();
     expect((await tryDemo()).getAttribute("aria-busy")).toBe("false");
   });
@@ -198,7 +198,7 @@ describe("the play bar", () => {
     const { feed } = await openDemo({ demo_control: () => { throw refusal("error.not_found", { code: "not_found" }); } });
     await feed.send("demo", homeOf(first));
     await press("처음부터 보기");
-    expect(await screen.findByText("찾지 못했어요")).toBeTruthy();
+    expect(await screen.findByText("데모를 찾지 못했어요")).toBeTruthy();
     await tell("demo-state", { ...said(1), id: "open-table" });
     expect(bar().textContent).toContain("사용자의 요청이 사이트를 지나");
   });

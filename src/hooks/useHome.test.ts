@@ -1,5 +1,5 @@
-import { renderHook, waitFor } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { homeOf, stepOf } from "../test/home.ts";
 import { answer, homeFeed, refusal } from "../test/rust.ts";
 import { useHome } from "./useHome.ts";
@@ -59,4 +59,57 @@ test("볼 서비스가 없으면 Rust에 묻지 않고, 생기면 구독한다",
   await feed.send("demo", first);
   rerender({ id: null });
   expect(result.current.snapshot).toBeNull();
+});
+
+describe("오다가 사라진 화면", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  const watch = async (feed = homeFeed()) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const asked = answer(feed.answers);
+    const hook = renderHook(({ news }) => useHome("demo", news), { initialProps: { news: 0 } });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await wait(0);
+    return { ...hook, feed, wait, times: () => asked.filter((one) => one.name === "home_subscribe").length };
+  };
+
+  test("소식이 있었는데 화면이 오지 않으면 앞 화면을 둔 채 다시 묻는다", async () => {
+    const { feed, result, rerender, wait, times } = await watch();
+    await feed.send("demo", first);
+    await wait(60_000);
+    expect(times()).toBe(1);
+    rerender({ news: 1 });
+    await wait(2400);
+    expect(times()).toBe(1);
+    await wait(200);
+    expect(times()).toBe(2);
+    expect(result.current).toEqual({ snapshot: first, error: null });
+    await feed.send("demo", second);
+    expect(result.current.snapshot).toEqual(second);
+    await wait(60_000);
+    expect(times()).toBe(2);
+  });
+
+  test("소식 뒤에 화면이 오면 다시 묻지 않는다", async () => {
+    const { feed, rerender, wait, times } = await watch();
+    await feed.send("demo", first);
+    rerender({ news: 1 });
+    await feed.send("demo", second);
+    await wait(60_000);
+    expect(times()).toBe(1);
+  });
+
+  test("다시 물어도 거듭 오지 않으면 옛 화면이라고 말하고, 오면 그 말을 거둔다", async () => {
+    const { feed, result, rerender, wait, times } = await watch();
+    await feed.send("demo", first);
+    rerender({ news: 1 });
+    await wait(2500);
+    await wait(2500);
+    expect(result.current.error).toBeNull();
+    await wait(2500);
+    expect(times()).toBe(4);
+    expect(result.current).toMatchObject({ snapshot: first, error: { code: "internal", retryable: true } });
+    await feed.send("demo", second);
+    expect(result.current).toEqual({ snapshot: second, error: null });
+  });
 });

@@ -480,6 +480,7 @@
   "node_hint.vercel.site": "The pages people see first.",
   "play.bar": "Demo playback",
   "play.failed": "Couldn't open the demo",
+  "play.not_found": "Couldn't find the demo",
   "play.opening": "Opening the demo",
   "play.pause": "Pause",
   "play.play": "Play",

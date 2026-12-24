@@ -388,6 +388,7 @@
   "node_hint.vercel.site": "사용자가 처음 만나는 화면이에요.",
   "play.bar": "데모 재생",
   "play.failed": "데모를 열지 못했어요",
+  "play.not_found": "데모를 찾지 못했어요",
   "play.opening": "데모를 여는 중이에요",
   "play.pause": "잠시 멈추기",
   "play.play": "재생하기",

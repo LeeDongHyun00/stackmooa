@@ -9,6 +9,10 @@ import { call, listenTo, toAppError } from "../../ipc/client.ts";
 const FIRST_SCENE = "normal";
 /** The one scene that is made for recording. Rust gives the window the size its file asks for. */
 const RECORDING_SCENE = "recording";
+/** From the press to the first picture. After that the demo is ended and the first screen says so. */
+const OPENS_WITHIN_MS = 8000;
+/** How long a new start waits for the answer to the stop before it */
+const STOPS_WITHIN_MS = 2000;
 
 /** Where Rust said the scene was, and when it said so on the clock of this window */
 export interface Playhead {
@@ -41,12 +45,18 @@ export interface DemoControl {
 
 const CLOSED: Asked = { isStarting: false, playhead: null, problem: null };
 
+/** "Not found" alone does not say what is missing. Here it is always the demo. */
+const inWords = (error: AppError): AppError => (error.code === "not_found" ? { ...error, message: { key: "play.not_found" } } : error);
+
 const heardNow = (state: DemoState): Playhead => ({ state, heardAt: performance.now() });
 
 export function useDemo(): DemoControl {
   const [asked, setAsked] = useState(CLOSED);
-  const { snapshot, error } = useHome(asked.playhead ? DEMO_SERVICE_ID : null);
-  const problem = asked.problem ?? error;
+  // Rust says "demo-state" right before every new picture, so each new playhead is news of one.
+  const { snapshot, error } = useHome(asked.playhead ? DEMO_SERVICE_ID : null, asked.playhead);
+  const reason = asked.problem ?? error;
+  const problem = reason && inWords(reason);
+  const cannotOpen = error !== null && !snapshot;
 
   // Starts and stops are numbered. An answer that is older than the last stop or the last answer comes too late to count.
   const count = useRef(0);
@@ -60,10 +70,12 @@ export function useDemo(): DemoControl {
   }), []);
   const tellRustToStop = useCallback(() => {
     // A demo that Rust failed to forget is replaced by the next one.
-    ending.current = call("demo_stop", {}).catch(() => undefined);
+    const stopped = call("demo_stop", {}).catch(() => undefined);
+    ending.current = Promise.race([stopped, new Promise((done) => { setTimeout(done, STOPS_WITHIN_MS); })]);
   }, []);
+
   // Rust started the demo, but the window cannot listen to it. It must not run on for nobody.
-  useEffect(() => { if (error) tellRustToStop(); }, [error, tellRustToStop]);
+  useEffect(() => { if (cannotOpen) tellRustToStop(); }, [cannotOpen, tellRustToStop]);
 
   const ask = useCallback(async (scenarioId: string) => {
     count.current += 1;
@@ -97,7 +109,7 @@ export function useDemo(): DemoControl {
     const answered = (reason: AppError | null) => setAsked((now) => (now.playhead ? { ...now, problem: reason } : now));
     call("demo_control", { action }).then(() => answered(null), (reason: unknown) => answered(toAppError(reason)));
   }, []);
-  const isPlaying = !error && (asked.playhead?.state.playing ?? false);
+  const isPlaying = !cannotOpen && (asked.playhead?.state.playing ?? false);
   // Rust sees the window being closed to the tray and, on Windows, minimized. On macOS only the page learns that it was minimized.
   useEffect(() => {
     if (!isPlaying) return undefined;
@@ -107,14 +119,20 @@ export function useDemo(): DemoControl {
     pauseWhenHidden();
     return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
   }, [isPlaying, control]);
-  const stop = useCallback(() => {
+  const end = useCallback((why: AppError | null) => {
     // Leaving always works, whatever Rust answers.
     count.current += 1;
     settled.current = count.current;
-    setAsked(CLOSED);
+    setAsked({ ...CLOSED, problem: why });
     tellRustToStop();
   }, [tellRustToStop]);
+  const stop = useCallback(() => end(null), [end]);
 
   const isOpening = (asked.isStarting || asked.playhead !== null) && !snapshot && !problem;
+  useEffect(() => {
+    if (!isOpening) return undefined;
+    const timer = setTimeout(() => end(toAppError(null)), OPENS_WITHIN_MS);
+    return () => clearTimeout(timer);
+  }, [isOpening, end]);
   return { isOpening, snapshot, playhead: asked.playhead, problem, start, pick, control, stop };
 }

@@ -36,7 +36,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 창의 이벤트를 잇는 줄만은 가짜 런타임이 이벤트를 보내지 않아 시험이 보지 못한다.
+/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 가짜 런타임은 창의 이벤트를 보내지 않으므로, 그것을 잇는 줄은 글자로만 확인한다.
 fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
@@ -144,16 +144,28 @@ mod tests {
     use tauri::Manager;
 
     use super::{context, set_up};
-    use crate::demo::tests::scenes;
+    use crate::demo::tests::{first_screen, scenes};
     use crate::state::AppState;
     use crate::window;
 
     type Answer = Result<Value, Value>;
 
     fn opened() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
-        let app = set_up(mock_builder()).build(context()).unwrap();
-        let window = WebviewWindowBuilder::new(&app, window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        let (app, window, _) = opened_with_pictures();
         (app, window)
+    }
+
+    /// Also hands over what arrives at the channel of the window, by its number.
+    fn opened_with_pictures() -> (App<MockRuntime>, WebviewWindow<MockRuntime>, Receiver<(u32, Value)>) {
+        let (sender, pictures) = channel();
+        let catch = move |_: &tauri::Webview<MockRuntime>, channel: CallbackFn, _: usize, body: &InvokeResponseBody| {
+            let InvokeResponseBody::Json(json) = body else { panic!("not JSON") };
+            drop(sender.send((channel.0, serde_json::from_str(json).unwrap())));
+            true
+        };
+        let app = set_up(mock_builder().channel_interceptor(catch)).build(context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        (app, window, pictures)
     }
 
     /// The answer, and the thread that gave it
@@ -198,11 +210,14 @@ mod tests {
 
     #[test]
     fn the_window_opens_the_demo_listens_to_it_and_ends_it() {
-        let (_app, window) = opened();
+        let (_app, window, pictures) = opened_with_pictures();
         assert_eq!(code(&subscribe(&window)), "not_found", "nothing is shown before the start");
         let state = start(&window).unwrap();
         assert_eq!((&state["id"], &state["atMs"]), (&json!("normal"), &json!(0)));
         assert_eq!(subscribe(&window), Ok(Value::Null));
+        assert_eq!(pictures.try_recv().unwrap(), (7, json!(first_screen())), "the first picture arrives at the channel of the window");
+        assert_eq!(subscribe(&window), Ok(Value::Null), "a window that missed a picture asks again");
+        assert_eq!(pictures.try_recv().unwrap().1, json!(first_screen()));
         assert_eq!(call(&window, "demo_stop", json!({})), Ok(Value::Null));
         assert_eq!(code(&subscribe(&window)), "not_found", "nothing is left after the end");
         assert!(call(&window, "demo_list", json!({})).unwrap().as_array().is_some_and(|list| !list.is_empty()));
@@ -249,6 +264,14 @@ mod tests {
         let preview = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap();
         assert!(preview["text"].as_str().is_some_and(|text| !text.is_empty()));
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+    }
+
+    /// The mock runtime sends no window events, so this only reads that `set_up` hands them on.
+    #[test]
+    fn the_events_of_the_window_reach_their_handler() {
+        let code = include_str!("app.rs").split("#[cfg(test)]\nmod tests").next().unwrap().replace('\r', "");
+        let set_up = code.split_once("fn set_up").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(set_up.contains("\n        .on_window_event(window::on_event)"));
     }
 
     #[test]
