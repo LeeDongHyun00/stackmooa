@@ -12,7 +12,7 @@ mod table;
 #[cfg(test)]
 mod simulation;
 #[cfg(test)]
-pub mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 

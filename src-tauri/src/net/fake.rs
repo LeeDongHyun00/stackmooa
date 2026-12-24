@@ -82,10 +82,10 @@ pub fn mute() -> Server {
     Server::start(|_, _| Reply::Raw(Vec::new()))
 }
 
-/// An address where nobody listens. Windows takes two seconds to say so, hence `mute` in most tests.
+/// An address where nobody listens. The system never gives this port away by itself. Windows takes two seconds to say so,
+/// hence `mute` in most tests.
 pub fn nobody() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
+    "http://127.0.0.1:1".to_owned()
 }
 
 pub fn reply(status: u16, headers: &[(&'static str, &str)], body: &[u8]) -> Reply {

@@ -171,7 +171,8 @@ impl Bucket {
     fn choose_shared(&self, shares: &BTreeMap<Share, usize>, number: u64, share: Share, next: i64) -> Result<Share, i64> {
         let full = |share: Share| self.full_until(Some(share), shares.get(&share).copied().unwrap_or(0));
         if self.waits_before(number, |other| other == share) {
-            return Err(full(share).unwrap_or(next));
+            let own = full(share).unwrap_or(next);
+            return Err(if share.may_borrow() { own.min(full(Share::Backfill).unwrap_or(next)) } else { own });
         }
         // Whoever may borrow and still waits gets the next free place of the backfill.
         if share == Share::Backfill && self.waits(Share::may_borrow) {

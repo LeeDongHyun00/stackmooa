@@ -13,7 +13,7 @@ const UPDATES: &str = "updates/mod.rs";
 const ADDRESS: &str = "net/address.rs";
 
 /// Everything in reqwest that sends something else, sends a body, or takes back what `builder` decided
-const NEVER: [&str; 28] = [
+const NEVER: &[&str] = &[
     "post",
     "put",
     "patch",
@@ -41,10 +41,15 @@ const NEVER: [&str; 28] = [
     "default_headers",
     "connection_verbose",
     "cookie_store",
+    "use_preconfigured_tls",
+    "tls_sslkeylogfile",
+    "tls_certs_only",
+    "tls_certs_merge",
+    "tls_backend_preconfigured",
     "http1_ignore_invalid_headers_in_responses",
 ];
 /// Other ways to the network
-const OTHER_WAYS: [&str; 16] = [
+const OTHER_WAYS: &[&str] = &[
     "TcpStream",
     "TcpListener",
     "TcpSocket",
@@ -60,6 +65,12 @@ const OTHER_WAYS: [&str; 16] = [
     "attohttpc",
     "surf",
     "tungstenite",
+    "minreq",
+    "ehttp",
+    "native_tls",
+    "rustls",
+    "awc",
+    "reqwest_middleware",
     "h2",
 ];
 
@@ -202,9 +213,13 @@ fn only_one_file_talks_to_the_providers() {
     for source in sources() {
         let allowed = [SENDER, UPDATES, ADDRESS].contains(&source.path.as_str());
         assert!(allowed || !source.has("reqwest"), "{} uses reqwest", source.path);
-        for way in OTHER_WAYS {
-            assert!(!source.has(way), "{} uses {way}", source.path);
+        for &way in OTHER_WAYS {
+            let is_provider_choice = way == "rustls" && source.path == SENDER && source.count("rustls") == 1;
+            assert!(is_provider_choice || !source.has(way), "{} uses {way}", source.path);
         }
+        // This scan would not see code that comes in from elsewhere.
+        let included = usize::from(source.path == "lib.rs" && source.count("include ! ( \" command_names . rs \" )") == 1);
+        assert!(source.count("include") == included && source.count("# [ path") == 0, "{}", source.path);
     }
     assert_eq!(source(ADDRESS).count("reqwest"), 1);
     assert_eq!(source(ADDRESS).count("use reqwest : : Url ;"), 1);
@@ -213,7 +228,7 @@ fn only_one_file_talks_to_the_providers() {
 #[test]
 fn the_build_has_no_way_to_send_anything_but_get() {
     let sender = source(SENDER);
-    for word in NEVER {
+    for &word in NEVER {
         // Our own field has this name too. Only the call sends something.
         let found = if word == "body" { sender.count(". body (") } else { sender.count(word) };
         assert_eq!(found, 0, "{word}");
@@ -239,6 +254,7 @@ fn certificates_are_always_checked_and_redirects_never_followed() {
         !sender.words.iter().any(|word| word.contains("danger") || word.contains("tls_built_in") || word.contains("root_cert") || word.contains("tls_backend"))
     );
     assert_eq!(sender.count("redirect ( redirect : : Policy : : none ( ) )"), 1);
+    assert_eq!(sender.count("redirect ("), 1);
     assert_eq!(sender.count("https_only ( true )"), 1);
     assert_eq!(sender.count("https_only"), 1);
 }
@@ -246,6 +262,10 @@ fn certificates_are_always_checked_and_redirects_never_followed() {
 #[test]
 fn no_setting_and_no_variable_can_change_a_host() {
     for source in sources().into_iter().filter(|source| source.path.starts_with("net/")) {
+        for word in ["set_host", "set_ip_host", "set_scheme", "set_port", "set_username", "set_password"] {
+            assert!(!source.has(word), "{} uses {word}", source.path);
+        }
+        assert_eq!(source.count(". join ("), 0, "{}", source.path);
         for word in ["env", "feature", "option_env", "Url"] {
             // The version of the app is the one thing read, and while building.
             let fine = match (source.path.as_str(), word) {

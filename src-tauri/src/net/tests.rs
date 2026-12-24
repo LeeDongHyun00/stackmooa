@@ -17,7 +17,7 @@ use crate::contracts::common::StatusReason;
 
 use super::address::Address;
 use super::fake::{Reply, Seen, Server, mute, nobody, reply};
-use super::http::MOST_BYTES;
+use super::http::{MOST_BYTES, MOST_ERROR_BYTES};
 use super::*;
 
 const TOKEN: &str = "sbp_made_up_for_tests_0123456789";
@@ -229,6 +229,7 @@ fn a_token_only_goes_to_its_own_host() {
     }
     let changed = Collector { auth: CollectorAuth::None, ..collector("supabase.projects") };
     assert_eq!(ask(&changed, supabase), Refusal::WrongHost);
+    assert_eq!(refused(block_on(setup.net.status_pages.get(&setup.call(&changed)))), Refusal::WrongHost);
     assert_eq!(server.count(), 0);
 }
 
@@ -271,6 +272,9 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         "/v1/projects/x/api-keys",
         "/v1/projects/x/SECRETS",
         "/v9/projects/x/env",
+        "/v1/projects/x/postgrest",
+        "/v1/projects/x/config/auth",
+        "/v1/projects/x/pgsodium",
         "/v9/x/env.json",
     ] {
         assert_eq!(with_path(path), Refusal::WrongPath, "{path}");
@@ -365,7 +369,7 @@ fn a_certificate_nobody_vouches_for_ends_the_connection() {
         tls.complete_io(&mut stream).map(|_| ()).map_err(|error| error.to_string())
     });
     let page = Address::status_page(&Bases::for_tests([&url; 4]), address::Host::SupabaseStatus).unwrap();
-    let broken = block_on(http.get(&page, None, Duration::from_secs(10), |_| true)).unwrap_err();
+    let broken = block_on(http.get(&page, None, Duration::from_secs(10), |_| true)).err().unwrap();
     assert_eq!(broken.trouble, http::Trouble::Cut);
     let error = server.join().unwrap().unwrap_err();
     assert!(error.contains("alert"), "{error}");
@@ -468,6 +472,31 @@ fn a_gzip_bomb_is_dropped_before_it_unfolds() {
 }
 
 #[test]
+fn unpacks_an_answer_made_of_several_packed_parts() {
+    let server = Server::start(|_, _| reply(200, &[("content-encoding", "gzip")], &[gzip(b"one "), gzip(b"two")].concat()));
+    assert_eq!(Setup::online(&server).ask(&collector("supabase.projects")).unwrap().body, b"one two");
+}
+
+#[test]
+fn an_error_keeps_its_status_when_its_body_cannot_be_read() {
+    let huge = format!(r#"{{"error":{{"invalidToken":true}},"rest":"{}"}}"#, "x".repeat(MOST_ERROR_BYTES));
+    let packed = gzip(huge.as_bytes());
+    let answers: [Box<dyn Fn() -> Reply + Send + Sync>; 5] = [
+        Box::new(|| Reply::Raw(b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec())),
+        Box::new(|| Reply::Stalls(b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec())),
+        Box::new(|| reply(403, &[("content-encoding", "br")], b"xyz")),
+        Box::new(move || reply(403, &[], huge.as_bytes())),
+        Box::new(move || reply(403, &[("content-encoding", "gzip")], &packed)),
+    ];
+    for (number, answer) in answers.into_iter().enumerate() {
+        let server = Server::start(move |_, _| answer());
+        let failed = Setup::online(&server).fail(&Collector { timeout_sec: 1, ..collector("vercel.projects") });
+        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::MissingPermission, Some(403), 1), "{number}");
+        assert_eq!(server.count(), 1);
+    }
+}
+
+#[test]
 fn an_endless_answer_ends_at_the_limit() {
     let endless = |head: &'static str, piece: Vec<u8>| {
         let server = Server::start(move |_, _| Reply::Endless(format!("HTTP/1.1 200 OK\r\n{head}\r\n").into_bytes(), piece.clone()));
@@ -477,6 +506,9 @@ fn an_endless_answer_ends_at_the_limit() {
     endless("", vec![b'x'; 64 * 1024]);
     let chunk = [b"10000\r\n".as_slice(), &[b'x'; 0x10000], b"\r\n"].concat();
     endless("transfer-encoding: chunked\r\n", chunk);
+    // Unpacks to nothing at all, for ever.
+    let empty = flate2::GzBuilder::new().filename(vec![b'x'; 60_000]).write(Vec::new(), Compression::fast()).finish().unwrap();
+    endless("content-encoding: gzip\r\n", empty);
     // Says at once that it is too long.
     endless("content-length: 99999999999\r\n", vec![b'x'; 1024]);
 }
@@ -567,6 +599,8 @@ fn drops_a_repeat_that_would_run_into_the_next_regular_run() {
         let mut setup = Setup::online(&server);
         setup.next_run_ms = Some(next_run_ms);
         let failed = setup.fail(&collector("supabase.projects"));
+        // Nobody waits for a try that can't come.
+        assert_eq!(setup.clock.slept(), [2000, 8000][..tries - 1]);
         // The reason and the status are those of the last try.
         assert_eq!((failed.tries, failed.status), (tries, Some(499 + u16::try_from(tries).unwrap())), "{next_run_ms}");
         assert_eq!(server.count(), tries);
@@ -693,6 +727,37 @@ fn claims_nothing_when_the_status_pages_cannot_be_asked() {
     // Not knowing isn't remembered.
     setup.clock.advance(60_000);
     assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
+}
+
+#[test]
+fn knows_that_the_internet_is_gone_when_the_status_collectors_used_up_the_budget() {
+    let mut setup = Setup::at(&mute().url, &mute().url, &mute().url);
+    setup.next_run_ms = Some(0);
+    let page = |id| {
+        let collector = collector(id);
+        failed(block_on(setup.net.status_pages.get(&setup.call(&collector)))).reason
+    };
+    // The first one asks the other page itself, which takes the second place of this minute.
+    assert_eq!(page("status.supabase"), StatusReason::NetworkDown);
+    assert_eq!(setup.fail(&collector("supabase.projects")).reason, StatusReason::NetworkDown);
+    // Old silence doesn't count.
+    setup.clock.advance(60_000);
+    let place = Place { budget: "status_pages".to_owned(), owner: Owner::App };
+    setup.gate.try_pass(&place, Share::Demand).unwrap();
+    setup.gate.try_pass(&place, Share::Demand).unwrap();
+    assert_eq!(setup.fail(&collector("supabase.projects")).reason, StatusReason::ProviderError);
+}
+
+#[test]
+fn an_answer_from_anywhere_ends_the_silence() {
+    let server = Server::start(|number, _| if number == 1 { reply(404, &[], b"") } else { Reply::Raw(Vec::new()) });
+    let mut setup = Setup::at(&server.url, &mute().url, &mute().url);
+    setup.next_run_ms = Some(0);
+    let projects = collector("supabase.projects");
+    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
+    assert_eq!(setup.fail(&projects).reason, StatusReason::MissingPermission);
+    // The budget of the pages is used up, so nobody knows whether it is gone again.
+    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
 }
 
 #[test]

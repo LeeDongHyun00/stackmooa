@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use flate2::write::GzDecoder;
+use flate2::write::MultiGzDecoder;
 use reqwest::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER, TRANSFER_ENCODING};
 use reqwest::{Client, ClientBuilder, Response, redirect, retry};
 use secrecy::zeroize::Zeroizing;
@@ -17,15 +17,16 @@ use super::address::{Address, Host};
 
 /// Counted after unpacking
 pub const MOST_BYTES: usize = 8 * 1024 * 1024;
+/// Enough for an error with its names. JSON takes many times its size once it is read.
+pub const MOST_ERROR_BYTES: usize = 64 * 1024;
 const USER_AGENT: &str = concat!("StackMooa/", env!("CARGO_PKG_VERSION"));
 const RESET: HeaderName = HeaderName::from_static("x-ratelimit-reset");
 
 pub struct Http(Client);
 
-#[derive(Debug)]
 pub struct Reply {
     pub heard: Heard,
-    /// `None` when nobody wanted it
+    /// `None` when nobody wanted it, or when the body of an error could not be read. Its status says enough.
     pub body: Option<Vec<u8>>,
 }
 
@@ -89,7 +90,10 @@ impl Http {
         if !wants(heard.status) {
             return Ok(Reply { heard, body: None });
         }
-        match read(response).await {
+        if !response.status().is_success() {
+            return Ok(Reply { heard, body: read(response, MOST_ERROR_BYTES).await.ok() });
+        }
+        match read(response, MOST_BYTES).await {
             Ok(body) => Ok(Reply { heard, body: Some(body) }),
             Err(trouble) => Err(Broken { trouble, heard: Some(heard) }),
         }
@@ -123,10 +127,10 @@ fn heard(response: &Response) -> Heard {
     Heard { status: response.status().as_u16(), retry_after: text(&RETRY_AFTER), reset: text(&RESET) }
 }
 
-async fn read(mut response: Response) -> Result<Vec<u8>, Trouble> {
-    let mut body = Unpacker::new(response.headers()).ok_or(Trouble::Unreadable)?;
+async fn read(mut response: Response, most: usize) -> Result<Vec<u8>, Trouble> {
+    let mut body = Unpacker::new(response.headers(), most).ok_or(Trouble::Unreadable)?;
     let length = response.content_length();
-    if length.is_some_and(|length| length > MOST_BYTES as u64) {
+    if length.is_some_and(|length| length > most as u64) {
         return Err(Trouble::Unreadable);
     }
     // Without a length or chunks, a broken connection looks like the end.
@@ -134,7 +138,7 @@ async fn read(mut response: Response) -> Result<Vec<u8>, Trouble> {
     let mut received = 0;
     while let Some(chunk) = response.chunk().await.map_err(|error| trouble(&error))? {
         received += chunk.len();
-        if received > MOST_BYTES || body.take(&chunk).is_err() {
+        if received > most || body.take(&chunk).is_err() {
             return Err(Trouble::Unreadable);
         }
     }
@@ -144,15 +148,18 @@ async fn read(mut response: Response) -> Result<Vec<u8>, Trouble> {
     body.finish().map_err(|_| if end_is_known { Trouble::Unreadable } else { Trouble::Cut })
 }
 
-/// Takes no more than `MOST_BYTES`.
-struct Limited(Vec<u8>);
+/// Takes no more than `most`.
+struct Limited {
+    bytes: Vec<u8>,
+    most: usize,
+}
 
 impl Write for Limited {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.0.len() + bytes.len() > MOST_BYTES {
+        if self.bytes.len() + bytes.len() > self.most {
             return Err(io::Error::other("too large"));
         }
-        self.0.extend_from_slice(bytes);
+        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -163,17 +170,17 @@ impl Write for Limited {
 
 enum Unpacker {
     Plain(Limited),
-    Gzip(Box<GzDecoder<Limited>>),
+    Gzip(Box<MultiGzDecoder<Limited>>),
 }
 
 impl Unpacker {
     /// `None`: packed in a way we didn't ask for
-    fn new(headers: &HeaderMap) -> Option<Self> {
-        let empty = Limited(Vec::new());
+    fn new(headers: &HeaderMap, most: usize) -> Option<Self> {
+        let empty = Limited { bytes: Vec::new(), most };
         let Some(encoding) = headers.get(CONTENT_ENCODING) else { return Some(Self::Plain(empty)) };
         match encoding.to_str().ok()?.trim().to_ascii_lowercase().as_str() {
             "" | "identity" => Some(Self::Plain(empty)),
-            "gzip" | "x-gzip" => Some(Self::Gzip(Box::new(GzDecoder::new(empty)))),
+            "gzip" | "x-gzip" => Some(Self::Gzip(Box::new(MultiGzDecoder::new(empty)))),
             _ => None,
         }
     }
@@ -187,8 +194,19 @@ impl Unpacker {
 
     fn finish(self) -> io::Result<Vec<u8>> {
         match self {
-            Self::Plain(body) => Ok(body.0),
-            Self::Gzip(decoder) => decoder.finish().map(|body| body.0),
+            Self::Plain(body) => Ok(body.bytes),
+            Self::Gzip(decoder) => decoder.finish().map(|body| body.bytes),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_header_with_the_token_does_not_print_it() {
+        let bearer = Bearer::new(Host::SupabaseApi, &"made_up".to_owned().into()).unwrap();
+        assert_eq!(format!("{:?}", bearer.value), "Sensitive");
     }
 }

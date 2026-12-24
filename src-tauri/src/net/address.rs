@@ -180,6 +180,10 @@ fn on(bases: &Bases, host: Host, path: &str, values: &Values, query: &[(String, 
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
+    // Holds by the way it is built. This keeps it true when somebody changes that.
+    if url.origin() != bases.of(host).origin() {
+        return Err(Refusal::WrongPath);
+    }
     Ok(Address { host, url })
 }
 
@@ -194,11 +198,14 @@ fn fill_segment(segment: &str, values: &Values) -> Result<String, Refusal> {
     if is_plain && !is_dots && !gives_secrets(segment) { Ok(segment.to_owned()) } else { Err(Refusal::WrongPath) }
 }
 
-/// Paths that answer with secrets. `scripts/stage1/lib/cross.ts` checks the files for the same words.
+/// Paths that answer with secrets: keys, the settings of the sign-in, the settings of PostgREST with the JWT secret.
+/// `scripts/stage1/lib/cross.ts` checks the files for some of these words.
 fn gives_secrets(segment: &str) -> bool {
     let segment = segment.to_ascii_lowercase();
     let is_env = segment.strip_prefix("env").is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_'));
-    is_env || ["secret", "api-keys", "service_role", "privileged"].iter().any(|word| segment.contains(word))
+    is_env
+        || segment == "auth"
+        || ["secret", "api-keys", "service_role", "privileged", "postgrest", "pgsodium", "jwt", "signing-key"].iter().any(|word| segment.contains(word))
 }
 
 /// A whole `{name}` becomes its value. Other text stays as it is, but may not hold brackets.

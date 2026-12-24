@@ -115,6 +115,7 @@ impl Runner {
         if let Some(heard) = heard {
             self.gate.heard(place, pass, heard);
         }
+        self.internet.learn(address.host(), heard.is_some());
         let result = judge(collector, replied, bearer.is_some());
         if let Err(miss) = &result {
             let took_ms = self.gate.clock().now().mono_ms.saturating_sub(pass.at.mono_ms);

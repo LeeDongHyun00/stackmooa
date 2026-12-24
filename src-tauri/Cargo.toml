@@ -19,7 +19,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 log = { version = "0.4.35", features = ["std"] }
 # 공급자에게 묻는 net과, 업데이트 서버의 상태 코드를 로그에 적는 곳에서 쓴다. rustls 기능은 켜지 않는다. 암호 모듈(aws-lc-rs)이 하나 더 들어온다.
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
 rfd = { version = "0.18.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"

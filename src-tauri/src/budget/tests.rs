@@ -498,6 +498,58 @@ fn whoever_gives_up_waiting_does_not_block_the_others() {
     assert!(goes(&mut limits, &usage, Share::Detail, later));
 }
 
+/// A clock on which nobody ever finishes sleeping
+struct StillClock(FakeClock);
+
+impl Clock for StillClock {
+    fn now(&self) -> Moment {
+        self.0.now()
+    }
+
+    fn sleep(&self, _: i64) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn whoever_leaves_the_line_wakes_the_others() {
+    let clock = Arc::new(StillClock(FakeClock::new()));
+    let gate = Gate::new(limits(), clock.clone(), Box::new(|_| ()));
+    let usage = place("supabase.usage");
+    let moment = std::time::Duration::from_millis(20);
+    block_on(async {
+        for _ in 0..4 {
+            gate.pass(&usage, Share::Detail, None).await.unwrap();
+        }
+        let mut in_front = Box::pin(gate.pass(&usage, Share::Detail, None));
+        assert!(tokio::time::timeout(moment, in_front.as_mut()).await.is_err());
+        clock.0.advance(MINUTE);
+        // There is room now, but somebody stands in front.
+        let mut behind = Box::pin(gate.pass(&usage, Share::Backfill, None));
+        assert!(tokio::time::timeout(moment, behind.as_mut()).await.is_err());
+        drop(in_front);
+        // Nothing but the leaving can wake it. The time is only there so that a failure doesn't hang.
+        let woken = tokio::time::timeout(std::time::Duration::from_secs(5), behind).await;
+        assert!(woken.is_ok_and(|pass| pass.is_ok()));
+    });
+}
+
+#[test]
+fn a_second_in_line_knows_when_a_borrowed_place_comes_free() {
+    let mut limits = limits();
+    let at = |limits: &mut Limits, share, ms| assert!(goes(limits, &logs(), share, ms));
+    for ms in 0..4 {
+        at(&mut limits, Share::Backfill, ms);
+    }
+    at(&mut limits, Share::Detail, 10_000);
+    at(&mut limits, Share::Detail, 10_000);
+    let first = limits.join(&logs(), Share::Detail).unwrap();
+    let second = limits.join(&logs(), Share::Detail).unwrap();
+    for ticket in [&first, &second] {
+        assert_eq!(limits.ask(ticket, 20_000), Answer::Wait { until_ms: MINUTE });
+    }
+}
+
 #[test]
 fn many_at_once_through_the_gate_keep_the_cap() {
     let (gate, _, kept) = gate();
