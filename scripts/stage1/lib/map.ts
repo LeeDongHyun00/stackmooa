@@ -29,6 +29,8 @@ export type MapMemory = Record<string, GroupMemory>;
 export interface FlowMap { groups: FlowGroup[]; nodes: FlowNode[]; edges: FlowEdge[] }
 
 const CLIENT: NodeKind = "client";
+/** A log that is a little behind the counts is not missing. It will answer in a moment. */
+const LOG_LATE_MS = 3600 * 1000;
 const PROVIDERS: Provider[] = ["vercel", "supabase"];
 
 // ── Merging messages ────────────────────────────────────────────────
@@ -72,7 +74,16 @@ function seenSpan({ places, calls }: GroupMemory, kind: NodeKind): SeenSpan | un
   return Object.values(calls[kind] ?? {}).reduce<SeenSpan | undefined>((all, one) => widen(all, one.first, one.last), places[kind]);
 }
 
-function presenceOf(group: GroupMemory, { kind, decidedBy, collectors }: PlaceEntry): Presence {
+/** now in seconds. "Not in use" is an answer from the past: if nobody could look again for too long, it is not known any more. */
+function presenceOf(group: GroupMemory, place: PlaceEntry, now: number | null): Presence {
+  const found = presenceSeen(group, place);
+  return found === "absent" && now !== null && isTooOld(group, place, now) ? "unknown" : found;
+}
+
+const isTooOld = ({ reads }: GroupMemory, { collectors, absentForSec }: PlaceEntry, now: number): boolean =>
+  absentForSec !== null && collectors.some((one) => reads[one] !== undefined && now - Date.parse(reads[one].newest) / 1000 > absentForSec);
+
+function presenceSeen(group: GroupMemory, { kind, decidedBy, collectors }: PlaceEntry): Presence {
   if (decidedBy === "always" || decidedBy === "project") return "present";
   const seen = seenSpan(group, kind);
   const reads = collectors.map((collector) => group.reads[collector]);
@@ -85,10 +96,10 @@ function presenceOf(group: GroupMemory, { kind, decidedBy, collectors }: PlaceEn
 /** "vercel@r1" and "supabase.data_api" give "data_api@r1". */
 const idOf = (kind: NodeKind, groupId: string): NodeId => `${kind.split(".").at(-1)}@${groupId.split("@").at(-1)}`;
 
-function nodeOf(group: GroupMemory, place: PlaceEntry): FlowNode {
+function nodeOf(group: GroupMemory, place: PlaceEntry, now: number | null): FlowNode {
   const seen = seenSpan(group, place.kind);
   return {
-    id: idOf(place.kind, group.id), kind: place.kind, groupId: group.id, label: { key: `node.${place.kind}` }, presence: presenceOf(group, place),
+    id: idOf(place.kind, group.id), kind: place.kind, groupId: group.id, label: { key: `node.${place.kind}` }, presence: presenceOf(group, place, now),
     ...(seen ? { firstSeenAt: seen.first, lastSeenAt: seen.last } : {}),
   };
 }
@@ -102,17 +113,40 @@ const isOnMap = ({ presence }: FlowNode): boolean => presence !== "absent";
 
 const kindOfCaller = (caller: Caller): NodeKind | null => ROADS.callers.find((one) => one.caller === caller)?.place ?? null;
 /** The kinds of place that run the owner's code. A caller without a label must be one of them. */
-const PROGRAMS = [...new Set(ROADS.callers.flatMap(({ place }) => (place && place !== CLIENT ? [place] : [])))];
+const PROGRAMS: NodeKind[] = [...new Set(ROADS.callers.flatMap(({ place }) => (place && place !== CLIENT ? [place] : [])))];
 
-/** Where a caller without a label may come from: the kinds of functions that are on the map. */
-export const programsOn = (nodes: FlowNode[]): NodeKind[] => PROGRAMS.filter((kind) => nodes.some((node) => node.kind === kind && isOnMap(node)));
+const providerOf = (kind: NodeKind): Provider | null => ROADS.places.find((one) => one.kind === kind)?.provider ?? null;
 
-/** The callers whose requests travel on roads that start at this kind of place. */
-export function callersFrom(nodes: FlowNode[], from: NodeKind): Caller[] {
-  const programs = programsOn(nodes);
-  const labelled = ROADS.callers.map(({ caller }) => caller).filter((caller) => kindOfCaller(caller) === from);
-  return programs.length === 1 && programs[0] === from ? [...labelled, "unknown"] : labelled;
+/** Two projects of the same provider do not share roads. */
+const canMeet = (from: FlowNode, to: FlowNode): boolean =>
+  !from.groupId || !to.groupId || from.groupId === to.groupId || providerOf(from.kind) !== providerOf(to.kind);
+
+/** Where a request without a label may come from: every place with the owner's code that may exist and can reach this one. */
+export const programsFor = (nodes: FlowNode[], to: FlowNode): FlowNode[] =>
+  nodes.filter((node) => PROGRAMS.includes(node.kind) && isOnMap(node) && canMeet(node, to));
+
+/** The only place such a request can come from. Null if there are more, or if it is not known whether that place exists. */
+function onlyProgram(nodes: FlowNode[], to: FlowNode): FlowNode | null {
+  const programs = programsFor(nodes, to);
+  return programs.length === 1 && programs[0]!.presence === "present" ? programs[0]! : null;
 }
+
+const labelledFrom = (kind: NodeKind): Caller[] => ROADS.callers.map(({ caller }) => caller).filter((caller) => kindOfCaller(caller) === kind);
+
+/** The callers whose requests travel on the road between these places. */
+export const callersFrom = (nodes: FlowNode[], from: FlowNode, to: FlowNode): Caller[] =>
+  (onlyProgram(nodes, to)?.id === from.id ? [...labelledFrom(from.kind), "unknown"] : labelledFrom(from.kind));
+
+/** All callers of a place, those of one kind of sender together. */
+export function callerGroups(nodes: FlowNode[], to: FlowNode): Caller[][] {
+  const only = onlyProgram(nodes, to)?.kind;
+  const kinds = [...new Set(ROADS.callers.flatMap(({ place }) => place ?? []))];
+  return [...kinds.map((kind): Caller[] => (kind === only ? [...labelledFrom(kind), "unknown"] : labelledFrom(kind))), ...(only ? [] : [["unknown"] as Caller[]])];
+}
+
+/** Two projects with functions carry the same label. The log does not say which of them asked. */
+export const hasTwin = (nodes: FlowNode[], from: FlowNode, to: FlowNode): boolean =>
+  nodes.some((node) => node.kind === from.kind && node.id !== from.id && isOnMap(node) && canMeet(node, to));
 
 export const roadEntry = (nodes: FlowNode[], edge: Pick<FlowEdge, "from" | "to">): RoadEntry | undefined => {
   const kindOf = (id: string) => nodes.find((node) => node.id === id)?.kind;
@@ -127,11 +161,11 @@ function calledRoad(memory: MapMemory, nodes: FlowNode[], from: FlowNode, to: Fl
   const calls = group.calls[to.kind] ?? {};
   const mine = ROADS.callers.filter(({ place }) => place === from.kind).flatMap(({ caller }) => calls[caller] ?? []);
   const seen = mine.reduce<SeenSpan | undefined>((all, one) => widen(all, one.first, one.last), undefined);
-  if (seen) return { evidence: "observed", firstSeenAt: seen.first, lastSeenAt: seen.last };
-  if (calls.unknown && programsOn(nodes).includes(from.kind)) return { evidence: "assumed", firstSeenAt: calls.unknown.first, lastSeenAt: calls.unknown.last };
+  if (seen) return { evidence: hasTwin(nodes, from, to) ? "assumed" : "observed", firstSeenAt: seen.first, lastSeenAt: seen.last };
+  if (calls.unknown && programsFor(nodes, to).includes(from)) return { evidence: "assumed", firstSeenAt: calls.unknown.first, lastSeenAt: calls.unknown.last };
   // The place is in use but the log that says who asked has not answered for that time: most likely the users. Withdrawn when the log answers.
   const read = group.reads[ROADS.callsFrom]?.newest;
-  const isLogMissing = !read || (to.lastSeenAt !== undefined && isAfter(to.lastSeenAt, read));
+  const isLogMissing = !read || (to.lastSeenAt !== undefined && Date.parse(to.lastSeenAt) - Date.parse(read) > LOG_LATE_MS);
   return from.kind === CLIENT && to.presence === "present" && !Object.keys(calls).length && isLogMissing ? { evidence: "assumed" } : null;
 }
 
@@ -142,16 +176,17 @@ function edgeOf(memory: MapMemory, nodes: FlowNode[], road: RoadEntry, from: Flo
   return [{ id: `${from.id}>${to.id}`, from: from.id, to: to.id, ...found, evidence: isSure ? found.evidence : "assumed" }];
 }
 
-/** Two projects of the same provider do not share roads. */
-const canMeet = (memory: MapMemory, from: FlowNode, to: FlowNode): boolean =>
-  !from.groupId || !to.groupId || from.groupId === to.groupId || memory[from.groupId]!.provider !== memory[to.groupId]!.provider;
+/** Has any "not in use" become too old at this time? */
+export const isMapOld = (memory: MapMemory, now: number): boolean =>
+  Object.values(memory).some((group) => ROADS.places.some((place) => place.provider === group.provider && isTooOld(group, place, now)));
 
-export function mapOf(memory: MapMemory): FlowMap {
+/** now: the time of the screen, in seconds. Without it "not in use" is taken as it was read. */
+export function mapOf(memory: MapMemory, now: number | null = null): FlowMap {
   const groups = Object.values(memory).toSorted((a, b) => PROVIDERS.indexOf(a.provider) - PROVIDERS.indexOf(b.provider) || (a.id < b.id ? -1 : 1));
   const client: FlowNode = { id: CLIENT, kind: CLIENT, groupId: null, label: { key: `node.${CLIENT}` }, presence: "present" };
-  const nodes = [client, ...groups.flatMap((group) => ROADS.places.filter((place) => place.provider === group.provider).map((place) => nodeOf(group, place)))];
+  const nodes = [client, ...groups.flatMap((group) => ROADS.places.filter((place) => place.provider === group.provider).map((place) => nodeOf(group, place, now)))];
   const shown = nodes.filter(isOnMap);
   const edges = ROADS.roads.flatMap((road) => shown.filter((one) => one.kind === road.from).flatMap((from) =>
-    shown.filter((one) => one.kind === road.to && canMeet(memory, from, one)).flatMap((to) => edgeOf(memory, nodes, road, from, to))));
+    shown.filter((one) => one.kind === road.to && canMeet(from, one)).flatMap((to) => edgeOf(memory, nodes, road, from, to))));
   return { groups: groups.map(groupOf), nodes, edges };
 }

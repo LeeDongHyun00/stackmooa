@@ -6,7 +6,7 @@ import type {
   CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet,
 } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Aggregation, TargetKind } from "../../../docs/stage1/contracts/rules.ts";
-import { mapOf, remembered as rememberedSeen, type FlowMap, type MapMemory } from "./map.ts";
+import { isMapOld, mapOf, remembered as rememberedSeen, type FlowMap, type MapMemory } from "./map.ts";
 import { placeEvents } from "./place-events.ts";
 
 export const MIN_KNOWN_RATIO = 0.8;
@@ -47,10 +47,11 @@ export type CoverageState = CoverageUpdate & { since: string | null };
 export function expireCoverage(world: World, now: number): World {
   const isExpired = (row: CoverageState) =>
     row.capability === "on" && row.reading === "ok" && Boolean(row.staleAfter) && now > seconds(row.staleAfter!);
-  if (!world.coverage.some(isExpired)) return world;
+  const topology = isMapOld(world.memory, now) ? mapOf(world.memory, now) : world.topology;
+  if (!world.coverage.some(isExpired)) return topology === world.topology ? world : { ...world, topology };
   const coverage = world.coverage.map((row): CoverageState =>
     (isExpired(row) ? { ...row, reading: "unavailable", reason: "no_new_data", since: row.staleAfter! } : row));
-  return { ...world, coverage };
+  return { ...world, topology, coverage };
 }
 
 /** "마지막 확인": 홈의 답에 꼭 필요한 항목(대표 항목) 가운데 가장 오래전에 성공한 것의 시각 */

@@ -107,7 +107,7 @@ Supabase·Vercel·AWS와 직접 운영하는 서버의 상태를 한 화면에 �
 |---|---|---|
 | H-1 | 평소보다 달라진 것을 한 문장으로 보여 주고, 누르면 해당 시점·구간으로 이동: "오후 3시에 사용자가 평소보다 2배 늘었어요", "CPU 사용률이 잠깐 치솟았어요". Advisors의 HEALTH 결과(SB-3)를 받기로 정하면 같은 에러 증가를 두 번 보여 주지 않는다 | P0 |
 | H-2 | 서버 구조도 기반 시뮬레이션(클라이언트 → 라우터 → 프록시 → 서버 → DB 등 예시) | P0 |
-| H-2a | 흐름도 자동 구성: v0.1은 Vercel 프로젝트(도메인·함수)와 Supabase 프로젝트(Data API·Auth·Storage·Edge Functions·DB)만으로 흐름도를 만든다. 기본 경로는 두 가지다. "사용자 → Vercel → Supabase"와, 브라우저가 Supabase(Data API·Auth·Realtime)를 직접 부르는 "사용자 → Supabase"다. 함수가 없는 Vercel 프로젝트는 정적 화면으로 그린다. v0.2부터 DNS·nginx `proxy_pass` 설정과 SSH 서버를 더한다. 사용자가 끌어서 고칠 수 있고, 자주 쓰는 구성은 템플릿으로 제공(기본안: 끌어서 고치기와 템플릿은 v0.2로 옮긴다. 12장) | P0 |
+| H-2a | 흐름도 자동 구성: v0.1은 Vercel 프로젝트(도메인·함수)와 Supabase 프로젝트(Data API·Auth·Storage·Realtime·Edge Functions·DB)만으로 흐름도를 만든다. 기본 경로는 두 가지다. "사용자 → Vercel → Supabase"와, 브라우저와 전화 앱이 Supabase(Data API·Auth·Storage·Realtime·Edge Functions)를 직접 부르는 "사용자 → Supabase"다. 쓰지 않는 곳은 그리지 않고, 쓰는지 알 수 없는 곳은 점선으로 그린다. 함수가 DB에 바로 연결하는 길은 v0.1에서 볼 수 없어 카드에 그렇다고 적는다. 곳과 길의 규칙은 [02-data-format.md](stage1/02-data-format.md) 6장에 있다. 함수가 없는 Vercel 프로젝트는 정적 화면으로 그린다. v0.2부터 DNS·nginx `proxy_pass` 설정과 SSH 서버를 더한다. 사용자가 끌어서 고칠 수 있고, 자주 쓰는 구성은 템플릿으로 제공(기본안: 끌어서 고치기와 템플릿은 v0.2로 옮긴다. 12장) | P0 |
 | H-2b | 실제 흐름 애니메이션: 연결선 위로 요청이 흐르는 모습을 보여 준다. 요청이 많으면 촘촘하게, 느리면 천천히, 오류는 빨간색. 요청 수를 모르는 길에는 점을 흘리지 않는다. Vercel Hobby에서는 "사용자 → 사이트"의 요청 수를 알 수 없어 함수 요청 수로 추정하고, 추정이라고 밝힌다 | P0 |
 | H-2c | 문제 구간 강조: 느리거나 막힌 노드·연결선을 강조하고, 누르면 원인 후보와 "AI에게 물어보기" | P0 |
 | H-2d | 그때 다시 보기: 타임라인에서 시점을 고르면 그 시점의 흐름을 다시 재생 | P1 |

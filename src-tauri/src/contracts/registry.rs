@@ -277,6 +277,8 @@ pub struct PlaceEntry {
     pub decided_by: DecidedBy,
     /// 이 수집이 모두 온전히 읽고도 못 찾아야 "없다"고 한다. 그 밖의 수집은 있다는 것만 알려 줄 수 있다.
     pub collectors: Vec<String>,
+    /// 온전히 읽은 지 이만큼 지나면 "없다"를 더는 믿지 않고 "알 수 없다"고 한다. null이면 다음 배포까지 그대로다.
+    pub absent_for_sec: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]

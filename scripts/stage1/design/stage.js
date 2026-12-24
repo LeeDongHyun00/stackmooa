@@ -277,7 +277,8 @@ class Stage {
     for (const route of this.#routes) {
       if (!route.gap) continue;
       const amount = Math.max(1, Math.min(9, Math.round(2.4 / route.gap)));
-      const failed = route.flow.errorRatio ? Math.max(1, Math.round(amount * route.flow.errorRatio)) : 0;
+      // 몫을 모르고 실패만 아는 길에도 하나는 세운다.
+      const failed = route.flow.failing || route.flow.errorRatio ? Math.max(1, Math.round(amount * (route.flow.errorRatio ?? 0))) : 0;
       for (let i = 0; i < amount; i += 1) this.#drop(route, { at: (i + 0.8) / (amount + 0.6), failed: i < failed });
     }
   }

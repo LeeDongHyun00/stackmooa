@@ -64,9 +64,9 @@ export function momentsOf(steps: GivenStep[], design: Design): Moment[] {
 }
 
 function expectedAt(moment: Moment): Expected {
-  const { design, world, state, now } = moment;
-  const input = { ...engineOf(moment), registry: design.registry, now };
-  const { groups, nodes, edges } = world.topology;
+  const { design, state, now } = moment;
+  const input = { ...engineOf(moment), registry: design.registry, now, world: expireCoverage(moment.world, now) };
+  const { groups, nodes, edges } = input.world.topology;
   const shown = shownAt(moment);
   return {
     groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states)), monitor: monitorOf(input), ...shown,

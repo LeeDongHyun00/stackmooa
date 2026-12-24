@@ -1,12 +1,12 @@
 // The values of each road (H-2b). A road shows only its own values. Where they come from is data: docs/stage1/registry/roads.json.
 
-import type { Caller, FlowEdge } from "../../../docs/stage1/contracts/ingest.ts";
+import type { Caller, FlowEdge, FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
-import { callersFrom, programsOn, ROADS, roadEntry } from "./map.ts";
+import { callersFrom, hasTwin, programsFor, ROADS, roadEntry } from "./map.ts";
 import { looksBad } from "./seen.ts";
 import { unreadable, type VerdictInput } from "./verdict.ts";
-import { expireCoverage, nearest, readMetric, readUsual, stepOf, targetsOf, type MetricQuery } from "./world.ts";
+import { expireCoverage, readMetric, readUsual, stepOf, type MetricQuery } from "./world.ts";
 
 export const FLOW_WINDOW_SEC = 300;
 const SLOW_TIMES = 2;
@@ -28,12 +28,18 @@ function read(input: FlowInput, metric: string, target: string, windowSec: numbe
   return typeof value === "number" ? value : null;
 }
 
+function endsOf(input: FlowInput, edge: FlowEdge): { from: FlowNode; to: FlowNode } {
+  const find = (id: string) => input.world.topology.nodes.find((node) => node.id === id)!;
+  return { from: find(edge.from), to: find(edge.to) };
+}
+
 /** Where the numbers of the road are counted. */
 function countedAt(input: FlowInput, edge: FlowEdge): string | null {
   switch (roadEntry(input.world.topology.nodes, edge)?.source) {
     case "callers": case "to": return edge.to;
     case "from": return edge.from;
-    case "functions": return nearest(input.world, edge.to, targetsOf(input.world, "vercel.functions"))[0] ?? null;
+    // Only the functions of the same project. Another project's visitors are not this site's.
+    case "functions": return input.world.topology.nodes.find((node) => node.kind === "vercel.functions" && node.groupId === endsOf(input, edge).to.groupId)?.id ?? null;
     default: return null;
   }
 }
@@ -54,14 +60,14 @@ function sumOfCallers(input: FlowInput, metric: string, target: string, windowSe
 
 function countCallers(input: FlowInput, edge: FlowEdge, windowSec: number): Counted | null {
   const { nodes } = input.world.topology;
-  const from = nodes.find((node) => node.id === edge.from)!.kind;
-  const callers = callersFrom(nodes, from);
+  const { from, to } = endsOf(input, edge);
+  if (hasTwin(nodes, from, to)) return null;
+  const callers = callersFrom(nodes, from, to);
   const requests = sumOfCallers(input, "http.requests", edge.to, windowSec, callers);
   if (requests === null) return null;
-  const programs = programsOn(nodes);
-  const unlabelled = programs.includes(from) ? (read(input, "http.requests", edge.to, windowSec, "unknown") ?? 0) : 0;
-  // Two kinds of functions could have sent the requests without a label. Nobody knows how many each sent.
-  if (programs.length > 1 && unlabelled > 0 && requests === 0) return null;
+  const unlabelled = programsFor(nodes, to).includes(from) ? (read(input, "http.requests", edge.to, windowSec, "unknown") ?? 0) : 0;
+  // These requests may have come from here or from somewhere else. Nobody knows how many each sent.
+  if (!callers.includes("unknown") && unlabelled > 0 && requests === 0) return null;
   return { requests, errors: sumOfCallers(input, "http.server_errors", edge.to, windowSec, callers), isGuessed: unlabelled > 0 };
 }
 
@@ -82,8 +88,8 @@ function timeOf(input: FlowInput, edge: FlowEdge, windowSec: number): { latency:
   const whole = read(input, "http.latency_ms", edge.to, windowSec);
   const wholeSlow = whole !== null && (isSlow(whole) ?? false);
   if (road.source !== "callers") return { latency: whole, slow: wholeSlow };
-  const from = input.world.topology.nodes.find((node) => node.id === edge.from)!.kind;
-  const parts = callersFrom(input.world.topology.nodes, from).flatMap((caller) => {
+  const { from, to } = endsOf(input, edge);
+  const parts = callersFrom(input.world.topology.nodes, from, to).flatMap((caller) => {
     const [ms, requests] = [read(input, "http.latency_ms", edge.to, windowSec, caller), read(input, "http.requests", edge.to, windowSec, caller) ?? 0];
     return ms !== null && requests > 0 ? [{ caller, ms, requests }] : [];
   });

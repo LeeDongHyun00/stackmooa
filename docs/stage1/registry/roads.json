@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "callsFrom": "supabase.logs.edge",
   "places": [
-    {"kind": "client", "provider": null, "decidedBy": "always", "collectors": []},
-    {"kind": "vercel.site", "provider": "vercel", "decidedBy": "project", "collectors": []},
-    {"kind": "vercel.functions", "provider": "vercel", "decidedBy": "list", "collectors": ["vercel.deployment_detail"]},
-    {"kind": "supabase.data_api", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"]},
-    {"kind": "supabase.auth", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"]},
-    {"kind": "supabase.storage", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"]},
-    {"kind": "supabase.realtime", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"]},
-    {"kind": "supabase.edge_functions", "provider": "supabase", "decidedBy": "list", "collectors": ["supabase.functions"]},
-    {"kind": "supabase.database", "provider": "supabase", "decidedBy": "project", "collectors": []}
+    {"kind": "client", "provider": null, "decidedBy": "always", "collectors": [], "absentForSec": null},
+    {"kind": "vercel.site", "provider": "vercel", "decidedBy": "project", "collectors": [], "absentForSec": null},
+    {"kind": "vercel.functions", "provider": "vercel", "decidedBy": "list", "collectors": ["vercel.deployment_detail"], "absentForSec": null},
+    {"kind": "supabase.data_api", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.auth", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.storage", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.realtime", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.edge_functions", "provider": "supabase", "decidedBy": "list", "collectors": ["supabase.functions"], "absentForSec": 172800},
+    {"kind": "supabase.database", "provider": "supabase", "decidedBy": "project", "collectors": [], "absentForSec": null}
   ],
   "callers": [
     {"caller": "browser", "place": "client", "labels": ["createBrowserClient", "platform=browser", "supabase-js-web/", "Mozilla/"]},

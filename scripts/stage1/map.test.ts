@@ -13,6 +13,7 @@ import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type
 import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, readJson } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type FlowMap, type MapMemory } from "./lib/map.ts";
+import { replay, type Expected } from "./lib/replay.ts";
 import { checkRoads } from "./lib/road-check.ts";
 import { count, design, http, play, stamp, timeOf, traffic, worldOf } from "./lib/scenes.ts";
 import { falselyFine, oldFlows } from "./lib/state-check.ts";
@@ -102,6 +103,15 @@ test("a request decides about the Data API, login, storage and realtime", () => 
   assert.deepEqual(states([usage(T, [], false), logs(T)]), Array(4).fill("unknown"), "the week was read in part");
   assert.deepEqual(states([usage(T), logs(T)]), Array(4).fill("absent"));
   assert.deepEqual(states([usage(T), logs(T), logs(T + 60, [["browser", "supabase.realtime"]], false)]), ["absent", "absent", "absent", "present"]);
+});
+
+test("not in use is an answer from the past, and is not believed for ever", () => {
+  const messages = [...projects(T), deployment(T, false), functionList(T, false), usage(T), logs(T)];
+  const partly = [functionList(T + 9 * DAY, false, false), usage(T + 9 * DAY, [], false), logs(T + 9 * DAY, [], false)];
+  const at9 = (more: TopologyUpdate[]) => expireCoverage(addItems(addItems(EMPTY, messages), more), T + 9 * DAY).topology;
+  assert.deepEqual([API, AUTH, STORAGE, REALTIME, EDGE].map((id) => presence(at9(partly), id)), Array(5).fill("unknown"));
+  assert.deepEqual([API, REALTIME, EDGE].map((id) => presence(at9([functionList(T + 8 * DAY, false), usage(T + 8 * DAY), logs(T + 8 * DAY)]), id)), Array(3).fill("absent"));
+  assert.equal(presence(at9([]), FUNCTIONS), "absent", "a deployment does not change until the next one");
 });
 
 test("silence takes no place and no road away", () => {
@@ -220,6 +230,38 @@ test("a road that is always so by how the platform is built is not a guess", () 
   assert.deepEqual([evidence(CLIENT, SITE), evidence(SITE, FUNCTIONS), evidence(CLIENT, EDGE)], ["observed", "observed", "assumed"]);
 });
 
+test("a caller without a label is not put down to a place that may not exist", () => {
+  const rows = everyMinute({ ...API_CALL, caller: "browser", requests: 4 }, { ...API_CALL, caller: "unknown", requests: 6, serverErrors: 3 });
+  const without = (world: World, collector: string): World => {
+    const memory = { ...world.memory, [SUPABASE]: { ...world.memory[SUPABASE]!, reads: Object.fromEntries(Object.entries(world.memory[SUPABASE]!.reads).filter(([id]) => id !== collector)) } };
+    return { ...world, memory, topology: mapOf(memory) };
+  };
+  const onlyMaybe = without(withCalls(false, false, rows), "supabase.functions");
+  assert.deepEqual([presence(onlyMaybe.topology, EDGE), road(onlyMaybe.topology, EDGE, API)?.evidence], ["unknown", "assumed"]);
+  const guessed = flow(flowsOf(onlyMaybe), EDGE, API);
+  assert.deepEqual([guessed.perMinute, guessed.errorRatio, guessed.failing, guessed.basis], [null, null, false, "unknown"]);
+  const oneMaybe = without(withCalls(true, false, rows), "supabase.functions");
+  assert.equal(flow(flowsOf(oneMaybe), FUNCTIONS, API).perMinute, null, "they may have come from Edge Functions");
+});
+
+// Two projects of one provider.
+const second = { id: "vercel@r9", provider: "vercel" } as const;
+
+test("the number of a site's visitors is never another project's", () => {
+  const busy = http("functions@r9", 0, 60, traffic(1200, { ratio: 0.5, from: 0 }));
+  const world = withCalls(false, false, [], [listed("vercel.projects", second, T, []), listed("vercel.deployment_detail", second, T, ["vercel.functions"]), ...busy]);
+  const flows = flowsOf(world);
+  assert.deepEqual([flow(flows, CLIENT, SITE).perMinute, flow(flows, CLIENT, SITE).failing], [null, false]);
+  assert.equal(flow(flows, CLIENT, "site@r9").perMinute, 20);
+});
+
+test("two projects with functions: the log does not say which of them asked", () => {
+  const rows = everyMinute({ ...API_CALL, caller: "server_page", requests: 10 });
+  const world = withCalls(true, false, rows, [listed("vercel.projects", second, T, []), listed("vercel.deployment_detail", second, T, ["vercel.functions"])]);
+  for (const from of [FUNCTIONS, "functions@r9"]) assert.deepEqual([road(world.topology, from, API)?.evidence, flow(flowsOf(world), from, API).perMinute], ["assumed", null], from);
+  assert.equal(flow(flowsOf(world), API, DATABASE).perMinute, 10);
+});
+
 test("a road to a place that may not exist is a guess", () => {
   const map = mapFrom([...projects(T), usage(T), logs(T)]);
   assert.deepEqual([road(map, SITE, FUNCTIONS)?.evidence, road(map, CLIENT, EDGE)?.evidence], ["assumed", "assumed"]);
@@ -259,6 +301,12 @@ test("the first request after that is news, once", () => {
   const later = [[logs(T + 600, [["browser", "supabase.realtime"]])], [logs(T + 660, [["browser", "supabase.realtime"]])]];
   assert.deepEqual(eventsOf([known, ...later]), [["event.place.first_seen", REALTIME, at(T + 540)]]);
   assert.deepEqual(eventsOf([known, [functionList(T + 600, true)]]), [["event.place.added", EDGE, at(T + 600)]], "a list tells of a place, not of a request");
+});
+
+test("a count that is a little newer than the log does not bring a guessed road", () => {
+  const read = [...projects(T), functionList(T, false), usage(T), logs(T)];
+  assert.equal(road(mapFrom([...read, usage(T + 600, ["supabase.realtime"])]), CLIENT, REALTIME), undefined);
+  assert.equal(road(mapFrom([...read, usage(T + 7200, ["supabase.realtime"])]), CLIENT, REALTIME)?.evidence, "assumed", "the log has been missing for two hours");
 });
 
 test("a guessed road is withdrawn when the logs answer, a seen one is not", () => {
@@ -376,10 +424,9 @@ test("a road says how long its value really is", () => {
 // ── 13. Direct connections ──────────────────────────────────────────
 
 test("a direct road to the database is never drawn, and the cards say so", () => {
-  const fixtures = jsonFiles("fixtures/map").map((path) => readJson<DemoScenario>(path));
-  const drawn = fixtures.flatMap((one) => one.steps.flatMap((step) => step.expected.edges.map((edge) => edge.id)));
-  for (const from of [FUNCTIONS, EDGE, CLIENT, SITE]) assert.ok(!drawn.includes(`${from}>${DATABASE}`), from);
-  const { details } = fixtures.find((one) => one.id === "all-places")!.steps[0]!.expected;
+  const { steps } = readJson<DemoScenario>("fixtures/map/all-places.json");
+  const [{ edges, details }] = replay(steps, design) as [Expected];
+  for (const from of [FUNCTIONS, EDGE, CLIENT, SITE]) assert.ok(!edges.some((edge) => edge.id === `${from}>${DATABASE}`), from);
   const saysSo = details.filter((one) => one.notes?.some((note) => note.key === "note.direct_database")).map((one) => one.target);
   assert.deepEqual(saysSo.toSorted(), [DATABASE, EDGE, FUNCTIONS].toSorted());
 });
@@ -402,6 +449,13 @@ test("the app's own health checks are taken out, kept apart, and do not make log
   assert.ok(placesOf(real).includes("supabase.auth"));
 });
 
+test("a check near the edge of a minute is found in the minute next to it", () => {
+  const counted = (step: number, check: number) => fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows: [{ step, place: "supabase.auth", caller: "unknown", requests: 1 }], healthChecks: [check], complete: true });
+  assert.deepEqual(placesOf(counted(1, T + 59)), [], "the next one");
+  assert.deepEqual(placesOf(counted(0, T + 61)), [], "the one before");
+  assert.deepEqual(placesOf(counted(5, T + 59)), ["supabase.auth", "supabase.auth"], "but not any other");
+});
+
 test("in the usage totals a check adds one login and one Data API request, and nothing goes below zero", () => {
   const list = (first: number, sixth: number) => [first, 0, 0, 0, 0, sixth, 0, 0, 0, 0];
   const items = fromUsage("supabase.usage_recent", { group: supabase, asOf: T + 600, span: FEW, rows: { "supabase.auth": list(1, 1), "supabase.data_api": list(3, 0), "supabase.storage": list(1, 0) }, healthChecks: checks, complete: true });
@@ -416,6 +470,8 @@ test("a day's total does not claim that a request came at midnight", () => {
   const today = Math.floor(T / DAY) * DAY;
   const items = fromUsage("supabase.usage_daily", { group: supabase, asOf: T, span: { from: today - DAY, stepSec: DAY, steps: 2 }, rows: { "supabase.auth": [0, 5] }, healthChecks: [], complete: true });
   assert.equal((items[0] as TopologyUpdate).places[0]!.firstSeenAt, at(T));
+  const yesterday = fromUsage("supabase.usage_daily", { group: supabase, asOf: T, span: { from: today - DAY, stepSec: DAY, steps: 2 }, rows: { "supabase.auth": [5, 0] }, healthChecks: [], complete: true });
+  assert.equal((yesterday[0] as TopologyUpdate).places[0]!.firstSeenAt, at(T), "nor at the midnight after");
 });
 
 // ── 15. First seconds ───────────────────────────────────────────────
@@ -439,7 +495,7 @@ test("a site without a domain stays on the map", () => {
     return play({ ...base, coverage }, 0, 3).moments.at(-1)!.states.find((state) => state.target === SITE)!;
   };
   assert.deepEqual([checked("on").verdict, checked("on").health], ["unavailable", "unknown"]);
-  assert.notEqual(checked("not_applicable").reason, "timeout");
+  assert.deepEqual([checked("not_applicable").verdict, checked("not_applicable").health], ["not_applicable", "ok"]);
 });
 
 // ── What the home says about a place nobody could find out about ────

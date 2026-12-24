@@ -116,7 +116,7 @@
       "backfill": { "spanSec": 604800, "stepSec": 86400 },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. 기록이 없는 날은 행이 빠진다. 파서가 그날 앱이 헬스를 조회한 횟수만큼 auth와 rest에서 뺀다(0 아래로는 내리지 않는다). 다른 컴퓨터의 앱이 만든 요청은 빼지 못한다. 시각에 시간대 표시가 없고 UTC로 읽는다. 7일을 빠짐없이 읽었으면 topology의 complete가 true다. 요청이 있던 날의 끝(오늘이면 물은 때)을 처음 본 때로 적는다. 그날 언제였는지는 모르고, 로그가 더 정확한 때를 알려 준다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. 기록이 없는 날은 행이 빠진다. 파서가 그날 앱이 헬스를 조회한 횟수만큼 auth와 rest에서 뺀다(0 아래로는 내리지 않는다). 다른 컴퓨터의 앱이 만든 요청은 빼지 못한다. 시각에 시간대 표시가 없고 UTC로 읽는다. 7일을 빠짐없이 읽었으면 topology의 complete가 true다. 물은 때를 처음 본 때로 적는다. 하루 합계는 그날 언제였는지 말해 주지 않고, 로그가 더 정확한 때를 알려 준다" }
     },
     {
       "id": "supabase.metrics",

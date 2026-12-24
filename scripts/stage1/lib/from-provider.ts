@@ -6,6 +6,8 @@ import type { Caller, IngestItem, MetricSeries, NodeKind, Provider, SeenCall, Se
 import { ROADS } from "./map.ts";
 
 const HEALTH_CHECK = "supabase.health";
+/** How far the clocks of this PC and the provider may be apart, together with the time the request takes. */
+const CLOCK_SLACK_SEC = 60;
 const iso = (time: number): IsoTime => new Date(time * 1000).toISOString().replace(".000Z", "Z");
 
 /** The project a collector asked about. */
@@ -33,7 +35,11 @@ const inStep = ({ from, stepSec }: Span, time: number): number => Math.floor((ti
 /** The app's own health checks ask Supabase too. Returns how many requests of each step were the app's own. Never more than there were. */
 function ownRequests(countedIn: string, place: NodeKind, counts: number[], span: Span, healthChecks: number[]): number[] {
   const each = ROADS.ownChecks.filter((one) => one.by === HEALTH_CHECK && one.countedIn === countedIn && one.place === place).reduce((sum, one) => sum + one.requests, 0);
-  return counts.map((count, i) => Math.min(count, each * healthChecks.filter((time) => inStep(span, time) === i).length));
+  return healthChecks.flatMap((time) => Array.from({ length: each }, () => time)).reduce((own, time) => {
+    // The provider writes its own time. Near the edge of a step the request may be in the next one or the one before.
+    const step = [time, time + CLOCK_SLACK_SEC, time - CLOCK_SLACK_SEC].map((one) => inStep(span, one)).find((i) => i >= 0 && i < counts.length && counts[i]! > own[i]!);
+    return own.map((value, i) => (i === step ? value + 1 : value));
+  }, counts.map(() => 0));
 }
 
 const minus = (a: number[], b: number[]): number[] => a.map((value, i) => value - b[i]!);
@@ -54,9 +60,8 @@ export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_d
   const places = read.flatMap(({ kind, real }): SeenPlace[] => {
     const seen = whenSeen(real, span);
     if (!seen || !isDaily) return seen ? [{ kind, ...seen }] : [];
-    // A daily total only says that a request had come by the end of that day. Midnight would be a time nobody saw.
-    const first = Math.min(Date.parse(seen.firstSeenAt) / 1000 + span.stepSec, asOf);
-    return [{ kind, firstSeenAt: iso(first), lastSeenAt: iso(Math.max(Date.parse(seen.lastSeenAt) / 1000, first)) }];
+    // A daily total does not say when on that day. The time that is true is when the app saw it. The log knows better.
+    return [{ kind, firstSeenAt: iso(asOf), lastSeenAt: iso(asOf) }];
   });
   const total = Array.from({ length: span.steps }, (_, i) => read.reduce((sum, { real }) => sum + real[i]!, 0));
   const values = isDaily ? [series("usage.daily_requests", group.id, span, total)]

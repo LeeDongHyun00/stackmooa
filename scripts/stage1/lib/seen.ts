@@ -2,7 +2,7 @@
 
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Caller } from "../../../docs/stage1/contracts/ingest.ts";
-import { callersFrom, ROADS } from "./map.ts";
+import { callerGroups } from "./map.ts";
 import { readKnown, readMetric, readPart, readUntil, spanSeen, targetsOf, type World } from "./world.ts";
 
 const RECENT_SPANS_SEC = [300, 600];
@@ -108,9 +108,8 @@ export const allRejected = ({ requests, clientErrors }: Seen): boolean => reques
 /** Do the requests of one kind of caller fail? Among many good requests of the others this does not show in the place's own total. */
 export function hasFailingCaller(input: SeenInput, target: string, windowSec: number): boolean {
   const { nodes } = input.world.topology;
-  const senders = [...new Set(ROADS.callers.flatMap(({ place }) => place ?? []))].map((kind) => callersFrom(nodes, kind));
-  const unplaced = ROADS.callers.map(({ caller }) => caller).filter((caller) => !senders.flat().includes(caller));
-  return [...senders, unplaced].some((callers) => {
+  const to = nodes.find((node) => node.id === target);
+  return to !== undefined && callerGroups(nodes, to).some((callers) => {
     const { requests, serverErrors } = seenFrom(input, target, callers, windowSec);
     return looksBad(requests, serverErrors);
   });

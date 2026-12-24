@@ -227,12 +227,12 @@ const show = (param) => formatParam(param, textContext());
 const word = (key, params) => say({ key, params });
 const timeText = (time) => show({ type: "time", value: time });
 
-const FAILING_SUMMARIES = ["summary.failed", "summary.failed_part", "summary.site_failing", "summary.health_failing"];
+const FAILING_SUMMARIES = ["summary.failed", "summary.failed_part", "summary.refused", "summary.refused_part", "summary.site_failing", "summary.health_failing"];
 /** 요청 수만 적은 정보는 정상으로 그린다. 실패를 적은 글 옆에는 정상 표시를 붙이지 않는다. */
 const isPlain = (state) => state.health === "info" && state.summary.key.startsWith("summary.") && !FAILING_SUMMARIES.includes(state.summary.key);
 
 /** 지금 읽지 못하는 곳. 앞서 읽은 값의 선을 그리면 끝점이 지금의 값처럼 보인다. */
-const isUnread = (state) => state.summary.key === "summary.unavailable";
+const isUnread = (state) => ["summary.unavailable", "summary.place_unknown"].includes(state.summary.key);
 
 // ── 그림 ─────────────────────────────────────────────────
 
