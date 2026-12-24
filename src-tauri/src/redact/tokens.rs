@@ -46,11 +46,14 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 /// How Postgres names the values of a key: `Key (email, password)=(…)`.
 static IN_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)({NAME}[^()=]{{0,80}}\)+=\()(.*?)(\)(?:[^\w)]|$)|$)")));
 
+/// A list or an object behind the name of a secret. A pattern can't find its end, so [`nested`] looks for it.
+static NESTED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i){NAME}(\\*)["'`]?\s*(?::|=>?)\s*[\[{{]"#)));
+
 /// `password=…` up to the next space, `&` or quote.
 static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=>|={{1,3}}|%3D))((?:[^\s&"=>]|"\w)(?:[^\s&"]|"\w)*)"#)));
 
-/// JSON without quotes around the value: a number, a list or an object.
-static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)(\[[^\]]*\]?|\{{[^}}]*\}}?|[^\s,}}\]"'`\\\[{{][^\s,}}\]]*)"#)));
+/// A number in JSON.
+static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)([^\s,}}\]"'`\\\[{{][^\s,}}\]]*)"#)));
 
 /// `password: hunter2` and `password = hunter2`. Here an ordinary sentence can follow too.
 static LOOSE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\s?([:=])\s*)([^\s&"'`=>][^\s&"'`]*)(\s*$)?"#)));
@@ -79,8 +82,48 @@ pub fn webhooks(text: &str, counts: &mut Counts) -> String {
     replace(&WEBHOOK, text, counts, |_| Some(TOKEN.to_owned()))
 }
 
+/// Masks a whole list or object, however deep it goes.
+fn nested(text: &str, counts: &mut Counts) -> String {
+    let mut masked = String::with_capacity(text.len());
+    let (mut copied, mut at) = (0, 0);
+    while let Some(found) = NESTED.captures_at(text, at) {
+        let (Some(whole), Some(slashes)) = (found.get(0), found.get(1)) else { break };
+        let start = whole.end() - 1;
+        at = start + end_of_value(&text[start..], slashes.len());
+        if &text[start..at] != TOKEN {
+            masked += &text[copied..start];
+            masked += TOKEN;
+            copied = at;
+            counts.add(MaskKind::Token);
+        }
+    }
+    masked + &text[copied..]
+}
+
+/// Where the bracket at the start is closed again, or the end of the text. In JSON inside JSON a quote has `slashes`
+/// in front of it (1, 3, 7 …); with more of them it belongs to the text between the quotes.
+fn end_of_value(text: &str, slashes: usize) -> usize {
+    let (mut depth, mut open_quote, mut slashes_before) = (0_usize, None, 0);
+    for (at, letter) in text.char_indices() {
+        let is_edge = slashes_before % (2 * (slashes + 1)) == slashes;
+        slashes_before = if letter == '\\' { slashes_before + 1 } else { 0 };
+        match (letter, open_quote) {
+            ('"' | '\'' | '`', None) => open_quote = Some(letter),
+            (_, Some(quote)) if letter == quote && is_edge => open_quote = None,
+            ('[' | '{', None) => depth += 1,
+            (']' | '}', None) => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return at + letter.len_utf8();
+        }
+    }
+    text.len()
+}
+
 pub fn named(text: &str, counts: &mut Counts) -> String {
-    let text = replace(&HEADER, text, counts, |found| {
+    let text = nested(text, counts);
+    let text = replace(&HEADER, &text, counts, |found| {
         if let (Some(before), Some(_)) = (found.get(1), found.get(2)) {
             return Some(format!("{}{TOKEN}", before.as_str()));
         }

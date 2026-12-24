@@ -39,15 +39,12 @@ static QUERIES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// `code=…&state=…` without its address.
 static PARAMETERS: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"{PARAMETER}[^\s&"'<>`]*(?:&(?:amp;)?{PARAMETER}[^\s&"'<>`]*)+"#)));
 
-/// First the ASCII form, so that a Korean ending (`a@b.com으로`) stays; then addresses in other scripts.
-static EMAILS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+/// The name can mix scripts (`홍길동kim@…`). First comes the ASCII host, so that a Korean ending (`a@b.com으로`) stays.
+static EMAILS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    const USER: &str = r"[\p{L}\p{M}\p{N}_%+][\p{L}\p{M}\p{N}._%+'’-]*";
     const AT: &str = r"(?:@|%(?:25)*40|\\u0040)";
     const DOMAIN: &str = r"((?:[A-Za-z0-9-]+\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9])";
-    [
-        pattern(&format!(r"[A-Za-z0-9._%+'’-]*[A-Za-z0-9_%+-]{AT}{DOMAIN}")),
-        pattern(&format!(r"[\p{{L}}\p{{N}}._%+-]+{AT}{DOMAIN}")),
-        pattern(&format!(r"[\p{{L}}\p{{N}}._%+-]+{AT}((?:[\p{{L}}\p{{N}}-]+\.)+\p{{L}}[\p{{L}}\p{{N}}-]+)")),
-    ]
+    [pattern(&format!(r"{USER}{AT}{DOMAIN}")), pattern(&format!(r"{USER}{AT}((?:[\p{{L}}\p{{N}}-]+\.)+\p{{L}}[\p{{L}}\p{{N}}-]+)"))]
 });
 /// `logo@2x.png` and `react@18.2.0-canary.1`
 static NO_DOMAIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]+(?:x\.|\.[0-9]+\.)"));

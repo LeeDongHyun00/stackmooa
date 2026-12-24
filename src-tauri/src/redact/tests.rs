@@ -106,6 +106,20 @@ fn masks_named_secrets_whatever_they_look_like() {
     ]);
 }
 
+#[test]
+fn masks_a_nested_secret_as_a_whole() {
+    check(&[
+        (r#"{"secret":{"nested":{"x":"first"},"value":"rest"},"n":1}"#.into(), r#"{"secret":[토큰],"n":1}"#),
+        (r#"{"token":[["a"],["rest"]],"n":1}"#.into(), r#"{"token":[토큰],"n":1}"#),
+        // Brackets and quotes inside a text don't count.
+        (r#"{"secret":{"a":"}\"}","b":"rest\\"},"n":1}"#.into(), r#"{"secret":[토큰],"n":1}"#),
+        (r#"{\"secret\":{\"a\":\"}\\\"}\",\"b\":\"rest\"},\"n\":1}"#.into(), r#"{\"secret\":[토큰],\"n\":1}"#),
+        ("{ secret: { a: { b: '}' }, c: 'rest' }, n: 1 }".into(), "{ secret: [토큰], n: 1 }"),
+        // Nobody knows where it ends.
+        (r#"{"secret":{"a":{"b":1},"c":"rest"#.into(), r#"{"secret":[토큰]"#),
+    ]);
+}
+
 /// The first quote, comma or bracket inside a value is not its end.
 #[test]
 fn masks_a_secret_to_its_end() {
@@ -158,6 +172,8 @@ fn masks_emails() {
         ("kim@example.com으로 보냈어요".into(), "[이메일]으로 보냈어요"),
         ("user=kim%40example.com".into(), "user=[이메일]"),
         ("김철수@예시.한국".into(), "[이메일]"),
+        ("홍길동kim@example.com으로 kim홍길동@example.com".into(), "[이메일]으로 [이메일]"),
+        ("'kim@example.com'".into(), "'[이메일]'"),
         ("김@example.com으로".into(), "[이메일]으로"),
         ("김철수%40example.com".into(), "[이메일]"),
         ("kim%2540example.com".into(), "[이메일]"),
