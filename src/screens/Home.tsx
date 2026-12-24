@@ -33,7 +33,7 @@ export function Home({ serviceId, snapshot, tools, notices }: HomeProps) {
     <SpeechContext value={named}>
       <div className="frame" data-tone={FIELDS[snapshot.headline.tone]}>
         <header className="appbar" data-own-frame={hasOwnFrame()} data-tauri-drag-region="deep">
-          <div className="home-tools"><Wordmark /><LastChecked snapshot={snapshot} /></div>
+          <div className="home-tools"><Wordmark /><LastChecked serviceId={serviceId} snapshot={snapshot} /></div>
           <div className="home-tools">
             {snapshot.mode === "demo" && <span className="demo-badge">{named.t("ui.demo_badge")}</span>}
             {tools}

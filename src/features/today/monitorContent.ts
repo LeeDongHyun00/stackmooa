@@ -71,7 +71,7 @@ export function monitorContent(snapshot: HomeSnapshot, speech: Speech): MonitorC
   // 모두 읽고 있다는 말은 못 보는 것이 하나도 없고, 확인한 지 오래되지 않았을 때만 한다.
   const isAllRead = lastCheckedAt !== null && !isLate && counts.unavailable === 0 && places.length === 0;
   return {
-    isBlind: counts.unavailable > 0 || lastCheckedAt === null || isLate,
+    isBlind: counts.unavailable > 0 || places.length > 0 || lastCheckedAt === null || isLate,
     when: lastCheckedAt === null ? t("today.not_yet") : duration ? t("ui.last_checked", { duration }) : t("today.checked_now"),
     blind: counts.unavailable > 0 ? t("today.blind", count(counts.unavailable)) : null,
     off: off && t("today.off", { duration: off }),

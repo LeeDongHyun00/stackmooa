@@ -6,13 +6,14 @@ import type { HomeSnapshot, MonitorStatus } from "../../../docs/stage1/contracts
 import { STALE_FLOOR_SEC } from "../../../scripts/stage1/lib/world.ts";
 import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
 import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
+import { answer, refusal } from "../../test/rust.ts";
 import { placeState } from "../state/placeState.ts";
 import { LastChecked } from "./LastChecked.tsx";
 import { STALE_SEC } from "./monitorContent.ts";
 
 const calm = homeOf(stepOf("normal", 0));
 const lost = homeOf(stepOf("lost-connection", 1));
-const show = (snapshot: HomeSnapshot, locale: Locale = "ko") => render(<SpeechContext value={withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes])}><LastChecked snapshot={snapshot} /></SpeechContext>);
+const show = (snapshot: HomeSnapshot, locale: Locale = "ko") => render(<SpeechContext value={withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes])}><LastChecked serviceId="demo" snapshot={snapshot} /></SpeechContext>);
 const withMonitor = (change: Partial<MonitorStatus>, base = calm): HomeSnapshot => ({ ...base, monitor: { ...base.monitor, ...change } });
 const pill = (): HTMLElement => document.querySelector<HTMLElement>(".last-checked")!;
 async function panel(snapshot: HomeSnapshot): Promise<HTMLElement> {
@@ -60,6 +61,29 @@ test("꺼져 있던 시간을 머리와 판에 적고, 되짚지 못한 곳을 �
   expect(dialog.textContent).toContain("되짚어 보지 못한 곳: 서버 함수");
 });
 
+test("꺼져 있던 시간을 읽고 닫으면 읽었다고 알린다. 아직 채우는 중이거나 알릴 것이 없으면 알리지 않는다", async () => {
+  const close = async (offGap: MonitorStatus["offGap"]) => {
+    const asked = answer({ off_gap_seen: () => null });
+    const { unmount } = show(withMonitor({ offGap }));
+    await userEvent.click(pill());
+    expect(asked).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+    unmount();
+    return asked;
+  };
+  expect(await close({ ...gap, findings: [], unseen: [...gap.unseen] })).toEqual([{ name: "off_gap_seen", args: { serviceId: "demo" } }]);
+  expect(await close({ ...gap, backfill: "running", findings: [], unseen: [] })).toEqual([]);
+  expect(await close(null)).toEqual([]);
+});
+
+test("읽었다고 알리지 못하면 꺼져 있던 시간이 그대로 남는다", async () => {
+  answer({ off_gap_seen: () => { throw refusal("error.storage_full"); } });
+  show(withMonitor({ offGap: { ...gap, findings: [], unseen: [] } }));
+  await userEvent.click(pill());
+  await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(pill().textContent).toContain("꺼져 있었어요");
+});
+
 test("꺼져 있는 동안 있었던 일을 적는다", async () => {
   const [finding] = homeOf(stepOf("deploy-regression", 3)).findings;
   const dialog = await panel(withMonitor({ offGap: { ...gap, unseen: [], findings: [finding!] } }));
@@ -92,6 +116,7 @@ test("사용자의 값을 읽지 못해도 볼 수 없는 곳에 넣지 않는�
 
 test("볼 수 없는 곳이 있으면 못 읽은 수가 0으로 와도 모두 읽고 있다고 하지 않는다", async () => {
   const dialog = await panel({ ...calm, states: calm.states.filter(({ target }) => !target.startsWith("functions")) });
+  expect(pill().dataset.blind).toBe("true");
   expect(dialog.querySelector(".monitor-places")!.textContent).toBe("서버 함수");
   expect(dialog.textContent).not.toContain("모두 읽고 있어요");
 });
