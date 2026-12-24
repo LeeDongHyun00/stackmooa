@@ -30,12 +30,23 @@ impl Store {
     }
 
     /// Removes a service and everything that was recorded for it. Its connections stay: other services can use them.
+    ///
+    /// The history of a whole service takes seconds, so it goes one series at a time and others get their turn in between.
+    /// If the app is stopped meanwhile the service is still there and can be removed again.
     pub fn remove_service(&self, id: &str) -> Result<bool, StoreError> {
-        let mut held = locked(&self.held);
+        let _turn = locked(&self.writing);
+        let series = self.with(|connection| {
+            let mut query = connection.prepare("SELECT id FROM metric_series WHERE service_id = ?1")?;
+            let ids = query.query_map([id], |row| row.get(0))?;
+            Ok(ids.collect::<Result<Vec<i64>, _>>()?)
+        })?;
+        for one in series {
+            self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1", [one])?))?;
+        }
         const DELETE: &str = "DELETE FROM service WHERE id = ?1";
         let removed = self.with(|connection| Ok(connection.execute(DELETE, [id])?))?;
         // Batches that still wait for it are thrown away when their turn comes.
-        if let Some(held) = &mut *held {
+        if let Some(held) = &*locked(&self.held) {
             held.memory().execute(DELETE, [id])?;
         }
         Ok(removed > 0)

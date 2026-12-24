@@ -48,6 +48,10 @@ impl Held {
     }
 
     fn give_up_old(&mut self, disk: &Connection, now: i64) -> Result<(), StoreError> {
+        // After the clock was set back the two hours count from now.
+        for (at, _) in &mut self.queue {
+            *at = now.min(*at);
+        }
         if self.queue.front().is_none_or(|(at, _)| now - at <= KEEP) {
             return Ok(());
         }
@@ -93,7 +97,8 @@ impl Store {
     }
 
     pub(super) fn write_or_hold(&self, incoming: Incoming, now: i64) -> Result<TakenIn, TakeInError> {
-        self.try_again(now)?;
+        let _turn = locked(&self.writing);
+        self.try_again(now);
         if locked(&self.held).is_none() {
             match self.write_to_disk(&incoming) {
                 Err(TakeInError::Store(StoreError::Full)) => {}
@@ -106,7 +111,8 @@ impl Store {
 
     /// For small notes of the store itself: they go to memory too while the disk is full.
     pub(super) fn write_or_note(&self, now: i64, note: impl Fn(&Connection) -> Result<(), StoreError>) -> Result<(), StoreError> {
-        self.try_again(now)?;
+        let _turn = locked(&self.writing);
+        self.try_again(now);
         if locked(&self.held).is_none() {
             match self.with(|connection| note(connection)) {
                 Err(StoreError::Full) => {}
@@ -140,13 +146,21 @@ impl Store {
     }
 
     /// Writes what waits, in order, one batch at a time so that readings get their turn in between.
-    fn try_again(&self, now: i64) -> Result<(), StoreError> {
+    ///
+    /// Trouble with what waits is no trouble of the batch that comes now: that one can still wait too.
+    fn try_again(&self, now: i64) {
         match &mut *locked(&self.held) {
-            Some(held) if now - held.tried >= TRY_AGAIN => held.tried = now,
-            _ => return Ok(()),
+            // After the clock was set back the last try lies in the future.
+            Some(held) if !(0..TRY_AGAIN).contains(&(now - held.tried)) => held.tried = now,
+            _ => return,
         }
-        while self.write_next(now)? {}
-        Ok(())
+        loop {
+            match self.write_next(now) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => return log::warn!("what waits in memory can't be stored yet: {error}"),
+            }
+        }
     }
 
     /// Whether there is more to write.

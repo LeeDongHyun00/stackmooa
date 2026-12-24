@@ -1,7 +1,7 @@
 //! Copying whole tables between two databases, also from a damaged or an older one.
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, ErrorCode, params_from_iter};
 
 use super::StoreError;
 
@@ -49,6 +49,8 @@ fn copy_rows(from: &Connection, to: &Connection, select: &str, insert: &str) -> 
         let row = match rows.next() {
             Ok(Some(row)) => row,
             Ok(None) => return Ok(copied),
+            // Locked is not damaged.
+            Err(error) if matches!(error.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)) => return Err(error.into()),
             Err(_) => return Ok(Copied { is_complete: false, ..copied }),
         };
         let values: Result<Vec<Value>, _> = (0..width).map(|index| row.get(index)).collect();
@@ -59,7 +61,7 @@ fn copy_rows(from: &Connection, to: &Connection, select: &str, insert: &str) -> 
         match insert.execute(params_from_iter(values)) {
             Ok(added) => copied.rows += added,
             // A row that breaks a rule of the new table is lost, the others are not. Anything else is trouble with the new file.
-            Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => copied.is_complete = false,
+            Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => copied.is_complete = false,
             Err(error) => return Err(error.into()),
         }
     }

@@ -14,6 +14,7 @@ use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
+const FILLER: &str = "service-2";
 const THREADS: usize = 6;
 
 #[derive(Deserialize)]
@@ -97,18 +98,29 @@ fn ask_the_model() -> Vec<Case> {
 
 #[test]
 fn the_store_answers_like_the_model() {
+    compare_all(false);
+}
+
+/// Half of what comes is on the disk and the other half waits in memory.
+#[test]
+fn the_store_answers_like_the_model_when_the_disk_fills_up_halfway() {
+    compare_all(true);
+}
+
+fn compare_all(fills_up: bool) {
     let cases = ask_the_model();
     assert!(cases.len() > 60);
     let asked: usize = std::thread::scope(|scope| {
         let cases = &cases;
-        let threads: Vec<_> = (0..THREADS).map(|start| scope.spawn(move || cases.iter().skip(start).step_by(THREADS).map(play).sum::<usize>())).collect();
+        let threads: Vec<_> =
+            (0..THREADS).map(|start| scope.spawn(move || cases.iter().skip(start).step_by(THREADS).map(|case| play(case, fills_up)).sum::<usize>())).collect();
         threads.into_iter().map(|thread| thread.join().unwrap()).sum()
     });
     assert!(asked > 50_000, "only {asked} questions were compared");
 }
 
 /// Feeds one case to a new store and compares every answer. Returns how many there were.
-fn play(case: &Case) -> usize {
+fn play(case: &Case, fills_up: bool) -> usize {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("model.db")).unwrap();
     super::take_in_tests::add_service(&store, SERVICE);
@@ -118,6 +130,15 @@ fn play(case: &Case) -> usize {
         let source = IngestSource { kind: SourceKind::Live, collector: "model".to_owned() };
         let batch = IngestBatch { schema_version: Default::default(), source, sent_at: step.sent_at.clone(), items: step.items.clone() };
         let now = millis(&step.sent_at).unwrap();
+        if fills_up && index == case.steps.len() / 2 {
+            store.fill_up();
+            // Small batches can still fit into the last pages. This one of another service doesn't, so from here on everything waits.
+            super::take_in_tests::add_service(&store, FILLER);
+            store.take_in(Incoming { service_id: FILLER.to_owned(), ..super::trouble_tests::many(0, 1.0) }, 0).unwrap();
+            assert!(store.waiting_since().is_some());
+        }
+        // The two hours of waiting have a test of their own: here no time passes.
+        let now = if fills_up { 0 } else { now };
         store.take_in(Incoming { service_id: SERVICE.to_owned(), batch, progress: None }, now).unwrap();
         let wrong: Vec<String> = store.read(|view| Ok(step.questions.iter().filter_map(|question| compare(view, question)).collect())).unwrap();
         assert!(

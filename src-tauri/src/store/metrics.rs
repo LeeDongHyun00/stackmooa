@@ -192,13 +192,14 @@ impl Snapshot<'_> {
 
     /// Cells that end in (after, to]. The first one may begin earlier.
     fn ending(&self, asked: &Asked<'_>, after: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
-        let cells = self.cells(asked, after - DAY, to)?;
+        let cells = self.cells(asked, after.saturating_sub(DAY), to)?;
         Ok(cells.into_iter().filter(|cell| cell.to > after).collect())
     }
 }
 
 fn sum_of(cells: &[Cell]) -> f64 {
-    cells.iter().map(|cell| cell.value).sum()
+    // `sum` of nothing would be -0.0.
+    cells.iter().fold(0.0, |sum, cell| sum + cell.value)
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a span of time in milliseconds is far below 2^53")]
@@ -227,7 +228,7 @@ fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
     }
     let values = cells.iter().map(|cell| cell.value);
     Answer::Known(match agg {
-        Aggregation::Sum => values.sum(),
+        Aggregation::Sum => sum_of(cells),
         Aggregation::Avg => cells.iter().map(|cell| cell.value * seconds(cell.step)).sum::<f64>() / seconds(length(cells)),
         Aggregation::Max => values.fold(f64::NEG_INFINITY, f64::max),
         Aggregation::Min => values.fold(f64::INFINITY, f64::min),

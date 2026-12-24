@@ -6,6 +6,8 @@ mod cells;
 mod convert;
 mod copy;
 mod full;
+#[cfg(test)]
+mod measure;
 mod metrics;
 #[cfg(test)]
 mod model;
@@ -36,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use rusqlite::config::DbConfig;
 use rusqlite::ffi::{SQLITE_IOERR_SHMSIZE, SQLITE_IOERR_TRUNCATE};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use rusqlite_migration::{M, Migrations, SchemaVersion};
@@ -102,11 +105,13 @@ impl From<std::io::Error> for StoreError {
 
 /// 쓰는 연결은 하나다. 읽는 연결은 따로 있어서 쓰는 동안에도 읽는다.
 ///
-/// 잠그는 차례는 `reader`, `held`, `connection`이다. 읽는 연결이 먼저 닫혀야 마지막에 닫는 쪽이 WAL을 정리한다.
+/// 잠그는 차례는 `reader`나 `writing`, 그다음 `held`, `connection`이다. 읽는 연결이 먼저 닫혀야 마지막에 닫는 쪽이 WAL을 정리한다.
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
     reader: Mutex<Connection>,
+    /// 쓰는 차례. "디스크가 가득 찼나"를 보고 쓰기까지 다른 쓰기가 끼어들지 못하게 한다. 읽는 쪽은 기다리지 않는다.
+    writing: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
     connection: Mutex<Connection>,
@@ -125,7 +130,7 @@ impl Store {
         let told = |error| tell_full(error, || is_full(&folder));
         let connection = connect(path, migrations).map_err(told)?;
         let reader = open_reader(path).map_err(told)?;
-        Ok(Self { folder, reader: Mutex::new(reader), held: Mutex::new(None), connection: Mutex::new(connection) })
+        Ok(Self { folder, reader: Mutex::new(reader), writing: Mutex::new(()), held: Mutex::new(None), connection: Mutex::new(connection) })
     }
 
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.
@@ -171,6 +176,7 @@ fn is_full(folder: &Path) -> bool {
 
 fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, StoreError> {
     let mut connection = Connection::open(path)?;
+    keep_wal(&connection, true)?;
     connection.busy_timeout(BUSY_WAIT)?;
     connection.set_prepared_statement_cache_capacity(STATEMENTS);
     let found = usize::try_from(connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?).unwrap_or(usize::MAX);
@@ -179,6 +185,7 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
         return Err(StoreError::Newer { found, known });
     }
     check(&connection)?;
+    keep_wal(&connection, false)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     if found > 0 && found < known {
         backup::create(&connection, path, found)?;
@@ -188,6 +195,12 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
     migrations.to_latest(&mut connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
     Ok(connection)
+}
+
+/// 보통은 마지막 연결이 닫힐 때 WAL을 본 파일에 옮기고 지운다. 깨진 파일에는 아무것도 쓰면 안 되므로 그것을 끈다.
+fn keep_wal(connection: &Connection, keep: bool) -> Result<(), StoreError> {
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, keep)?;
+    Ok(())
 }
 
 fn open_reader(path: &Path) -> Result<Connection, StoreError> {

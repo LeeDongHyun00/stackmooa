@@ -13,15 +13,15 @@ use serde::{Deserialize, Serialize};
 
 use super::copy::copy_table;
 use super::removal::SECRETS_LOST;
-use super::{Store, StoreError, latest_version, migrations};
+use super::{Store, StoreError, keep_wal, latest_version, migrations};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
 const CARRIED: [&str; 8] = ["service", "connection", "resource", "channel", "setting", "intent_answer", "rule_off", "finding_ack"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
 const NAMES_SECRETS: [&str; 3] = ["connection", "channel", "setting"];
 const REPORT: &str = "records.started_over";
-/// `-wal` first: a main file without its `-wal` is only old, a `-wal` beside a foreign file is harmful.
-const PARTS: [&str; 3] = ["-wal", "-shm", ""];
+/// The main file last: without its journals it is only old, but a journal beside a foreign file is harmful.
+const PARTS: [&str; 4] = ["-wal", "-journal", "-shm", ""];
 
 /// What could be carried over into the new file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +56,9 @@ impl Store {
     ///
     /// Nobody calls this by itself: the user decides, because the history is lost.
     pub fn start_over(broken: Option<Self>, path: &Path, now: i64) -> Result<(Self, StartedOver), StartOverError> {
-        drop(broken);
+        if let Some(broken) = broken {
+            broken.with(|connection| keep_wal(connection, true))?;
+        }
         // A change that an earlier try decided on is carried out now, and what it carried over is told now.
         if !finish(path)? {
             let source = open_broken(path)?;
@@ -71,8 +73,13 @@ impl Store {
             }
         }
         let store = Self::open(path)?;
-        let report = store.setting(REPORT)?.ok_or_else(|| StoreError::Other("the report of starting over is missing".to_owned()))?;
+        let report = store.started_over()?.ok_or_else(|| StoreError::Other("the report of starting over is missing".to_owned()))?;
         Ok((store, report))
+    }
+
+    /// What the last starting over kept and lost. Also there if the app died in between and `open` carried it out. None if it never happened.
+    pub fn started_over(&self) -> Result<Option<StartedOver>, StoreError> {
+        self.setting(REPORT)
     }
 }
 
@@ -165,10 +172,10 @@ pub(super) fn finish(path: &Path) -> Result<bool, StoreError> {
     let Some(fresh) = decided(path)? else { return Ok(false) };
     for part in PARTS {
         let (from, to) = (beside(path, part), fresh.aside_part(path, part));
-        if !from.exists() {
+        if !from.try_exists()? {
             continue;
         }
-        if to.exists() {
+        if to.try_exists()? {
             return Err(StoreError::Other("a file with the name for the broken one is already there".to_owned()));
         }
         fs::rename(from, to)?;
@@ -181,7 +188,7 @@ pub(super) fn finish(path: &Path) -> Result<bool, StoreError> {
 fn undo(path: &Path, fresh: &Fresh) -> Result<(), StoreError> {
     for part in PARTS.iter().rev() {
         let (from, to) = (fresh.aside_part(path, part), beside(path, part));
-        if from.exists() && !to.exists() {
+        if from.try_exists()? && !to.try_exists()? {
             fs::rename(from, to)?;
         }
     }

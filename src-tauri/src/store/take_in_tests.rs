@@ -32,11 +32,14 @@ pub fn requests(start: i64, step_sec: u32, values: &[Option<f64>]) -> Value {
     json!({ "type": "metric", "metric": METRIC, "target": TARGET, "start": iso(start).unwrap(), "stepSec": step_sec, "values": values, "quality": "measured" })
 }
 
+pub fn query() -> MetricQuery {
+    MetricQuery { metric: METRIC.to_owned(), target: TARGET.to_owned(), dims: Labels::new() }
+}
+
 /// The number of requests in the time before `now`.
 pub fn sum(store: &Store, window: i64, now: i64) -> Answer {
-    let query = MetricQuery { metric: METRIC.to_owned(), target: TARGET.to_owned(), dims: Labels::new() };
     let span = Span { agg: Aggregation::Sum, window, offset: 0, now, min_known: MIN_KNOWN_RATIO, split: None };
-    store.read(|view| view.metric(SERVICE, &query, &span)).unwrap()
+    store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap()
 }
 
 pub fn count(store: &Store, table: &str) -> i64 {

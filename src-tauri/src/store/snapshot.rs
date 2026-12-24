@@ -101,7 +101,7 @@ impl Snapshot<'_> {
 
     /// Events of one kind at one place in the last `within` milliseconds, oldest first.
     pub fn events(&self, service: &str, kind: EventKind, target: &str, within: i64, now: i64) -> Result<Vec<MonitorEvent>, StoreError> {
-        let between = self.events_between(service, now - within, now)?;
+        let between = self.events_between(service, now.saturating_sub(within), now)?;
         Ok(between.into_iter().filter(|event| event.kind == kind && event.target.0 == target).collect())
     }
 

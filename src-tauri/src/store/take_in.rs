@@ -46,6 +46,7 @@ pub struct TakenIn {
 pub struct Skipped {
     /// The tables `node` and `edge` are being changed by another piece.
     pub topology: usize,
+    /// The cursor of the collector is stored all the same.
     /// Lists need a table that says when a list was last read. Without it "nothing found" and "never read" look the same.
     pub objects: usize,
 }

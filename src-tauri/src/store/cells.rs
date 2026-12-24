@@ -86,13 +86,13 @@ impl Snapshot<'_> {
                 let to_end = if asked.is_count { step } else { 0 };
                 let mut query =
                     self.place(*place)?.prepare_cached("SELECT max(at_ms) FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms <= ?3")?;
-                let at: Option<i64> = query.query_row(params![id, step / 1000, now - to_end], |row| row.get(0))?;
+                let at: Option<i64> = query.query_row(params![id, step / 1000, now.saturating_sub(to_end)], |row| row.get(0))?;
                 last = last.max(at.map(|at| (at + to_end, step)));
             }
         }
         let Some((end, step)) = last else { return Ok(None) };
         // The last cell may give way to finer ones inside it, so look at a little more than that cell.
-        let near = self.cells(asked, end - 2 * step, now)?;
+        let near = self.cells(asked, end.saturating_sub(2 * step), now)?;
         if let Some(cell) = near.last() {
             return Ok(Some(*cell));
         }
@@ -143,7 +143,7 @@ impl Snapshot<'_> {
             let mut merged = BTreeMap::new();
             for (place, id) in &series.places {
                 for step in steps {
-                    let (low, high) = if asked.is_count { (from, to - step) } else { (from.saturating_add(*step), to) };
+                    let (low, high) = if asked.is_count { (from, to.saturating_sub(*step)) } else { (from.saturating_add(*step), to) };
                     read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
                 }
             }
