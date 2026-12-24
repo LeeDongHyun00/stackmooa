@@ -49,6 +49,7 @@ export interface DemoDetail {
   lists: CardList[];
   coverage: CoverageRow[];
   consoleUrl: string | null;
+  notes?: Message[];
 }
 
 export interface DemoExpected {

@@ -80,7 +80,7 @@ function holesOf(input: VerdictInput, { id, kind }: World["topology"]["nodes"][n
 }
 
 export function unreadTimes(input: VerdictInput): Unread[] {
-  return input.world.topology.nodes.filter((node) => node.presence !== "absent" && WATCHED[node.kind]).flatMap((node) => holesOf(input, node));
+  return input.world.topology.nodes.filter((node) => node.presence === "present" && WATCHED[node.kind]).flatMap((node) => holesOf(input, node));
 }
 
 /**
@@ -128,7 +128,7 @@ export function unreadEntries(input: VerdictInput, outages: Unread[] = []): Time
   const isSame = (a: Unread, b: Unread): boolean =>
     Math.abs(a.from - b.from) <= SAME_TIME_SEC && (a.to === null ? b.to === null : b.to !== null && Math.abs(a.to - b.to) <= SAME_TIME_SEC);
   const found = unreadTimes(input);
-  const onMap = new Set(input.world.topology.nodes.filter((one) => one.presence !== "absent").map((one) => one.id));
+  const onMap = new Set(input.world.topology.nodes.filter((one) => one.presence === "present").map((one) => one.id));
   const overlaps = (hole: Unread, one: Unread): boolean => hole.target === one.target && hole.from < one.to! && (hole.to ?? input.now) > one.from;
   const ended = outages.filter((one) => one.to !== null && onMap.has(one.target) && !isTold(one) && !found.some((hole) => overlaps(hole, one)));
   const filled = ended.filter((one) => isReadBack(input, one));

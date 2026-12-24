@@ -6,7 +6,8 @@ import type { Finding, Headline, TargetState, TimelineEntry } from "../../../doc
 import { cardOf } from "./card.ts";
 import type { Answers } from "./conditions.ts";
 import { tick, visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
-import { flowOf, headlineOf, statesOf } from "./home.ts";
+import { flowOf } from "./flow.ts";
+import { headlineOf, statesOf } from "./home.ts";
 import type { Design } from "./load.ts";
 import { monitorOf } from "./monitor.ts";
 import { atItsWorst, remember, type Steps } from "./steps.ts";
@@ -16,6 +17,10 @@ import { rememberUnread, unreadEntries, type Unread } from "./unread.ts";
 import { addItems, EMPTY, expireCoverage, seconds, type World } from "./world.ts";
 
 const TICK_SEC = 60;
+const DAY_SEC = 86400;
+/** The demo shop is in Korea. The app takes the time zone of the PC. */
+const UTC_OFFSET_SEC = 9 * 3600;
+const dayStartOf = (now: number): number => Math.floor((now + UTC_OFFSET_SEC) / DAY_SEC) * DAY_SEC - UTC_OFFSET_SEC;
 /** 첫 단계의 자료는 이미 몇 분 지켜본 상태에서 시작한다. */
 const WARM_UP_SEC = 600;
 
@@ -33,7 +38,7 @@ export const engineOf = ({ design, world, answers }: Moment): EngineInput =>
 
 export function shownAt(moment: Moment): Shown {
   const { design, world, state, steps, outages, now } = moment;
-  const input = { ...engineOf(moment), registry: design.registry, now };
+  const input = { ...engineOf(moment), registry: design.registry, now, dayStart: dayStartOf(now) };
   const findings = visibleFindings(input, state).map((finding) => atItsWorst(finding, steps));
   const states = statesOf(input, findings, state);
   return { headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now, { steps, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };

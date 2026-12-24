@@ -13,6 +13,7 @@ import { formatMessage } from "./lib/format.ts";
 import { check, type Schemas } from "./lib/json-schema.ts";
 import { jsonFiles, loadDemos, loadDesign, readJson, STAGE1, type Design } from "./lib/load.ts";
 import { checkPromises } from "./lib/promises.ts";
+import { checkRoads } from "./lib/road-check.ts";
 import { compareWithEngine } from "./lib/replay.ts";
 import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
 import { checkTrace, traceRows, traceTable } from "./lib/trace.ts";
@@ -36,6 +37,8 @@ function schemaErrors(): string[] {
     ["registry/budgets.json", "registry.schema.json", "Budgets"],
     ["registry/items.json", "registry.schema.json", "ItemRegistry"],
     ["registry/promises.json", "registry.schema.json", "PromiseRegistry"],
+    ["registry/roads.json", "registry.schema.json", "RoadRegistry"],
+    ...jsonFiles("fixtures/map").map((path): [string, string, string] => [path, "demo.schema.json", "DemoScenario"]),
   ];
   return files.flatMap(([path, schema, name]) => check(schema, name, readJson(path), schemas).map((error) => `${path} ${error}`));
 }
@@ -52,8 +55,8 @@ function prdErrors(): string[] {
   return [...ids.filter((id) => !wanted.includes(id)).map((id) => `PRD의 P0인 ${id}이(가) 설계에 없다`), ...wanted.filter((id) => !ids.includes(id)).map((id) => `${id}은(는) PRD에서 P0가 아니다`)];
 }
 
-function demoErrors(demo: DemoScenario, design: Design): string[] {
-  const at = `demo/${demo.id}.json`;
+function demoErrors(demo: DemoScenario, design: Design, folder = "demo"): string[] {
+  const at = `${folder}/${demo.id}.json`;
   const errors: string[] = [];
   const times = demo.steps.map((step) => step.atMs);
   if (times[0] !== 0 || times.some((time, i) => i > 0 && time <= times[i - 1]!) || times.at(-1)! >= demo.durationMs) errors.push(`${at}: 단계의 시각이 순서대로가 아니다`);
@@ -105,12 +108,14 @@ const groups: [string, () => string[]][] = [
   ["수집 정의와 요청 한도", () => checkCollectors(design)],
   ["규칙", () => checkRules(design)],
   ["항목 등록", () => checkRegistry(design)],
+  ["곳과 길", () => checkRoads(design)],
   ["추적(수집→저장→규칙→화면)", () => [...checkTrace(design), ...traceFile(design, process.argv.includes("--write"))]],
   ["P0 약속과 장면", () => checkPromises(design, p0Items())],
   ["README의 보지 않는 것", () => readmeErrors(design)],
   ["명령의 서비스 칸", () => checkCommands(readFileSync(join(STAGE1, "contracts/ipc.ts"), "utf8"))],
   ["SQLite 테이블", sqlErrors],
   ["데모 시나리오", () => demos.flatMap((demo) => demoErrors(demo, design))],
+  ["흐름도 확인용 자료", () => jsonFiles("fixtures/map").flatMap((path) => demoErrors(readJson<DemoScenario>(path), design, "fixtures/map"))],
 ];
 
 let failed = 0;

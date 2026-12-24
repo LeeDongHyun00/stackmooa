@@ -27,7 +27,7 @@
       "parser": "probe_dns",
       "outputs": { "facts": ["dns.status"] },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 CNAME을 읽었다. 리졸버마다 IP가 다른 것은 정상일 수 있어 비교하지 않는다" }
+      "evidence": { "level": "measured", "note": "0단계에서 CNAME을 읽었다. 리졸버마다 IP가 다른 것은 정상일 수 있어 비교하지 않는다. wrong_target은 Vercel이 그렇다고 하거나 CNAME이 다른 곳을 가리킬 때만 적는다. 주소(A)만 보고 짐작하지 않는다" }
     },
     {
       "id": "probe.exposed_files",

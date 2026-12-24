@@ -1,0 +1,136 @@
+// Turns rows the providers answered into messages. This is what the parsers named in collectors/*.json have to do in stage 4,
+// written down so that nobody has to guess: which requests are the app's own, who asked, and what a complete look-back is.
+
+import type { IsoTime, Label } from "../../../docs/stage1/contracts/common.ts";
+import type { Caller, IngestItem, MetricSeries, NodeKind, Provider, SeenCall, SeenPlace, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
+import { ROADS } from "./map.ts";
+
+const HEALTH_CHECK = "supabase.health";
+const iso = (time: number): IsoTime => new Date(time * 1000).toISOString().replace(".000Z", "Z");
+
+/** The project a collector asked about. */
+export interface Asked { id: string; provider: Provider; label?: Label; region?: string }
+export interface Span { from: number; stepSec: number; steps: number }
+
+const targetOf = (kind: NodeKind, { id }: Asked): string => `${kind.split(".").at(-1)}@${id.split("@").at(-1)}`;
+
+export function seenMessage(collector: string, group: Asked, asOf: number, complete: boolean, places: SeenPlace[] = [], calls: SeenCall[] = []): TopologyUpdate {
+  return { type: "topology", collector, group, asOf: iso(asOf), complete, places, calls };
+}
+
+/** What a project's list or a deployment says it has. An empty complete list means the project has none. */
+export const listed = (collector: string, group: Asked, asOf: number, kinds: NodeKind[], complete = true): TopologyUpdate =>
+  seenMessage(collector, group, asOf, complete, kinds.map((kind) => ({ kind, firstSeenAt: iso(asOf), lastSeenAt: iso(asOf) })));
+
+/** First and last step with at least one request, by the start of the step. */
+function whenSeen(counts: number[], { from, stepSec }: Span): { firstSeenAt: IsoTime; lastSeenAt: IsoTime } | null {
+  const first = counts.findIndex((count) => count > 0);
+  return first < 0 ? null : { firstSeenAt: iso(from + first * stepSec), lastSeenAt: iso(from + counts.findLastIndex((count) => count > 0) * stepSec) };
+}
+
+const inStep = ({ from, stepSec }: Span, time: number): number => Math.floor((time - from) / stepSec);
+
+/** The app's own health checks ask Supabase too. Returns how many requests of each step were the app's own. Never more than there were. */
+function ownRequests(countedIn: string, place: NodeKind, counts: number[], span: Span, healthChecks: number[]): number[] {
+  const each = ROADS.ownChecks.filter((one) => one.by === HEALTH_CHECK && one.countedIn === countedIn && one.place === place).reduce((sum, one) => sum + one.requests, 0);
+  return counts.map((count, i) => Math.min(count, each * healthChecks.filter((time) => inStep(span, time) === i).length));
+}
+
+const minus = (a: number[], b: number[]): number[] => a.map((value, i) => value - b[i]!);
+
+const series = (metric: string, target: string, { from, stepSec }: Span, values: (number | null)[], dims?: Record<string, string>): MetricSeries =>
+  ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(from), stepSec, values, quality: "measured" });
+
+export interface UsageAnswer { group: Asked; asOf: number; span: Span; /** Requests of each step, by place. */ rows: Partial<Record<NodeKind, number[]>>; healthChecks: number[]; complete: boolean }
+
+/** usage.api-counts: one number for each place, nobody knows who asked. */
+export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_daily", { group, asOf, span, rows, healthChecks, complete }: UsageAnswer): IngestItem[] {
+  const read = Object.entries(rows).map(([name, counts]) => {
+    const kind = name as NodeKind;
+    const own = ownRequests(collector, kind, counts, span, healthChecks);
+    return { kind, own, real: minus(counts, own) };
+  });
+  const isDaily = collector === "supabase.usage_daily";
+  const places = read.flatMap(({ kind, real }): SeenPlace[] => {
+    const seen = whenSeen(real, span);
+    if (!seen || !isDaily) return seen ? [{ kind, ...seen }] : [];
+    // A daily total only says that a request had come by the end of that day. Midnight would be a time nobody saw.
+    const first = Math.min(Date.parse(seen.firstSeenAt) / 1000 + span.stepSec, asOf);
+    return [{ kind, firstSeenAt: iso(first), lastSeenAt: iso(Math.max(Date.parse(seen.lastSeenAt) / 1000, first)) }];
+  });
+  const total = Array.from({ length: span.steps }, (_, i) => read.reduce((sum, { real }) => sum + real[i]!, 0));
+  const values = isDaily ? [series("usage.daily_requests", group.id, span, total)]
+    : read.flatMap(({ kind, own, real }) => [series("http.requests", targetOf(kind, group), span, real), ...(own.some(Boolean) ? [series("http.own_checks", targetOf(kind, group), span, own)] : [])]);
+  return [seenMessage(collector, group, asOf, complete && isDaily, places), ...values];
+}
+
+/** One line of the gateway query: requests of one step, one place and one caller. */
+export interface GatewayRow { step: number; place: NodeKind; caller: Caller; requests: number; serverErrors?: number; clientErrors?: number; p95Ms?: number }
+export interface GatewayAnswer { group: Asked; asOf: number; span: Span; rows: GatewayRow[]; healthChecks: number[]; /** The whole look-back of one day has been read. */ complete: boolean }
+
+const GATEWAY_PLACES = ROADS.places.filter((one) => one.decidedBy === "request").map((one) => one.kind);
+const CALLERS = ROADS.callers.map((one) => one.caller);
+type Counted = "requests" | "serverErrors" | "clientErrors";
+
+export function fromGatewayLog({ group, asOf, span, rows, healthChecks, complete }: GatewayAnswer): IngestItem[] {
+  const steps = Array.from({ length: span.steps }, (_, i) => i);
+  const perStep = (kind: NodeKind, caller: Caller, field: Counted) =>
+    steps.map((step) => rows.filter((row) => row.step === step && row.place === kind && row.caller === caller).reduce((sum, row) => sum + (row[field] ?? 0), 0));
+  const read = GATEWAY_PLACES.map((kind) => {
+    const byCaller = CALLERS.map((caller) => ({ caller, requests: perStep(kind, caller, "requests"), serverErrors: perStep(kind, caller, "serverErrors") }));
+    // The app's own check carries no label.
+    const own = ownRequests("supabase.logs.edge", kind, byCaller.find((one) => one.caller === "unknown")!.requests, span, healthChecks);
+    return { kind, own, byCaller: byCaller.map((one) => (one.caller === "unknown" ? { ...one, requests: minus(one.requests, own) } : one)) };
+  });
+  const sum = (lists: number[][]) => steps.map((i) => lists.reduce((total, list) => total + list[i]!, 0));
+  const latency = (kind: NodeKind, caller?: Caller) => steps.map((step) => {
+    const mine = rows.filter((row) => row.step === step && row.place === kind && row.p95Ms !== undefined && (!caller || row.caller === caller));
+    const requests = mine.reduce((total, row) => total + row.requests, 0);
+    return requests ? Math.round(mine.reduce((total, row) => total + row.p95Ms! * row.requests, 0) / requests) : null;
+  });
+  // A gauge carries the time it was measured, the end of its step.
+  const measured = { ...span, from: span.from + span.stepSec };
+  const values = read.flatMap(({ kind, own, byCaller }): MetricSeries[] => {
+    const target = targetOf(kind, group);
+    const heard = byCaller.filter((one) => one.requests.some(Boolean));
+    const timed = (caller?: Caller) => latency(kind, caller);
+    return [
+      series("http.requests", target, span, sum(byCaller.map((one) => one.requests))), series("http.server_errors", target, span, sum(byCaller.map((one) => one.serverErrors))),
+      ...(kind === "supabase.realtime" ? [] : [series("http.client_errors", target, span, sum(CALLERS.map((caller) => perStep(kind, caller, "clientErrors"))))]),
+      ...(own.some(Boolean) ? [series("http.own_checks", target, span, own)] : []),
+      ...heard.flatMap(({ caller, requests, serverErrors }) => [series("http.requests", target, span, requests, { caller }), ...(serverErrors.some(Boolean) ? [series("http.server_errors", target, span, serverErrors, { caller })] : [])]),
+      ...(kind !== "supabase.realtime" && timed().some((one) => one !== null)
+        ? [series("http.latency_ms", target, measured, timed(), { stat: "p95" }), ...heard.map(({ caller }) => series("http.latency_ms", target, measured, timed(caller), { stat: "p95", caller }))] : []),
+    ];
+  });
+  const calls = read.flatMap(({ kind, byCaller }) => byCaller.flatMap(({ caller, requests }): SeenCall[] => {
+    const seen = whenSeen(requests, span);
+    return seen ? [{ caller, to: kind, ...seen }] : [];
+  }));
+  const places = read.flatMap(({ kind, byCaller }): SeenPlace[] => {
+    const seen = whenSeen(sum(byCaller.map((one) => one.requests)), span);
+    return seen ? [{ kind, ...seen }] : [];
+  });
+  return [seenMessage("supabase.logs.edge", group, asOf, complete, places, calls), ...values];
+}
+
+/** Statistics of one Edge Function. */
+export interface FunctionStats { requests: number[]; serverErrors: number[]; clientErrors: number[]; averageMs: (number | null)[] }
+
+/** All functions together are one place. A function that is called more weighs more in the time. */
+export function fromFunctionStats(group: Asked, asOf: number, span: Span, functions: FunctionStats[]): IngestItem[] {
+  const target = targetOf("supabase.edge_functions", group);
+  const steps = Array.from({ length: span.steps }, (_, i) => i);
+  const sum = (field: "requests" | "serverErrors" | "clientErrors") => steps.map((i) => functions.reduce((total, one) => total + one[field][i]!, 0));
+  const averages = steps.map((i) => {
+    const timed = functions.filter((one) => one.averageMs[i] !== null && one.requests[i]! > 0);
+    const requests = timed.reduce((total, one) => total + one.requests[i]!, 0);
+    return requests ? Math.round(timed.reduce((total, one) => total + one.averageMs[i]! * one.requests[i]!, 0) / requests) : null;
+  });
+  const seen = whenSeen(sum("requests"), span);
+  return [
+    seenMessage("supabase.function_stats", group, asOf, false, seen ? [{ kind: "supabase.edge_functions", ...seen }] : []),
+    series("http.requests", target, span, sum("requests")), series("http.server_errors", target, span, sum("serverErrors")), series("http.client_errors", target, span, sum("clientErrors")),
+    ...(averages.some((one) => one !== null) ? [series("http.latency_ms", target, { ...span, from: span.from + span.stepSec }, averages, { stat: "avg" })] : []),
+  ];
+}

@@ -158,9 +158,8 @@ test("데이터가 끊기면 열린 문제를 닫지 않고, 화면은 확인 �
 });
 
 test("함수가 없는 서비스에서는 함수 규칙이 돌지 않는다", () => {
-  const graph = topology();
-  const nodes = graph.nodes.map((node) => (node.id === NODE.functions ? { ...node, presence: "absent" as const } : node));
-  const world = addItems(healthyWorld(), [{ ...graph, nodes }]);
+  // 배포를 두 번 이어서 온전히 읽었는데 함수가 없었다.
+  const world = addItems(healthyWorld(), [...topology(START, false), ...topology(START + 60, false)]);
   assert.ok(!Object.keys(run(world, START, START)).some((key) => key.includes(NODE.functions)));
 });
 
@@ -175,8 +174,7 @@ test("장애로 요청이 끊기면 정상으로 돌아왔다고 닫지 않는�
 
 test("흐름도에서 사라진 대상의 문제는 닫고 하루 뒤 잊는다", () => {
   const { world, state, at } = regression();
-  const graph = topology();
-  const gone = addItems(world, [{ ...graph, nodes: graph.nodes.map((node) => (node.id === NODE.functions ? { ...node, presence: "absent" as const } : node)) }]);
+  const gone = addItems(world, [...topology(at, false), ...topology(at + 60, false)]);
   const key = Object.keys(state).find((one) => one.startsWith("pc-7") && state[one]!.finding)!;
   const next = tick(engineFor(gone), state, at + 60);
   assert.equal(next[key]?.finding?.status, "resolved");

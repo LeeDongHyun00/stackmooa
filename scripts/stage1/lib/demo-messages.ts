@@ -18,10 +18,10 @@ function shownMessages({ headline, states, findings, timeline }: Shown): Message
 }
 
 /** 카드의 값도 화면이 문장으로 만든다. 아는 낱말(term)의 번역이 빠졌는지 보려고 값까지 문장에 넣어 본다. */
-function detailMessages({ label, trends, facts, lists, coverage }: DemoDetail): Message[] {
+function detailMessages({ label, trends, facts, lists, coverage, notes = [] }: DemoDetail): Message[] {
   const reasons = coverage.flatMap((row) => [row.reason, row.verdictReason]).filter((reason) => reason !== null);
   return [
-    ...labelMessages([label]), ...trends.map((trend) => trend.label), ...facts.map((fact) => fact.label), ...lists.flatMap((list) => [list.label, ...(list.groups ?? []).map((group) => group.title)]),
+    ...labelMessages([label]), ...notes, ...trends.map((trend) => trend.label), ...facts.map((fact) => fact.label), ...lists.flatMap((list) => [list.label, ...(list.groups ?? []).map((group) => group.title)]),
     ...facts.flatMap(({ value }) => (value?.type === "term" ? [{ key: `term.${value.value}` }] : [])),
     ...coverage.flatMap((row) => [{ key: `item.${row.itemId}` }, { key: `verdict.${row.verdict}` }, { key: `capability.${row.capability}` }]), ...reasons.map((reason) => ({ key: `reason.${reason}` })),
   ];

@@ -65,6 +65,8 @@ export function http(target: string, from: number, to: number, load: Traffic): I
   return [
     count("http.requests", target, from, pick((row) => row.requests)), count("http.server_errors", target, from, pick((row) => row.errors)),
     count("http.client_errors", target, from, pick((row) => row.clientErrors ?? 0)),
+    // Browsers ask Supabase. Nobody but the site asks the functions.
+    ...(target.endsWith("@r2") ? [count("http.requests", target, from, pick((row) => row.requests), { caller: "browser" }), count("http.server_errors", target, from, pick((row) => row.errors), { caller: "browser" })] : []),
     ...neverHappens(target).map((metric) => count(metric, target, from, pick(() => 0))),
   ];
 }

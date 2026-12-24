@@ -14,7 +14,7 @@ const WATCHED: Record<string, string> = {
 };
 
 function unseenIn(input: EngineInput, from: number, to: number): string[] {
-  return input.world.topology.nodes.filter((node) => node.presence !== "absent" && WATCHED[node.kind]).filter((node) =>
+  return input.world.topology.nodes.filter((node) => node.presence === "present" && WATCHED[node.kind]).filter((node) =>
     readKnown(input.world, input.vocabulary, { metric: WATCHED[node.kind]!, target: node.id }, from, to).knownSec < (to - from) * MIN_SEEN).map((node) => node.id);
 }
 

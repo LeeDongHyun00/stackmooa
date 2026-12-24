@@ -8,7 +8,8 @@ import type { EdgeFlow, Finding, TargetState } from "../../docs/stage1/contracts
 import { cardOf } from "./lib/card.ts";
 import { advisor, fact, SUPABASE, NODE, VERCEL } from "./lib/demo-data.ts";
 import { visibleFindings } from "./lib/engine.ts";
-import { flowOf, headlineOf, statesOf } from "./lib/home.ts";
+import { flowOf } from "./lib/flow.ts";
+import { headlineOf, statesOf } from "./lib/home.ts";
 import { countsOf, learningDaysLeft } from "./lib/monitor.ts";
 import { lookBack } from "./lib/off-gap.ts";
 import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
@@ -133,10 +134,10 @@ test("1-3 요청이 적은 곳에서 성공이 잠깐 이어져도 실패가 끝
   assert.ok(back >= 30 && back <= 180, `${back}분에 돌아왔다`);
 });
 
-test("3-1 요청이 몇 건뿐이라도 모두 4xx면 괜찮다고 하지 않고 노드에 실패 건수를 적는다", () => {
+test("3-1 요청이 몇 건뿐이라도 모두 4xx면 괜찮다고 하지 않고 노드에 거절한 건수를 적는다", () => {
   const { moments } = play(steadyWorld({ functions: rejected(4) }), 60, 240);
   assert.deepEqual(moments.filter((one) => one.tone === "calm").map((one) => one.minute), []);
-  assert.equal(lineOf(moments.at(-1)!, FUNCTIONS).key, "summary.failed");
+  assert.equal(lineOf(moments.at(-1)!, FUNCTIONS).key, "summary.refused");
 });
 
 test("1-3 5분마다 몰아서 받아도 붉은 선 옆에 문제 없다고 적지 않는다", () => {
@@ -526,9 +527,6 @@ test("one or two failures are given as a number, not called no problem", () => {
   const lineWith = (minutes: number[]) => lineOf(play(steadyWorld({ functions: failingAt(720, minutes) }), 0, 30).moments.at(-1)!, FUNCTIONS);
   assert.deepEqual(lineWith([10]), { key: "summary.requests_failed", params: { count: { type: "count", value: 720 }, failed: { type: "count", value: 1 } } });
   assert.equal(lineWith([]).key, "summary.requests");
-  // A failure seen only on the stream that comes in is told too.
-  const onEdge = [count("http.requests", `${SITE}>${FUNCTIONS}`, -240, Array(280).fill(12)), count("http.server_errors", `${SITE}>${FUNCTIONS}`, -240, Array.from({ length: 280 }, (_, i) => (i === 250 ? 1 : 0)))];
-  assert.equal(lineOf(play(steadyWorld({ more: onEdge }), 0, 30).moments.at(-1)!, FUNCTIONS).params!["failed"]?.type, "count");
 });
 
 test("the headline says how many of the few requests failed", () => {

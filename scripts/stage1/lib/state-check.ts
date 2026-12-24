@@ -4,14 +4,16 @@ import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { CoverageRow, EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 
+const SAYS_UNKNOWN = new Set(["summary.unavailable", "summary.place_unknown"]);
+
 /** 글로는 확인하지 못했다고 하면서 상태나 판단으로는 괜찮다고 하는 곳. 화면이 "정상"이라고 읽게 된다. */
 export const falselyFine = (states: TargetState[]): string[] =>
-  states.filter(({ summary, health, verdict }) => summary.key === "summary.unavailable" && (health !== "unknown" || verdict === "clear"))
+  states.filter(({ summary, health, verdict }) => SAYS_UNKNOWN.has(summary.key) && (health !== "unknown" || verdict === "clear"))
     .map(({ target, health, verdict }) => `${target}: 확인하지 못했다고 하면서 health는 ${health}, verdict는 ${verdict}다`);
 
 /** 읽지 못하는 곳의 연결선이 앞서 읽은 요청 수나 실패율을 지금의 값처럼 보이는가 */
 export function oldFlows(flows: EdgeFlow[], states: TargetState[]): string[] {
-  const isUnread = (target: string) => states.some((one) => one.target === target && one.summary.key === "summary.unavailable");
+  const isUnread = (target: string) => states.some((one) => one.target === target && SAYS_UNKNOWN.has(one.summary.key));
   return flows.filter(({ edge, perMinute, errorRatio, latencyMs, basis }) => {
     const [from, to] = edge.split(">") as [string, string];
     // 추정한 값은 보내는 쪽에서 빌린 것이라, 받는 쪽만 읽지 못할 때는 지금의 값이다.

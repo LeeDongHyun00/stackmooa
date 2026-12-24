@@ -2,8 +2,9 @@
 // 같은 씨앗이면 늘 같은 값이 나온다(DM-3).
 
 import { ITEM_IDS, type IsoTime, type ItemId } from "../../../docs/stage1/contracts/common.ts";
-import type { CoverageUpdate, EventKind, IngestItem, InventoryObject, MetricSeries, MonitorEvent, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
+import type { Caller, CoverageUpdate, EventKind, IngestItem, InventoryObject, MetricSeries, MonitorEvent, NodeKind, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
+import { listed, seenMessage } from "./from-provider.ts";
 import { seconds, USUAL_STEP_SEC } from "./world.ts";
 
 const HOUR = 3600;
@@ -17,6 +18,8 @@ const FINE_SEC = 900;
 const RARE = 0.0003;
 /** 요청이 늘 때 로그인은 늘어난 몫의 이만큼만 따라 는다. */
 const SIGN_INS_FOLLOW = 0.15;
+const AUTH_MS = 95;
+const STORAGE_MS = 180;
 
 export const NODE = {
   client: "client", site: "site@r1", functions: "functions@r1", api: "data_api@r2", auth: "auth@r2", storage: "storage@r2",
@@ -24,11 +27,6 @@ export const NODE = {
 } as const;
 export const VERCEL = "vercel@r1";
 export const SUPABASE = "supabase@r2";
-const EDGE = {
-  serverToApi: `${NODE.functions}>${NODE.api}`, browserToApi: `${NODE.client}>${NODE.api}`,
-  toAuth: `${NODE.client}>${NODE.auth}`, toStorage: `${NODE.client}>${NODE.storage}`,
-} as const;
-
 export function iso(time: number): IsoTime {
   return new Date(time * 1000).toISOString().replace(".000Z", "Z");
 }
@@ -61,37 +59,35 @@ export interface Mood {
   connectionRatio?: Level;
 }
 
-export function topology(): TopologyUpdate {
-  const node = (id: string, kind: TopologyUpdate["nodes"][number]["kind"], groupId: string | null, presence: "present" | "absent" = "present") =>
-    ({ id, kind, groupId, label: { key: `node.${kind}` }, presence });
-  const edge = (from: string, to: string, evidence: "observed" | "assumed" = "observed") => ({ id: `${from}>${to}`, from, to, evidence });
-  return {
-    type: "topology",
-    groups: [
-      { id: VERCEL, provider: "vercel", label: { key: "node.group.vercel" } },
-      { id: SUPABASE, provider: "supabase", label: { key: "node.group.supabase" }, region: "ap-northeast-2" },
-    ],
-    nodes: [
-      node(NODE.client, "client", null), node(NODE.site, "vercel.site", VERCEL), node(NODE.functions, "vercel.functions", VERCEL),
-      node(NODE.api, "supabase.data_api", SUPABASE), node(NODE.auth, "supabase.auth", SUPABASE), node(NODE.storage, "supabase.storage", SUPABASE),
-      node(NODE.realtime, "supabase.realtime", SUPABASE, "absent"), node(NODE.edgeFunctions, "supabase.edge_functions", SUPABASE, "absent"),
-      node(NODE.database, "supabase.database", SUPABASE),
-    ],
-    edges: [
-      edge(NODE.client, NODE.site), edge(NODE.site, NODE.functions), edge(NODE.functions, NODE.api), edge(NODE.client, NODE.api),
-      edge(NODE.client, NODE.auth), edge(NODE.client, NODE.storage),
-      edge(NODE.api, NODE.database), edge(NODE.auth, NODE.database), edge(NODE.storage, NODE.database, "assumed"),
-    ],
-  };
+const SEEN_DAYS = 8;
+const ASKED_VERCEL = { id: VERCEL, provider: "vercel", label: { key: "node.group.vercel" } } as const;
+const ASKED_SUPABASE = { id: SUPABASE, provider: "supabase", label: { key: "node.group.supabase" }, region: "ap-northeast-2" } as const;
+
+/** What each collector saw of the demo shop. It has functions, no Edge Functions, and never opened a realtime connection. */
+export function topology(at: number, functions = true): TopologyUpdate[] {
+  const seen = { firstSeenAt: iso(at - SEEN_DAYS * DAY), lastSeenAt: iso(at - 60) };
+  const used: NodeKind[] = ["supabase.data_api", "supabase.auth", "supabase.storage"];
+  const call = (caller: Caller, to: NodeKind) => ({ caller, to, ...seen });
+  return [
+    listed("vercel.projects", ASKED_VERCEL, at, []), listed("vercel.deployment_detail", ASKED_VERCEL, at, functions ? ["vercel.functions"] : []),
+    listed("supabase.projects", ASKED_SUPABASE, at, []), listed("supabase.functions", ASKED_SUPABASE, at, []),
+    seenMessage("supabase.usage_daily", ASKED_SUPABASE, at, true, used.map((kind) => ({ kind, ...seen }))),
+    seenMessage("supabase.logs.edge", ASKED_SUPABASE, at, true, used.map((kind) => ({ kind, ...seen })), [
+      call("server_page", "supabase.data_api"), call("browser", "supabase.data_api"), call("browser", "supabase.auth"), call("browser", "supabase.storage"),
+    ]),
+  ];
 }
 
 export class DemoData {
   #state: number;
+  /** Values added later draw from here, so the numbers of the scenes stay what they were. */
+  #added: number;
   readonly #scale: number;
 
   /** scale: 서비스의 크기. 1이면 분당 요청 약 25건 */
   constructor(seed: number, scale = 1) {
     this.#state = seed >>> 0;
+    this.#added = (seed ^ 0x5bd1e995) >>> 0;
     this.#scale = scale;
   }
 
@@ -111,6 +107,14 @@ export class DemoData {
 
   #near(value: number, spread = 0.1): number {
     return Math.round(value * (1 - spread + this.#random() * spread * 2) * 1000) / 1000;
+  }
+
+  #nearAdded(value: number, spread: number): number {
+    const before = this.#state;
+    this.#state = this.#added;
+    const near = this.#near(value, spread);
+    [this.#added, this.#state] = [this.#state, before];
+    return near;
   }
 
   /** 하루의 오르내림. 한국 시각 오후 2시~10시가 가장 붐빈다. */
@@ -151,15 +155,21 @@ export class DemoData {
     const toApi = add(serverToApi, browserToApi);
     // 요청이 없던 칸에는 잰 응답 시간도 없다.
     const latency = gauge(along(mood.apiLatencyMs, 140), 0.15).map((value, i) => (toApi[i] ? value : null));
+    // The server's requests are short lists, the browser's carry pictures of the shop with them.
+    const share = (factor: number, sent: number[]) => latency.map((value, i) => (value !== null && sent[i] ? Math.round(value * factor) : null));
+    const time = (usual: number, sent: number[]) => sent.map((count) => { const near = Math.round(this.#nearAdded(usual, 0.15)); return count ? near : null; });
+    const [authMs, storageMs] = [time(AUTH_MS, auth), time(STORAGE_MS, storage)];
+    const [bySite, byBrowser] = [{ caller: "server_page" }, { caller: "browser" }];
     return [
       series("http.requests", NODE.functions, functions, "count"), series("http.server_errors", NODE.functions, functionErrors, "count"), series("http.timeouts", NODE.functions, timeouts, "count"),
-      series("http.requests", EDGE.serverToApi, serverToApi, "count"), series("http.server_errors", EDGE.serverToApi, serverErrors, "count"),
-      series("http.requests", EDGE.browserToApi, browserToApi, "count"), series("http.server_errors", EDGE.browserToApi, browserErrors, "count"),
+      series("http.requests", api, serverToApi, "count", bySite), series("http.server_errors", api, serverErrors, "count", bySite),
+      series("http.requests", api, browserToApi, "count", byBrowser), series("http.server_errors", api, browserErrors, "count", byBrowser),
+      series("http.latency_ms", api, share(0.9, serverToApi), "gauge", { stat: "p95", ...bySite }), series("http.latency_ms", api, share(1.1, browserToApi), "gauge", { stat: "p95", ...byBrowser }),
       series("http.requests", api, toApi, "count"), series("http.server_errors", api, add(serverErrors, browserErrors), "count"),
       series("http.rate_limited", api, zero, "count"), series("http.latency_ms", api, latency, "gauge", { stat: "p95" }),
-      series("http.requests", EDGE.toAuth, auth, "count"), series("http.requests", NODE.auth, auth, "count"), series("http.server_errors", NODE.auth, zero, "count"),
+      series("http.requests", NODE.auth, auth, "count", byBrowser), series("http.latency_ms", NODE.auth, authMs, "gauge", { stat: "p95" }), series("http.requests", NODE.auth, auth, "count"), series("http.server_errors", NODE.auth, zero, "count"),
       series("http.rate_limited", NODE.auth, zero, "count"), series("auth.login_failures", NODE.auth, ratio(auth, 0.05), "count"), series("auth.token_refreshes", NODE.auth, ratio(auth, 0.5), "count"),
-      series("http.requests", EDGE.toStorage, storage, "count"), series("http.requests", NODE.storage, storage, "count"), series("http.server_errors", NODE.storage, zero, "count"),
+      series("http.requests", NODE.storage, storage, "count", byBrowser), series("http.latency_ms", NODE.storage, storageMs, "gauge", { stat: "p95" }), series("http.requests", NODE.storage, storage, "count"), series("http.server_errors", NODE.storage, zero, "count"),
       series("repeat.after_timeout", NODE.functions, fixed(along(mood.timeoutsPerMin, 0).map((rate) => rate * 0.7)), "count"), series("repeat.same_posts", api, fixed(along(mood.repeatsPerMin, 0)), "count"),
       series("db.errors", NODE.database, duplicates, "count"),
       ...(mood.duplicatesPerMin ? [series("db.errors", NODE.database, duplicates, "count", { sqlstate: "23505", constraint: "orders_request_key" })] : []),
@@ -176,8 +186,8 @@ export class DemoData {
   history(startAt: number): MetricSeries[] {
     const recentFrom = startAt - RECENT_SEC;
     // 평소(A-10)를 계산하는 지표만 길게 둔다. 파일을 작게 유지한다.
-    const needsUsual = (one: MetricSeries) =>
-      (one.metric === "http.requests" && !one.target.includes(">") && one.target !== NODE.storage) || ["http.latency_ms", "probe.total_ms", "auth.token_refreshes", "db.commits"].includes(one.metric);
+    const needsUsual = (one: MetricSeries) => one.dims?.["caller"] === undefined && (
+      (one.metric === "http.requests" && one.target !== NODE.storage) || (one.metric === "http.latency_ms" && one.target === NODE.api) || ["probe.total_ms", "auth.token_refreshes", "db.commits"].includes(one.metric));
     const long = this.span(recentFrom - HISTORY_DAYS * DAY, recentFrom, USUAL_STEP_SEC).filter(needsUsual)
       .map((one) => ({ ...one, values: one.values.map((value) => value === null ? null : Math.round(value)) }));
     return [...long, ...this.span(recentFrom, startAt - FINE_SEC, RECENT_STEP), ...this.span(startAt - FINE_SEC, startAt, 60)];
@@ -290,7 +300,7 @@ export function unread(rows: CoverageUpdate[], itemIds: ItemId[], reason: "timeo
 export function baseline(registry: ItemRegistry, at: number, free: boolean): IngestItem[] {
   const seen = at - HOUR;
   return [
-    topology(),
+    ...topology(seen),
     ...coverage(registry, at, free),
     fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", seen), fact("vercel.plan", VERCEL, "pro", seen), fact("vercel.has_functions", VERCEL, true, seen),
     fact("supabase.has_edge_functions", SUPABASE, false, seen), fact("db.read_only", NODE.database, false, seen), fact("dns.status", NODE.site, "ok", seen),

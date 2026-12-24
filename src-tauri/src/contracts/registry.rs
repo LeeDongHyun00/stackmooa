@@ -7,9 +7,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::SchemaVersion;
 use super::common::{CheckId, ItemId, StatusReason};
+use super::ingest::{Caller, EdgeEvidence, NodeKind, Provider};
 use super::rules::{BasisLevel, TargetKind};
-use super::{SchemaVersion, literal};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -49,22 +50,13 @@ pub enum Unit {
     Ratio,
 }
 
-literal!(EdgeTag, String, "edge", "\"edge\"");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(untagged)]
-pub enum MetricTarget {
-    Kind(TargetKind),
-    Edge(EdgeTag),
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetricEntry {
     pub name: String,
     pub kind: MetricKind,
     pub unit: Unit,
-    pub on: Vec<MetricTarget>,
+    pub on: Vec<TargetKind>,
     /// 값을 나누는 꼬리표의 이름
     pub dims: Vec<String>,
     /// 이 꼬리표가 붙은 값은 전체를 대표하지 않는다. 꼬리표를 묻지 않은 읽기에서는 뺀다.
@@ -245,4 +237,133 @@ pub struct CheckEntry {
     /// 판단에 쓰는 감시 항목
     pub items: Vec<ItemId>,
     pub screens: Vec<ScreenName>,
+}
+
+// ── 곳과 길 (roads.json) ─────────────────────────────────
+
+/// 어떤 곳이 흐름도에 있고, 어떤 길이 언제 생기고, 길의 숫자를 어디서 가져오는가. 모형 엔진과 문서와 Rust 엔진이 함께 읽는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoadRegistry {
+    pub schema_version: SchemaVersion,
+    /// 누가 불렀는지 알려 주는 수집. 이것을 읽지 못하는 동안만 쓰고 있는 곳에 짐작한 길을 둔다.
+    pub calls_from: String,
+    pub places: Vec<PlaceEntry>,
+    pub callers: Vec<CallerEntry>,
+    /// 이 순서대로 보낸다.
+    pub roads: Vec<RoadEntry>,
+    /// 그리지 않기로 한 길과 그 까닭
+    pub not_drawn: Vec<NotDrawnEntry>,
+    pub own_checks: Vec<OwnCheckEntry>,
+}
+
+/// always: 늘 있다. project: 프로젝트가 연결되어 있으면 있다. list: 공급자의 목록이나 배포가 정한다.
+/// request: 어느 프로젝트에나 딸려 오므로 요청을 봐야 쓰는 곳이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    Always,
+    Project,
+    List,
+    Request,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaceEntry {
+    pub kind: NodeKind,
+    /// 어느 공급자의 프로젝트 안에 있는가. 사용자는 null
+    pub provider: Option<Provider>,
+    pub decided_by: DecidedBy,
+    /// 이 수집이 모두 온전히 읽고도 못 찾아야 "없다"고 한다. 그 밖의 수집은 있다는 것만 알려 줄 수 있다.
+    pub collectors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CallerEntry {
+    pub caller: Caller,
+    /// 이 요청이 떠난 곳. null이면 알 수 없어, 흐름도에 있는 함수 종류(functions, edge_functions)가 하나일 때만 그곳으로 짐작한다.
+    pub place: Option<NodeKind>,
+    /// 꼬리표를 알아보는 법. 수집 SQL이 같은 글자를 쓰는지 형식 검사가 본다.
+    pub labels: Vec<String>,
+}
+
+/// always: 두 끝이 흐름도에 있으면 있다. called: 로그에서 그 요청을 봐야 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoadWhen {
+    Always,
+    Called,
+}
+
+/// 길의 숫자를 어디서 가져오는가.
+/// callers: 받는 곳의 값을 부른 쪽으로 나눈 것. to: 받는 곳의 합계. from: 보내는 곳의 합계(추정). functions: 함수의 합계(추정). none: 알 수 없음
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoadSource {
+    Callers,
+    To,
+    From,
+    Functions,
+    None,
+}
+
+/// counted: 숫자와 같은 곳에서 센다. some: 일부가 실패한다는 것만 안다. unknown: 모른다
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoadFailures {
+    Counted,
+    Some,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoadEntry {
+    pub from: NodeKind,
+    pub to: NodeKind,
+    pub when: RoadWhen,
+    /// 두 끝이 확실할 때의 값. 한쪽이라도 있는지 모르면 assumed다.
+    pub evidence: EdgeEvidence,
+    pub source: RoadSource,
+    /// 숫자가 잰 것인가. false면 "추정"을 붙인다.
+    pub measured: bool,
+    pub failures: RoadFailures,
+    pub has_time: bool,
+    /// 한 번 열어 두고 오래 쓰는 길
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lasting: Option<bool>,
+    pub note: String,
+}
+
+/// details: 카드에서만 말한다. never: 있을 수 없는 길이라 말하지도 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotDrawn {
+    Details,
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotDrawnEntry {
+    pub from: NodeKind,
+    pub to: NodeKind,
+    pub told: NotDrawn,
+    pub note: String,
+}
+
+/// 앱이 스스로 만드는 요청. 수집기가 요청 수에서 빼고, 뺀 수를 http.own_checks에 남긴다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnCheckEntry {
+    /// 요청을 만드는 수집
+    pub by: String,
+    /// 그 요청이 섞이는 수집
+    pub counted_in: String,
+    pub place: NodeKind,
+    /// 한 번 부를 때 섞이는 요청 수
+    pub requests: u32,
 }
