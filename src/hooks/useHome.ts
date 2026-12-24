@@ -12,10 +12,11 @@ export interface HomeState {
 
 const WAITING: HomeState = { snapshot: null, error: null };
 
-/** Rust가 밀어 주는 홈 화면. 바뀔 때마다 전체가 다시 온다. */
-export function useHome(serviceId: string): HomeState {
+/** Rust가 밀어 주는 홈 화면. 바뀔 때마다 전체가 다시 온다. 볼 서비스가 없으면(null) 구독하지 않는다. */
+export function useHome(serviceId: string | null): HomeState {
   const [latest, setLatest] = useState({ serviceId, state: WAITING });
   useEffect(() => {
+    if (serviceId === null) return undefined;
     let isOn = true;
     const keep = (state: HomeState): void => { if (isOn) setLatest({ serviceId, state }); };
     const updates = channelTo<HomeSnapshot>((snapshot) => keep({ snapshot, error: null }));

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-finding-fold"
+description = "Enables the finding_fold command without any pre-configured scope."
+commands.allow = ["finding_fold"]
+
+[[permission]]
+identifier = "deny-finding-fold"
+description = "Denies the finding_fold command without any pre-configured scope."
+commands.deny = ["finding_fold"]

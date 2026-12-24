@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-intent-answer"
+description = "Enables the intent_answer command without any pre-configured scope."
+commands.allow = ["intent_answer"]
+
+[[permission]]
+identifier = "deny-intent-answer"
+description = "Denies the intent_answer command without any pre-configured scope."
+commands.deny = ["intent_answer"]

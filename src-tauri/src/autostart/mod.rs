@@ -8,7 +8,7 @@ mod windows;
 
 use std::path::Path;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::contracts::ipc::AppError;
@@ -32,18 +32,18 @@ pub enum Registered {
     Unreadable,
 }
 
-fn registered(app: &AppHandle) -> Registered {
+fn registered<R: Runtime>(app: &AppHandle<R>) -> Registered {
     let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else { return Registered::Unreadable };
     read(app, &exe)
 }
 
 /// 읽을 수 없는 상태를 켜졌다고 하지 않는다.
-pub fn is_on(app: &AppHandle) -> bool {
+pub fn is_on<R: Runtime>(app: &AppHandle<R>) -> bool {
     registered(app) == Registered::Here
 }
 
 /// 없거나 다른 자리를 가리킬 때만 다시 적는다.
-pub fn restore(app: &AppHandle) {
+pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     let is_lasting = std::env::current_exe().is_ok_and(|exe| is_lasting(&exe, &std::env::temp_dir()));
     let now = registered(app);
     if !needs_writing(is_lasting, now) {
@@ -62,7 +62,7 @@ fn needs_writing(is_lasting: bool, now: Registered) -> bool {
 }
 
 /// 사용자가 설정에서 바꿨다. 켜지지 않았으면 켜졌다고 하지 않고 까닭을 돌려준다.
-pub fn set(app: &AppHandle, on: bool) -> Result<(), AppError> {
+pub fn set<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), AppError> {
     let failed = |error: tauri_plugin_autostart::Error| {
         log::warn!("자동 실행을 바꾸지 못했다: {error}");
         errors::internal()

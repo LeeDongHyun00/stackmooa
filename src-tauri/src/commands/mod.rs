@@ -1,69 +1,13 @@
-//! 창이 부르는 명령. 계약은 contracts/commands.rs의 표에 있다.
+//! 창이 부르는 명령. 계약은 contracts/commands.rs의 표에 있다. 명령은 기능마다 파일 하나에 두고, 타입은 `crate::`로만 들여온다(contract.rs가 읽는다).
 
-use tauri::{AppHandle, Manager, State};
-
-use crate::contracts::ipc::{AppError, AppStart, OpenScreen, Platform, Settings, SettingsChange, UpdateInfo};
-use crate::state::AppState;
-use crate::{autostart, menu, settings, still_open, tray, updates, window};
-
-const PLATFORM: Platform = if cfg!(target_os = "macos") { Platform::Macos } else { Platform::Windows };
-
-/// 자동 실행은 운영체제의 설정에서도 끌 수 있어 실제 상태를 보여 준다.
-fn with_real_autostart(app: &AppHandle, settings: Settings) -> Settings {
-    Settings { autostart: autostart::is_on(app), ..settings }
-}
-
-#[tauri::command]
-pub async fn app_start(app: AppHandle, state: State<'_, AppState>) -> Result<AppStart, AppError> {
-    let settings = with_real_autostart(&app, state.settings()?);
-    let still_open_notice = still_open::is_waiting(&*state.store()?)?;
-    Ok(AppStart { version: app.package_info().version.to_string(), platform: PLATFORM, settings, open: OpenScreen::Welcome, service: None, still_open_notice })
-}
-
-#[tauri::command]
-pub async fn settings_set(app: AppHandle, state: State<'_, AppState>, change: SettingsChange) -> Result<Settings, AppError> {
-    // 켤 때는 등록한 뒤에, 끌 때는 지우기 전에 적는다. 도중에 실패해도 끈 것을 다음에 되살리지 않는다.
-    if change.autostart == Some(true) {
-        autostart::set(&app, true)?;
-    }
-    settings::save(&*state.store()?, &change)?;
-    if change.autostart == Some(false) {
-        autostart::set(&app, false)?;
-    }
-    let now = state.settings()?;
-    show_change(&app, &change, &now);
-    Ok(with_real_autostart(&app, now))
-}
-
-/// 값은 이미 저장했다. 트레이나 창에 바로 보이지 못해도 다시 켜면 맞으므로, 저장하지 못했다고 답하지 않고 로그에만 적는다.
-fn show_change(app: &AppHandle, change: &SettingsChange, now: &Settings) {
-    if change.locale.is_some()
-        && let Err(error) = tray::set_locale(app, now.locale).and_then(|()| menu::set_locale(app, now.locale))
-    {
-        log::warn!("트레이와 메뉴의 언어를 바꾸지 못했다: {error}");
-    }
-    if let (Some(theme), Some(window)) = (change.theme, app.get_webview_window(window::LABEL)) {
-        match window.set_theme(window::native_theme(theme)).and_then(|()| window.theme()) {
-            Ok(shown) => window::color_behind(app, shown),
-            Err(error) => log::warn!("창의 밝기를 바꾸지 못했다: {error}"),
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn still_open_seen(state: State<'_, AppState>) -> Result<(), AppError> {
-    Ok(still_open::seen(&*state.store()?)?)
-}
-
-#[tauri::command]
-pub async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, AppError> {
-    updates::check(&app).await
-}
-
-#[tauri::command]
-pub async fn update_install(app: AppHandle) -> Result<(), AppError> {
-    updates::install(&app)
-}
+pub mod ai;
+pub mod demo;
+pub mod findings;
+pub mod home;
+pub mod links;
+pub mod settings;
+pub mod start;
+pub mod updates;
 
 #[cfg(test)]
 mod contract;
