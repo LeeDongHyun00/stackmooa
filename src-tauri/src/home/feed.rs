@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use tauri::ipc::Channel;
 
+use crate::contracts::ipc::AppError;
 use crate::contracts::screen::HomeSnapshot;
+use crate::errors;
 
 const EVERY: Duration = Duration::from_secs(1);
 
@@ -43,9 +45,16 @@ impl Feed {
         }
     }
 
-    /// Sends the last screen at once. False if there is no screen of this service.
-    pub fn subscribe(&self, service_id: &str, window: Channel<HomeSnapshot>) -> bool {
+    /// Sends the last screen at once. Fails if there is no screen of this service or the screen could not be sent.
+    pub fn subscribe(&self, service_id: &str, window: Channel<HomeSnapshot>) -> Result<(), AppError> {
         self.line().subscribe(service_id, window, Instant::now())
+    }
+
+    /// The window is gone. A channel to a window that is gone still answers that all went well, so nobody would notice.
+    pub fn unsubscribe(&self) {
+        if let Some(screen) = &mut self.line().screen {
+            screen.window = None;
+        }
     }
 
     /// Drops the screen of a service that is no longer watched, and the window that listened to it.
@@ -75,12 +84,12 @@ impl Line {
         self.screen = Some(Screen { service_id: service_id.to_owned(), last, window, is_sent: false });
     }
 
-    fn subscribe(&mut self, service_id: &str, window: Channel<HomeSnapshot>, now: Instant) -> bool {
-        let Some(screen) = self.screen.as_mut().filter(|screen| screen.service_id == service_id) else { return false };
+    fn subscribe(&mut self, service_id: &str, window: Channel<HomeSnapshot>, now: Instant) -> Result<(), AppError> {
+        let Some(screen) = self.screen.as_mut().filter(|screen| screen.service_id == service_id) else { return Err(errors::not_found()) };
         screen.window = Some(window);
         screen.send();
         self.sent_at = Some(now);
-        true
+        if screen.window.is_some() { Ok(()) } else { Err(errors::internal()) }
     }
 
     /// How long to wait if it is too early. `None` if nothing is left to send.
@@ -153,20 +162,20 @@ mod tests {
         let (feed, window) = (Feed::default(), Window::default());
         feed.publish("demo", at(1));
         feed.publish("demo", at(2));
-        assert!(feed.subscribe("demo", window.channel()));
+        feed.subscribe("demo", window.channel()).unwrap();
         assert_eq!(window.seen(), times(&[2]));
     }
 
     #[test]
     fn refuses_a_service_it_has_no_screen_of() {
         let (feed, window) = (Feed::default(), Window::default());
-        assert!(!feed.subscribe("demo", window.channel()));
+        assert!(feed.subscribe("demo", window.channel()).is_err());
         feed.publish("demo", at(1));
-        assert!(!feed.subscribe("other", window.channel()));
+        assert!(feed.subscribe("other", window.channel()).is_err());
         feed.forget("other");
-        assert!(feed.subscribe("demo", window.channel()));
+        feed.subscribe("demo", window.channel()).unwrap();
         feed.forget("demo");
-        assert!(!feed.subscribe("demo", window.channel()));
+        assert!(feed.subscribe("demo", window.channel()).is_err());
         assert_eq!(window.seen(), times(&[1]));
     }
 
@@ -174,7 +183,7 @@ mod tests {
     fn sends_at_most_once_a_second_and_never_loses_the_last_one() {
         let (mut line, window, start) = (Line::default(), Window::default(), Instant::now());
         line.keep("demo", at(1));
-        line.subscribe("demo", window.channel(), start);
+        line.subscribe("demo", window.channel(), start).unwrap();
         line.keep("demo", at(2));
         assert_eq!(line.send_if_due(start + EVERY / 4), Some(EVERY * 3 / 4));
         line.keep("demo", at(3));
@@ -189,7 +198,7 @@ mod tests {
     fn a_screen_that_came_too_early_arrives_by_itself() {
         let (feed, window) = (Feed::default(), Window::default());
         feed.publish("demo", at(1));
-        feed.subscribe("demo", window.channel());
+        feed.subscribe("demo", window.channel()).unwrap();
         feed.publish("demo", at(2));
         feed.publish("demo", at(3));
         assert_eq!(window.seen(), times(&[1]));
@@ -205,8 +214,8 @@ mod tests {
     fn a_new_window_takes_over_and_another_service_does_not_reach_the_old_one() {
         let (mut line, old, new, start) = (Line::default(), Window::default(), Window::default(), Instant::now());
         line.keep("demo", at(1));
-        line.subscribe("demo", old.channel(), start);
-        line.subscribe("demo", new.channel(), start);
+        line.subscribe("demo", old.channel(), start).unwrap();
+        line.subscribe("demo", new.channel(), start).unwrap();
         line.keep("demo", at(2));
         line.send_if_due(start + EVERY);
         line.keep("other", at(3));
@@ -215,14 +224,26 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_sent_after_the_window_unsubscribed() {
+        let (feed, window) = (Feed::default(), Window::default());
+        feed.unsubscribe();
+        feed.publish("demo", at(1));
+        feed.subscribe("demo", window.channel()).unwrap();
+        feed.unsubscribe();
+        feed.publish("demo", at(2));
+        assert!(!feed.line().is_waiting, "nobody is left to wait for");
+        assert_eq!(window.seen(), times(&[1]));
+    }
+
+    #[test]
     fn stops_sending_to_a_window_that_is_gone() {
         let (mut line, start) = (Line::default(), Instant::now());
         line.keep("demo", at(1));
-        assert!(line.subscribe("demo", Channel::new(|_| Err(tauri::Error::WebviewNotFound)), start));
+        assert!(line.subscribe("demo", Channel::new(|_| Err(tauri::Error::WebviewNotFound)), start).is_err(), "the window would wait for ever");
         line.keep("demo", at(2));
         assert_eq!(line.send_if_due(start), None, "no window is left to wait for");
         let window = Window::default();
-        line.subscribe("demo", window.channel(), start);
+        line.subscribe("demo", window.channel(), start).unwrap();
         assert_eq!(window.seen(), times(&[2]), "a window that comes back gets the last screen");
     }
 }

@@ -7,7 +7,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::{Registered, program_in_plist};
 
@@ -18,7 +18,7 @@ pub fn leave_login_to_us() {
     }
 }
 
-pub fn read(app: &AppHandle, exe: &Path) -> Registered {
+pub fn read<R: Runtime>(app: &AppHandle<R>, exe: &Path) -> Registered {
     let Ok(home) = app.path().home_dir() else { return Registered::Unreadable };
     let file = home.join("Library/LaunchAgents").join(format!("{}.plist", app.package_info().name));
     let plist = match std::fs::read_to_string(&file) {

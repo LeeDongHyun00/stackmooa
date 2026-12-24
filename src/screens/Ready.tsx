@@ -21,7 +21,7 @@ interface ReadyProps {
 
 /** Picks the screen once the settings are read, and keeps what every screen shares: the settings drawer and what the app says about itself. */
 export function Ready({ start, control, focusMain }: ReadyProps) {
-  const { t, say } = useSpeech();
+  const { t } = useSpeech();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const stillOpen = useStillOpen(start.stillOpenNotice);
   const updates = useUpdates();
@@ -33,12 +33,13 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   }, [forgetProblem]);
   useRescueFocus(stillOpen.isShown, focusMain);
   useRescueFocus(updates.ready !== null, focusMain);
-  useRescueFocus(demo.look === "open", focusMain);
+  // The button that opened the demo, and the one that ended it, are gone with their screen.
+  useRescueFocus(demo.snapshot === null, focusMain);
+  useRescueFocus(demo.snapshot !== null, focusMain);
 
   const tools = <Button onPress={() => setIsSettingsOpen(true)}>{t("action.settings")}</Button>;
   const notices = (
     <>
-      {demo.problem && <Notice tone="unknown" title={say(demo.problem)} />}
       {stillOpen.isShown && (
         <Notice tone="info" title={t("notice.still_open.title")} actions={<Button onPress={stillOpen.dismiss}>{t("action.got_it")}</Button>}>
           <p>{t("notice.still_open.body")}</p>
@@ -49,9 +50,9 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   );
   return (
     <>
-      {demo.look === "open"
-        ? <DemoHome tools={tools} notices={notices} onStop={demo.stop} focusMain={focusMain} />
-        : <Welcome version={start.version} tools={tools} notices={notices} isDemoStarting={demo.look === "starting"} onTryDemo={demo.start} />}
+      {demo.snapshot
+        ? <DemoHome snapshot={demo.snapshot} tools={tools} notices={notices} onStop={demo.stop} />
+        : <Welcome version={start.version} tools={tools} notices={notices} demo={demo} />}
       {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} />}
     </>
   );

@@ -13,7 +13,7 @@ use crate::home::Feed;
 /// quick calls (React's StrictMode, switching services) must not overtake each other.
 #[tauri::command]
 pub fn home_subscribe(feed: State<'_, Feed>, service_id: String, updates: Channel<HomeSnapshot>) -> Result<(), AppError> {
-    if feed.subscribe(&service_id, updates) { Ok(()) } else { Err(errors::not_found()) }
+    feed.subscribe(&service_id, updates)
 }
 
 #[tauri::command]

@@ -27,6 +27,11 @@ pub fn start(feed: &Feed, scenario_id: &str) -> Result<DemoState, AppError> {
     Ok(state)
 }
 
+/// Ends the demo. Stopping what is not running is fine.
+pub fn stop(feed: &Feed) {
+    feed.forget(DEMO_SERVICE_ID);
+}
+
 /// The screen of a step on which nothing was pressed.
 fn screen_of(step: DemoStep) -> HomeSnapshot {
     let shown = step.expected;
@@ -85,7 +90,7 @@ pub mod tests {
             sender.send(serde_json::from_str::<Value>(&json).unwrap()).unwrap();
             Ok(())
         });
-        assert!(feed.subscribe(DEMO_SERVICE_ID, window));
+        feed.subscribe(DEMO_SERVICE_ID, window).unwrap();
 
         let step = &file("normal")["steps"][0];
         let mut wanted = step["expected"].clone();
@@ -103,10 +108,17 @@ pub mod tests {
     #[test]
     fn an_unknown_scene_is_not_found_and_leaves_the_screen_alone() {
         let feed = Feed::default();
+        let (sender, receiver) = mpsc::channel();
         start(&feed, "normal").unwrap();
         for id in ["", "nothing", "../normal", "NORMAL"] {
             assert_eq!(start(&feed, id).unwrap_err().code, ErrorCode::NotFound, "{id}");
-            assert!(feed.subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))), "{id}");
+            let sender = sender.clone();
+            let window = Channel::new(move |body| {
+                sender.send(body.deserialize::<HomeSnapshot>().unwrap()).unwrap();
+                Ok(())
+            });
+            feed.subscribe(DEMO_SERVICE_ID, window).unwrap();
+            assert_eq!(json!(receiver.try_recv().unwrap()), json!(first_screen()), "{id}");
         }
     }
 
