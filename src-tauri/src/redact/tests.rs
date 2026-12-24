@@ -135,9 +135,22 @@ fn masks_a_secret_to_its_end() {
 
 #[test]
 fn masks_passwords_in_addresses() {
-    for password in
-        ["hunter", "hun#ter", "hun?ter", "hun/ter", "hun@ter", "hun:ter", "12345", "123#abc", "2024/xyz", "hun ter", "h un ter", "hun'ter", "hun\"ter"]
-    {
+    for password in [
+        "hunter",
+        "hun#ter",
+        "hun?ter",
+        "hun/ter",
+        "hun@ter",
+        "hun:ter",
+        "12345",
+        "123#abc",
+        "2024/xyz",
+        "hun ter",
+        "h un ter",
+        "h u n t e r",
+        "hun'ter",
+        "hun\"ter",
+    ] {
         check(&[(format!("postgres://app:{password}@db.example.com:5432/main"), "postgres://[토큰]@db.example.com:5432/main")]);
     }
     check(&[
@@ -320,12 +333,51 @@ fn does_not_cut_a_mask_in_two() {
 #[test]
 fn long_and_odd_lines_take_no_time() {
     const ENOUGH: std::time::Duration = std::time::Duration::from_secs(20);
+    const PIECES: [&str; 32] = [
+        ":",
+        "1:",
+        "a:",
+        "/22222",
+        "2001:db8::1:",
+        "a@",
+        "://a:",
+        "password=\"",
+        "?a=b&",
+        "eyJ",
+        "\\",
+        "a/",
+        "[",
+        "%40",
+        // Each of these was refused once, and what stands behind it was read again.
+        "pwd=[토큰];uid=",
+        "password=new.",
+        "password=req.",
+        "password:new.",
+        "password: ",
+        "token:to-",
+        "token:'a=",
+        "secret=f(",
+        "pwd=a&pwd=",
+        "bearer%20realm=",
+        "'pgp_x(",
+        "VALUES (",
+        "password)(",
+        "a:1:b:c:",
+        "cookie:a=b;",
+        "params: [",
+        "failed query: ",
+        "weak_password:[",
+    ];
     let start = std::time::Instant::now();
     std::thread::scope(|scope| {
-        for piece in [":", "1:", "a:", "/22222", "2001:db8::1:", "a@", "://a:", "password=\"", "?a=b&", "eyJ", "\\", "a/", "[", "%40"] {
+        for (number, piece) in PIECES.into_iter().enumerate() {
             scope.spawn(move || {
-                let masked = stored(&piece.repeat(200_000 / piece.len()));
-                assert!(masked.chars().count() <= MAX_CHARS);
+                // Without a space nothing would be masked at all, only hidden.
+                let line = format!("start {}", piece.repeat(MAX_INPUT / piece.chars().count()));
+                let line: String = line.chars().take(MAX_INPUT).collect();
+                assert!(clean::shorten(line.clone()).is_some(), "{piece}");
+                let masked = stored(&line);
+                assert!(masked.starts_with("start ") && masked.chars().count() <= MAX_CHARS, "{piece} {number}: {masked}");
                 assert_eq!(stored(&masked), masked, "{piece}");
             });
         }
@@ -639,6 +691,12 @@ fn names_and_error_words_stay() {
         "verifyToken: JsonWebTokenError",
         "forgotPassword: TypeError: fetch failed",
         "refreshToken: AuthApiError: Invalid Refresh Token",
+        "refreshToken: RefreshTokenError: nope",
+        "verify_token: PGRST116",
+        "function dpl_base64encode() does not exist",
+        "table team_memberships2fa_settings",
+        "password: '' and {\"password\":\"\",\"name\":\"kim\"}",
+        "set password = crypt(new.password, gen_salt(10))",
         "hashPassword: bcryptjs not installed",
         "Error: Invalid token: TokenExpiredError",
         "Error: Request failed: apiKey: InvalidApiKeyError",
@@ -684,6 +742,16 @@ fn masks_secrets_behind_less_usual_names() {
         ),
         ("curl -u kim:hunter http://db".into(), "curl -u kim:[토큰] http://db"),
         ("curl -u kim:12345 --token 482913".into(), "curl -u kim:[토큰] --token [토큰]"),
+        ("ALTER ROLE app PASSWORD 'my''Zebra word' LOGIN".into(), "ALTER ROLE app PASSWORD '[토큰]' LOGIN"),
+        ("password: Summer(2024)!x".into(), "password: [토큰]"),
+        ("password=Zebra(99)xx".into(), "password=[토큰]"),
+        ("password=this.Zebra99x!".into(), "password=[토큰]"),
+        ("pw: hunter pass: hunter DB_PW: hunter PASWORD: hunter".into(), "pw: [토큰] pass: [토큰] DB_PW: [토큰] PASWORD: [토큰]"),
+        ("Cookie: HttpOnly; refresh=abc".into(), "Cookie: [토큰]"),
+        ("Cookie: a=\"xx Zebra\"; b=2 end".into(), "Cookie: [토큰] end"),
+        ("Authorization: MyScheme Zebra99xQQ".into(), "Authorization: MyScheme [토큰]"),
+        ("Authorization: abc123def failed".into(), "Authorization: [토큰] failed"),
+        ("PGPASSWORD=Moss&Pine31 pg_dump".into(), "PGPASSWORD=[토큰] pg_dump"),
         ("resetPassword: hunter2".into(), "resetPassword: [토큰]"),
         ("command: { name: 'auth', args: [ 'default', 'hunter' ] }".into(), "command: { name: 'auth', args: [토큰] }"),
         (r"_header: 'GET / HTTP/1.1\r\nCookie: a=1111aaaa; b=2222bbbb'".into(), r"_header: 'GET / HTTP/1.1\r\nCookie: [토큰]'"),

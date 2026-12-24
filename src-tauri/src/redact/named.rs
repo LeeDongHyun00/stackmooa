@@ -17,16 +17,22 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&format!(r"(?i)({FIELD}{SCHEME})({VALUE})|({FIELD}|\b(?:bearer|basic)(?:\s+|%20|\+))({VALUE})"))
 });
 
+/// `Authorization: AnyScheme …`. If the first word is a key itself, there is no scheme.
+static OTHER_SCHEME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)(authorization\\*["'`]?\s*[:=]\s*\\*["'`]?)([a-z][a-z0-9-]*)(\s+)([a-z0-9._~+/=%-]+)"#));
+
 /// All cookies of a header or a list of them, with `Path=/` and what else belongs to them. Node shows the line break in
 /// front of a header as `\r\n`.
 static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
-    const PAIR: &str = r#"[^\s=;:,/?"'`]+=(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*"#;
-    const NEXT: &str = r#"(?:(?:[;,]|["'`]\s*,\s*["'`])\s*(?:expires=[a-z]{3}, [0-9a-z: -]+?gmt|[^\s=;:,/?"'`]+=(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*))*"#;
+    const PAIR: &str = r#"(?:(?:HttpOnly|Secure|Partitioned)\s*;\s*)*[^\s=;:,/?"'`]+=(?:"[^";]*")?(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*"#;
+    const NEXT: &str =
+        r#"(?:(?:[;,]|["'`]\s*,\s*["'`])\s*(?:expires=[a-z]{3}, [0-9a-z: -]+?gmt|[^\s=;:,/?"'`]+=(?:"[^";]*")?(?:=["'`]\w|[^\s;,"'`]|,[^\s;"'`])*))*"#;
     pattern(&format!(r#"(?i)((?:\b|\\[nr])cookie\\*["'`]?\s*[:=]\s*(?:\[\s*)?\\*["'`]?)({PAIR}{NEXT})"#))
 });
 
 /// `PASWORD '…'` is a syntax error, and the log shows the whole statement.
 const PASSWORD: &str = "(?:pass?w(?:or|ro)d|passwd|pwd|passphrase|passcode|비밀번호|패스워드|암호)";
+/// The same, and short names that only count alone
+static FOR_PASSWORDS: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i){PASSWORD}|(?:\b|_)(?:pass|pw)|(?-i:Pass)")));
 const NAME: &str = concat!(
     "(?:pass?w(?:or|ro)d|passwd|pwd|passphrase|passcode|비밀번호|패스워드|암호|인증번호|토큰",
     "|secret|token|credentials?|api[_-]?key|(?:access|private|secret|service|role|anon|signing|encryption)[_-]?key",
@@ -48,11 +54,12 @@ static APART: LazyLock<Regex> = LazyLock::new(|| {
 /// `["apikey", "…"]`. The next text can also be another name.
 static NEIGHBOUR: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)((?:{NAME}|authorization)\\*["'`]\s*,\s*)({})"#, quoted())));
 
-/// In `token: 'a, password: 'b'` a quote is missing. What looks like the end is the start of the next value, so both go.
+/// Two quotes in SQL stand for one. In `token: 'a, password: 'b'` a quote is missing. What looks like the end is the start of the next value, so both go.
 fn quoted() -> String {
     let plain = ['"', '\'', '`'].map(|quote| {
-        let inside = format!(r"{quote}(?:\\.|[^{quote}\\])*");
-        format!(r"{inside}[:=]\s*{quote}\w[^{quote}\s]*{quote}(?:\s*:\s*{inside}{quote})?|{inside}(?:{quote}|\\?$)")
+        let doubled = if quote == '\'' { "|''" } else { "" };
+        let inside = format!(r"{quote}(?:\\.{doubled}|[^{quote}\\])*");
+        format!(r"{inside}[:=]\s*{quote}\w[^{quote}\s]*{quote}(?:\s*:\s*{inside}(?:{quote}|\\?$))?|{inside}(?:{quote}|\\?$)")
     });
     format!(r#"{}|\\+"(?:\\{{2,}}"?|\\[^"\\]|[^"\\])*(?:\\"|"|\\?$)"#, plain.join("|"))
 }
@@ -82,14 +89,18 @@ static EXPLAINED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `Password=my dog;Database=x`. Only a name that belongs there ends the password.
-static LISTED: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r#"(?i)(\b(?:password|pwd)\s?=\s?)([^;"'\s][^;"']*)(;\s*(?:server|host|port|database|user|username|uid|(?:command )?timeout|pooling|ssl ?mode|trust server certificate|encrypt)\s?=)"#,
-    )
-});
+static LISTED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)(\b(?:password|pwd)\s?=\s?)([^;"'\s][^;"']*)({NEXT_IN_LIST})"#)));
+const NEXT_IN_LIST: &str =
+    r"(?:;\s*(?:server|host|port|database|user|username|uid|(?:command )?timeout|pooling|ssl ?mode|trust server certificate|encrypt)\s?=)";
+/// What a mask in such a list looks like to `ASSIGNED`
+static LISTED_MASK: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)^\[토큰\]{NEXT_IN_LIST}$")));
 
-/// `password=…` up to the next space, `&` or quote.
-static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=>|={{1,3}}|%3D))((?:[^\s&"=>]|"\w)(?:\\&|[^\s&"]|"\w)*)"#)));
+/// `password=…` up to the next space or quote. What is refused comes first and is short, so that no line is read again
+/// and again to its end.
+static ASSIGNED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=>|={{1,3}}|%3D))(\[토큰\]{NEXT_IN_LIST}|(?:[^\s&"=>]|"\w)(?:[^\s"]|"\w)*)"#)));
+/// `&` ends a value only in front of the next name.
+static NEXT_PARAMETER: LazyLock<Regex> = LazyLock::new(|| pattern(r"&(?:amp;)?[\w.%\[\]-]+="));
 /// `password%22%3A%22…%22`: JSON inside an address
 static ENCODED: LazyLock<Regex> = LazyLock::new(|| {
     const NOT_A_QUOTE: &str = r#"(?:[^%\s"&]|%(?:[013-9a-f][0-9a-f]|2[013-9a-f]))+"#;
@@ -100,7 +111,7 @@ static ENCODED: LazyLock<Regex> = LazyLock::new(|| {
 static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)([^\s,}}\]"'`\\\[{{][^\s,}}\]]*)"#)));
 
 /// `password: hunter2` and `password = hunter2`. Here an ordinary sentence can follow too.
-static LOOSE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\s?([:=])\s*)([^\s&"'`=>](?:[^\s&"'`]|["'`]\w)*)(\s*$)?"#)));
+static LOOSE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\s?([:=])\s*)(\[토큰\]|[^\s&"'`=>](?:[^\s"'`]|["'`]\w)*)(\s*$)?"#)));
 
 /// `--password hunter`, `-u kim:hunter`
 static OPTION: LazyLock<Regex> =
@@ -141,6 +152,10 @@ pub fn named(text: &str, counts: &mut Counts) -> String {
     let text = replace(&NUMBERED, &text, counts, |found| mask_quoted(found, |_| true));
     let text = replace(&OF_DRIZZLE, &text, counts, mask_second);
     let text = replace(&COOKIE, &text, counts, mask_second);
+    let text = replace(&OTHER_SCHEME, &text, counts, |found| {
+        let is_key = !looks_made_up(&found[2]) && looks_made_up(&found[4]);
+        is_key.then(|| format!("{}{}{}{TOKEN}", &found[1], &found[2], &found[3]))
+    });
     let text = replace(&HEADER, &text, counts, mask_header);
     let text = replace(&APART, &text, counts, |found| mask_quoted(found, |_| true));
     let text = replace(&NEIGHBOUR, &text, counts, |found| mask_quoted(found, |value| looks_made_up(value) && !is_text(value)));
@@ -150,7 +165,7 @@ pub fn named(text: &str, counts: &mut Counts) -> String {
     let text = replace(&ENCRYPTED, &text, counts, |found| mask_quoted(found, |_| true));
     let text = replace(&IN_KEY, &text, counts, mask_second);
     let text = replace(&LISTED, &text, counts, mask_second);
-    let text = replace(&ASSIGNED, &text, counts, |found| if is_nothing(&found[2]) || is_code(&found[2]) { None } else { mask_second(found) });
+    let text = replace(&ASSIGNED, &text, counts, mask_assigned);
     let text = replace(&ENCODED, &text, counts, mask_second);
     let text = replace(&BARE, &text, counts, |found| if is_nothing(&found[2]) { None } else { mask_second(found) });
     let text = replace(&PGPASS, &text, counts, mask_second);
@@ -231,11 +246,15 @@ fn end_of_value(text: &str, slashes: usize) -> usize {
 
 fn mask_second(found: &Captures<'_>) -> Option<String> {
     let value = &found[2];
-    if value.starts_with("[토큰];") && LISTED.is_match(&format!("password={value}")) {
-        return None;
-    }
     let rest = found.get(3).map_or("", |rest| rest.as_str());
     (!value.is_empty() && value != TOKEN).then(|| format!("{}{TOKEN}{rest}", &found[1]))
+}
+
+fn mask_assigned(found: &Captures<'_>) -> Option<String> {
+    let end = NEXT_PARAMETER.find(&found[2]).map_or(found[2].len(), |next| next.start());
+    let (value, rest) = found[2].split_at(end);
+    let is_harmless = value.is_empty() || value == TOKEN || is_nothing(value) || is_code(value) || LISTED_MASK.is_match(value);
+    (!is_harmless).then(|| format!("{}{TOKEN}{rest}", &found[1]))
 }
 
 /// The text between the quotes, if `is_secret` says so. The quotes stay.
@@ -254,7 +273,7 @@ fn mask_header(found: &Captures<'_>) -> Option<String> {
     }
     let (before, value) = (&found[3], &found[4]);
     // `Bearer realm="…"` is the answer of a server.
-    let is_answer = ["realm=", "error=", "scope=", "charset="].iter().any(|name| value.starts_with(name));
+    let is_answer = value.len() < ENDLESS && ["realm=", "error=", "scope=", "charset="].iter().any(|name| value.starts_with(name));
     let is_long = before.starts_with("Bearer") && value.len() >= LONG_WORD && !is_ordinary(value);
     (!is_answer && (looks_made_up(value) || is_long)).then(|| format!("{before}{TOKEN}"))
 }
@@ -264,7 +283,15 @@ fn mask_loose(text: &str, found: &Captures<'_>) -> Option<String> {
     let (name, value) = (&found[1], found[3].trim_end_matches([',', ';', '.', ')', '}', ']']));
     // [`enclosed`] has looked at it already.
     let is_list = value.starts_with(['[', '{']) && value.contains(['"', '\'', '`']);
-    if value.is_empty() || is_list || found[3].starts_with(TOKEN) || is_nothing(value) || is_ordinary(value) || is_code(value) || is_code_name(value) {
+    if value.is_empty()
+        || is_list
+        || found[3].starts_with(TOKEN)
+        || is_nothing(value)
+        || is_ordinary(value)
+        || is_code(value)
+        || is_code_name(value)
+        || ERROR_CODE.is_match(value)
+    {
         return None;
     }
     let is_label = found.get(0).is_some_and(|whole| is_function(&text[..whole.start()], name));
@@ -287,6 +314,9 @@ fn is_function(before: &str, name: &str) -> bool {
     name.starts_with(|letter: char| letter.is_ascii_uppercase()) && VERBS.iter().any(|verb| word.starts_with(verb))
 }
 
+/// Codes of PostgREST and Prisma
+static ERROR_CODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:PGRST[0-9]{3}|P[0-9]{4}):?$"));
+
 /// `TokenExpiredError` and `getSigningKey`
 fn is_code_name(value: &str) -> bool {
     let word = value.trim_end_matches(':');
@@ -297,8 +327,7 @@ fn is_code_name(value: &str) -> bool {
 
 /// Behind these even an ordinary word is likely to be the secret itself.
 fn is_for_passwords(name: &str) -> bool {
-    let name = name.to_lowercase();
-    ["password", "passwd", "pwd", "passphrase", "passcode", "_pass", "비밀번호", "패스워드", "암호"].iter().any(|word| name.contains(word))
+    FOR_PASSWORDS.is_match(name)
 }
 
 /// `Unexpected token: {` is about a letter in a program.
@@ -343,15 +372,19 @@ fn is_ordinary(value: &str) -> bool {
 }
 
 /// `$1`, `?`, `crypt(…)`, `NEW.password` and `process.env.DB_PASSWORD` say where the secret comes from, not what it is.
+static CODE: LazyLock<Regex> = LazyLock::new(|| {
+    const PLACE: &str = r"(?i:process|new|old|excluded|req|request|env|body|this|import|deno)(?:\.[A-Za-z_]\w*)+";
+    const CALL: &str = r"[A-Za-z_][A-Za-z_.]*\((?:[A-Za-z_$][\w.$,]*)?";
+    pattern(&format!(r"^(?:\$[0-9]+|\?|{PLACE}|{CALL})[),;]*$"))
+});
+
+/// `Summer(2024)!x` and `this.Zebra99x` are passwords.
 fn is_code(value: &str) -> bool {
-    const PLACES: [&str; 11] = ["process.", "new.", "old.", "excluded.", "req.", "request.", "env.", "body.", "this.", "import.meta.", "deno.env."];
-    let lower = value.to_ascii_lowercase();
-    let is_parameter = value.strip_prefix('$').is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
-    let is_call = value
-        .split_once('(')
-        .is_some_and(|(name, _)| !name.is_empty() && name.split(['.', '_']).all(|part| is_name(part) && part.bytes().all(|byte| byte.is_ascii_alphabetic())));
-    is_parameter || is_call || value.trim_end_matches([',', ')', ';']) == "?" || PLACES.iter().any(|place| lower.starts_with(place))
+    value.len() < ENDLESS && CODE.is_match(value) && value.split(|letter: char| !letter.is_ascii_alphanumeric()).all(is_name)
 }
+
+/// Nobody writes a name or a word as long as this.
+const ENDLESS: usize = 80;
 
 /// Several words with spaces between them
 fn is_text(value: &str) -> bool {
@@ -368,6 +401,7 @@ fn looks_made_up(value: &str) -> bool {
     let has_digit = value.contains(|letter: char| letter.is_ascii_digit());
     let capitals = value.as_bytes().windows(2).filter(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase()).count();
     let is_call = value.contains(['(', '[']);
-    value.len() >= SHORTEST && (has_digit || has_sign || capitals >= CAPITALS && !is_call)
+    value.len() >= ENDLESS
+        || value.len() >= SHORTEST && (has_digit || has_sign || capitals >= CAPITALS && !is_call)
         || value.len() >= NO_END && !value.contains(['_', '-', '.', '(', '['])
 }

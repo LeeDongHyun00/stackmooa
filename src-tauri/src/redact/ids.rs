@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::random::is_name;
 use super::tokens::replace_kind;
 use super::{Counts, KnownProject, Purpose, pattern, stands_alone};
 use crate::contracts::ipc::MaskKind;
@@ -48,14 +49,16 @@ pub fn other_projects(text: &str, counts: &mut Counts) -> String {
         let part = |number| found.get(number).map_or("", |part: regex::Match<'_>| part.as_str());
         Some(format!("{}{PROJECT}{}", part(3), part(2)))
     });
-    replace_kind(&VERCEL, &text, MaskKind::ProjectId, counts, |found| (!is_table_name(&found[1])).then(|| PROJECT.to_owned()))
+    replace_kind(&VERCEL, &text, MaskKind::ProjectId, counts, |found| {
+        let goes_on = found.get(0).is_some_and(|whole| text[whole.end()..].starts_with('_'));
+        (!is_table_name(&found[1], goes_on)).then(|| PROJECT.to_owned())
+    })
 }
 
-/// `team_permissions` is a table. An id has digits among its letters.
-fn is_table_name(rest: &str) -> bool {
+/// `team_permissions` is a table, and `dpl_base64encode` a function. An id has no words in it.
+fn is_table_name(rest: &str, goes_on: bool) -> bool {
     const SHORTEST_ID: usize = 20;
-    let word = rest.trim_end_matches(|letter: char| letter.is_ascii_digit());
-    rest.len() < SHORTEST_ID && word.chars().all(|letter| letter.is_ascii_alphabetic())
+    rest.len() < SHORTEST_ID && (goes_on || is_name(rest))
 }
 
 pub fn in_paths(text: &str, counts: &mut Counts) -> String {

@@ -15,9 +15,9 @@ const V6_PREFIX: u8 = 48;
 
 /// The start of an address, up to the slashes
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| pattern(r"([A-Za-z][A-Za-z0-9+.-]*)?:(?:\\*/){2}"));
-/// `user:password@`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even spaces. The last `@`
+/// `user:password@`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even up to six spaces. The last `@`
 /// of the word ends it. A quote inside goes on with a letter.
-static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,3}[^\s"'<>`]*)@"#));
+static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,6}[^\s"'<>`]*)@"#));
 /// `user:password` where the line was cut off before the host
 static HALF: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#@]*:)([^\s"'<>`/@][^\s"'<>`@]*)"#));
 /// `token@`
