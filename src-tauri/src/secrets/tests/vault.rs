@@ -22,7 +22,7 @@ fn foreign_names() -> Vec<String> {
         format!("Other/StackMooa/{APP}/supabase/{id}"),
         format!("StackMooa/{APP}/supabase/{id}/more"),
         format!("StackMooa/{APP}/something/{id}"),
-        format!("StackMooa/{APP}/supabase/short"),
+        format!("StackMooa/{APP}/supabase/{}", &id[1..]),
         "git:https://example.com".to_owned(),
     ]
 }
