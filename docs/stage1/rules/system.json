@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "a-6.reconnect",
+      "source": "A-6",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase", "group.vercel"] },
+      "requires": [],
+      "values": {
+        "items": { "coverage": ["token_invalid", "token_expired"], "read": "count" },
+        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "no_new_data"], "read": "count" }
+      },
+      "levels": [{"severity": "warning", "when": {"value": "items", "gte": 1}, "forSec": 0}],
+      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoverSec": 0,
+      "covers": ["a-6.no-data"],
+      "title": { "key": "rule.a-6.reconnect.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.a-6.reconnect.impact" },
+      "evidence": [{"label": {"key": "evidence.items"}, "value": {"type": "count", "value": "$items"}}],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_token", "url": "https://supabase.com/docs/guides/platform/personal-access-tokens" },
+        { "labelKey": "doc.vercel_token", "url": "https://vercel.com/docs/accounts/access-tokens" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 86400, "recovered": true },
+      "basis": { "level": "documented", "note": "Supabase와 Vercel의 401, Vercel의 403 가운데 본문에 invalidToken이 있는 것" }
+    },
+    {
+      "id": "a-6.no-data",
+      "source": "A-6",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase", "group.vercel"] },
+      "requires": [],
+      "values": {
+        "since": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "no_new_data"], "read": "ageSec" },
+        "items": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "no_new_data"], "read": "count" },
+        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "no_new_data"], "read": "count" }
+      },
+      "levels": [{"severity": "info", "when": {"value": "since", "gte": 1800}, "forSec": 0}],
+      "holdWhen": {"value": "items", "gte": 1},
+      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoverSec": 300,
+      "title": { "key": "rule.a-6.no-data.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.a-6.no-data.impact" },
+      "evidence": [
+        { "label": {"key": "evidence.since"}, "value": {"type": "duration", "value": "$since"} },
+        { "label": {"key": "evidence.items"}, "value": {"type": "count", "value": "$items"} }
+      ],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_status", "url": "https://status.supabase.com/" },
+        { "labelKey": "doc.vercel_status", "url": "https://www.vercel-status.com/" }
+      ],
+      "notify": { "from": "info", "repeatSec": 86400, "recovered": true },
+      "basis": { "level": "assumed", "note": "30분 넘게 읽지 못할 때. 꺼져 있거나 잠든 시간은 빼고, 앱이 다시 돌기 시작한 때부터 센다. 이 PC의 인터넷이 끊긴 것(network_down)은 세지 않는다. 서비스가 아니라 PC의 일이고, 인터넷이 없으면 메신저 알림도 보낼 수 없다. 그동안은 홈의 문장이 말한다" }
+    },
+    {
+      "id": "a-6.permission-lost",
+      "source": "A-6",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase", "group.vercel"] },
+      "requires": [],
+      "values": {
+        "items": { "coverage": ["missing_permission"], "read": "count" },
+        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "no_new_data"], "read": "count" }
+      },
+      "levels": [{"severity": "warning", "when": {"value": "items", "gte": 1}, "forSec": 0}],
+      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoverSec": 0,
+      "covers": ["a-6.no-data"],
+      "title": { "key": "rule.a-6.permission-lost.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.a-6.permission-lost.impact" },
+      "evidence": [{"label": {"key": "evidence.items"}, "value": {"type": "count", "value": "$items"}}],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_token", "url": "https://supabase.com/docs/guides/platform/personal-access-tokens" },
+        { "labelKey": "doc.vercel_token", "url": "https://vercel.com/docs/accounts/access-tokens" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 86400, "recovered": true },
+      "basis": { "level": "assumed", "note": "읽고 있던 항목이 403이나 404로 바뀌었을 때. 연결할 때부터 권한이 없던 항목은 준비 필요(needs_setup)라서 세지 않는다" }
+    },
+    {
+      "id": "a-6.token-expiring",
+      "source": "A-6",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase", "group.vercel"] },
+      "requires": [],
+      "values": { "days": { "metric": "token.days_left", "agg": "last", "windowSec": 86400 } },
+      "levels": [
+        { "severity": "warning", "when": {"value": "days", "lte": 1}, "forSec": 0 },
+        { "severity": "info", "when": {"value": "days", "lte": 3}, "forSec": 0 }
+      ],
+      "recoverSec": 0,
+      "title": { "key": "rule.a-6.token-expiring.title", "params": {"node": {"type": "node", "value": "$self"}, "days": {"type": "days", "value": "$days"}} },
+      "impact": { "key": "rule.a-6.token-expiring.impact" },
+      "evidence": [{"label": {"key": "evidence.days_left"}, "value": {"type": "days", "value": "$days"}}],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_token", "url": "https://supabase.com/docs/guides/platform/personal-access-tokens" },
+        { "labelKey": "doc.vercel_token", "url": "https://vercel.com/docs/accounts/access-tokens" }
+      ],
+      "notify": { "from": "info", "repeatSec": null, "recovered": false },
+      "basis": { "level": "assumed", "note": "3일 전에 정보로 열고 1일 전에 주의로 올린다. 그래서 알림은 두 번이다. 3일과 1일은 가정이다" }
+    }
+  ]
+}

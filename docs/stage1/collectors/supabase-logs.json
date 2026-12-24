@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "collectors": [
+    {
+      "id": "supabase.logs.edge",
+      "items": ["SB-4", "SB-5"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select minute, service, origin, count() as requests, countIf(status between 500 and 599) as server_errors, countIf(status between 400 and 499) as client_errors, countIf(status = 429) as rate_limited, round(quantile(0.95)(origin_ms), 1) as p95_ms from ( select toStartOfInterval(timestamp, interval {step} second) as minute, toInt32OrZero(log_attributes['response.status_code']) as status, toFloat64OrZero(log_attributes['response.origin_time']) as origin_ms, multiIf( startsWith(log_attributes['request.path'], '/rest/v1'), 'data_api', startsWith(log_attributes['request.path'], '/auth/v1'), 'auth', startsWith(log_attributes['request.path'], '/storage/v1'), 'storage', startsWith(log_attributes['request.path'], '/realtime/v1'), 'realtime', 'other') as service, multiIf( log_attributes['request.headers.x_client_info'] like '%platform=browser%', 'browser', log_attributes['request.headers.x_client_info'] like '%createBrowserClient%', 'browser', log_attributes['request.headers.user_agent'] like 'Mozilla/%', 'browser', 'server') as origin from logs where source = 'edge_logs') where service != 'other' group by minute, service, origin order by minute limit 1000",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "second", "visibleSec": 60, "hiddenSec": 300 },
+      "timeoutSec": 20,
+      "parser": "logs_edge",
+      "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.rate_limited", "http.latency_ms"] },
+      "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "필드와 상태별 집계, p95는 0단계에서 실측했다. 칸으로 묶기(toStartOfInterval)와 브라우저·서버 나누기는 아직 실행해 보지 않았다" }
+    },
+    {
+      "id": "supabase.logs.db_errors",
+      "items": ["DB-5"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['parsed.sql_state_code'] as sqlstate, extract(event_message, 'unique constraint \"([^\"]+)\"') as constraint_name, count() as errors from logs where source = 'postgres_logs' and log_attributes['parsed.error_severity'] in ('ERROR', 'FATAL', 'PANIC') group by minute, sqlstate, constraint_name order by minute limit 1000",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "second", "visibleSec": 120, "hiddenSec": 300 },
+      "timeoutSec": 20,
+      "parser": "logs_db_errors",
+      "outputs": { "metrics": ["db.errors"] },
+      "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "SQLSTATE와 심각도 집계는 실측했다. 심각도 ERROR인 기록이 없어 제약 이름을 뽑는 부분은 확인하지 못했다" }
+    },
+    {
+      "id": "supabase.logs.auth",
+      "items": ["SB-5"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select minute, countIf(path = '/token' and grant_type = 'password' and status between 400 and 499 and status != 429) as login_failures, countIf(path = '/token' and grant_type = 'refresh_token') as token_refreshes from ( select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['path'] as path, log_attributes['grant_type'] as grant_type, toInt32OrZero(log_attributes['status']) as status from logs where source = 'auth_logs') group by minute order by minute limit 1000",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
+      "timeoutSec": 20,
+      "parser": "logs_auth",
+      "outputs": { "metrics": ["auth.login_failures", "auth.token_refreshes"] },
+      "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "path, status, grant_type 필드가 있는 것은 실측했다. 로그인에 실패했을 때의 기록 모양은 확인하지 못했다" }
+    },
+    {
+      "id": "supabase.logs.repeats",
+      "items": ["SB-4"],
+      "features": ["PC-5"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select minute, count() as repeated_groups from ( select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['request.path'] as path, log_attributes['request.headers.cf_connecting_ip'] as caller, toStartOfInterval(timestamp, interval 5 second) as slot, count() as sent from logs where source = 'edge_logs' and log_attributes['request.method'] = 'POST' and startsWith(log_attributes['request.path'], '/rest/v1') group by minute, path, caller, slot having sent >= 2) group by minute order by minute limit 1000",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
+      "timeoutSec": 20,
+      "parser": "logs_repeats",
+      "outputs": { "metrics": ["repeat.same_posts"] },
+      "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "필드는 실측했다. 묶는 방법은 실행해 보지 않았다. IP는 SQL 안에서만 묶는 데 쓰고 앱으로 가져오지 않는다" }
+    },
+    {
+      "id": "supabase.logs.functions",
+      "items": ["SB-6"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select toStartOfInterval(timestamp, interval {step} second) as minute, count() as boot_errors from logs where source = 'function_logs' and log_attributes['event_type'] = 'BootFailure' group by minute order by minute limit 1000",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "demand", "visibleSec": null, "hiddenSec": null },
+      "timeoutSec": 20,
+      "parser": "logs_functions",
+      "outputs": { "metrics": ["fn.boot_errors"] },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "event_type 필드가 있는 것만 실측했다. 켜지지 못했을 때의 값은 확인하지 못했다. 통계(combined-stats)에 에러가 보일 때만 부른다" }
+    }
+  ]
+}

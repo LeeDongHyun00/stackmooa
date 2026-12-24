@@ -1,0 +1,33 @@
+/* 값은 모두 docs/stage1/design/tokens.json에서 온다. 시안의 base.css를 옮겼다. */
+@font-face {
+  font-family: "Wanted Sans Variable";
+  src: url("../assets/fonts/WantedSansVariable.woff2") format("woff2");
+  font-weight: 400 1000;
+  font-display: swap;
+}
+
+/* font 축약은 숫자 폭과 글꼴 기능을 처음 값으로 되돌린다. 자리마다 다시 적지 않으려고 여기서 한 번에 고정한다. 다르게 쓰는 곳은 두 변수만 바꾼다. */
+* { box-sizing: border-box; font-variant-numeric: var(--digits) !important; font-feature-settings: var(--feature) !important; }
+:root { --digits: tabular-nums; --feature: var(--feature-text); --edge: color-mix(in srgb, var(--ink) 30%, transparent); }
+/* Safari 16.1까지는 color-mix를 모른다. */
+@supports not (color: color-mix(in srgb, red 30%, transparent)) { :root { --edge: var(--route); } }
+html { color-scheme: light; background: var(--sheet); }
+html[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; color: var(--ink); background: var(--sheet); font: var(--font-body) var(--font-family); word-break: keep-all; overflow-wrap: anywhere; user-select: none; cursor: default; }
+h1, h2, p, fieldset { margin: 0; padding: 0; }
+fieldset { min-width: 0; border: 0; }
+button { font: var(--font-label) var(--font-family); color: inherit; }
+/* 머리를 끄는 일을 Windows가 직접 맡게 한다. Tauri의 스크립트만 쓰면 아주 짧게 누르거나 손가락으로 친 뒤로 창을 옮길 수 없게 된다(tao 0.38). 순서를 바꾸면 버튼이 눌리지 않는다. */
+[data-tauri-drag-region] { app-region: drag; }
+.drawer, button { app-region: no-drag; }
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+
+.soft { color: var(--ink-soft); }
+.small { font: var(--font-small) var(--font-family); }
+.title { font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-title); }
+.headline { --digits: normal; --feature: var(--feature-display); font: var(--font-headline) var(--font-family); letter-spacing: var(--tracking-headline); text-wrap: balance; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+
+@media (prefers-reduced-motion: reduce) { *, ::backdrop { animation: none !important; transition: none !important; } }
+html[data-motion="reduce"] :is(*, ::backdrop) { animation: none !important; transition: none !important; }

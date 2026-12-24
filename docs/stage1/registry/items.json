@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "note": "감시 항목 17개와 점검 5개가 어디에 보이는지 적는다. 수집은 collectors/, 규칙은 rules/, 저장은 vocabulary의 종류에서 이어진다. 09-traceability.md의 표는 이 파일들로 만든다.",
+  "items": [
+    { "id": "IN-1", "coverageOn": "vercel.site", "mainFor": ["vercel.site"], "showOn": ["client", "vercel.site"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["probe.total_ms", "probe.phase_ms"] },
+    { "id": "IN-2", "coverageOn": "vercel.site", "mainFor": [], "showOn": ["vercel.site"], "screens": ["node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["tls.days_left"] },
+    { "id": "IN-3", "coverageOn": "vercel.site", "mainFor": [], "showOn": ["vercel.site"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["dns.status"] },
+    { "id": "AP-4", "coverageOn": "vercel.functions", "mainFor": ["vercel.functions"], "showOn": ["vercel.functions"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": ["no_functions"], "card": ["http.requests", "http.server_errors", "http.timeouts"] },
+    { "id": "DB-5", "coverageOn": "supabase.database", "mainFor": [], "showOn": ["supabase.database"], "screens": ["node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["db.errors"] },
+    { "id": "DB-6", "coverageOn": "supabase.database", "mainFor": [], "showOn": ["supabase.database"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["disk.used_ratio", "db.size_bytes", "disk.used_bytes"] },
+    { "id": "DB-7", "coverageOn": "supabase.database", "mainFor": ["supabase.database"], "showOn": ["supabase.database"], "screens": ["node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["host.cpu_ratio", "host.memory_free_ratio", "host.io_busy_ratio", "db.connection_ratio", "db.connections", "db.pool_waiting"] },
+    { "id": "SB-1", "coverageOn": "group.supabase", "mainFor": ["group.supabase", "supabase.storage", "supabase.realtime"], "showOn": ["group.supabase", "supabase.data_api", "supabase.auth", "supabase.storage", "supabase.realtime", "supabase.database"], "screens": ["flow", "node_card", "finding_card", "timeline", "coverage"], "notApplicable": [], "card": ["service.healthy"] },
+    { "id": "SB-2", "coverageOn": "group.supabase", "mainFor": [], "showOn": ["group.supabase"], "screens": ["node_card", "finding_card", "coverage"], "notApplicable": ["plan_not_free"], "card": ["usage.daily_requests", "supabase.plan", "db.commits"] },
+    { "id": "SB-3", "coverageOn": "group.supabase", "mainFor": [], "showOn": ["supabase.data_api", "supabase.database"], "screens": ["flow", "question_card", "finding_card", "coverage"], "notApplicable": [], "card": ["advisor.security", "advisor.health"] },
+    { "id": "SB-4", "coverageOn": "supabase.data_api", "mainFor": ["supabase.data_api"], "showOn": ["supabase.data_api"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["http.requests", "http.server_errors", "http.latency_ms", "http.client_errors"] },
+    { "id": "SB-5", "coverageOn": "supabase.auth", "mainFor": ["supabase.auth"], "showOn": ["supabase.auth"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": [], "card": ["http.requests", "auth.login_failures", "http.rate_limited", "auth.token_refreshes"] },
+    { "id": "SB-6", "coverageOn": "supabase.edge_functions", "mainFor": ["supabase.edge_functions"], "showOn": ["supabase.edge_functions"], "screens": ["flow", "node_card", "finding_card", "coverage"], "notApplicable": ["no_edge_functions"], "card": ["http.requests", "http.server_errors", "http.latency_ms", "fn.boot_errors"] },
+    { "id": "SB-7", "coverageOn": "group.supabase", "mainFor": [], "showOn": ["group.supabase"], "screens": ["finding_card", "timeline", "coverage"], "notApplicable": [], "card": [] },
+    { "id": "SE-5", "coverageOn": "vercel.site", "mainFor": [], "showOn": ["vercel.site"], "screens": ["flow", "finding_card", "coverage"], "notApplicable": [], "card": ["exposed.files"] },
+    { "id": "OP-1", "coverageOn": "group.vercel", "mainFor": ["group.vercel"], "showOn": ["group.vercel", "vercel.site", "supabase.edge_functions"], "screens": ["timeline", "finding_card", "coverage"], "notApplicable": [], "card": ["vercel.plan"] },
+    { "id": "OP-4", "coverageOn": "group.supabase", "mainFor": [], "showOn": ["supabase.database"], "screens": ["node_card", "finding_card", "coverage"], "notApplicable": ["plan_free"], "card": ["backup.mode", "backup.age_hours", "backup.last_status"] }
+  ],
+  "checks": [
+    { "id": "PC-5", "items": ["DB-5", "AP-4", "SB-4"], "screens": ["flow", "finding_card", "timeline"] },
+    { "id": "PC-7", "items": ["OP-1", "AP-4", "SB-4", "SB-6"], "screens": ["flow", "finding_card", "timeline"] },
+    { "id": "PC-10", "items": ["SB-3"], "screens": ["flow", "question_card", "finding_card"] },
+    { "id": "PC-14", "items": ["OP-4", "SB-2"], "screens": ["finding_card", "node_card"] },
+    { "id": "PC-15", "items": ["SB-2", "DB-7"], "screens": ["finding_card", "node_card"] }
+  ],
+  "blindSpots": [
+    { "id": "app_off", "until": "v0.3" },
+    { "id": "empty_success", "until": "never" },
+    { "id": "vercel_past", "until": "never" },
+    { "id": "other_domains", "until": "never" },
+    { "id": "client_errors", "until": "v0.1 stage5" },
+    { "id": "database_error_codes", "until": "v0.1 stage5" },
+    { "id": "storage_realtime_errors", "until": "v0.1 stage5" },
+    { "id": "requests_stopped", "until": "v0.1 stage5" },
+    { "id": "scheduled_jobs", "until": "v0.2" },
+    { "id": "locks_slow_queries", "until": "v0.2" },
+    { "id": "schema_changes", "until": "v0.2" },
+    { "id": "settings_changes", "until": "v0.2" },
+    { "id": "function_latency", "until": "v0.2" },
+    { "id": "own_traffic", "until": "never" },
+    { "id": "slow_quiet_places", "until": "never" },
+    { "id": "small_failures", "until": "never" }
+  ],
+  "screens": {
+    "flow": "홈의 흐름도(H-2): 노드와 연결선의 색, 아이콘, 움직임",
+    "finding_card": "홈의 문제 카드(H-1, H-2c)와 알림(A-1, A-9)",
+    "question_card": "의도를 묻는 카드(A-14)",
+    "node_card": "노드를 누르면 열리는 카드(H-3)",
+    "timeline": "타임라인(H-5)",
+    "coverage": "권한 점검(C-7). 모든 항목이 여기에 나온다"
+  }
+}

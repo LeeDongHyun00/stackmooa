@@ -1,0 +1,9 @@
+{
+  "name": "stackmooa-stage1-design-checks",
+  "private": true,
+  "type": "module",
+  "description": "1단계 설계 자료의 형식 검사와 데모·시안 생성. 외부 의존성 없음. Node 22.18+ 또는 24.",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

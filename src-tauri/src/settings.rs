@@ -1,0 +1,79 @@
+//! 앱 설정. 저장된 것이 없으면 운영체제의 언어와 기본값을 쓴다.
+
+use serde_json::{Value, json};
+
+use crate::contracts::ipc::{Locale, Motion, Settings, SettingsChange, Theme};
+use crate::store::{Store, StoreError};
+
+const LOCALE: &str = "locale";
+const THEME: &str = "theme";
+const MOTION: &str = "motion";
+const AUTOSTART: &str = "autostart";
+const OS_NOTIFICATIONS: &str = "os_notifications";
+
+/// 운영체제의 언어가 한국어면 한국어, 그 밖에는 영어
+pub fn locale_from(system: Option<&str>) -> Locale {
+    let is_korean = system.is_some_and(|tag| tag.split(['-', '_']).next().is_some_and(|language| language.eq_ignore_ascii_case("ko")));
+    if is_korean { Locale::Ko } else { Locale::En }
+}
+
+pub fn defaults(system_locale: Option<&str>) -> Settings {
+    Settings { locale: locale_from(system_locale), theme: Theme::System, motion: Motion::System, autostart: true, os_notifications: true }
+}
+
+pub fn load(store: &Store, system_locale: Option<&str>) -> Result<Settings, StoreError> {
+    let other = defaults(system_locale);
+    Ok(Settings {
+        locale: store.setting(LOCALE)?.unwrap_or(other.locale),
+        theme: store.setting(THEME)?.unwrap_or(other.theme),
+        motion: store.setting(MOTION)?.unwrap_or(other.motion),
+        autostart: store.setting(AUTOSTART)?.unwrap_or(other.autostart),
+        os_notifications: store.setting(OS_NOTIFICATIONS)?.unwrap_or(other.os_notifications),
+    })
+}
+
+/// 사용자가 바꾼 칸만 적는다.
+pub fn save(store: &Store, change: &SettingsChange) -> Result<(), StoreError> {
+    let values: Vec<(&str, Value)> = [
+        (LOCALE, change.locale.map(|value| json!(value))),
+        (THEME, change.theme.map(|value| json!(value))),
+        (MOTION, change.motion.map(|value| json!(value))),
+        (AUTOSTART, change.autostart.map(|value| json!(value))),
+        (OS_NOTIFICATIONS, change.os_notifications.map(|value| json!(value))),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| value.map(|value| (name, value)))
+    .collect();
+    store.save_settings(&values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{load, locale_from, save};
+    use crate::contracts::ipc::{Locale, SettingsChange, Theme};
+    use crate::store::Store;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn picks_korean_only_for_a_korean_system() {
+        assert_eq!(locale_from(Some("ko-KR")), Locale::Ko);
+        assert_eq!(locale_from(Some("ko_KR")), Locale::Ko);
+        assert_eq!(locale_from(Some("kok-IN")), Locale::En);
+        assert_eq!(locale_from(None), Locale::En);
+    }
+
+    #[test]
+    fn starts_with_defaults_and_keeps_only_what_was_changed() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let first = load(&store, Some("ko-KR")).unwrap();
+        assert!(first.autostart && first.os_notifications);
+        assert_eq!((first.locale, first.theme), (Locale::Ko, Theme::System));
+
+        save(&store, &SettingsChange { theme: Some(Theme::Dark), ..SettingsChange::default() }).unwrap();
+
+        let next = load(&store, Some("en-US")).unwrap();
+        assert_eq!(next.theme, Theme::Dark);
+        assert_eq!(next.locale, Locale::En, "고르지 않은 언어는 운영체제를 따른다");
+    }
+}

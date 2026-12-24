@@ -1,0 +1,11 @@
+.example { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px 40px; padding: 32px 0; border-top: 1px solid var(--line); }
+.example > div > p { margin-top: 6px; color: var(--ink-soft); }
+.page > p { max-width: 68ch; margin: 12px 0 32px; }
+.example > div:last-child { display: grid; gap: 8px; justify-items: stretch; max-width: 480px; }
+.example:has(.coverage) > div:last-child { max-width: none; }
+.chat { max-width: 460px; padding: 14px 18px; border-left: 4px solid var(--critical); background: var(--surface); border-radius: 4px 12px 12px 4px; }
+.chat p { margin-top: 4px; }
+.coverage { width: 100%; border-collapse: collapse; background: var(--surface); }
+.coverage th, .coverage td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.coverage th { font: var(--font-label) var(--font-family); }
+@media (max-width: 760px) { .example { grid-template-columns: minmax(0, 1fr); } }

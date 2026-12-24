@@ -1,0 +1,1258 @@
+{
+  "$comment": "src-tauri/src/contracts/screen.rs에서 만든 파일. 직접 고치지 않는다.",
+  "$defs": {
+    "Answer": {
+      "description": "의도했어요 / 아니요 / 잘 모르겠어요 (A-14)",
+      "enum": [
+        "intended",
+        "not_intended",
+        "unsure"
+      ],
+      "type": "string"
+    },
+    "Backfill": {
+      "description": "partial: 채울 수 없는 곳(unseen)이 남음",
+      "enum": [
+        "running",
+        "done",
+        "partial"
+      ],
+      "type": "string"
+    },
+    "BrokenChannel": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ChannelKind"
+        },
+        "problem": {
+          "$ref": "common.schema.json#/$defs/Message"
+        }
+      },
+      "required": [
+        "kind",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "CardFact": {
+      "additionalProperties": false,
+      "description": "글자로 된 상태 하나(플랜, 백업 방식, DNS)",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fact": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/MessageParam"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "아직 모르면 null"
+        }
+      },
+      "required": [
+        "fact",
+        "label",
+        "value",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CardGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "groupKey": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "ingest.schema.json#/$defs/ObjectLevel"
+        },
+        "subjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "$ref": "common.schema.json#/$defs/Message"
+        }
+      },
+      "required": [
+        "groupKey",
+        "title",
+        "level",
+        "subjects"
+      ],
+      "type": "object"
+    },
+    "CardList": {
+      "additionalProperties": false,
+      "description": "목록 하나(Advisors 결과, 노출 파일). 묶음마다 한 줄이다.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CardGroup"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "아직 읽지 못했으면 null. 0건이면 빈 배열이다."
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "set": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "set",
+        "label",
+        "groups",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ChannelKind": {
+      "enum": [
+        "discord",
+        "slack",
+        "os"
+      ],
+      "type": "string"
+    },
+    "CoverageCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "needsSetup": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notApplicable": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unavailable": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unsupported": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "on",
+        "unavailable",
+        "needsSetup",
+        "unsupported",
+        "notApplicable"
+      ],
+      "type": "object"
+    },
+    "CoverageRow": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "$ref": "common.schema.json#/$defs/Capability"
+        },
+        "itemId": {
+          "$ref": "common.schema.json#/$defs/ItemId"
+        },
+        "lastSuccessAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missingPermissions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Reading"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/StatusReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        },
+        "verdict": {
+          "$ref": "common.schema.json#/$defs/Verdict",
+          "description": "이 항목으로 돌린 규칙들의 판단을 하나로 모은 것"
+        },
+        "verdictReason": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/StatusReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "clear와 firing이면 null"
+        }
+      },
+      "required": [
+        "itemId",
+        "target",
+        "capability",
+        "reading",
+        "reason",
+        "missingPermissions",
+        "lastSuccessAt",
+        "verdict",
+        "verdictReason"
+      ],
+      "type": "object"
+    },
+    "EdgeFlow": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/FlowBasis"
+        },
+        "edge": {
+          "$ref": "common.schema.json#/$defs/EdgeId"
+        },
+        "errorRatio": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "0~1. 모르면 null"
+        },
+        "failing": {
+          "description": "선을 실패로 칠할까. 한두 건의 실패로 물들지 않게 엔진이 정한다. 노드의 글과 같은 기준이다.",
+          "type": "boolean"
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "perMinute": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "최근 5분의 분당 요청 수. 모르면 null이고, 화면은 점을 흘리지 않는다."
+        },
+        "slow": {
+          "description": "평소보다 느린가. 느리면 점이 천천히 간다.",
+          "type": "boolean"
+        },
+        "windowSec": {
+          "description": "위의 값이 몇 초 동안의 것인가",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edge",
+        "perMinute",
+        "errorRatio",
+        "latencyMs",
+        "windowSec",
+        "failing",
+        "slow",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "compare": {
+          "$ref": "#/$defs/EvidenceCompare",
+          "description": "비교할 값. 예: \"배포 전 0.3%\""
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "metric": {
+          "description": "누르면 추세를 보여 줄 지표",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/MessageParam"
+        },
+        "windowSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "몇 초 동안의 값인가. 구간이 없는 값(남은 날, 대상 수, 상태)은 null이다. 비율과 건수에 빠지면 형식 검사가 실패한다."
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "windowSec"
+      ],
+      "type": "object"
+    },
+    "EvidenceCompare": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/MessageParam"
+        },
+        "windowSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "windowSec"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "acknowledgedAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"확인했어요\"(9-3). 다시 알리지 않고 홈의 문장에서 경고로 말하지 않는다. 더 나빠지면 null로 돌아간다."
+        },
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/Confidence"
+        },
+        "docs": {
+          "description": "\"공식 문서 열기\"",
+          "items": {
+            "$ref": "common.schema.json#/$defs/DocLink"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "evidence": {
+          "description": "어떤 숫자를 보고 판단했는지. 비교값은 문제가 열린 순간의 값을 그대로 둔다.",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "foldedAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "사용자가 접어 둔 때(A-15). 접어 둔 문제는 홈의 문장, 카드, 개수와 알림에서 빠지고 노드 카드와 \"접어 둔 일\"에 남는다. 미리 챙길 일이면서 위험이 아닐 때만 접을 수 있고, 등급이 오르면 null로 돌아간다."
+        },
+        "id": {
+          "description": "규칙 ID + 대상 + 묶음 키. 같은 문제가 이어지는 동안 바뀌지 않는다.",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "common.schema.json#/$defs/Message",
+          "description": "영향"
+        },
+        "nature": {
+          "$ref": "common.schema.json#/$defs/Nature"
+        },
+        "peakSeverity": {
+          "$ref": "common.schema.json#/$defs/Severity",
+          "description": "열려 있는 동안 가장 높았던 등급. 타임라인은 이것으로 그린다."
+        },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentQuestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "끝났다는 한 문장. 조건이 풀린 것을 확인하고 닫은 문제(resolved)에만 있다. 대상이 사라져서 닫았거나 접어 둔 문제는 null이다. 정상으로 돌아왔다고 말할 근거가 없기 때문이다."
+        },
+        "relatedEventIds": {
+          "description": "함께 볼 이벤트 ID(예: 직전 배포)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reopened": {
+          "description": "닫힌 지 1시간 안에 다시 열린 횟수(9-2). startedAt은 처음 열린 때 그대로다.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resolvedAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "common.schema.json#/$defs/Severity",
+          "description": "지금의 등급. 끝난 문제는 닫히기 직전의 등급이다."
+        },
+        "source": {
+          "$ref": "rules.schema.json#/$defs/SourceId"
+        },
+        "startedAt": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "targets": {
+          "description": "흐름도에서 강조할 곳. 첫 번째가 대표 대상이다.",
+          "items": {
+            "$ref": "common.schema.json#/$defs/TargetId"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "title": {
+          "$ref": "common.schema.json#/$defs/Message",
+          "description": "무슨 일"
+        },
+        "unconfirmedSince": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "이때부터 이 문제가 아직 있는지 확인하지 못하고 있다. 화면은 \"지금\"이라고 말하지 않고, 재알림도 멈춘다(8-3). 확인하고 있으면 null"
+        },
+        "updatedAt": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        }
+      },
+      "required": [
+        "id",
+        "ruleId",
+        "source",
+        "nature",
+        "severity",
+        "peakSeverity",
+        "confidence",
+        "status",
+        "targets",
+        "title",
+        "recovery",
+        "impact",
+        "evidence",
+        "docs",
+        "question",
+        "relatedEventIds",
+        "startedAt",
+        "updatedAt",
+        "resolvedAt",
+        "foldedAt",
+        "acknowledgedAt",
+        "unconfirmedSince",
+        "reopened"
+      ],
+      "type": "object"
+    },
+    "FindingEventKind": {
+      "enum": [
+        "finding.opened",
+        "finding.resolved"
+      ],
+      "type": "string"
+    },
+    "FindingStatus": {
+      "description": "open: 진행 중, resolved: 정상화됨, accepted: 모두 \"의도했어요\"라고 답해 접어 둠(resolvedAt은 접은 때)",
+      "enum": [
+        "open",
+        "resolved",
+        "accepted"
+      ],
+      "type": "string"
+    },
+    "FlowBasis": {
+      "description": "measured: 잰 값, estimated: 나눠 짐작한 값, unknown: 이 플랜·구성에서는 셀 수 없음",
+      "enum": [
+        "measured",
+        "estimated",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Headline": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "덧붙이는 한 문장. 예: \"미리 챙길 일이 2개 있어요\""
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeadlineLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        }
+      },
+      "required": [
+        "tone",
+        "message",
+        "detail",
+        "link"
+      ],
+      "type": "object"
+    },
+    "HeadlineLink": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "finding"
+              ],
+              "type": "string"
+            },
+            "openedAt": {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "openedAt"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            "kind": {
+              "enum": [
+                "time"
+              ],
+              "type": "string"
+            },
+            "target": {
+              "$ref": "common.schema.json#/$defs/TargetId"
+            }
+          },
+          "required": [
+            "kind",
+            "at",
+            "target"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "openedAt: 같은 이름의 문제 가운데 몇 번째인지(9-5). Finding.startedAt과 같다."
+    },
+    "Health": {
+      "description": "노드와 연결선에 붙는 상태. unknown은 \"확인 불가\"다.",
+      "enum": [
+        "ok",
+        "info",
+        "warning",
+        "critical",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "HomeSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "asOf": {
+          "$ref": "common.schema.json#/$defs/IsoTime",
+          "description": "화면이 \"지금\"으로 여기는 시각. 화면은 컴퓨터 시계를 직접 보지 않는다."
+        },
+        "edges": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowEdge"
+          },
+          "type": "array"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "flows": {
+          "items": {
+            "$ref": "#/$defs/EdgeFlow"
+          },
+          "type": "array"
+        },
+        "groups": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowGroup"
+          },
+          "type": "array"
+        },
+        "headline": {
+          "$ref": "#/$defs/Headline"
+        },
+        "mode": {
+          "$ref": "ingest.schema.json#/$defs/SourceKind"
+        },
+        "monitor": {
+          "$ref": "#/$defs/MonitorStatus"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowNode"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        },
+        "states": {
+          "items": {
+            "$ref": "#/$defs/TargetState"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/TimelineEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "mode",
+        "asOf",
+        "headline",
+        "groups",
+        "nodes",
+        "edges",
+        "flows",
+        "states",
+        "findings",
+        "timeline",
+        "monitor"
+      ],
+      "type": "object"
+    },
+    "IntentQuestion": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/QuestionMode"
+        },
+        "prompt": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "subjects": {
+          "items": {
+            "$ref": "#/$defs/QuestionSubject"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "prompt",
+        "subjects"
+      ],
+      "type": "object"
+    },
+    "MonitorStatus": {
+      "additionalProperties": false,
+      "description": "감시 상태(H-4, D-4, C-7)",
+      "properties": {
+        "brokenChannels": {
+          "description": "보낼 수 없게 된 알림 채널. 없으면 빈 배열",
+          "items": {
+            "$ref": "#/$defs/BrokenChannel"
+          },
+          "type": "array"
+        },
+        "clockSkewSec": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PC 시계가 서버보다 몇 초 빠른가. 2분 안이면 null. 앱은 서버 시각에 맞춰 판단하고 화면에 알린다."
+        },
+        "counts": {
+          "$ref": "#/$defs/CoverageCounts"
+        },
+        "lastCheckedAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "홈의 답에 꼭 필요한 수집 가운데 가장 늦은 것이 성공한 시각"
+        },
+        "learningDaysLeft": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "\"평소를 배우는 중\"이면 남은 날 수, 다 배웠으면 null"
+        },
+        "offGap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OffGap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "앱이 꺼져 있던 시간. 사용자가 확인하면 null이 된다."
+        }
+      },
+      "required": [
+        "lastCheckedAt",
+        "offGap",
+        "clockSkewSec",
+        "brokenChannels",
+        "learningDaysLeft",
+        "counts"
+      ],
+      "type": "object"
+    },
+    "OffGap": {
+      "additionalProperties": false,
+      "description": "앱이 꺼져 있던 시간과, 지난 기록을 채워 다시 판단한 결과(1-6)",
+      "properties": {
+        "backfill": {
+          "$ref": "#/$defs/Backfill"
+        },
+        "findings": {
+          "description": "\"꺼져 있는 동안 있었던 일\". 이미 끝난 것이라 알림은 보내지 않는다.",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "from": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "to": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "unseen": {
+          "description": "지난 기록이 없어 되짚지 못한 대상(Vercel 함수, 사이트 접속)",
+          "items": {
+            "$ref": "common.schema.json#/$defs/TargetId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "backfill",
+        "findings",
+        "unseen"
+      ],
+      "type": "object"
+    },
+    "QuestionMode": {
+      "description": "group: 남은 대상 전체에 한 번에 답할 수 있다(WARN). each: 하나씩만 답한다(ERROR).",
+      "enum": [
+        "group",
+        "each"
+      ],
+      "type": "string"
+    },
+    "QuestionSubject": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Answer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answeredAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "description": "InventoryObject.key와 같다. 답은 이 키로 기억한다.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "answer",
+        "answeredAt"
+      ],
+      "type": "object"
+    },
+    "TargetDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "consoleUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "공급자 대시보드로 가는 링크. 허용한 도메인만"
+        },
+        "coverage": {
+          "items": {
+            "$ref": "#/$defs/CoverageRow"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/CardFact"
+          },
+          "type": "array"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Label"
+        },
+        "lists": {
+          "items": {
+            "$ref": "#/$defs/CardList"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/TargetState"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        },
+        "trends": {
+          "items": {
+            "$ref": "#/$defs/Trend"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "target",
+        "label",
+        "state",
+        "trends",
+        "facts",
+        "lists",
+        "findings",
+        "coverage",
+        "consoleUrl"
+      ],
+      "type": "object"
+    },
+    "TargetState": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/Confidence"
+        },
+        "findingIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "health": {
+          "$ref": "#/$defs/Health"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/StatusReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "clear와 firing이면 null, 그 밖에는 꼭 채운다."
+        },
+        "summary": {
+          "$ref": "common.schema.json#/$defs/Message",
+          "description": "노드를 누르면 맨 위에 보이는 한 문장(H-3)"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        },
+        "verdict": {
+          "$ref": "common.schema.json#/$defs/Verdict",
+          "description": "이 대상이 괜찮은지 판단했는가. clear가 아니면 \"문제 없어요\"라고 말하지 않는다."
+        }
+      },
+      "required": [
+        "target",
+        "health",
+        "verdict",
+        "reason",
+        "confidence",
+        "summary",
+        "findingIds"
+      ],
+      "type": "object"
+    },
+    "TimelineEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "endAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "findingId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TimelineKind"
+        },
+        "message": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "openedAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "findingId가 있으면 그 문제가 처음 열린 시각. 둘로 지난번의 문제를 찾는다(9-5)."
+        },
+        "severity": {
+          "$ref": "common.schema.json#/$defs/Severity"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "at",
+        "endAt",
+        "target",
+        "severity",
+        "message",
+        "findingId",
+        "openedAt"
+      ],
+      "type": "object"
+    },
+    "TimelineKind": {
+      "anyOf": [
+        {
+          "$ref": "ingest.schema.json#/$defs/EventKind"
+        },
+        {
+          "$ref": "#/$defs/FindingEventKind"
+        }
+      ],
+      "description": "밖에서 일어난 이벤트이거나, 문제가 열리고 닫힌 일"
+    },
+    "Tone": {
+      "description": "calm: 괜찮음, change: 달라진 점 있음, warning, critical, unknown: 판단할 자료가 모자람, starting: 아직 읽는 중",
+      "enum": [
+        "calm",
+        "change",
+        "warning",
+        "critical",
+        "unknown",
+        "starting"
+      ],
+      "type": "string"
+    },
+    "Trend": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/MessageParam"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Message"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "perDay": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/MessageParam"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "하루 동안 늘거나 준 양. DB-6의 증가 속도에 쓴다. 24시간 전 값이 없거나 뜻이 없는 지표면 null"
+        },
+        "quality": {
+          "$ref": "ingest.schema.json#/$defs/Quality"
+        },
+        "start": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "stepSec": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usual": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/MessageParam"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "windowSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "current가 몇 초 동안의 값인가. 한순간의 값이면 null"
+        }
+      },
+      "required": [
+        "metric",
+        "label",
+        "current",
+        "windowSec",
+        "usual",
+        "start",
+        "stepSec",
+        "values",
+        "perDay",
+        "quality"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "screen.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

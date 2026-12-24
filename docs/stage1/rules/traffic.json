@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "a-10.errors-up",
+      "source": { "vercel.functions": "AP-4", "supabase.data_api": "SB-4", "supabase.auth": "SB-5", "supabase.edge_functions": "SB-6" },
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.functions", "supabase.data_api", "supabase.auth", "supabase.edge_functions"] },
+      "requires": [],
+      "values": {
+        "errors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 3600 },
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 3600 },
+        "ratio": { "divide": ["errors", "requests"] },
+        "beforeErrors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 3600, "offsetSec": 3600 },
+        "beforeRequests": { "metric": "http.requests", "agg": "sum", "windowSec": 3600, "offsetSec": 3600 },
+        "beforeRatio": { "divide": ["beforeErrors", "beforeRequests"] },
+        "times": { "divide": ["ratio", "beforeRatio"] },
+        "recent": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600 }
+      },
+      "minimum": { "all": [{"value": "requests", "gte": 100}, {"value": "beforeRequests", "gte": 100}] },
+      "levels": [
+        {
+          "severity": "critical",
+          "when": {
+            "all": [
+              { "value": "errors", "gte": 30 },
+              { "value": "ratio", "gte": 0.1 },
+              { "all": [{"any": [{"value": "times", "gte": 2}, {"value": "beforeErrors", "eq": 0}]}, {"value": "recent", "gte": 1}] }
+            ]
+          },
+          "forSec": 0
+        },
+        {
+          "severity": "warning",
+          "when": {
+            "all": [
+              { "value": "errors", "gte": 30 },
+              { "value": "ratio", "gte": 0.02 },
+              { "all": [{"any": [{"value": "times", "gte": 2}, {"value": "beforeErrors", "eq": 0}]}, {"value": "recent", "gte": 1}] }
+            ]
+          },
+          "forSec": 0
+        }
+      ],
+      "holdWhen": { "all": [{"value": "recent", "gte": 1}, {"value": "ratio", "gte": 0.01}] },
+      "recoverSec": 600,
+      "recoveredBySuccess": true,
+      "worseBy": "ratio",
+      "covers": ["a-10.failing-now", "sb-3.health"],
+      "title": { "key": "rule.a-10.errors-up.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.a-10.errors-up.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.error_ratio" },
+          "value": { "type": "percent", "value": "$ratio" },
+          "compare": { "label": {"key": "evidence.previous_hour"}, "value": {"type": "percent", "value": "$beforeRatio"} }
+        },
+        {
+          "label": { "key": "evidence.errors" },
+          "value": { "type": "count", "value": "$errors" },
+          "compare": { "label": {"key": "evidence.previous_hour"}, "value": {"type": "count", "value": "$beforeErrors"} }
+        },
+        { "label": {"key": "evidence.requests"}, "value": {"type": "count", "value": "$requests"} }
+      ],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_detecting", "url": "https://supabase.com/docs/guides/observability/detecting" },
+        { "labelKey": "doc.vercel_errors", "url": "https://vercel.com/docs/errors" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "Supabase 문제 감지 가이드의 시작 기준: 20건 이상, 1% 이상, 앞 1시간의 2배 이상. 요청이 많은 곳의 거짓 알림을 줄이려고 30건, 2%로 올렸다(추정). 켜기 전부터 실패하던 것은 a-10.failing-now가 본다. 10%를 넘으면 위험으로 올리는 것은 추정이다" }
+    },
+    {
+      "id": "a-10.failing-now",
+      "source": { "vercel.functions": "AP-4", "supabase.data_api": "SB-4", "supabase.auth": "SB-5", "supabase.edge_functions": "SB-6" },
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["vercel.functions", "supabase.data_api", "supabase.auth", "supabase.edge_functions"] },
+      "requires": [],
+      "values": {
+        "errorsTen": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600 },
+        "minutesTen": { "metric": "http.server_errors", "agg": "minutes", "windowSec": 600 },
+        "requestsTen": { "metric": "http.requests", "agg": "sum", "windowSec": 600 },
+        "ratioTen": { "divide": ["errorsTen", "requestsTen"] },
+        "errors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 3600 },
+        "minutes": { "metric": "http.server_errors", "agg": "minutes", "windowSec": 3600 },
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 3600 },
+        "ratio": { "divide": ["errors", "requests"] },
+        "errorsLong": { "metric": "http.server_errors", "agg": "sum", "windowSec": 10800, "minKnown": 0.1 },
+        "requestsLong": { "metric": "http.requests", "agg": "sum", "windowSec": 10800, "minKnown": 0.1 },
+        "ratioLong": { "divide": ["errorsLong", "requestsLong"] }
+      },
+      "minimum": { "any": [{"value": "requestsTen", "gte": 4}, {"value": "requests", "gte": 4}, {"value": "errorsLong", "gte": 3}] },
+      "levels": [
+        {
+          "severity": "warning",
+          "when": {
+            "any": [
+              { "all": [{"value": "errorsTen", "gte": 5}, {"value": "ratioTen", "gte": 0.2}, {"value": "minutesTen", "gte": 4}] },
+              { "all": [{"value": "errorsTen", "gte": 1}, {"value": "errors", "gte": 10}, {"value": "ratio", "gte": 0.05}, {"value": "minutes", "gte": 7}] },
+              { "all": [{"value": "errorsTen", "gte": 1}, {"value": "errors", "gte": 3}, {"value": "ratio", "gte": 0.3}] },
+              { "all": [{"value": "errorsTen", "gte": 1}, {"value": "errorsLong", "gte": 3}, {"value": "ratioLong", "gte": 0.3}] }
+            ]
+          },
+          "forSec": 0
+        }
+      ],
+      "holdWhen": { "all": [{"value": "errorsTen", "gte": 1}, {"any": [{"value": "ratio", "gte": 0.05}, {"value": "ratioTen", "gte": 0.1}]}] },
+      "recoveredBySuccess": true,
+      "decides": true,
+      "worseBy": "ratioLong",
+      "recoverSec": 1800,
+      "title": { "key": "rule.a-10.failing-now.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.a-10.failing-now.impact" },
+      "evidence": [
+        { "label": {"key": "evidence.errors"}, "value": {"type": "count", "value": "$errorsTen"} },
+        { "label": {"key": "evidence.requests"}, "value": {"type": "count", "value": "$requestsTen"} },
+        { "label": {"key": "evidence.errors_hour"}, "value": {"type": "count", "value": "$errors"} },
+        { "label": {"key": "evidence.requests_hour"}, "value": {"type": "count", "value": "$requests"} }
+      ],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_detecting", "url": "https://supabase.com/docs/guides/observability/detecting" },
+        { "labelKey": "doc.vercel_errors", "url": "https://vercel.com/docs/errors" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "늘었는지가 아니라 지금 실패하는지 본다. 목표 시간(gap-plan.md 3장)을 채우는 값을 계산으로 골랐고 사용자가 2026-12-22에 목표를 정했다. 셋째 줄(3건, 30%)은 같은 날 켜기로 한 a-10.errors-few-requests와 같아서 그 규칙을 이 규칙으로 합쳤다" }
+    },
+    {
+      "id": "sb-4.slow",
+      "source": { "supabase.data_api": "SB-4", "supabase.edge_functions": "SB-6" },
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.data_api", "supabase.edge_functions"] },
+      "requires": [],
+      "values": {
+        "latency": { "metric": "http.latency_ms", "agg": "avg", "windowSec": 600 },
+        "usualLatency": { "usual": "latency" },
+        "times": { "divide": ["latency", "usualLatency"] },
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 600 }
+      },
+      "minimum": { "value": "requests", "gte": 20 },
+      "levels": [{"severity": "warning", "when": {"all": [{"value": "latency", "gte": 1000}, {"value": "times", "gte": 2}]}, "forSec": 300}],
+      "learningLevels": [{"severity": "warning", "when": {"value": "latency", "gte": 3000}, "forSec": 300}],
+      "holdWhen": { "all": [{"value": "latency", "gte": 800}, {"value": "times", "gte": 1.5}] },
+      "recoverSec": 600,
+      "title": { "key": "rule.sb-4.slow.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "learningTitle": { "key": "rule.sb-4.slow.title_learning", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.sb-4.slow.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.latency" },
+          "value": { "type": "ms", "value": "$latency" },
+          "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "ms", "value": "$usualLatency"} }
+        },
+        { "label": {"key": "evidence.requests"}, "value": {"type": "count", "value": "$requests"} }
+      ],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_detecting", "url": "https://supabase.com/docs/guides/observability/detecting"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "평소의 2배이면서 1초 이상이 5분 이어질 때. 평소를 배우는 7일 동안은 3초 이상이 5분 이어질 때" }
+    },
+    {
+      "id": "sb-4.traffic-up",
+      "source": { "supabase.data_api": "SB-4", "supabase.auth": "SB-5", "supabase.edge_functions": "SB-6" },
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.data_api", "supabase.auth", "supabase.edge_functions"] },
+      "requires": [],
+      "values": {
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 1800 },
+        "usualRequests": { "usual": "requests" },
+        "times": { "divide": ["requests", "usualRequests"] }
+      },
+      "levels": [
+        { "severity": "warning", "when": {"all": [{"value": "requests", "gte": 300}, {"value": "times", "gte": 5}]}, "forSec": 0 },
+        { "severity": "info", "when": {"all": [{"value": "requests", "gte": 100}, {"value": "times", "gte": 2}]}, "forSec": 0 }
+      ],
+      "learningLevels": [{"severity": "info", "when": {"value": "requests", "gte": 3000}, "forSec": 0}],
+      "holdWhen": { "value": "times", "gte": 1.5 },
+      "recoverSec": 1800,
+      "title": { "key": "rule.sb-4.traffic-up.title", "params": {"node": {"type": "node", "value": "$self"}, "times": {"type": "times", "value": "$times"}} },
+      "learningTitle": { "key": "rule.sb-4.traffic-up.title_learning", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.sb-4.traffic-up.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.requests" },
+          "value": { "type": "count", "value": "$requests" },
+          "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "count", "value": "$usualRequests"} }
+        }
+      ],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [
+        { "labelKey": "doc.sb_detecting", "url": "https://supabase.com/docs/guides/observability/detecting" },
+        { "labelKey": "doc.sb_billing", "url": "https://supabase.com/docs/guides/platform/billing-faq" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": false },
+      "basis": { "level": "assumed", "note": "같은 시간대 평소의 2배부터 화면에, 5배부터 알림으로. 평소를 배우는 7일 동안은 30분에 3,000건부터 화면에" }
+    },
+    {
+      "id": "sb-4.traffic-down",
+      "source": { "supabase.data_api": "SB-4" },
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["supabase.data_api"] },
+      "requires": ["SB-4"],
+      "values": {
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 1800 },
+        "usualRequests": { "usual": "requests", "pick": "min" },
+        "times": { "divide": ["requests", "usualRequests"] }
+      },
+      "levels": [{"severity": "info", "when": {"all": [{"value": "usualRequests", "gte": 100}, {"value": "times", "lte": 0.3}]}, "forSec": 0}],
+      "holdWhen": {"value": "times", "lt": 0.7},
+      "recoveredWhen": {"value": "times", "gte": 0.7},
+      "recoverSec": 1800,
+      "title": { "key": "rule.sb-4.traffic-down.title", "params": {"node": {"type": "node", "value": "$self"}} },
+      "impact": { "key": "rule.sb-4.traffic-down.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.requests" },
+          "value": { "type": "count", "value": "$requests" },
+          "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "count", "value": "$usualRequests"} }
+        }
+      ],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [{"labelKey": "doc.sb_detecting", "url": "https://supabase.com/docs/guides/observability/detecting"}],
+      "notify": { "from": null, "repeatSec": null, "recovered": false },
+      "basis": { "level": "assumed", "note": "평소의 30% 아래. 화면에만 보여 준다" }
+    }
+  ]
+}

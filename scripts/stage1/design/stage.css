@@ -1,0 +1,48 @@
+/* 앱의 틀: 왼쪽 기둥이 말하고, 오른쪽에서 물이 흐르고, 물가 아래에 오늘 있었던 일이 놓인다. 홈과 시작 화면이 함께 쓴다. */
+.appbar { display: flex; align-items: center; gap: 14px; min-width: 0; padding-inline: var(--layout-pad); white-space: nowrap; }
+.appbar .service { padding-left: 14px; border-left: 1px solid var(--route); font: var(--font-label) var(--font-family); }
+.appbar .push { margin-left: auto; }
+
+/* 위쪽 전체가 상태의 색으로 물든다. 멀리서도 지금 괜찮은지 보인다. */
+.field { position: relative; overflow: hidden; background: var(--field-calm); isolation: isolate; }
+.field[data-tone="change"] { background: var(--field-change); }
+.field[data-tone="warning"] { background: var(--field-warning); }
+.field[data-tone="critical"] { background: var(--field-critical); }
+.field[data-tone="unknown"] { background: var(--field-unknown); }
+.flood { position: absolute; inset: 0; z-index: -1; }
+.headline { font: var(--font-headline) var(--font-family); }
+.headline[data-size="sentence"] { font: var(--font-sentence) var(--font-family); }
+.headline-detail { margin-top: 12px; max-width: 34em; }
+
+.stage-frame { position: relative; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.stage { position: relative; }
+.stage canvas, .stage svg.routes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.zone { position: absolute; border-radius: var(--radius-zone); background: var(--zone); }
+.zone-name { position: absolute; font: var(--font-label) var(--font-family); white-space: nowrap; }
+.route { fill: none; stroke: var(--route); stroke-width: 2; }
+.route.assumed { stroke-dasharray: 3 7; stroke-linecap: round; }
+.route.bad { stroke: var(--critical); stroke-width: 2.5; }
+.volume { position: absolute; transform: translate(-50%, -50%); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
+.volume.bad { color: var(--critical); font-weight: 700; }
+
+.stone { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; width: 140px; height: 56px; padding: 0 10px; transform: translate(-50%, -50%); border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); font: var(--font-label) var(--font-family); white-space: nowrap; }
+button.stone:hover { border-color: var(--ink-soft); }
+.stone svg.icon { flex: none; width: 21px; height: 21px; color: var(--ink-soft); }
+.stone b { font-weight: inherit; }
+.stone .mark { position: absolute; right: -8px; top: -9px; width: 25px; height: 25px; }
+.stage[data-compact] .stone { padding: 0 4px; border-radius: 22px 18px 24px 17px / 20px 24px 17px 22px; font-size: 13px; }
+.stage[data-compact] .stone .icon { display: none; }
+.stage[data-compact] .zone { border-radius: 26px; }
+.stone[data-health="info"] { border-color: var(--info); }
+.stone[data-health="warning"] { border-color: var(--warning); }
+.stone[data-health="critical"] { border-color: var(--critical); box-shadow: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
+.stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; }
+.stone .todo { position: absolute; right: 13px; bottom: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+
+.legend { display: grid; gap: 8px; }
+.legend li { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; }
+.legend svg { width: 34px; height: 12px; }
+.flow-table { border-collapse: collapse; }
+.flow-table th, .flow-table td { padding: 5px 16px 5px 0; text-align: left; font: var(--font-small) var(--font-family); }
+.flow-table th { font-weight: 700; }
+.flow-table tr + tr td, .flow-table tbody td { border-top: 1px solid var(--line); }

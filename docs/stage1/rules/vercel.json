@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "ap-4.timeouts",
+      "source": "AP-4",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.functions"] },
+      "requires": ["AP-4"],
+      "appliesWhen": { "value": "hasFunctions", "eq": true },
+      "notApplicableReason": "no_functions",
+      "values": {
+        "hasFunctions": { "fact": "vercel.has_functions", "on": {"kind": "group.vercel"} },
+        "timeouts": { "metric": "http.timeouts", "agg": "sum", "windowSec": 600 }
+      },
+      "levels": [{"severity": "warning", "when": {"value": "timeouts", "gte": 5}, "forSec": 0}],
+      "recoveredBySuccess": true,
+      "recoverSec": 600,
+      "covers": ["a-10.failing-now"],
+      "title": { "key": "rule.ap-4.timeouts.title" },
+      "impact": { "key": "rule.ap-4.timeouts.impact" },
+      "evidence": [{"label": {"key": "evidence.timeouts"}, "value": {"type": "count", "value": "$timeouts"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.vercel_timeout", "url": "https://vercel.com/docs/errors/function_invocation_timeout"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "10분에 5번. 스트림에 실행 시간이 없어 504 응답으로 센다" }
+    },
+    {
+      "id": "op-1.deploy-failed",
+      "source": "OP-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["OP-1"],
+      "values": { "failures": {"event": "deployment.failed", "read": "count", "withinSec": 3600}, "live": {"event": "deployment.live", "read": "ageSec", "withinSec": 3600} },
+      "levels": [{"severity": "warning", "when": {"value": "failures", "gte": 1}, "forSec": 0}],
+      "recoveredWhen": {"value": "live", "lte": 3600},
+      "recoverSec": 0,
+      "title": { "key": "rule.op-1.deploy-failed.title" },
+      "impact": { "key": "rule.op-1.deploy-failed.impact" },
+      "evidence": [{"label": {"key": "evidence.deploy_failures"}, "value": {"type": "count", "value": "$failures"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.vercel_build", "url": "https://vercel.com/docs/deployments/troubleshoot-a-build"}],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": false },
+      "basis": { "level": "documented", "note": "배포 목록의 상태가 ERROR일 때. 실패한 배포의 실제 응답은 보지 못했다" }
+    },
+    {
+      "id": "a-11.vercel-incident",
+      "source": "A-11",
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["group.vercel"] },
+      "requires": [],
+      "values": { "open": {"event": "provider.incident", "read": "open", "withinSec": 604800}, "seen": {"event": "provider.incident", "read": "count", "withinSec": 604800} },
+      "levels": [{"severity": "info", "when": {"value": "open", "gte": 1}, "forSec": 0}],
+      "recoveredWhen": {"value": "seen", "gte": 1},
+      "recoverSec": 300,
+      "title": { "key": "rule.a-11.vercel-incident.title" },
+      "impact": { "key": "rule.a-11.vercel-incident.impact" },
+      "evidence": [{"label": {"key": "evidence.incidents"}, "value": {"type": "count", "value": "$open"}}],
+      "highlight": [{"kind": "vercel.site"}, {"kind": "vercel.functions"}],
+      "docs": [{"labelKey": "doc.vercel_status", "url": "https://www.vercel-status.com/"}],
+      "notify": { "from": null, "repeatSec": null, "recovered": false },
+      "basis": { "level": "measured", "note": "공개 상태 페이지의 끝나지 않은 사고. 다른 문제와 겹치면 그 카드에 한 줄로 붙인다" }
+    }
+  ]
+}

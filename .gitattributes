@@ -1,0 +1,6 @@
+# 만들어 낸 파일을 비교하고 해시를 재므로 어느 운영체제에서나 줄 끝을 LF로 둔다.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary

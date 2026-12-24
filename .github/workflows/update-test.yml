@@ -1,0 +1,37 @@
+# 자동 업데이트 시험(0.0.1 → 0.0.2 → 서명 키를 바꾼 0.0.3)을 손으로 돌린다. 저장소의 시크릿을 쓰지 않는다.
+# 시험 키 두 개는 이 일 안에서 만들고, 끝나면 지운다. 값은 출력하지 않는다.
+name: 업데이트 시험
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      # src-tauri/rust-toolchain.toml에 적은 판을 깐다.
+      - run: rustup toolchain install
+        working-directory: src-tauri
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: src-tauri }
+      - run: node scripts/update-test/build.ts "$RUNNER_TEMP/update-test"
+      - run: node scripts/update-test/run.ts "$RUNNER_TEMP/update-test"
+      - name: 시험 키 지우기
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/update-test"

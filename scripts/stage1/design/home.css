@@ -1,0 +1,61 @@
+body { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100vh; }
+.app { position: relative; display: grid; min-width: 0; min-height: 580px; overflow: hidden; grid-template: var(--layout-bar) minmax(0, 1fr) var(--layout-shore) / var(--layout-pad) var(--layout-lead) var(--layout-gap) minmax(0, 1fr) var(--layout-pad); }
+.app > .field { grid-area: 1 / 1 / 3 / -1; }
+.app > .appbar { z-index: 1; grid-area: 1 / 1 / 2 / -1; }
+.home { display: contents; }
+.lead { z-index: 1; grid-area: 2 / 2; display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0 -6px; padding: 6px 6px 16px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.lead > * { flex: none; }
+.flow-tools { z-index: 3; grid-area: 2 / 4; justify-self: end; align-self: start; display: flex; gap: 18px; padding-top: 2px; color: var(--ink-soft); }
+.app .stage-frame { z-index: 1; grid-area: 2 / 4; margin: 6px 0 16px; }
+.pop { position: absolute; z-index: 4; right: 0; top: 34px; width: max-content; padding: 16px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); }
+.flow-tools { position: relative; }
+.today { grid-area: 3 / 2 / 4 / 5; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; padding-top: 18px; }
+.today h2 { font: 700 16px/1.4 var(--font-family); letter-spacing: var(--tracking-title); }
+
+/* 왼쪽 기둥이 색 안에 다 들어가지 않으면 물가를 넘어 바닥까지 내려오고, 오늘 있었던 일은 오른쪽으로 물러난다. */
+.app[data-cross] .lead { grid-row: 2 / 4; }
+.app[data-cross] .today { grid-column: 4; grid-template-columns: 110px minmax(0, 1fr); }
+
+/* 카드 없이 말할 때: 한 문장 아래를 곳별 상태가 채운다. */
+.lead .say { padding: 14px 0 18px; }
+.lead .parts { flex: 1 1 auto; }
+.folded + .parts { margin-top: 8px; }
+.lead .parts button { min-height: 46px; }
+/* 카드가 하나뿐일 때 남는 높이는 막대가 받아 흐름도와 바닥을 맞춘다. */
+.lead .finding[data-fill] { flex: 1 0 auto; display: flex; flex-direction: column; }
+.finding[data-fill] .proof, .finding[data-fill] .minutes { flex: 1; display: flex; flex-direction: column; }
+.finding[data-fill] .minutes svg { flex: 1; min-height: 72px; }
+
+.caption { flex: 1 1 260px; }
+.scrub { width: 180px; accent-color: var(--field-calm); }
+html[data-record] .tools { display: none; }
+
+@media (max-width: 1099px) {
+  .lead { gap: 6px; padding: 2px 6px 12px; }
+  .lead .say { padding: 8px 0 12px; }
+  .finding :is(.proof, .question, .next) { margin-top: 12px; }
+  .question h4 { margin-bottom: 7px; }
+  .subject + .subject { margin-top: 8px; }
+  .folded button { min-height: 46px; padding: 5px 12px; }
+  .folded[data-severity="critical"] button { min-height: 54px; }
+  .flow-tools { flex-direction: column; align-items: flex-end; gap: 0; }
+  .pop { top: 60px; }
+  .today { grid-template-columns: 110px minmax(0, 1fr); padding-top: 12px; }
+  .app[data-cross] .today { grid-template-columns: 106px minmax(0, 1fr); gap: 12px; }
+  .finding .next { gap: 6px; }
+  .finding .next .button { padding-inline: 8px; }
+  .finding .next .link { padding-inline: 1px; }
+  .lead .parts button { min-height: 40px; padding: 0; line-height: 1.3; }
+}
+/* 앱의 가장 좁은 창보다 작을 때. 시안을 휴대폰 폭에서 열어도 읽을 수 있게 한 줄로 쌓는다. */
+@media (max-width: 859px) {
+  body { display: block; height: auto; }
+  .app { grid-template: auto auto auto auto auto / var(--layout-pad) minmax(0, 1fr) var(--layout-pad); overflow: visible; }
+  .app > .field { grid-area: 1 / 1 / 5 / -1; }
+  .app > .appbar { flex-wrap: wrap; padding-block: 12px; }
+  .lead, .app[data-cross] .lead { grid-area: 2 / 2; overflow: visible; }
+  .flow-tools { grid-area: 3 / 2; flex-direction: row; gap: 18px; }
+  .app .stage-frame { grid-area: 4 / 2; height: 460px; }
+  .today, .app[data-cross] .today { grid-area: 5 / 2; grid-template-columns: minmax(0, 1fr); padding-bottom: 24px; }
+  .pop { max-width: calc(100vw - 40px); overflow-x: auto; }
+}

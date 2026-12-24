@@ -1,0 +1,420 @@
+// 옳은 답을 적은 장면들(7-1)의 둘째 묶음. 따로 한 검토와 무작위 상황(random-scenes.test.ts)에서 나온 것이다. scenes.test.ts와 같은 뜻으로, Rust 엔진도 모두 통과해야 한다.
+//   node --test scenes-review.test.ts
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { CoverageUpdate, IngestItem } from "../../docs/stage1/contracts/ingest.ts";
+import { fact, SUPABASE, NODE } from "./lib/demo-data.ts";
+import { lookBack } from "./lib/off-gap.ts";
+import {
+  CLIENT, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, HOUR, play, quiet, randomTraffic, say, SITE, stamp, timeOf, traffic, worldOf,
+  type Moment, type Setup, type Traffic,
+} from "./lib/scenes.ts";
+import { timelineOf } from "./lib/timeline.ts";
+import { addItems, type World } from "./lib/world.ts";
+
+const DAY = 24 * HOUR;
+const NO_NEWS = "headline.acknowledged";
+const told = (moments: Moment[], kind?: string) => moments.flatMap((one) => one.notices).filter((one) => !kind || one.kind === kind);
+const firstAt = (moments: Moment[], has: (one: Moment) => boolean): number => moments.find(has)?.minute ?? Infinity;
+const lineOf = (moment: Moment, target: string) => moment.states.find((one) => one.target === target)!.summary;
+const steadyWorld = (setup: Partial<Setup> = {}): World => worldOf({ from: -240, to: 400, functions: traffic(720), api: traffic(1080), ...setup });
+const phases = (perHour: number, list: [from: number, ratio: number][]): Traffic => {
+  const parts = list.map(([from, ratio]) => ({ from, load: traffic(perHour, { ratio, from }) }));
+  return (minute) => parts.findLast((one) => minute >= one.from)!.load(minute);
+};
+const rejected = (perHour: number, from = 0): Traffic => (minute) => {
+  const row = traffic(perHour)(minute)!;
+  return { ...row, clientErrors: minute >= from ? row.requests : 0 };
+};
+function blocked(world: World, itemIds: string[], reason: CoverageUpdate["reason"], at = 0): World {
+  return addItems(world, world.coverage.filter((row) => row.capability === "on" && itemIds.includes(row.itemId)).map(({ since: _, ...row }): CoverageUpdate =>
+    ({ ...row, reading: "unavailable", reason, lastSuccessAt: stamp(at - 1), lastAttemptAt: stamp(at) })));
+}
+
+// ── 덮기 ─────────────────────────────────────────────────────
+
+test("8-2 약한 문제가 더 심한 문제를 가리지 않고, 심한 것 하나만 알린다", () => {
+  const more = [fact("dns.status", NODE.site, "wrong_target", timeOf(0))];
+  for (const acknowledgeAt of [undefined, 60]) {
+    const { moments } = play(steadyWorld({ more, isUp: (minute) => minute < 200 }), 0, 260, { acknowledgeAt });
+    const after = moments.filter((one) => one.minute >= 203);
+    assert.ok(after.every((one) => one.open.includes("in-1.site-down") && !one.open.includes("in-3.dns-problem")), "약한 문제가 앞에 섰다");
+    assert.ok(after.every((one) => one.tone === "critical"));
+    const sent = told(moments.filter((one) => one.minute >= 200 && one.minute < 210));
+    assert.deepEqual(sent.map((one) => [one.kind, one.severity]), [["worse", "critical"]]);
+  }
+});
+
+test("8-2 배포 뒤의 작은 문제가 한참 뒤 전부 실패로 번지면 더 나빠졌다고 알린다", () => {
+  const world = steadyWorld({ functions: phases(720, [[-240, 0], [0, 0.05], [75, 1]]), more: [deploy(0)] });
+  const { moments } = play(world, 0, 120);
+  assert.ok(moments[40]!.open.includes("pc-7.deploy-regression"));
+  assert.ok(told(moments.filter((one) => one.minute >= 75 && one.minute <= 90), "worse").length === 1, "15분 안에 알리지 않았다");
+});
+
+test("8-2 등급이 오르내려도 같은 고장의 이름이 번갈아 나오지 않는다", () => {
+  // 조금 실패하다 12분 동안 절반이 실패하고, 그 뒤 요청이 다섯 배로 늘어 비율만 내려간다. 위험으로 올랐던 문제가 주의로 내려온다.
+  const small = phases(720, [[-240, 0], [0, 0.04], [40, 0.5]]);
+  const load: Traffic = (minute) => (minute < 52 ? small : traffic(3600, { ratio: 0.04, from: 52 }))(minute);
+  const { moments } = play(steadyWorld({ functions: load, more: [deploy(0)] }), 0, 200);
+  assert.ok(moments.some((one) => one.findings.some((finding) => finding.severity === "warning" && finding.peakSeverity === "critical")), "등급이 내려오는 장면이 아니다");
+  const names = moments.flatMap((one) => one.open.filter((id) => id.startsWith("pc-7.") || id.startsWith("a-10.")).slice(0, 1));
+  const changes = names.filter((name, i) => i > 0 && name !== names[i - 1]).length;
+  assert.ok(names.includes("a-10.errors-up") && names.includes("pc-7.deploy-regression"), "이름이 둘 나오는 장면이 아니다");
+  assert.equal(changes, 1);
+});
+
+test("8-2 크게 죽었다 살아난 뒤에도 일부가 계속 실패하면 카드를 숨기지 않는다", () => {
+  const ratioAt = (minute: number) => (minute < 0 ? 0 : minute < 40 ? 1 : 0.1);
+  const shown = [1, 2, 3, 4].map((seed) => {
+    const more = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(0)), fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", timeOf(40))];
+    const { moments } = play(worldOf({ from: -240, to: 300, functions: traffic(720), api: randomTraffic(seed, 120, -240, 300, ratioAt), more }), 0, 299);
+    return moments.filter((one) => one.minute >= 75 && one.open.some((id) => id.startsWith("a-10."))).length;
+  });
+  assert.ok(shown.reduce((sum, one) => sum + one, 0) >= 0.6 * 4 * 225, `보인 시간 ${shown.join(", ")}분`);
+});
+
+// ── 첫 문장의 순서 ──────────────────────────────────────────────
+
+test("9-3 한 곳에 답한 뒤 다른 곳이 실패하면 새로운 문제가 없다고 하지 않는다", () => {
+  const down = (minute: number) => minute < 0;
+  const elsewhere: [string, Partial<Setup>][] = [
+    ["규칙이 열리지 않을 만큼 적은 실패", { functions: phases(20, [[-240, 0], [60, 0.4]]) }], ["모두 4xx", { functions: rejected(720, 60) }],
+  ];
+  for (const [name, setup] of elsewhere) {
+    const { moments } = play(steadyWorld({ isUp: down, ...setup }), 0, 120, { acknowledgeAt: 10, rulesOff: ["a-10.failing-now", "a-10.errors-up"] });
+    assert.equal(moments[40]!.headlineKey, NO_NEWS, name);
+    assert.deepEqual(moments.filter((one) => one.minute >= 85 && one.headlineKey === NO_NEWS).map((one) => one.minute), [], name);
+  }
+});
+
+test("9-3 멈춘 프로젝트에 답하면 그 안의 실패를 새로운 문제라고 하지 않는다", () => {
+  const more = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(0))];
+  const { moments } = play(steadyWorld({ api: traffic(1080, { ratio: 1, from: 0 }), more }), 0, 90, { acknowledgeAt: 20 });
+  assert.ok(moments.filter((one) => one.minute >= 20).every((one) => one.headlineKey === NO_NEWS));
+});
+
+test("1-4 로그인 벽 때문에 첫 화면만 못 볼 때는 보이는 실패를 먼저 말한다", () => {
+  const { moments } = play(blocked(steadyWorld({ functions: traffic(720, { ratio: 0.03, from: -60 }) }), ["IN-1"], "site_blocks_probe"), 0, 60, { rulesOff: ["a-10.failing-now", "a-10.errors-up"] });
+  assert.equal(moments[30]!.headlineKey, "headline.some_failing");
+  const fine = play(blocked(steadyWorld(), ["IN-1"], "site_blocks_probe"), 0, 60).moments;
+  assert.equal(fine[30]!.headlineKey, "headline.unknown");
+});
+
+test("8-3 프로젝트 상태가 나빠진 순간부터 괜찮다고 하지 않고, 알림은 2분 뒤에 보낸다", () => {
+  const more = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(0)), fact("supabase.project_status", SUPABASE, "RESTORE_FAILED", timeOf(30))];
+  const world = steadyWorld({ more });
+  const { moments } = play(world, 0, 60);
+  assert.deepEqual(moments.filter((one) => one.minute >= 1 && one.tone === "calm").map((one) => one.minute), []);
+  assert.equal(firstAt(moments, (one) => one.notices.some((notice) => notice.findingId.startsWith("sb-1.project-unhealthy"))), 32);
+  // 정상으로 돌아온 것을 보지 못하고 닫힌 문제는 무엇을 닫았는지만 적는다.
+  const saved = [moments[40]!, moments[20]!].flatMap((one) => one.findings).filter((one, i, all) => all.findIndex((other) => other.id === one.id) === i);
+  const closed = timelineOf(world, saved, timeOf(60)).filter((one) => one.kind === "finding.resolved" && one.findingId!.startsWith("sb-1.project-stopped"));
+  assert.deepEqual(closed.map((one) => say(one.message)), ["알림을 닫았어요: “Supabase 프로젝트가 멈춰 있어요”"]);
+});
+
+// ── 요청이 적은 곳 ─────────────────────────────────────────────
+
+test("1-3 요청이 적은 곳에서 성공이 잠깐 이어져도 실패가 끝났다고 하지 않고, 오래 이어지면 괜찮다고 한다", () => {
+  // 시간당 6건. 한 시간에 한 건씩 세 번 실패한 뒤로는 모두 성공한다.
+  const load: Traffic = (minute) => ({ requests: minute % 10 === 0 ? 1 : 0, errors: [-180, -120, -60].includes(minute) ? 1 : 0 });
+  const { moments } = play(worldOf({ from: -12 * HOUR, to: 6 * HOUR, functions: traffic(720), api: load }), 1, 6 * HOUR - 1);
+  assert.equal(moments[10]!.headlineKey, "headline.undecided");
+  const back = firstAt(moments, (one) => one.tone === "calm");
+  assert.ok(back >= 30 && back <= 180, `${back}분에 돌아왔다`);
+});
+
+test("3-1 요청이 몇 건뿐이라도 모두 4xx면 괜찮다고 하지 않고 노드에 실패 건수를 적는다", () => {
+  const { moments } = play(steadyWorld({ functions: rejected(4) }), 60, 240);
+  assert.deepEqual(moments.filter((one) => one.tone === "calm").map((one) => one.minute), []);
+  assert.equal(lineOf(moments.at(-1)!, FUNCTIONS).key, "summary.failed");
+});
+
+test("1-3 5분마다 몰아서 받아도 붉은 선 옆에 문제 없다고 적지 않는다", () => {
+  const api = randomTraffic(7, 300, -240, 400, (minute) => (minute >= 0 ? 0.1 : 0));
+  const seenLate = Array.from({ length: 60 }, (_, i) => 20 + i).map((minute) => {
+    const readTo = Math.floor(minute / 5) * 5 - 3;
+    const late: Traffic = (at) => (at < readTo ? api(at) : null);
+    return play(steadyWorld({ api: late }), minute, minute, { rulesOff: ["a-10.failing-now", "a-10.errors-up"] }).moments[0]!;
+  });
+  assert.deepEqual(seenLate.filter((one) => lineOf(one, DATA_API).key !== "summary.failed").map((one) => one.minute), []);
+  // 실패율이 낮으면 첫 문장은 우연히 끝난 것으로 볼 때가 있다. 한 번 읽는 사이(5분)를 넘지 않는다.
+  assert.ok(seenLate.filter((one) => one.tone === "calm").length <= 5);
+});
+
+test("1-3 늦게 받는 동안 막 시작한 실패도 읽은 끝에서 거슬러 세어 노드에 적는다", () => {
+  // 0분부터 10%가 실패하고 5분까지만 읽었다. 13분에 "지금"에서 거슬러 세면 2분어치밖에 보이지 않는다.
+  const load = traffic(720, { ratio: 0.1, from: 0 });
+  const moment = play(steadyWorld({ functions: (minute) => (minute < 5 ? load(minute) : null) }), 13, 13, { rulesOff: ["a-10.failing-now", "a-10.errors-up"] }).moments[0]!;
+  assert.equal(lineOf(moment, FUNCTIONS).key, "summary.failed");
+});
+
+/** 낮 9시간만 요청이 오는 곳. 0분이 낮의 시작이고, 지난 열흘도 같았다. */
+function dayOnly(perHour: number, today: Traffic, to: number): World {
+  const isDay = (minute: number) => ((minute % DAY) + DAY) % DAY < 9 * HOUR;
+  const from = -4 * HOUR;
+  const halves = Array.from({ length: 10 * 48 }, (_, i) => from - 10 * DAY + i * 30);
+  const past: IngestItem = { type: "metric", metric: "http.requests", target: DATA_API, start: stamp(halves[0]!), stepSec: 1800, values: halves.map((start) => (isDay(start) ? perHour / 2 : 0)), quality: "measured" };
+  return worldOf({ from, to, functions: traffic(720), api: (minute) => (isDay(minute) ? today(minute) : { requests: 0, errors: 0 }), more: [past] });
+}
+
+test("3-6 낮에만 쓰는 곳이 낮에 끊기면 말하고, 밤에 조용한 것은 끊겼다고 하지 않는다", () => {
+  const cut = play(dayOnly(60, (minute) => (minute < 4 * HOUR ? traffic(60) : quiet)(minute), 400), 200, 399).moments;
+  assert.ok(cut.filter((one) => one.minute >= 275).every((one) => one.tone !== "calm"), "낮에 끊긴 것을 놓쳤다");
+  const night = play(dayOnly(600, traffic(600), 700), 500, 699).moments;
+  assert.ok(night.filter((one) => one.minute >= 9 * HOUR + 40).every((one) => one.tone === "calm"), "밤마다 끊겼다고 한다");
+});
+
+test("3-6 평소가 0건인 밤에는 요청이 줄었다는 문제를 닫는다", () => {
+  const { moments } = play(dayOnly(1200, (minute) => (minute < 5 * HOUR ? traffic(1200) : traffic(120))(minute), 700), 280, 699);
+  assert.ok(moments.some((one) => one.open.includes("sb-4.traffic-down")), "줄었다는 문제가 열리지 않았다");
+  const last = moments.at(-1)!;
+  assert.ok(!last.open.includes("sb-4.traffic-down") && last.tone === "calm", last.headline);
+});
+
+// ── 꺼짐과 절전 ───────────────────────────────────────────────
+
+test("1-8 절전에서 깨어 첫 수집이 1분 늦어도 값을 못 가져온다고 알리지 않는다", () => {
+  for (const wake of [45, 480]) {
+    const world = steadyWorld({ to: 700 });
+    const before = play(world, -5, 0);
+    // 깨어난 분에는 아직 아무것도 새로 읽지 못했다.
+    const waking = play(world, wake, wake, { before: before.state, log: before.log, stopsAt: 0, runningSince: wake });
+    const after = play(world, wake + 1, wake + 20, { before: waking.state, log: waking.log, runningSince: wake });
+    assert.deepEqual(told([...waking.moments, ...after.moments]).map((one) => one.findingId), [], `${wake}분 절전`);
+  }
+});
+
+test("1-8 깨어난 뒤에도 30분 넘게 읽지 못하면 알리고, 자기 전에 열린 문제는 읽을 때까지 닫지 않는다", () => {
+  const world = steadyWorld({ to: 700 });
+  const stuck = blocked(world, ["DB-5", "SB-4"], "provider_error");
+  const asleep = play(stuck, 0, 40);
+  assert.ok(asleep.moments.at(-1)!.open.includes("a-6.no-data"));
+  const awake = play(stuck, 100, 110, { before: asleep.state, log: asleep.log, runningSince: 100 });
+  assert.ok(awake.moments.every((one) => one.open.includes("a-6.no-data")), "읽지 못했는데 닫았다");
+  const fresh = play(stuck, 100, 140, { runningSince: 100 }).moments;
+  const at = firstAt(fresh, (one) => one.open.includes("a-6.no-data"));
+  assert.ok(at >= 130 && at <= 131, `${at}분`);
+});
+
+test("1-6 꺼져 있던 동안 만료된 토큰은 켠 때 시작된 문제로 적는다", () => {
+  const [off, on] = [0, 480];
+  const world = blocked(steadyWorld({ to: 500 }), ["DB-5", "SB-4"], "token_expired", on);
+  const before = play(steadyWorld({ to: 500 }), -5, off).state;
+  const engine = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules };
+  const { gap, state } = lookBack({ ...engine, world }, before, timeOf(off), timeOf(on));
+  assert.deepEqual(gap.findings.filter((one) => one.ruleId.startsWith("a-6.")), []);
+  const { moments } = play(world, on, on + 5, { before: state, runningSince: on });
+  assert.deepEqual(moments.at(-1)!.findings.filter((one) => one.ruleId === "a-6.reconnect").map((one) => one.startedAt), [stamp(on)]);
+});
+
+test("8-3 확인하지 못하는 옛 문제가 새로 생긴 장애를 숨기지 않는다", () => {
+  // 배포 뒤 30%가 실패하다 끝났는데, 20분에 배포 목록을 못 읽게 되어 옛 문제는 끝났는지 확인하지 못한다. 200분부터 모두 실패한다.
+  const load: Traffic = (minute) => (minute < 100 ? traffic(720, { ratio: 0.3, from: 0, until: 30 }) : traffic(720, { ratio: 1, from: 200 }))(minute);
+  const world = steadyWorld({ to: 400, functions: load, more: [deploy(0)] });
+  for (const acknowledgeAt of [undefined, 40]) {
+    const before = play(world, 0, 19);
+    const { moments } = play(blocked(world, ["OP-1"], "token_expired", 20), 20, 260, { before: before.state, log: before.log, acknowledgeAt });
+    const late = moments.filter((one) => one.minute >= 215);
+    assert.ok(late.every((one) => one.open.some((rule) => rule.startsWith("a-10."))), "새 장애가 보이지 않는다");
+    assert.ok(told(moments.filter((one) => one.minute >= 200 && one.minute <= 215)).some((one) => one.findingId.startsWith("a-10.") && one.kind === "opened"), "새 장애를 알리지 않는다");
+    // 30분까지는 정말 실패하는 중이라 다른 이름으로 보일 수 있다. 그래도 두 번 알리지는 않는다.
+    assert.deepEqual(told(moments.filter((one) => one.minute < 200)).filter((one) => one.findingId.startsWith("a-10.")), []);
+    assert.ok(moments.filter((one) => one.minute >= 60 && one.minute < 200).every((one) => !one.open.some((rule) => rule.startsWith("a-10."))), "끝난 실패가 다른 이름으로 다시 나온다");
+  }
+});
+
+test("8-3 확인하지 못하게 된 짧은 실패의 알림을 한참 뒤의 새 장애가 이어받지 않는다", () => {
+  // 배포 뒤 6분만 실패하고 8분에 배포 목록을 못 읽게 된다. 200분부터 모두 실패한다. 이어받으면 이미 알린 일이 되어 조용하다.
+  const load: Traffic = (minute) => (minute < 100 ? traffic(720, { ratio: 0.3, from: 0, until: 6 }) : traffic(720, { ratio: 1, from: 200 }))(minute);
+  const world = steadyWorld({ to: 400, functions: load, more: [deploy(0)] });
+  const before = play(world, 0, 7);
+  const { moments } = play(blocked(world, ["OP-1"], "token_expired", 8), 8, 260, { before: before.state, log: before.log });
+  const at = firstAt(moments, (one) => one.notices.some((notice) => notice.findingId.startsWith("a-10.") && notice.kind === "opened"));
+  assert.ok(at >= 200 && at <= 210, `${at}분`);
+});
+
+test("9-3 느리다는 문제에 답해도 그곳에 새로 생긴 실패를 두고 새로운 문제가 없다고 하지 않는다", () => {
+  const slow = count("http.latency_ms", DATA_API, -240, Array.from({ length: 640 }, () => 5000));
+  const world = steadyWorld({ api: traffic(1080, { ratio: 0.3, from: 60 }), more: [slow] });
+  const { moments } = play(world, 0, 120, { acknowledgeAt: 20, rulesOff: ["a-10.failing-now", "a-10.errors-up"] });
+  assert.equal(moments[50]!.headlineKey, "headline.acknowledged");
+  assert.equal(moments[100]!.headlineKey, "headline.some_failing");
+});
+
+test("9-3 헬스 주소의 장애에 답해도 첫 화면에 새로 생긴 실패를 두고 새로운 문제가 없다고 하지 않는다", () => {
+  const health = [fact("probe.has_health_url", NODE.site, true, timeOf(-240)), count("probe.health_ok", NODE.site, -239, Array.from({ length: 639 }, (_, i) => (i - 239 >= 0 ? 0 : 1)))];
+  const { moments } = play(steadyWorld({ more: health, isUp: (minute) => minute < 60 || minute % 3 !== 0 }), 0, 120, { acknowledgeAt: 20 });
+  assert.equal(moments[50]!.headlineKey, NO_NEWS);
+  assert.ok(moments.filter((one) => one.minute >= 75).every((one) => one.headlineKey === "headline.site_failing"));
+});
+
+// ── 답(확인했어요) ────────────────────────────────────────────────
+
+test("9-3 다른 문제에 가려진 동안 답한 실패도 크게 번지면 드러나자마자 알린다", () => {
+  // 20% 실패가 이어지는데 60분에 프로젝트가 멈춰 가려진다. 70분에 답하고, 80분부터 모두 실패하고, 140분에 프로젝트가 돌아온다.
+  const load: Traffic = (minute) => (minute < 80 ? traffic(720, { ratio: 0.2, from: 0 }) : traffic(720, { ratio: 1, from: 80 }))(minute);
+  const status = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(60)), fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", timeOf(140))];
+  const { moments } = play(steadyWorld({ to: 300, api: load, more: status }), 0, 200, { acknowledgeAt: 70 });
+  const isMine = (one: { findingId: string }) => one.findingId.startsWith("a-10.") && one.findingId.endsWith(DATA_API);
+  assert.ok(!moments[100]!.open.some((rule) => rule.startsWith("a-10.")), "가려지지 않았다");
+  const at = firstAt(moments.filter((one) => one.minute >= 80), (one) => one.notices.some((notice) => isMine(notice) && notice.kind === "worse"));
+  assert.ok(at >= 140 && at <= 145, `${at}분`);
+});
+
+test("9-3 사이트 장애에 한 답이 헬스 주소의 새 장애를 막지 않는다", () => {
+  const health = [fact("probe.has_health_url", NODE.site, true, timeOf(-240)), count("probe.health_ok", NODE.site, -239, Array.from({ length: 639 }, (_, i) => (i - 239 >= 60 ? 0 : 1)))];
+  const { moments } = play(steadyWorld({ isUp: (minute) => minute < 0 || minute >= 20, more: health }), 0, 120, { acknowledgeAt: 10 });
+  const at = firstAt(moments, (one) => one.notices.some((notice) => notice.findingId.startsWith("in-1.health-failing")));
+  assert.ok(at >= 60 && at <= 65, `${at}분`);
+});
+
+test("9-3 절반 넘게 실패하던 것에 답한 뒤 전부 실패하면 다시 알린다", () => {
+  for (const [perHour, within] of [[120, 45], [720, 45], [60, 100]] as const) {
+    const world = worldOf({ from: -240, to: 500, functions: phases(perHour, [[-240, 0], [0, 0.6], [240, 1]]) });
+    const { moments } = play(world, 0, 400, { acknowledgeAt: 200 });
+    assert.equal(told(moments.filter((one) => one.minute > 200 && one.minute < 240)).length, 0);
+    const at = firstAt(moments, (one) => one.minute >= 240 && one.notices.length > 0) - 240;
+    assert.ok(at <= within, `시간당 ${perHour}건: ${at}분 뒤`);
+  }
+});
+
+// ── 거짓 알림과 원인 ──────────────────────────────────────────────
+
+test("8-1 배포 뒤 짧게 몰린 에러 한 번으로 배포 탓을 하지 않고, 배포 탓은 의심이라고 한다", () => {
+  const burst: Traffic = (minute) => ({ requests: 10, errors: minute === 5 || minute === 6 ? 3 : 0 });
+  const { moments } = play(worldOf({ from: -240, to: 40, functions: burst, more: [deploy(0)] }), 0, 39);
+  assert.ok(moments.every((one) => !one.open.includes("pc-7.deploy-regression")));
+  const real = play(steadyWorld({ functions: traffic(720, { ratio: 0.3, from: 0 }), more: [deploy(0)] }), 0, 20).moments.at(-1)!;
+  assert.equal(real.findings.find((one) => one.ruleId === "pc-7.deploy-regression")?.confidence, "suspected");
+});
+
+test("8-1 무작위로 오는 요청에서 10분 먼저 시작한 실패를 배포 탓으로 하는 일은 드물다", () => {
+  const blamed = [0.2, 0.5].flatMap((ratio) => Array.from({ length: 20 }, (_, seed) => {
+    const world = worldOf({ from: -240, to: 32, functions: randomTraffic(seed + ratio * 100, 720, -240, 32, (minute) => (minute >= -10 ? ratio : 0)), more: [deploy(0)] });
+    return play(world, -10, 31).moments.some((one) => one.open.includes("pc-7.deploy-regression"));
+  })).filter(Boolean).length;
+  assert.ok(blamed <= 2, `40번 가운데 ${blamed}번`);
+});
+
+test("3-2 읽기 전용 거래에서 난 25006 한 건으로 저장이 안 된다고 하지 않는다", () => {
+  const one = Array.from({ length: 640 }, (_, i) => (i === 250 ? 1 : 0));
+  const rows = (sqlstate: string) => [count("db.errors", NODE.database, -240, one), count("db.errors", NODE.database, -240, one, { sqlstate })];
+  assert.equal(told(play(steadyWorld({ more: rows("25006") }), 0, 60).moments).length, 0);
+  assert.ok(told(play(steadyWorld({ more: rows("53100") }), 0, 60).moments).length > 0);
+  const collector = design.collectors.find((item) => item.id === "supabase.readonly")!;
+  assert.deepEqual(collector.schedule.soonerWhen, { metric: "db.errors", dims: { sqlstate: "25006" } });
+});
+
+test("1-3 사이트가 열에 셋꼴로 안 열리는 동안 괜찮다고 하지 않고, 짧게 죽었다 살아나면 15분 안에 돌아온다", () => {
+  const third = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 10 >= 3 }), 0, 120).moments;
+  assert.deepEqual(third.filter((one) => one.minute >= 13 && one.tone === "calm").map((one) => one.minute), []);
+  const short = play(steadyWorld({ isUp: (minute) => minute < 0 || minute >= 4 }), 5, 60, { rulesOff: ["in-1.site-down"] }).moments;
+  assert.ok(firstAt(short, (one) => one.tone === "calm") <= 15);
+});
+
+// ── 1.5단계의 마지막 고침 ─────────────────────────────────────────
+
+test("9-3 도메인 주소 경고에 답해도 사이트가 되다 안 되다 하면 새로운 문제가 없다고 하지 않는다", () => {
+  const isUp = (minute: number) => minute < 200 || minute % 2 === 0;
+  const playWith = (status: string) => play(steadyWorld({ more: [fact("dns.status", SITE, status, timeOf(0))], isUp }), 0, 330, { acknowledgeAt: 60 }).moments;
+  const wrong = playWith("wrong_target");
+  assert.equal(wrong[150]!.headlineKey, NO_NEWS);
+  assert.deepEqual(wrong.filter((one) => one.minute >= 210 && one.headlineKey !== "headline.site_failing").map((one) => one.minute), []);
+  // 도메인이 아예 풀리지 않는다는 위험에 답했으면 사이트가 안 열리는 것도 아는 일이다.
+  assert.ok(playWith("failed").filter((one) => one.minute >= 210).every((one) => one.headlineKey === NO_NEWS));
+});
+
+test("3-2 규칙이 없는 DB 에러를 늦게 받아도 괜찮다고 하지 않는다", () => {
+  for (const perMinute of [6, 8, 12]) {
+    const moments = Array.from({ length: 81 }, (_, i) => 10 + i).map((minute) => {
+      const readTo = Math.floor(minute / 5) * 5 - 3;
+      const rows = Array.from({ length: 240 + readTo }, (_, i) => (i >= 240 ? perMinute : 0));
+      const more = [count("db.errors", DATABASE, -240, rows), count("db.errors", DATABASE, -240, rows, { sqlstate: "42703" })];
+      return { readTo, moment: play(steadyWorld({ more }), minute, minute).moments[0]! };
+    });
+    // 읽은 자료에 10분에 50건이 들어온 뒤부터 본다.
+    const plain = moments.filter(({ readTo }) => Math.min(readTo, 10) * perMinute >= 50);
+    assert.ok(plain.length > 60);
+    assert.deepEqual(plain.filter(({ moment }) => moment.tone === "calm").map(({ moment }) => moment.minute), [], `1분에 ${perMinute}건`);
+  }
+});
+
+test("8-2 한 번 앞에 선 문제는 등급이 같아져도 배포 탓으로 이름을 되돌리지 않는다", () => {
+  // 배포 뒤 30%가 20분 실패해 배포 문제도 위험까지 오른다. 그 뒤로는 4.5%가 이어진다.
+  const world = steadyWorld({ functions: phases(720, [[-240, 0], [0, 0.3], [20, 0.045]]), more: [deploy(0)] });
+  const { moments } = play(world, 0, 200);
+  const names = moments.flatMap((one) => one.open.filter((id) => id.startsWith("pc-7.") || id.startsWith("a-10.")).slice(0, 1));
+  assert.deepEqual(names.filter((name, i) => name !== names[i - 1]), ["pc-7.deploy-regression", "a-10.errors-up"]);
+});
+
+test("A-11 접속이 두 번 실패한 사이에 인터넷이 돌아왔으면 사이트 탓을 하지 않고, 진짜 장애는 그대로 알린다", () => {
+  const health = (isUp: (minute: number) => boolean) => [fact("probe.has_health_url", SITE, true, timeOf(-240)), count("probe.health_ok", SITE, -239, Array.from({ length: 639 }, (_, i) => (isUp(i - 240) ? 1 : 0)))];
+  const cut = (minute: number) => minute < 10 || minute >= 12;
+  const control = count("probe.control_ok", CLIENT, -239, Array.from({ length: 639 }, (_, i) => (i - 240 === 10 ? 0 : 1)));
+  const mine = play(steadyWorld({ isUp: cut, more: [...health(cut), control] }), 0, 40).moments;
+  assert.deepEqual(told(mine).map((one) => one.findingId), []);
+  assert.ok(mine.every((one) => one.headlineKey !== "headline.site_failing"));
+  const isUp = (minute: number) => minute < 10;
+  const real = play(steadyWorld({ isUp }), 0, 40).moments;
+  assert.equal(firstAt(real, (one) => one.notices.length > 0), 12);
+  const onlyHealth = play(steadyWorld({ more: health(isUp) }), 0, 40).moments;
+  assert.equal(firstAt(onlyHealth, (one) => one.notices.length > 0), 12);
+});
+
+test("1-3 되다 안 되다 하는 사이트를 정상이라고 하지 않는다", () => {
+  const { moments } = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 2 === 0 }), 0, 60);
+  const site = (moment: Moment) => moment.states.find((one) => one.target === SITE)!;
+  assert.deepEqual(moments.filter((one) => one.minute >= 15 && (site(one).summary.key !== "summary.site_failing" || site(one).health !== "info")).map((one) => one.minute), []);
+});
+
+test("1-4 대표 항목 하나만 못 읽어도 곧바로 괜찮다고 하지 않는다", () => {
+  for (const reason of ["provider_error", "token_expired", "rate_limited"] as const) {
+    const { moments } = play(blocked(steadyWorld(), ["SB-4"], reason, 10), 10, 60);
+    assert.deepEqual(moments.filter((one) => one.tone === "calm" || one.headlineKey === NO_NEWS).map((one) => one.minute), [], reason);
+  }
+});
+
+test("9-3 중복 저장에 답한 뒤 함수가 실패하면 새로운 문제가 없다고 하지 않는다", () => {
+  const each = (value: number) => Array.from({ length: 640 }, (_, i) => (i >= 240 ? value : 0));
+  const more = [
+    count("db.errors", DATABASE, -240, each(2)), count("db.errors", DATABASE, -240, each(2), { sqlstate: "23505" }),
+    count("repeat.same_posts", DATA_API, -240, each(1)), count("repeat.after_timeout", FUNCTIONS, -240, each(0)),
+  ];
+  const { moments } = play(steadyWorld({ functions: traffic(720, { ratio: 0.025, from: 60 }), more }), 0, 180, { acknowledgeAt: 20 });
+  assert.ok(moments[50]!.open.includes("pc-5.duplicate-requests"));
+  assert.equal(moments[50]!.headlineKey, NO_NEWS);
+  assert.deepEqual(moments.filter((one) => one.minute >= 75 && one.headlineKey === NO_NEWS).map((one) => one.minute), []);
+});
+
+test("9-3 45%가 실패하던 것에 답한 뒤 85%로 번지면 다시 알린다", () => {
+  const { moments } = play(steadyWorld({ to: 500, functions: phases(720, [[-240, 0], [0, 0.45], [240, 0.85]]) }), 0, 400, { acknowledgeAt: 200 });
+  const at = firstAt(moments, (one) => one.minute > 200 && one.notices.length > 0) - 240;
+  assert.ok(at >= 0 && at <= 45, `${at}분 뒤`);
+});
+
+test("9-1 정상화를 기다리다 잠깐 못 읽어도 다시 읽으면 정상화를 알린다", () => {
+  // 두 번째 열린 문제는 닫히고 30분을 더 기다린다(9-2).
+  const load = phases(720, [[-240, 0], [0, 1], [20, 0], [100, 1], [120, 0]]);
+  const world = steadyWorld({ to: 700, functions: load });
+  const isBack = (one: Moment) => one.notices.some((notice) => notice.kind === "recovered");
+  const closedAt = firstAt(play(world, 0, 400).moments, (one) => one.findings.some((finding) => finding.status === "resolved" && finding.reopened > 0));
+  const before = play(world, 0, closedAt + 4);
+  assert.ok(!before.moments.some((one) => one.minute > 120 && isBack(one)), "기다리지 않았다");
+  const unread = play(blocked(world, ["AP-4"], "provider_error", closedAt + 5), closedAt + 5, closedAt + 19, { before: before.state, log: before.log });
+  assert.ok(!unread.moments.some(isBack), "못 읽는 동안 정상화됐다고 했다");
+  const after = play(world, closedAt + 20, 400, { before: unread.state, log: unread.log });
+  assert.equal(after.moments.filter(isBack).length, 1);
+});
+
+test("8-2 배포 문제보다 앞섰던 에러가 나중에 멈춘 프로젝트나 만료된 인증서까지 가리지 않는다", () => {
+  const load = (minute: number) => phases(1080, [[-240, 0], [0, 0.3], [20, 0.045], [60, 1]])(minute);
+  const stopped = play(steadyWorld({ api: load, more: [deploy(0), fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(60))] }), 0, 100).moments;
+  assert.ok(stopped.filter((one) => one.minute >= 62).every((one) => one.open.includes("sb-1.project-stopped")));
+  assert.ok(told(stopped, "opened").concat(told(stopped, "worse")).some((one) => one.findingId.startsWith("sb-1.project-stopped")), "멈춘 것을 알리지 않았다");
+  const more = [fact("dns.status", SITE, "wrong_target", timeOf(-10)), fact("tls.problem", SITE, "expired", timeOf(30))];
+  const expired = play(steadyWorld({ more, isUp: (minute) => minute < 30 }), 0, 60).moments;
+  assert.ok(expired.filter((one) => one.minute >= 32).every((one) => one.open.includes("in-2.cert-problem") && !one.open.includes("in-1.site-down")));
+  assert.equal(told(expired.filter((one) => one.minute >= 30)).length, 1);
+});

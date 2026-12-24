@@ -1,0 +1,24 @@
+mod app;
+mod autostart;
+mod commands;
+pub mod contracts;
+mod dialog;
+mod errors;
+mod events;
+mod logs;
+mod menu;
+mod place;
+pub mod settings;
+mod state;
+mod still_open;
+pub mod store;
+#[cfg(test)]
+mod testing;
+mod texts;
+mod tray;
+mod updates;
+mod window;
+
+pub use app::run;
+
+include!("command_names.rs");

@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StackMooa 글꼴 겨루기</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/wanted-sans@1.0.3/fonts/webfonts/variable/complete/WantedSansVariable.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/line-seed-sans-kr@5.2.1/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/kakao-big-sans@5.2.1/800.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@100..900&display=swap">
+<style>
+/* 색은 tokens.json 그대로다. 이 페이지에서 고른 것은 글꼴뿐이다. */
+:root, [data-mode="light"] { color-scheme: light; --ink:#12302F; --ink-soft:#435B59; --surface:#FFFFFF; --sheet:#F4F8F7; --line:#CBD9D6; --brand:#0B5D5B; --critical:#B3241D; --field-calm:#D0E8E3; --field-critical:#F9D2CB; --card-critical:#FCE3DE; --edge-critical:#E9A79D; --route:#12302F40; }
+html[data-theme="dark"], [data-mode="dark"] { color-scheme: dark; --ink:#E8F3F1; --ink-soft:#AEC4C1; --surface:#1A2E30; --sheet:#0F1E20; --line:#35504F; --brand:#7FDCD1; --critical:#FF9F95; --field-calm:#123A3B; --field-critical:#54211D; --card-critical:#45201F; --edge-critical:#8A4640; --route:#E8F3F14D; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--sheet); color: var(--ink); word-break: keep-all; overflow-wrap: anywhere; }
+h1, h2, h3, p, dl, dd { margin: 0; padding: 0; }
+body, .t-body { font: var(--font-body) var(--font-family); letter-spacing: var(--tracking-body); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-text); }
+.t-headline { font: var(--font-headline) var(--font-family); letter-spacing: var(--tracking-headline); font-variant-numeric: normal; font-feature-settings: var(--feature-display); text-wrap: balance; }
+.t-section { font: var(--font-section) var(--font-family); letter-spacing: var(--tracking-title); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-display); }
+.t-title { font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-title); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-text); }
+.t-number { font: var(--font-number) var(--font-family); letter-spacing: var(--tracking-number); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-display); }
+.t-label { font: var(--font-label) var(--font-family); letter-spacing: var(--tracking-label); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-text); }
+.t-small { font: var(--font-small) var(--font-family); letter-spacing: var(--tracking-small); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-text); }
+.t-code { font: var(--font-code) var(--font-family); letter-spacing: var(--tracking-code); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-code); }
+.t-wordmark { font: var(--font-wordmark) var(--font-family); letter-spacing: var(--tracking-wordmark); font-feature-settings: var(--feature-display); }
+.soft { color: var(--ink-soft); }
+a { color: var(--brand); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+button { font: var(--font-label) var(--font-family); color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-height: 36px; padding: 6px 14px; cursor: pointer; }
+button:hover { border-color: var(--ink-soft); }
+button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+
+.wrap { max-width: 1264px; margin: 0 auto; padding: 0 32px; }
+.top { display: flex; flex-wrap: wrap; gap: 16px 48px; align-items: end; justify-content: space-between; padding-block: 36px 28px; }
+.top p { max-width: 58ch; margin-top: 10px; }
+.block { padding-top: 88px; }
+.block > p { max-width: 68ch; margin-top: 10px; }
+
+/* 겨루기: 창 폭을 가득 쓰는 띠. 왼쪽 라이트, 오른쪽 다크 */
+.band { display: grid; grid-template-columns: 1fr 1fr; }
+.half { background: var(--field-critical); color: var(--ink); padding: 20px 32px 34px max(32px, calc((100vw - 1200px) / 2)); min-width: 0; }
+.half + .half { background: var(--field-calm); padding-left: 32px; }
+.band + .band .half { border-top: 1px solid var(--route); }
+.band .who { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 14px; min-height: 28px; }
+.band .pick { background: var(--ink); color: var(--field-critical); border-radius: 8px; padding: 2px 10px; }
+.band .ko { font-size: 46px; line-height: 1.18; letter-spacing: -.03em; text-wrap: balance; }
+.band .en { font-size: 30px; line-height: 1.2; letter-spacing: -.02em; margin-top: 12px; text-wrap: balance; }
+.disp { font-family: var(--d); font-weight: var(--dw); font-variant-numeric: normal; font-feature-settings: normal; }
+.failed .disp { visibility: hidden; }
+
+/* 역할별 대조표: 가로로 훑으면 같은 글이 글꼴만 바뀐다 */
+.scroll { overflow-x: auto; margin-top: 24px; }
+.matrix { border-collapse: collapse; width: 100%; min-width: 1140px; table-layout: fixed; }
+.matrix th, .matrix td { text-align: left; vertical-align: top; padding: 16px 16px 16px 0; border-top: 1px solid var(--line); }
+.matrix thead th { border-top: 0; vertical-align: bottom; padding-bottom: 10px; }
+.matrix th:first-child { width: 88px; }
+.matrix tbody th { font: var(--font-small) var(--font-family); color: var(--ink-soft); }
+.matrix td > div { font-family: var(--b); font-feature-settings: var(--tf); }
+.stone { display: inline-flex; align-items: center; gap: 9px; height: 52px; padding: 0 16px; border-radius: 26px 22px 28px 20px / 24px 28px 20px 26px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; font-weight: 600; white-space: nowrap; margin-bottom: 6px; }
+.stone svg { width: 20px; height: 20px; fill: none; stroke: var(--ink-soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.minicard { padding: 14px; background: var(--card-critical); border: 1px solid var(--edge-critical); border-radius: 16px; }
+.minicard b { display: block; font-family: var(--d); font-weight: var(--tw); font-size: 19px; line-height: 1.35; letter-spacing: -.015em; }
+.minicard p { font-size: 15px; line-height: 1.6; margin-top: 8px; }
+.nums span { display: block; font-family: var(--d); font-weight: var(--dw); font-size: 32px; line-height: 1.22; letter-spacing: -.02em; font-variant-numeric: tabular-nums; font-feature-settings: normal; }
+.matrix td > .ids { font-size: 14px; line-height: 1.7; font-weight: 500; font-feature-settings: var(--idf); }
+.ids i { display: block; font-style: normal; font-size: 22px; line-height: 1.4; }
+.matrix td > .wm { font-family: var(--d); font-weight: var(--dw); font-size: 28px; line-height: 1.2; letter-spacing: -.025em; font-feature-settings: normal; }
+canvas.px { display: block; image-rendering: pixelated; border: 1px solid var(--line); max-width: 100%; margin-top: 10px; }
+
+table.data { border-collapse: collapse; width: 100%; min-width: 980px; }
+table.data th, table.data td { text-align: left; vertical-align: top; padding: 11px 18px 11px 0; border-top: 1px solid var(--line); }
+table.data thead th { border-top: 0; font: var(--font-label) var(--font-family); }
+table.data td, table.data tbody th { font: var(--font-small) var(--font-family); font-variant-numeric: tabular-nums; font-feature-settings: var(--feature-text); }
+table.data tbody th { font-weight: 700; white-space: nowrap; }
+table.data .n { white-space: nowrap; }
+
+.why { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px 64px; margin-top: 28px; align-items: start; }
+.demo-a { background: var(--field-calm); border-radius: 28px 34px 26px 32px / 32px 26px 34px 28px; padding: 32px; overflow: hidden; }
+.demo-a .big { font: 800 clamp(56px, 9vw, 128px)/1 var(--font-family); letter-spacing: -.035em; }
+.demo-a dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin-top: 24px; align-items: baseline; }
+.demo-a dd { font: 600 26px/1.3 var(--font-family); }
+.reasons p + p { margin-top: 14px; }
+.drops { margin-top: 36px; }
+.drops > div { display: grid; grid-template-columns: 220px minmax(0, 76ch); gap: 24px; padding: 12px 0; border-top: 1px solid var(--line); }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 16px; align-items: center; }
+.controls .gap { width: 16px; }
+.shell { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; }
+.app { transform-origin: 0 0; background: var(--sheet); }
+.app .field { background: var(--field-critical); padding: 18px 32px 26px; }
+.app .bar { display: flex; gap: 16px; align-items: center; }
+.app .bar .t-label { padding-left: 16px; border-left: 1px solid var(--route); }
+.app .h { margin-top: 22px; }
+.app .sub { margin-top: 8px; }
+.flow { display: flex; align-items: center; margin-top: 34px; }
+.flow .pebble { flex: none; display: flex; align-items: center; height: 60px; padding: 0 22px; border-radius: 26px 22px 28px 20px / 24px 28px 20px 26px; background: var(--surface); }
+.flow .pebble.bad { box-shadow: inset 0 0 0 2px var(--critical); }
+.flow .run { flex: 1; text-align: center; border-bottom: 2px solid var(--route); transform: translateY(-50%); padding-bottom: 5px; white-space: nowrap; }
+.app .under { padding: 24px 32px 32px; }
+.app .card { background: var(--card-critical); border: 1px solid var(--edge-critical); border-radius: 16px; padding: 20px 24px; }
+.app .card .say { margin-top: 10px; }
+.app .facts { display: flex; flex-wrap: wrap; gap: 14px 48px; margin-top: 18px; }
+.app .ids2 { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--edge-critical); }
+
+pre { margin: 16px 0 0; padding: 20px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; font: var(--font-code) var(--font-family); font-feature-settings: var(--feature-code); white-space: pre-wrap; }
+footer { padding-block: 64px; }
+@media (max-width: 900px) { .band, .why { grid-template-columns: 1fr; } .drops > div { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+
+<!-- 값의 원본. 페이지의 글자가 여기서 나온다. -->
+<script type="application/json" id="tokens">
+{
+  "font": {
+    "family": "\"Wanted Sans Variable\", \"Wanted Sans\", \"Segoe UI\", \"Apple SD Gothic Neo\", \"Malgun Gothic\", sans-serif",
+    "headline": "800 56px/1.16", "section": "800 26px/1.3", "title": "700 20px/1.4", "number": "800 30px/1.2",
+    "body": "400 15px/1.6", "label": "600 14px/1.4", "small": "500 13px/1.5", "code": "500 14px/1.5", "wordmark": "800 20px/1"
+  },
+  "font-narrow": {
+    "headline": "800 44px/1.18", "section": "800 24px/1.3", "title": "700 19px/1.4", "number": "800 26px/1.2"
+  },
+  "font-wide": {
+    "headline": "800 68px/1.14", "section": "800 28px/1.3", "title": "700 22px/1.4", "number": "800 34px/1.2",
+    "body": "400 16px/1.6", "label": "600 15px/1.4", "small": "500 14px/1.5", "code": "500 15px/1.5", "wordmark": "800 22px/1"
+  },
+  "tracking": {
+    "headline": "-0.03em", "title": "-0.015em", "number": "-0.02em", "body": "0", "label": "0", "small": "0", "code": "0", "wordmark": "-0.025em"
+  },
+  "feature": {
+    "display": "normal", "text": "\"ss07\"", "code": "\"ss06\", \"zero\""
+  }
+}
+</script>
+</head>
+<body>
+<div class="wrap top">
+  <div>
+    <h1 class="t-section">StackMooa 글꼴 겨루기</h1>
+    <p>같은 문장을 다섯 조합으로 조판한다. 추천은 <b>Wanted Sans 한 벌</b>이다. 헤드라인은 38px에서 56px로 키우고 굵기를 700에서 800으로 올린다.</p>
+  </div>
+  <div class="controls" style="margin:0"><button id="theme" type="button" aria-pressed="false">어두운 화면</button><span id="loaded" class="t-small soft" role="status">글꼴을 확인하고 있다</span></div>
+</div>
+
+<section id="bands" aria-label="헤드라인 비교"></section>
+
+<div class="wrap">
+  <section class="block">
+    <h2 class="t-section">앱 글로 견준다</h2>
+    <p>열은 조합, 행은 쓰임이다. 카드 제목, 큰 숫자, 워드마크는 표제 글꼴로, 나머지는 본문 글꼴로 짰다. 크기는 모두 같다. 13px 글만 추천안대로 Wanted Sans 500, Pretendard 400이라 굵기가 다르다. 확대 그림에는 글꼴 기능이 걸리지 않아 a가 둥글게 나온다.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="역할별 비교표"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section class="block">
+    <h2 class="t-section">재서 확인한 것</h2>
+    <p>첫 표는 페이지를 연 브라우저에서 바로 잰 값이다. <span class="t-code">document.fonts.check</span>는 없는 글꼴에도 참을 돌려줘서 쓰지 않는다. FontFace가 실제로 받아졌는지, 대체 글꼴을 바꿔도 글자 폭이 그대로인지를 함께 본다.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="측정값"><table class="data" id="measure"></table></div>
+    <div class="scroll" tabindex="0" role="region" aria-label="배포 정보"><table class="data">
+      <thead><tr><th>글꼴</th><th>라이선스</th><th>버전</th><th>굵기</th><th>한글 음절</th><th>웹폰트 파일(WOFF2)</th><th>출처</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Wanted Sans</th><td class="n">OFL 1.1</td><td class="n">1.003</td><td class="n">가변 400–1000</td><td class="n">11,172</td><td>1,289,292바이트, 한 파일</td><td><a href="https://github.com/wanteddev/wanted-sans">저장소</a>, <a href="https://github.com/wanteddev/wanted-sans/blob/HEAD/documentation/features/README.md">기능 문서</a>, <a href="https://www.jsdelivr.com/package/npm/wanted-sans">jsDelivr</a></td></tr>
+        <tr><th scope="row">Pretendard</th><td class="n">OFL 1.1</td><td class="n">1.309</td><td class="n">가변 45–930</td><td class="n">11,172</td><td>2,057,688바이트, 한 파일</td><td><a href="https://github.com/orioncactus/pretendard">저장소</a>, <a href="https://www.jsdelivr.com/package/npm/pretendard">jsDelivr 1.3.9</a></td></tr>
+        <tr><th scope="row">LINE Seed Sans KR</th><td class="n">OFL 1.1</td><td class="n">1.000</td><td class="n">고정 3단계</td><td class="n">11,172</td><td>463,480바이트, 700 한 굵기</td><td><a href="https://seed.line.me/index_kr.html">LINE Seed</a>, <a href="https://www.jsdelivr.com/package/npm/@fontsource/line-seed-sans-kr">Fontsource 5.2.1</a></td></tr>
+        <tr><th scope="row">Kakao Big Sans</th><td class="n">OFL 1.1</td><td class="n">2.002</td><td class="n">고정 3단계</td><td class="n">11,172</td><td>330,852바이트, 800 한 굵기</td><td><a href="https://github.com/kakao/kakao-font">저장소</a>, <a href="https://www.jsdelivr.com/package/npm/@fontsource/kakao-big-sans">Fontsource 5.2.1</a></td></tr>
+        <tr><th scope="row">Hahmlet</th><td class="n">OFL 1.1</td><td class="n">1.002</td><td class="n">가변 100–900</td><td class="n">2,788</td><td>한 파일로 된 것은 찾지 못했다. 원본 TTF 3,559,144바이트</td><td><a href="https://github.com/google/fonts/tree/main/ofl/hahmlet">Google Fonts 저장소</a></td></tr>
+      </tbody></table></div>
+    <p class="t-small soft">버전은 글꼴 파일 안에 적힌 값, 한글 음절은 글꼴의 문자표에서 U+AC00–D7A3을 센 값이다. 현대 한글 전체는 11,172자다. Pretendard를 함께 쓰는 조합은 두 파일의 크기를 더해야 한다.</p>
+    <p>읽는 법은 이렇다. 어느 글꼴이든 한글이 대문자보다 1.2배쯤 커서 섞어 써도 줄이 고르다. 칠해진 넓이는 Pretendard 700이 한글과 라틴에서 가장 비슷하고, Wanted Sans 800은 한글이 6%p 더 진하다. 한국어 문장이 주인공인 화면이라 이 차이는 받아들인다. 다섯 글꼴 모두 힌팅 정보가 없어 13px 획은 회색으로 번진다. 그래서 작은 글의 굵기를 400에서 500으로 올린다.</p>
+  </section>
+
+  <section class="block">
+    <h2 class="t-section">Wanted Sans로 간다</h2>
+    <div class="why">
+      <div class="demo-a">
+        <div class="big">Mooa</div>
+        <p style="margin-top:16px">표제의 a는 둥근 한 덩이다. 그래서 M 뒤에 비슷한 돌 세 개가 놓인다.</p>
+        <dl>
+          <dt class="t-small soft">표제</dt><dd>Data API 10lI</dd>
+          <dt class="t-small soft">본문 ss07</dt><dd style="font-feature-settings:var(--feature-text)">Data API 10lI</dd>
+          <dt class="t-small soft">식별자 ss06, zero</dt><dd style="font-feature-settings:var(--feature-code)">Data API 10lI</dd>
+        </dl>
+      </div>
+      <div class="reasons">
+        <p><b>워드마크와 화면이 한 목소리를 낸다.</b> 표제에서는 둥근 a, 작은 글에서는 읽기 쉬운 두 층 a를 쓴다. 파일을 더하지 않고 글꼴 기능으로 바꾼다.</p>
+        <p><b>코드 글꼴이 따로 필요 없다.</b> 테이블 이름에 ss06과 zero를 켜면 1, l, I의 모양이 달라지고 0에 빗금이 생긴다.</p>
+        <p><b>숫자가 흔들리지 않는다.</b> tnum이 있어 값이 바뀌어도 자리가 맞는다. 헤드라인 문장 속 숫자만 제 폭으로 두어 1 옆이 벌어지지 않게 한다. LINE Seed와 Kakao Big은 이 기능이 없고 기본 숫자의 폭도 서로 다르다.</p>
+        <p><b>앱이 가벼워진다.</b> 지금 쓰는 Pretendard 한 파일보다 768KB 작다. 한글 11,172자를 모두 담아 사용자가 지은 서비스 이름도 빠지지 않는다.</p>
+        <p><b>얻지 못하는 것도 있다.</b> 한글은 Pretendard와 같은 본고딕에서 나와 뼈대가 거의 같다. 한국어 화면의 새 인상은 글꼴보다 크기와 굵기에서 나온다. 글꼴의 개성은 라틴, 숫자, 워드마크에서 드러난다.</p>
+      </div>
+    </div>
+    <div class="drops">
+      <div><b>Pretendard</b><span>작은 라틴은 가장 크고 또렷하다. 다만 Inter에서 온 라틴이라 워드마크와 숫자에 표정이 적다. Wanted Sans에 문제가 생기면 돌아갈 자리다.</span></div>
+      <div><b>LINE Seed + Pretendard</b><span>둥근 라틴이 돌과 잘 맞는다. 표제에 쓸 굵기가 700에서 끝나고 tnum이 없다. 다른 회사의 전용 서체라는 인상도 따라온다.</span></div>
+      <div><b>Kakao Big + Pretendard</b><span>한글이 넓고 단단하다. 800인데도 Wanted Sans 800보다 가늘어 보이고, 쉼표가 짧은 막대라 1,204가 낯설다. tnum이 없다.</span></div>
+      <div><b>Hahmlet + Pretendard</b><span>돌에 새긴 듯한 획으로 가장 개성 있다. 한글이 2,788자뿐이라 서비스 이름에 드문 글자가 있으면 그 글자만 다른 글꼴로 바뀐다. 급한 경고를 읽기에는 산세리프가 낫다고 판단했다.</span></div>
+      <div><b>예선에서 뺀 것</b><span><a href="https://github.com/sun-typeface/SUIT">SUIT</a>와 <a href="https://github.com/sun-typeface/SUITE">SUITE</a>는 한글이 2,668자다. 파일 안의 임베딩 표시(fsType)도 4로 제한돼 있어 OFL 문구와 어긋난다. <a href="https://github.com/Freesentation/paperlogy">Paperlogy</a>는 저장소에서 라이선스 표시를 확인하지 못했다. 나눔스퀘어 네오는 공식 웹폰트 제공처를 찾지 못했다. <a href="https://github.com/IBM/plex">IBM Plex Sans KR</a>과 <a href="https://github.com/42dot/Asta-Sans">Asta Sans</a>는 글자 구분이 좋지만 표제의 힘이 약했다.</span></div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2 class="t-section">창 폭에 따른 타입 스케일</h2>
+    <p>폭 1280에서 헤드라인은 카드 제목의 2.8배다. 멀리서는 한 문장만 읽히고, 다가가면 카드가 읽힌다.</p>
+    <div class="controls" id="mock-controls">
+      <button type="button" data-w="960" aria-pressed="false">960</button><button type="button" data-w="1280" aria-pressed="true">1280</button><button type="button" data-w="1600" aria-pressed="false">1600</button><span class="gap"></span>
+      <button type="button" data-set="new" aria-pressed="true">추천</button><button type="button" data-set="old" aria-pressed="false">지금</button><span class="gap"></span>
+      <button type="button" data-lang="ko" aria-pressed="true">한국어</button><button type="button" data-lang="en" aria-pressed="false">English</button>
+    </div>
+    <div class="shell"><div class="app" id="app"></div></div>
+    <p class="t-small soft" id="mock-note" style="margin-top:10px"></p>
+    <div class="scroll" tabindex="0" role="region" aria-label="타입 스케일"><table class="data" id="scale"></table></div>
+    <h3 class="t-title" style="margin-top:40px">긴 헤드라인의 줄 수</h3>
+    <div class="scroll" style="margin-top:8px" tabindex="0" role="region" aria-label="긴 문장의 줄 수"><table class="data" id="fit"></table></div>
+  </section>
+
+  <section class="block">
+    <h2 class="t-section">옮길 때 지킬 것</h2>
+    <div class="drops" style="margin-top:20px">
+      <div><b>숫자 폭이 지금 풀려 있다</b><span>base.css는 body에만 tabular-nums를 준다. 그런데 <span class="t-code">font:</span> 축약 속성은 이 값을 normal로 되돌린다. 카드의 큰 숫자, 시각, 요청 수가 모두 여기 걸린다. 역할마다 font 다음 줄에 자간, 숫자 폭, 기능을 다시 적는다. 헤드라인과 워드마크를 뺀 모든 역할이 tabular-nums다. <span id="reset-check" class="soft"></span></span></div>
+      <div><b>흐름도 글자는 창과 함께 줄어든다</b><span>stage.js는 흐름도를 최소 0.66배까지 줄인다. 폭 960에서는 0.8배라 돌 이름 14px이 11.2px, 요청 수 13px이 10.4px로 보인다. 배율을 <span class="t-code">--stage-scale</span>로 넘기고 돌 이름은 <span class="t-code">max(14px, 13px / 배율)</span>, 요청 수는 <span class="t-code">max(13px, 12px / 배율)</span>로 정한다. 돌 안의 여백은 레이아웃과 함께 맞춘다.</span></div>
+      <div><b>창 폭 기준</b><span>font-narrow는 1119px 이하, font-wide는 1520px 이상에서 덮어쓴다. 빠진 역할은 font 값을 그대로 쓴다. build-design.ts는 아직 미디어 쿼리를 만들지 않으므로 이 두 묶음과 tracking, feature를 읽게 고쳐야 한다.</span></div>
+      <div><b>한글 줄바꿈</b><span><span class="t-code">word-break: keep-all</span>과 <span class="t-code">overflow-wrap: anywhere</span>를 함께 쓴다. 헤드라인에는 <span class="t-code">text-wrap: balance</span>를 더해 한 단어만 남는 줄을 막는다.</span></div>
+      <div><b>파일 넣기</b><span>공식 WantedSansVariable.woff2를 고치지 않고 OFL.txt와 함께 넣는다. Wanted Sans는 예약된 이름이라 글자를 솎거나 고친 파일은 이름을 바꿔야 한다. 한자와 일본어는 들어 있지 않아 시스템 글꼴로 보인다.</span></div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2 class="t-section">tokens.json에 옮길 값</h2>
+    <p>font는 지금과 같은 꼴이고 폭 1280의 값이다.</p>
+    <button type="button" id="copy" style="margin-top:16px">JSON 복사</button> <span id="copied" class="t-small soft" role="status"></span>
+    <pre id="json"></pre>
+  </section>
+  <footer class="t-small soft">2026-12-22에 확인했다. 확인하지 못한 것: macOS 화면, WebView2 안에서의 렌더링, 배율 125%와 150%의 Windows 화면, 글꼴을 넣은 설치 파일의 크기.</footer>
+</div>
+
+<script>
+const T = JSON.parse(document.getElementById("tokens").textContent);
+const OLD = { font: { family: '"Pretendard Variable", "Malgun Gothic", sans-serif', headline: "700 38px/1.25", section: "700 24px/1.35", title: "700 19px/1.4", number: "700 20px/1.35", body: "400 15px/1.6", label: "600 14px/1.4", small: "400 13px/1.5", code: "600 14px/1.4", wordmark: "700 18px/1" }, tracking: { headline: "-.025em", title: "-.01em", number: "0", body: "0", label: "0", small: "0", code: "0", wordmark: "-.01em" }, feature: { display: "normal", text: "normal", code: "normal" } };
+const NARROW_MAX = 1119, WIDE_MIN = 1520;
+const $ = (id) => document.getElementById(id);
+const fontsAt = (set, width) => ({ ...set.font, ...(width <= NARROW_MAX ? set["font-narrow"] : width >= WIDE_MIN ? set["font-wide"] : {}) });
+function applyTo(element, set, width) {
+  const groups = { font: fontsAt(set, width), tracking: set.tracking, feature: set.feature };
+  for (const [group, values] of Object.entries(groups)) for (const [name, value] of Object.entries(values)) element.style.setProperty(`--${group}-${name}`, value);
+}
+applyTo(document.documentElement, T, 1280);
+
+// ── 겨루는 조합 ───────────────────────────────────────────
+const P = "'Pretendard Variable'", W = "'Wanted Sans Variable'";
+const SETS = [
+  { name: "Pretendard", note: "지금 쓰는 기준, 700", d: P, dw: 700, tw: 700, b: P },
+  { name: "Wanted Sans", note: "한 벌, 표제 800", pick: true, d: W, dw: 800, tw: 700, b: W },
+  { name: "LINE Seed + Pretendard", note: "표제 700", d: "'LINE Seed Sans KR'", dw: 700, tw: 700, b: P },
+  { name: "Kakao Big + Pretendard", note: "표제 800", d: "'Kakao Big Sans'", dw: 800, tw: 800, b: P },
+  { name: "Hahmlet + Pretendard", note: "표제 800", d: "'Hahmlet'", dw: 800, tw: 700, b: P },
+];
+const vars = (s) => `--d:${s.d};--dw:${s.dw};--tw:${s.tw};--b:${s.b};--tf:${s.pick ? "'ss07'" : "normal"};--idf:${s.pick ? "'ss06','zero'" : "normal"}`;
+const half = (s, light) => `<div class="half" data-mode="${light ? "light" : "dark"}"><div class="who">${light ? `<b class="t-title">${s.name}</b><span class="t-small soft">${s.note}</span>${s.pick ? '<span class="t-label pick">추천</span>' : ""}` : ""}</div><p class="disp ko">${light ? "방금 배포한 뒤부터 에러가 늘었어요" : "지금은 괜찮아요<br>139 ms, 1,204, 23%"}</p><p class="disp en" lang="en">${light ? "Errors went up right after your deploy" : "Everything looks fine"}</p></div>`;
+$("bands").innerHTML = SETS.map((s) => `<div class="band" data-name="${s.name}" style="${vars(s)}">${half(s, true)}${half(s, false)}</div>`).join("");
+
+const ICON = { fn: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>', api: '<path d="M4 9h15l-4-4M20 15H5l4 4"/>', db: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.700 3 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3 3 7 3s7-1.300 7-3"/>' };
+const stone = (icon, text) => `<span class="stone"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>${text}</span>`;
+const smallWeight = (s) => (s.pick ? 500 : 400);
+const ROWS = [
+  ["워드마크", () => '<div class="wm">StackMooa</div>'],
+  ["돌 이름", () => `<div>${stone("fn", "서버 함수")}<br>${stone("api", "Data API")}<br>${stone("db", "데이터베이스")}</div>`],
+  ["카드", () => '<div class="minicard"><b>누구나 읽고 쓸 수 있는 테이블이 2개 있어요</b><p>행 보안(RLS)이 꺼져 있어서, 사이트에 공개된 키만 있으면 내용을 고칠 수 있어요.</p></div>'],
+  ["큰 숫자", () => '<div class="nums"><span>23%</span><span>1,204</span><span>1,111</span><span>139 ms</span></div>'],
+  ["식별자", () => '<div class="ids">public.order_memos<br>api/checkout-v10l<i>0O 1lI rn m</i></div>'],
+  ["13px, 아래는 5배 확대", (s) => `<div style="font-size:13px;line-height:1.5;font-weight:${smallWeight(s)}" class="soft">오후 3:01 새 배포가 연결됐어요. Data API 응답 139 ms</div><canvas class="px" data-font="${s.b}" data-weight="${smallWeight(s)}" role="img" aria-label="13픽셀 글자를 5배로 확대한 그림"></canvas>`],
+];
+$("matrix").innerHTML = `<thead><tr><th></th>${SETS.map((s) => `<th scope="col" class="t-label">${s.name}</th>`).join("")}</tr></thead><tbody>${ROWS.map(([label, draw]) => `<tr><th scope="row">${label}</th>${SETS.map((s) => `<td style="${vars(s)}">${draw(s)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+
+// ── 측정 ──────────────────────────────────────────────────
+const pen = document.createElement("canvas").getContext("2d");
+const measure = (font, text) => { pen.font = font; return pen.measureText(text); };
+const bare = (family) => family.replaceAll(/["']/g, "");
+/** 받아진 FontFace가 있고, 대체 글꼴을 바꿔도 폭이 같아야 진짜로 그려진 것이다. */
+function reallyLoaded(family, weight) {
+  const face = [...document.fonts].some((one) => bare(one.family) === bare(family) && one.status === "loaded");
+  const text = "방금 배포한 Errors 1,204";
+  return face && measure(`${weight} 40px ${family}, monospace`, text).width === measure(`${weight} 40px ${family}, serif`, text).width;
+}
+function digitSpread(family, weight) {
+  const probe = document.createElement("span");
+  probe.style.cssText = `position:absolute;visibility:hidden;font:${weight} 100px ${family};font-variant-numeric:tabular-nums;letter-spacing:0;font-feature-settings:normal`;
+  document.body.append(probe);
+  const widths = [..."0123456789"].map((digit) => { probe.textContent = digit; return probe.getBoundingClientRect().width; });
+  probe.remove();
+  return Math.max(...widths) - Math.min(...widths);
+}
+/** 획의 진하기: 글자 상자 가운데 칠해진 넓이의 비율 */
+function density(font, text) {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 1500, height: 280 });
+  const c = canvas.getContext("2d", { willReadFrequently: true });
+  c.font = font; c.fillText(text, 20, 200);
+  const pixels = c.getImageData(0, 0, 1500, 280).data;
+  let sum = 0;
+  for (let i = 3; i < pixels.length; i += 4) sum += pixels[i] / 255;
+  const box = c.measureText(text);
+  return Math.round(100 * sum / (box.width * (box.actualBoundingBoxAscent + box.actualBoundingBoxDescent)));
+}
+function drawMeasures() {
+  const rows = SETS.map((s) => {
+    const font = `${s.dw} 200px ${s.d}`;
+    const [hangul, cap, x] = ["를", "H", "x"].map((text) => measure(font, text));
+    const spread = digitSpread(s.d, s.dw);
+    return `<tr><th scope="row">${bare(s.d).replace(" Variable", "")} ${s.dw}</th><td>${reallyLoaded(s.d, s.dw) ? "예" : "<b>아니요. 이 행은 무시한다</b>"}</td><td>${((hangul.actualBoundingBoxAscent + hangul.actualBoundingBoxDescent) / cap.actualBoundingBoxAscent).toFixed(2)}배</td><td>${(x.actualBoundingBoxAscent / cap.actualBoundingBoxAscent).toFixed(2)}배</td><td>${density(font, "배포한 뒤부터")}% / ${density(font, "Errors after")}%</td><td>${spread < .05 ? "0px, 고르다" : `${spread.toFixed(1)}px, 흔들린다`}</td></tr>`;
+  });
+  $("measure").innerHTML = `<thead><tr><th>표제 글꼴</th><th>실제로 받음</th><th>대문자에 견준 한글 키</th><th>대문자에 견준 소문자 키</th><th>칠해진 넓이, 한글 / 라틴</th><th>숫자 폭 차이(100px에서)</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+}
+function drawPixels() {
+  const style = getComputedStyle(document.documentElement);
+  document.querySelectorAll("canvas.px").forEach((canvas) => {
+    canvas.width = 40; canvas.height = 34; canvas.style.width = "200px";
+    const c = canvas.getContext("2d");
+    c.fillStyle = style.getPropertyValue("--surface"); c.fillRect(0, 0, 40, 34);
+    c.fillStyle = style.getPropertyValue("--ink-soft");
+    c.font = `${canvas.dataset.weight} 13px ${canvas.dataset.font}`;
+    c.fillText("늘었어", 2, 14); c.fillText("ap10lI", 2, 29);
+  });
+}
+
+// ── 화면에 얹어 보기 ──────────────────────────────────────
+const COPY = {
+  ko: { service: "데모 가게", checked: "마지막 확인 10초 전", head: "방금 배포한 뒤부터 에러가 늘었어요", detail: "미리 챙길 일이 1개 있어요", nodes: ["사용자", "사이트", "서버 함수", "데이터베이스"], per: ["분당 12건", "분당 12건", "분당 10건"], say: "서버 함수로 온 요청 넷 가운데 하나가 실패해요. 이전 배포로 되돌리면 멈출 수 있어요.", facts: [["지금 에러율", "23%"], ["받은 요청", "1,204"], ["응답 시간", "139 ms"]], id: "관련 테이블" },
+  en: { service: "Demo shop", checked: "Checked 10 seconds ago", head: "Errors went up right after your deploy", detail: "1 thing to take care of", nodes: ["Users", "Site", "Functions", "Database"], per: ["12 per min", "12 per min", "10 per min"], say: "About one in four requests to your functions is failing. Rolling back to the previous deploy may stop it.", facts: [["Error rate now", "23%"], ["Requests", "1,204"], ["Response time", "139 ms"]], id: "Related table" },
+};
+const query = new URLSearchParams(location.search);
+let mock = { w: [960, 1600].includes(Number(query.get("w"))) ? Number(query.get("w")) : 1280, set: query.get("set") === "old" ? "old" : "new", lang: query.get("lang") === "en" ? "en" : "ko" };
+function drawMock() {
+  const app = $("app"), t = COPY[mock.lang];
+  applyTo(app, mock.set === "new" ? T : OLD, mock.w);
+  app.lang = mock.lang; app.style.width = `${mock.w}px`;
+  const flow = t.nodes.map((node, i) => `${i ? `<span class="run t-small">${t.per[i - 1]}</span>` : ""}<span class="pebble t-label${i === 2 ? " bad" : ""}">${node}</span>`).join("");
+  const facts = t.facts.map(([name, value]) => `<div><dt class="t-small soft">${name}</dt><dd class="t-number">${value}</dd></div>`).join("");
+  app.innerHTML = `<div class="field"><div class="bar"><span class="t-wordmark">StackMooa</span><span class="t-label">${t.service}</span><span class="t-small soft">${t.checked}</span></div><p class="t-headline h">${t.head}</p><p class="t-body soft sub">${t.detail}</p><div class="flow">${flow}</div></div><div class="under"><div class="card"><p class="t-title">${t.head}</p><p class="t-body say">${t.say}</p><dl class="facts">${facts}</dl><p class="ids2"><span class="t-small soft">${t.id}</span> <span class="t-code">public.order_memos</span></p></div></div>`;
+  const shell = app.parentElement, scale = Math.min(1, shell.parentElement.clientWidth / mock.w);
+  app.style.transform = `scale(${scale})`;
+  shell.style.maxWidth = `${mock.w}px`; shell.style.height = `${app.offsetHeight * scale}px`;
+  $("mock-note").textContent = `창 폭 ${mock.w}px. ${scale < 1 ? `자리에 맞춰 ${Math.round(scale * 100)}%로 줄여 보인다.` : "실제 크기다."}`;
+  document.querySelectorAll("#mock-controls button").forEach((button) => {
+    const { w, set, lang } = button.dataset;
+    button.setAttribute("aria-pressed", String(Number(w) === mock.w || set === mock.set || lang === mock.lang));
+  });
+}
+$("mock-controls").addEventListener("click", ({ target }) => {
+  if (target.tagName !== "BUTTON") return;
+  const { w, set, lang } = target.dataset;
+  mock = { ...mock, ...(w && { w: Number(w) }), ...(set && { set }), ...(lang && { lang }) };
+  drawMock();
+});
+
+const ROLES = [["headline", "headline", "display", "창의 한 문장", "지금은 괜찮아요"], ["section", "title", "display", "문서와 큰 화면의 제목", "오늘 있었던 일"], ["title", "title", "text", "카드와 구역의 제목", "테이블이 2개 있어요"], ["number", "number", "display", "근거 숫자", "1,204"], ["body", "body", "text", "카드 설명", "이전 배포로 되돌려요"], ["label", "label", "text", "돌 이름, 버튼", "서버 함수"], ["small", "small", "text", "시각, 범례, 요청 수", "오후 3:01"], ["code", "code", "code", "테이블과 함수 이름", "public.order_memos"], ["wordmark", "wordmark", "display", "워드마크", "StackMooa"]];
+$("scale").innerHTML = `<thead><tr><th>보기(1280)</th><th>역할</th><th>960</th><th>1280</th><th>1600</th><th>자간</th><th>기능</th></tr></thead><tbody>${ROLES.map(([role, track, feature, use, sample]) => `<tr><td><span class="t-${role}" style="white-space:nowrap">${sample}</span></td><th scope="row">${role}<br><span class="soft" style="font-weight:500">${use}</span></th>${[960, 1280, 1600].map((w) => `<td class="n">${fontsAt(T, w)[role]}</td>`).join("")}<td class="n">${T.tracking[track]}</td><td class="n">${feature === "display" ? "없음(둥근 a)" : T.feature[feature].replaceAll('"', "")}</td></tr>`).join("")}</tbody>`;
+
+const LONG = [["ko", "로그인하지 않은 사람도 관리자 권한으로 도는 함수 12개를 실행할 수 있어요"], ["ko", "새 배포가 연결됐어요. 문제가 생기는지 지켜볼게요"], ["en", "Anyone, even signed out, can run 12 functions with admin rights"], ["en", "A new deploy is live. We're watching for problems"]];
+const SIDE_PADDING = 64;
+function linesAt(text, width) {
+  const probe = document.createElement("p");
+  probe.className = "t-headline"; probe.textContent = text;
+  probe.style.cssText = `position:absolute;visibility:hidden;width:${width - SIDE_PADDING}px`;
+  applyTo(probe, T, width); document.body.append(probe);
+  const count = Math.round(probe.offsetHeight / parseFloat(getComputedStyle(probe).lineHeight));
+  probe.remove();
+  return count;
+}
+function drawFit() {
+  $("fit").innerHTML = `<thead><tr><th>문장</th><th>960</th><th>1280</th><th>1600</th></tr></thead><tbody>${LONG.map(([lang, text]) => `<tr><td lang="${lang}">${text}</td>${[960, 1280, 1600].map((w) => `<td class="n">${linesAt(text, w)}줄</td>`).join("")}</tr>`).join("")}</tbody>`;
+}
+function checkReset() {
+  const probe = document.createElement("span");
+  probe.style.cssText = "font-variant-numeric:tabular-nums;font:700 20px sans-serif";
+  document.body.append(probe);
+  $("reset-check").textContent = `이 브라우저에서 tabular-nums 뒤에 font를 적고 읽은 값은 ${getComputedStyle(probe).fontVariantNumeric}이다.`;
+  probe.remove();
+}
+
+// ── 조작과 시작 ───────────────────────────────────────────
+$("json").textContent = $("tokens").textContent.trim();
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("json").textContent); $("copied").textContent = "복사했다"; }
+  catch { getSelection().selectAllChildren($("json")); $("copied").textContent = "복사가 막혀 있어 글을 선택해 두었다. Ctrl+C를 누른다"; }
+});
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("theme").setAttribute("aria-pressed", String(dark));
+  drawPixels();
+}
+$("theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme !== "dark"));
+addEventListener("resize", drawMock);
+
+(async () => {
+  drawMock(); setTheme(query.get("theme") === "dark");
+  const wants = [...new Set(SETS.flatMap((s) => [`${s.dw} 20px ${s.d}`, `400 20px ${s.b}`]))];
+  const results = await Promise.allSettled(wants.map((font) => document.fonts.load(font, document.body.textContent)));
+  await document.fonts.ready;
+  results.filter((one) => one.status === "rejected").forEach((one) => console.warn("글꼴을 받지 못했다", one.reason));
+  const missing = SETS.filter((s) => !reallyLoaded(s.d, s.dw) || !reallyLoaded(s.b, 400));
+  missing.forEach((s) => document.querySelector(`[data-name="${s.name}"]`).classList.add("failed"));
+  $("loaded").textContent = missing.length ? `받지 못한 글꼴이 있어 비교에서 가렸다: ${missing.map((s) => s.name).join(", ")}` : "글꼴 다섯 종을 모두 받아 그렸다";
+  drawMeasures(); drawPixels(); drawFit(); drawMock(); checkReset();
+})();
+</script>
+</body>
+</html>

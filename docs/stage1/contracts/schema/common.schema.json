@@ -1,0 +1,473 @@
+{
+  "$comment": "src-tauri/src/contracts/common.rs에서 만든 파일. 직접 고치지 않는다.",
+  "$defs": {
+    "Capability": {
+      "description": "이 항목을 감시할 수 있는가(C-7). 켜짐 / 준비 필요 / 지원 안 됨 / 해당 없음",
+      "enum": [
+        "on",
+        "needs_setup",
+        "unsupported",
+        "not_applicable"
+      ],
+      "type": "string"
+    },
+    "CheckId": {
+      "enum": [
+        "PC-5",
+        "PC-7",
+        "PC-10",
+        "PC-14",
+        "PC-15"
+      ],
+      "type": "string"
+    },
+    "Confidence": {
+      "description": "확인됨 / 의심",
+      "enum": [
+        "confirmed",
+        "suspected"
+      ],
+      "type": "string"
+    },
+    "DocLink": {
+      "additionalProperties": false,
+      "description": "\"공식 문서 열기\"가 여는 주소. 공급자의 문서와 상태 페이지, Postgres 문서만 쓴다.",
+      "properties": {
+        "labelKey": {
+          "type": "string"
+        },
+        "url": {
+          "pattern": "^https://(supabase\\.com/docs|vercel\\.com/docs|www\\.postgresql\\.org/docs|status\\.supabase\\.com|www\\.vercel-status\\.com)/",
+          "type": "string"
+        }
+      },
+      "required": [
+        "labelKey",
+        "url"
+      ],
+      "type": "object"
+    },
+    "EdgeId": {
+      "description": "연결선. 예: client>data_api@r2",
+      "pattern": "^[a-z_]+(@r[0-9]+)?>[a-z_]+(@r[0-9]+)?$",
+      "type": "string"
+    },
+    "GroupId": {
+      "description": "묶음. 예: supabase@r2",
+      "pattern": "^(vercel|supabase)@r[0-9]+$",
+      "type": "string"
+    },
+    "IsoTime": {
+      "description": "RFC 3339 시각. 항상 UTC(`Z`)로 적고, 화면에서만 현지 시각으로 바꾼다.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$",
+      "type": "string"
+    },
+    "ItemId": {
+      "enum": [
+        "IN-1",
+        "IN-2",
+        "IN-3",
+        "AP-4",
+        "DB-5",
+        "DB-6",
+        "DB-7",
+        "SB-1",
+        "SB-2",
+        "SB-3",
+        "SB-4",
+        "SB-5",
+        "SB-6",
+        "SB-7",
+        "SE-5",
+        "OP-1",
+        "OP-4"
+      ],
+      "type": "string"
+    },
+    "Label": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "이름표. 앱이 정한 이름은 번역 키로, 사용자의 이름(프로젝트 이름 등)은 글자로 넣는다."
+    },
+    "Message": {
+      "additionalProperties": false,
+      "description": "데이터에는 완성된 문장을 넣지 않는다. 번역 키와 값만 넣고, 화면과 알림이 locales/*.json으로 문장을 만든다.",
+      "properties": {
+        "key": {
+          "description": "locales/ko.json과 en.json에 모두 있어야 한다.",
+          "pattern": "^[a-z_]+(\\.[A-Za-z0-9_-]+)+$",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MessageParam"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "MessageParam": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "count"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "percent"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "times"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "ms"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "bytes"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "days"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "duration"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "time"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/IsoTime"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "message"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Message"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "node"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/NodeId"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "term"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "문장에 넣는 값. text: 밖에서 온 글자(테이블 이름, 로그 조각). 화면은 이스케이프하고, 밖으로 보낼 때는 가린다. percent: 0.042 → 4.2%. times: 2.4 → 2.4배. duration: 초 단위 길이. message: 문장 속의 문장. 예: 알림을 닫았어요: \"{title}\". node: 화면에서 노드 이름으로 바꾼다. term: 정해진 값의 이름. locales의 `term.<value>`로 바꾼다(예: timeout → 응답 없음)."
+    },
+    "Nature": {
+      "description": "지금 벌어진 일(사고)인가, 미리 챙길 일(예방)인가. 홈의 \"지금 괜찮아?\" 답이 달라진다.",
+      "enum": [
+        "incident",
+        "preventive"
+      ],
+      "type": "string"
+    },
+    "NodeId": {
+      "description": "노드. 예: data_api@r2",
+      "pattern": "^[a-z_]+(@r[0-9]+)?$",
+      "type": "string"
+    },
+    "Reading": {
+      "description": "이번에 값을 읽었는가. 못 읽으면 \"확인 불가\"",
+      "enum": [
+        "ok",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "Severity": {
+      "description": "정보 / 주의 / 위험 (A-5)",
+      "enum": [
+        "info",
+        "warning",
+        "critical"
+      ],
+      "type": "string"
+    },
+    "StatusReason": {
+      "description": "\"확인 불가\"·\"판단 불가\"·\"해당 없음\"에는 반드시 이유가 붙는다. no_new_data: 수집이 조용히 멈춰 새 값이 오지 않음(1-4). requests_stopped: 요청이 갑자기 끊김. no_rule: 실패는 보이는데 판단할 규칙이 없음. rule_off: 사용자가 규칙을 끔. site_blocks_probe: 로그인 벽이나 봇 차단에 막혀 사이트가 열리는지 알 수 없음(10-3).",
+      "enum": [
+        "missing_permission",
+        "token_expired",
+        "token_invalid",
+        "rate_limited",
+        "quota_exceeded",
+        "provider_error",
+        "timeout",
+        "network_down",
+        "format_changed",
+        "app_was_off",
+        "pc_sleep",
+        "retention_expired",
+        "stream_gap",
+        "log_line_limit",
+        "no_new_data",
+        "low_traffic",
+        "warming_up",
+        "no_history",
+        "learning_baseline",
+        "requests_stopped",
+        "no_rule",
+        "rule_off",
+        "site_blocks_probe",
+        "no_functions",
+        "no_edge_functions",
+        "plan_not_free",
+        "plan_free",
+        "plan_unknown",
+        "no_recent_deploy",
+        "not_checked_yet"
+      ],
+      "type": "string"
+    },
+    "SystemId": {
+      "description": "감시 항목이 아닌 규칙: 감시가 끊김(A-6), Vercel 쪽 장애 가능성(A-11)",
+      "enum": [
+        "A-6",
+        "A-11"
+      ],
+      "type": "string"
+    },
+    "TargetId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NodeId"
+        },
+        {
+          "$ref": "#/$defs/EdgeId"
+        },
+        {
+          "$ref": "#/$defs/GroupId"
+        }
+      ],
+      "description": "노드, 연결선, 묶음 가운데 하나. @ 뒤의 r1, r2는 앱이 붙인 짧은 별명이다."
+    },
+    "Verdict": {
+      "description": "규칙이 내린 판단. 이상 없음 / 문제 있음 / 판단 불가 / 배우는 중 / 확인 불가 / 해당 없음",
+      "enum": [
+        "clear",
+        "firing",
+        "insufficient",
+        "learning",
+        "unavailable",
+        "not_applicable"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "common.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "db-5.connections-refused",
+      "source": "DB-5",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-5"],
+      "values": { "refused": {"metric": "db.errors", "agg": "sum", "windowSec": 600, "dims": {"sqlstate": "53300"}} },
+      "levels": [{"severity": "critical", "when": {"value": "refused", "gte": 5}, "forSec": 0}],
+      "recoverSec": 600,
+      "covers": ["db-7.connections", "sb-3.health"],
+      "title": { "key": "rule.db-5.connections-refused.title" },
+      "impact": { "key": "rule.db-5.connections-refused.impact" },
+      "evidence": [{"label": {"key": "evidence.db_refused"}, "value": {"type": "count", "value": "$refused"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_connections", "url": "https://supabase.com/docs/guides/database/connection-management"}],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "documented", "note": "SQLSTATE 53300. 10분에 5건은 추정" }
+    },
+    {
+      "id": "db-5.query-timeouts",
+      "source": "DB-5",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-5"],
+      "values": { "cancelled": {"metric": "db.errors", "agg": "sum", "windowSec": 600, "dims": {"sqlstate": "57014"}} },
+      "levels": [{"severity": "warning", "when": {"value": "cancelled", "gte": 10}, "forSec": 0}],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-5.query-timeouts.title" },
+      "impact": { "key": "rule.db-5.query-timeouts.impact" },
+      "evidence": [{"label": {"key": "evidence.db_timeouts"}, "value": {"type": "count", "value": "$cancelled"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_timeouts", "url": "https://supabase.com/docs/guides/database/postgres/timeouts"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "documented", "note": "SQLSTATE 57014. 10분에 10건은 추정" }
+    },
+    {
+      "id": "db-5.deadlocks",
+      "source": "DB-5",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-5"],
+      "values": { "deadlocks": {"metric": "db.errors", "agg": "sum", "windowSec": 600, "dims": {"sqlstate": "40P01"}} },
+      "levels": [{"severity": "warning", "when": {"value": "deadlocks", "gte": 3}, "forSec": 0}],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-5.deadlocks.title" },
+      "impact": { "key": "rule.db-5.deadlocks.impact" },
+      "evidence": [{"label": {"key": "evidence.deadlocks"}, "value": {"type": "count", "value": "$deadlocks"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.pg_locks", "url": "https://www.postgresql.org/docs/current/explicit-locking.html"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "documented", "note": "SQLSTATE 40P01. 10분에 3건은 추정" }
+    },
+    {
+      "id": "db-6.read-only",
+      "source": "DB-6",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-6"],
+      "alsoReads": ["DB-5"],
+      "values": {
+        "readOnly": { "fact": "db.read_only" },
+        "full": { "metric": "db.errors", "agg": "sum", "windowSec": 600, "dims": {"sqlstate": "53100"} }
+      },
+      "levels": [
+        {
+          "severity": "critical",
+          "when": { "any": [{"value": "readOnly", "eq": true}, {"value": "full", "gte": 1}] },
+          "forSec": 0
+        }
+      ],
+      "recoverSec": 600,
+      "covers": ["db-6.disk-filling", "db-6.free-quota"],
+      "title": { "key": "rule.db-6.read-only.title" },
+      "impact": { "key": "rule.db-6.read-only.impact" },
+      "evidence": [{"label": {"key": "evidence.status"}, "value": {"type": "term", "value": "read_only"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_size", "url": "https://supabase.com/docs/guides/platform/database-size"}],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "documented", "note": "readonly 값 또는 SQLSTATE 53100. 25006은 읽기 전용 거래에서 저장하려 해도 나므로(PostgREST의 GET) 상태를 다시 읽는 신호로만 쓴다. 무료 플랜은 디스크 95%에서 읽기 전용이 된다" }
+    },
+    {
+      "id": "db-6.disk-filling",
+      "source": "DB-6",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-6"],
+      "values": { "used": {"metric": "disk.used_ratio", "agg": "last", "windowSec": 172800} },
+      "levels": [
+        { "severity": "critical", "when": {"value": "used", "gte": 0.9}, "forSec": 0 },
+        { "severity": "warning", "when": {"value": "used", "gte": 0.8}, "forSec": 0 }
+      ],
+      "holdWhen": { "value": "used", "gte": 0.78 },
+      "recoverSec": 0,
+      "title": { "key": "rule.db-6.disk-filling.title", "params": {"used": {"type": "percent", "value": "$used"}} },
+      "impact": { "key": "rule.db-6.disk-filling.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.disk_used" },
+          "value": { "type": "percent", "value": "$used" },
+          "compare": { "label": {"key": "evidence.limit"}, "value": {"type": "percent", "value": 0.95} }
+        }
+      ],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_size", "url": "https://supabase.com/docs/guides/platform/database-size"}],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": true },
+      "basis": { "level": "documented", "note": "95%에서 읽기 전용(문서). 80%와 90%는 미리 알리려고 정한 값" }
+    },
+    {
+      "id": "db-6.free-quota",
+      "source": "DB-6",
+      "nature": "preventive",
+      "confidence": "suspected",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-6", "SB-2"],
+      "appliesWhen": { "value": "plan", "eq": "free" },
+      "notApplicableReason": "plan_not_free",
+      "values": { "plan": {"fact": "supabase.plan", "on": {"kind": "group.supabase"}}, "size": {"metric": "db.size_bytes", "agg": "last", "windowSec": 3600} },
+      "levels": [
+        { "severity": "critical", "when": {"value": "size", "gte": 524288000}, "forSec": 0 },
+        { "severity": "warning", "when": {"value": "size", "gte": 419430400}, "forSec": 0 }
+      ],
+      "holdWhen": { "value": "size", "gte": 408944640 },
+      "recoverSec": 0,
+      "title": { "key": "rule.db-6.free-quota.title" },
+      "impact": { "key": "rule.db-6.free-quota.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.db_size" },
+          "value": { "type": "bytes", "value": "$size" },
+          "compare": { "label": {"key": "evidence.limit"}, "value": {"type": "bytes", "value": 524288000} }
+        }
+      ],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.sb_size", "url": "https://supabase.com/docs/guides/platform/database-size" },
+        { "labelKey": "doc.sb_billing", "url": "https://supabase.com/docs/guides/platform/billing-faq" }
+      ],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": true },
+      "basis": { "level": "documented", "note": "조직 일평균 500MB(문서). 앱은 이 프로젝트의 크기만 보므로 의심으로 표시한다" }
+    },
+    {
+      "id": "db-7.cpu",
+      "source": "DB-7",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-7"],
+      "values": { "now": {"metric": "host.cpu_ratio", "agg": "avg", "windowSec": 300} },
+      "levels": [{"severity": "warning", "when": {"value": "now", "gte": 0.9}, "forSec": 300}],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-7.cpu.title" },
+      "impact": { "key": "rule.db-7.cpu.impact" },
+      "evidence": [{"label": {"key": "evidence.cpu"}, "value": {"type": "percent", "value": "$now"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_compute", "url": "https://supabase.com/docs/guides/platform/compute-and-disk"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "5분 평균 90% 이상이 5분 이어질 때(A-3의 예)" }
+    },
+    {
+      "id": "db-7.memory",
+      "source": "DB-7",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-7"],
+      "values": { "now": {"metric": "host.memory_free_ratio", "agg": "avg", "windowSec": 300} },
+      "levels": [{"severity": "warning", "when": {"value": "now", "lte": 0.1}, "forSec": 300}],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-7.memory.title" },
+      "impact": { "key": "rule.db-7.memory.impact" },
+      "evidence": [{"label": {"key": "evidence.memory_free"}, "value": {"type": "percent", "value": "$now"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_compute", "url": "https://supabase.com/docs/guides/platform/compute-and-disk"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "5분 평균 10% 이하가 5분 이어질 때" }
+    },
+    {
+      "id": "db-7.io",
+      "source": "DB-7",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-7"],
+      "values": { "now": {"metric": "host.io_busy_ratio", "agg": "avg", "windowSec": 300} },
+      "levels": [{"severity": "warning", "when": {"value": "now", "gte": 0.9}, "forSec": 600}],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-7.io.title" },
+      "impact": { "key": "rule.db-7.io.impact" },
+      "evidence": [{"label": {"key": "evidence.io_busy"}, "value": {"type": "percent", "value": "$now"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_compute", "url": "https://supabase.com/docs/guides/platform/compute-and-disk"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "5분 평균 90% 이상이 10분 이어질 때" }
+    },
+    {
+      "id": "db-7.connections",
+      "source": "DB-7",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-7"],
+      "values": { "used": {"metric": "db.connection_ratio", "agg": "avg", "windowSec": 300} },
+      "levels": [
+        { "severity": "critical", "when": {"value": "used", "gte": 0.95}, "forSec": 0 },
+        { "severity": "warning", "when": {"value": "used", "gte": 0.8}, "forSec": 300 }
+      ],
+      "recoverSec": 600,
+      "title": { "key": "rule.db-7.connections.title" },
+      "impact": { "key": "rule.db-7.connections.impact" },
+      "evidence": [{"label": {"key": "evidence.connections"}, "value": {"type": "percent", "value": "$used"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_connections", "url": "https://supabase.com/docs/guides/database/connection-management"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "documented", "note": "80%는 Supabase 문제 감지 가이드의 기준. 95%는 추정" }
+    }
+  ]
+}

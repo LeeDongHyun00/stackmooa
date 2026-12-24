@@ -1,0 +1,132 @@
+// 틀린 엔진이 시험에서 떨어지는가(7-1). 임시 폴더에 복사한 뒤 한 곳씩 일부러 틀리게 고쳐 장면을 돌린다. 저장소의 파일은 고치지 않는다.
+//   node mutants.ts   몇 분 걸린다. 하나라도 살아남으면 종료 코드 1로 끝난다.
+
+import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const AT_ONCE = 6; // 하나가 시험 파일 둘을 함께 돌린다
+const LIB = "scripts/stage1/lib/";
+
+interface Mutant { name: string; file: string; from: string; to: string }
+const MUTANTS: Mutant[] = [
+  { name: "요청이 끊기면 회복이라고 한다", file: `${LIB}engine.ts`, from: "if (open && rule.recoveredBySuccess && !sawSuccess(context, clearSince))", to: "if (Boolean(0) && open)" },
+  { name: "판단하지 못해도 괜찮다고 한다", file: `${LIB}verdict.ts`, from: 'return { verdict: entry.verdict, reason: entry.reason };', to: 'return { verdict: "clear", reason: null };' },
+  { name: "못 읽는 동안을 조용했던 시간으로 센다", file: `${LIB}engine.ts`, from: "if (isBlind) {", to: "if (isBlind && !open) {" },
+  { name: "수집이 멈춰도 마지막 상태를 믿는다", file: `${LIB}world.ts`, from: "if (!world.coverage.some(isExpired)) return world;", to: "if (world.coverage.length >= 0 || isExpired) return world;" },
+  { name: "평소를 1시간 칸으로 쌓는다", file: `${LIB}world.ts`, from: "export const USUAL_STEP_SEC = 1800;", to: "export const USUAL_STEP_SEC = 3600;" },
+  { name: "배포 앞뒤를 나누지 않는다", file: "docs/stage1/rules/checks.json", from: '"windowSec": 600, "split": {"at": "deploy", "side": "after"} },\n        "requests"', to: '"windowSec": 600 },\n        "requests"' },
+  { name: "꺼지기 전의 문제를 지금 일이라고 한다", file: `${LIB}engine.ts`, from: "if (!entry || now - entry.at <= PAUSED_SEC) return entry;", to: "if (!entry || now >= entry.at) return entry;" },
+  { name: "되풀이되는 문제를 열릴 때마다 알린다", file: `${LIB}engine.ts`, from: "export const REOPEN_SEC = 3600;", to: "export const REOPEN_SEC = -1;" },
+  { name: "정상화를 기다리지 않고 알린다", file: `${LIB}notify.ts`, from: "const SETTLED_SEC = [0, 1800, 3 * 3600];", to: "const SETTLED_SEC = [0, 0, 0];" },
+  { name: "이어받은 문제를 다시 알린다", file: `${LIB}notify.ts`, from: "    if (!from) return all;", to: "    if (from || !from) return all;" },
+  { name: "스테이징의 결과를 운영으로 읽는다", file: `${LIB}world.ts`, from: "    && splits.every((name) => one.dims?.[name] === undefined));", to: "    && splits.length >= 0);" },
+  { name: "확인했다는 답을 잊는다", file: `${LIB}engine.ts`, from: "  return isWorse ? null : ack.at;", to: "  return isWorse || ack ? null : ack;" },
+  { name: "나빠져도 답을 지키고 조용히 있다", file: `${LIB}engine.ts`, from: "  return isWorse ? null : ack.at;", to: "  return isWorse ? ack.at : ack.at;" },
+  { name: "뚝 끊긴 요청을 넘긴다", file: `${LIB}verdict.ts`, from: "if (hasStopped(input, target))", to: "if (Boolean(0) && hasStopped(input, target))" },
+  { name: "규칙이 없는 실패를 넘긴다", file: `${LIB}verdict.ts`, from: "if (hasUnruledFailure(input, target, kind, deciders.length > 0))", to: "if (Boolean(0) && hasUnruledFailure(input, target, kind, true))" },
+  { name: "표본이 모자라면 이상 없음으로 본다", file: `${LIB}engine.ts`, from: 'return result(enough === false ? "insufficient" : "unavailable");', to: 'return result(enough === false ? "clear" : "unavailable");' },
+  { name: "못 읽은 구간을 0으로 센다", file: `${LIB}world.ts`, from: "export const MIN_KNOWN_RATIO = 0.8;", to: "export const MIN_KNOWN_RATIO = 0;" },
+  { name: "4xx를 성공으로 센다", file: `${LIB}engine.ts`, from: ' - sum("http.client_errors")', to: "" },
+  { name: "덮던 문제가 닫히면 이어지는 문제도 숨긴다", file: `${LIB}engine.ts`, from: "  if (isStillHappening(input, state, finding)) return false;\n", to: "" },
+  { name: "4xx가 많으면 나아졌다고 하지 않는다", file: `${LIB}engine.ts`, from: "successes >= serverErrors", to: 'successes * 2 >= sum("http.requests")' },
+  { name: "끝난 에러를 다른 이름으로 새로 알린다", file: `${LIB}engine.ts`, from: "return isLeftover || ", to: "return " },
+  { name: "내 인터넷이 끊긴 것을 사이트 탓으로 한다", file: `${LIB}seen.ts`, from: '"last", CONTROL_SEC) === 0', to: '"last", CONTROL_SEC) === -1' },
+  { name: "연결선의 실패를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: " || failingEdge(input, state.target, FLOW_WINDOW_SEC) !== null", to: "" },
+  { name: "읽지 못하게 돼도 정상화됐다고 알린다", file: `${LIB}notify.ts`, from: " || !isCalm(entry)", to: "" },
+  { name: "끈 규칙이 볼 장애를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: "others.find((state) => isFailingNow(input, state.target) ||", to: 'others.find((state) => state.verdict === "clear" && isFailingNow(input, state.target) ||' },
+  { name: "꺼지기 전의 값으로 지난밤을 되짚는다", file: `${LIB}off-gap.ts`, from: "world: fresh, rules: onlyFacts", to: "rules: onlyFacts" },
+  { name: "오래 끊긴 곳을 원래 뜸한 곳으로 본다", file: `${LIB}verdict.ts`, from: "query, last - DAY, last)", to: "query, from - DAY, from)" },
+  { name: "끈 규칙을 숨긴다", file: `${LIB}verdict.ts`, from: "some((rule) => isOff(input, rule))", to: "some((rule) => isOff(input, rule) && !rule)" },
+  { name: "최근 10분만 보고 실패가 끝났다고 한다", file: `${LIB}seen.ts`, from: "  const hour = seen(input, target, HOUR_SEC);\n", to: "  const hour = seen(input, target, 600);\n" },
+  { name: "한 시간 안의 실패는 끝나도 이어진다고 한다", file: `${LIB}seen.ts`, from: "return expected > 0 && found <=", to: "return expected < 0 && found <=" },
+  { name: "사이트가 열리는데 모른다고만 한다", file: `${LIB}home.ts`, from: "return isSiteOpen(input) ?", to: "return !input ?" },
+  { name: "먼저 시작된 실패를 배포 탓으로 한다", file: "docs/stage1/rules/checks.json", from: '"justBeforeErrors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600,', to: '"justBeforeErrors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600, "dims": {"route": "/none"},' },
+  { name: "앞 자료를 꺼져 있던 시간까지 세어 못 채운다", file: `${LIB}world.ts`, from: "asked.withinSec), countUntil", to: "3600), countUntil" },
+  { name: "다시 생긴 문제를 접은 채로 둔다", file: `${LIB}engine.ts`, from: "open ?? unfolded(again)", to: "open ?? again" },
+  { name: "형제 규칙에 한 답을 모른다", file: `${LIB}engine.ts`, from: "  if (!acks || acks[id]) return acks && id;", to: "  if (acks || !acks) return acks && id;" },
+  { name: "타임라인이 몇 번째 문제인지 잊는다", file: `${LIB}timeline.ts`, from: "openedAt: finding.startedAt }", to: "openedAt: null }" },
+  { name: "표본 수를 모르는 것을 요청이 적다고 한다", file: `${LIB}engine.ts`, from: 'return result(enough === false ? "insufficient" : "unavailable");', to: 'return result("insufficient");' },
+  { name: "평소를 배우는 중을 확인하지 못한다고 한다", file: `${LIB}engine.ts`, from: 'result(learning ? "learning" : "unavailable")', to: 'result("unavailable")' },
+  { name: "못 읽는 것을 배우는 중이라고 한다", file: `${LIB}engine.ts`, from: 'result(learning ? "learning" : "unavailable")', to: 'result("learning")' },
+  { name: "끈 규칙에 한 답으로 다른 규칙을 막는다", file: `${LIB}engine.ts`, from: "&& isOff(input, rule))) return undefined;", to: "&& isOff(input, rule) && !rule)) return undefined;" },
+  { name: "큰 장애에 한 답을 끝없이 지킨다", file: `${LIB}engine.ts`, from: "(going.has(id) || isChronic(ack))", to: "(going.has(id) || isChronic(ack) || true)" },
+  { name: "되다 안 되다 하는 사이트를 괜찮다고 한다", file: `${LIB}seen.ts`, from: "opened <= 0.7", to: "opened <= 0" },
+  { name: "약한 문제가 더 심한 문제를 가린다", file: `${LIB}engine.ts`, from: "  return rank(finding) > rank(cover) || (", to: "  return rank(finding) > 99 && (" },
+  { name: "다른 묶음의 규칙에도 답을 잇는다", file: `${LIB}engine.ts`, from: "const SHARES_ACK = [\"a-10.errors-up\", \"a-10.failing-now\"];", to: "const SHARES_ACK = [\"a-10.errors-up\", \"a-10.failing-now\", \"in-1.site-down\", \"in-1.health-failing\"];" },
+  { name: "절반 넘게 실패하던 것이 번져도 조용히 있다", file: `${LIB}engine.ts`, from: "  return measure <= 1 && measure >", to: "  return measure < 0 && measure >" },
+  { name: "답한 곳이 있으면 다른 곳의 실패를 말하지 않는다", file: `${LIB}home.ts`, from: "  const others = states.filter((state) => !answered.has(state.target));", to: "  const others = answered.size ? [] : states;" },
+  { name: "답한 프로젝트 안의 실패를 새로운 문제라고 한다", file: `${LIB}home.ts`, from: "    return [self, ...", to: "    return [self].concat([]) ?? [self, ..." },
+  { name: "로그인 벽이 보이는 실패를 가린다", file: `${LIB}home.ts`, from: "if (unread) return visible && isOnlyWalled(blind) ? visible : unread;", to: "if (unread) return visible && !isOnlyWalled(blind) ? visible : unread;" },
+  { name: "몇 건뿐이면 모두 4xx여도 넘긴다", file: `${LIB}seen.ts`, from: "requests >= 2 && clientErrors === requests", to: "requests >= 20 && clientErrors === requests" },
+  { name: "요청이 적은 곳의 실패를 한 시간만 본다", file: `${LIB}seen.ts`, from: "  return isPlain && ratio", to: "  return !isPlain && ratio" },
+  { name: "요청이 적은 곳은 끝난 실패도 이어진다고 한다", file: `${LIB}seen.ts`, from: "const MISSED_TO_END = 4;", to: "const MISSED_TO_END = 4000;" },
+  { name: "늦게 온 빈 끝부분을 0으로 센다", file: `${LIB}seen.ts`, from: "  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);\n  const sum", to: "  const end = input.now;\n  const sum" },
+  { name: "평소와 전 하루를 둘 다 넘어야 끊긴 것으로 본다", file: `${LIB}verdict.ts`, from: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE;", to: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE && isUsedToBeBusy && before.sum >= 24 * 40;" },
+  { name: "평소나 전 하루 가운데 하나만 넘어도 끊긴 것으로 본다", file: `${LIB}verdict.ts`, from: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE;", to: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE || isUsedToBeBusy;" },
+  { name: "덮던 문제가 닫힌 뒤 최근 10분만 본다", file: `${LIB}engine.ts`, from: 'import { isFailingNow } from "./seen.ts";', to: 'import { seen, standsOut, type SeenInput } from "./seen.ts";\nconst isFailingNow = (input: SeenInput, target: string): boolean => standsOut(seen(input, target, 600));' },
+  { name: "0으로 나눈 값을 모른다고 한다", file: "scripts/stage1/lib/conditions.ts", from: "(b === 0 ? null : a / b)", to: "(b === 0 ? undefined : a / b)" },
+  { name: "짧게 몰린 에러를 배포 탓으로 한다", file: "docs/stage1/rules/checks.json", from: "\"minutes\": { \"metric\": \"http.server_errors\", \"agg\": \"minutes\"", to: "\"minutes\": { \"metric\": \"http.server_errors\", \"agg\": \"sum\"" },
+  { name: "배포 탓이 확실하다고 한다", file: "docs/stage1/rules/checks.json", from: "\"id\": \"pc-7.deploy-regression\",\n      \"source\": \"PC-7\",\n      \"nature\": \"incident\",\n      \"confidence\": \"suspected\"", to: "\"id\": \"pc-7.deploy-regression\",\n      \"source\": \"PC-7\",\n      \"nature\": \"incident\",\n      \"confidence\": \"confirmed\"" },
+  { name: "DB 에러 한 건이면 저장이 안 된다고 한다", file: "docs/stage1/rules/database.json", from: "\"windowSec\": 600, \"dims\": {\"sqlstate\": \"53100\"} }", to: "\"windowSec\": 600 }" },
+  { name: "잠든 시간도 읽지 못한 시간으로 센다", file: "scripts/stage1/lib/conditions.ts", from: "Math.max(seconds(row.since!), context.runningSince ?? 0)", to: "seconds(row.since!)" },
+  { name: "꺼져 있던 동안의 토큰 만료를 되짚는다", file: "scripts/stage1/lib/off-gap.ts", from: "some((value) => \"coverage\" in value);", to: "every(() => false);" },
+  { name: "깨어나면 읽지 못하는데도 문제를 닫는다", file: "docs/stage1/rules/system.json", from: "      \"holdWhen\": {\"value\": \"items\", \"gte\": 1},\n", to: "" },
+  { name: "확인하지 못하는 옛 문제가 새 장애를 가린다", file: "scripts/stage1/lib/engine.ts", from: "covers(other, finding) && canHide(other, finding) && ", to: "covers(other, finding) && " },
+  { name: "확인하지 못하는 옛 문제의 알림을 새 장애가 이어받는다", file: "scripts/stage1/lib/notify.ts", from: "if (other?.unconfirmedSince && ", to: "if (now < 0 && other?.unconfirmedSince && " },
+  { name: "가려진 동안 한 답을 알림 기록에 적지 않는다", file: "scripts/stage1/lib/notify.ts", from: "withAnswers(inherited(rules, state, findings, log, now), state)", to: "withAnswers(inherited(rules, state, findings, log, now), Object.fromEntries(findings.map((one) => [one.id, state[one.id]!])))" },
+  { name: "헬스 주소에 답하면 첫 화면의 실패도 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "(one.trouble === \"site\" && !isSiteKnown)", to: "(one.trouble === \"site\" && !isSiteKnown && input.now < 0)" },
+  { name: "느린 것에 답하면 그곳의 실패도 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];", to: "if (!mine) return [];" },
+  { name: "프로젝트 상태가 나빠진 직후에 괜찮다고 한다", file: "docs/stage1/rules/supabase.json", from: "\"PROMOTING\", \"ACTIVE_UNHEALTHY\", \"INIT_FAILED\", \"RESTORE_FAILED\", \"PAUSE_FAILED\"]", to: "\"PROMOTING\"]" },
+  { name: "도메인 주소 경고에 답하면 사이트의 실패도 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "return severity === \"critical\" && rules.some(", to: "return severity !== \"info\" && rules.some(" },
+  { name: "DB 에러를 읽은 끝이 아니라 지금까지로 센다", file: "scripts/stage1/lib/verdict.ts", from: "const end = readUntil(input.world, input.vocabulary, { metric: \"db.errors\", target }, input.now);", to: "const end = Math.max(input.now, readUntil(input.world, input.vocabulary, { metric: \"db.errors\", target }, input.now));" },
+  { name: "앞에 섰던 문제를 기억하지 않는다", file: "scripts/stage1/lib/engine.ts", from: "state[finding.id]?.ledOver?.includes(cover.id) === true", to: "state[finding.id]?.ledOver === null" },
+  { name: "한 문제보다 앞섰으면 다른 원인보다도 앞에 선다", file: "scripts/stage1/lib/engine.ts", from: "ledOver?.includes(cover.id) === true", to: "ledOver !== undefined" },
+  { name: "인터넷이 막 돌아왔는데 사이트 탓을 한다", file: "docs/stage1/rules/external.json", from: "\"min\", \"windowSec\": 120, \"on\": {\"kind\": \"client\"} },", to: "\"last\", \"windowSec\": 300, \"on\": {\"kind\": \"client\"} }," },
+  { name: "되다 안 되다 하는 사이트를 정상이라고 한다", file: "scripts/stage1/lib/home.ts", from: " || probeTrouble(input, target) !== null),", to: ")," },
+  { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const blind = states.filter((state) => state.verdict === \"unavailable\");", to: "const blind = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!));" },
+  { name: "답한 문제가 짚은 곳을 모두 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];", to: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];\n    if (finding.id) return finding.targets;" },
+  { name: "두 배가 될 수 있는 실패율은 두 배만 본다", file: "scripts/stage1/lib/engine.ts", from: "return measure <= 1 && measure > before", to: "return before > 0.5 && measure <= 1 && measure > before" },
+  { name: "정상화를 기다리다 한 번 못 읽으면 알리지 않는다", file: "scripts/stage1/lib/notify.ts", from: "state[id]?.finding?.acknowledgedAt ? {", to: "state[id]?.finding?.acknowledgedAt || (state[id]?.finding?.status === \"resolved\" && state[id]?.verdict === \"unavailable\") ? {" },
+];
+
+function run(folder: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--test", "scenes.test.ts", "scenes-review.test.ts"], { cwd: join(folder, "scripts/stage1"), stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
+async function isCaught(mutant: Mutant | null): Promise<boolean> {
+  const folder = mkdtempSync(join(tmpdir(), "stackmooa-mutant-"));
+  try {
+    for (const part of ["scripts/stage1", "docs/stage1"]) cpSync(join(ROOT, part), join(folder, part), { recursive: true });
+    if (mutant) {
+      const path = join(folder, mutant.file);
+      const source = readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+      if (source.split(mutant.from).length !== 2) throw new Error(`${mutant.name}: 고칠 곳을 찾지 못했다`);
+      writeFileSync(path, source.replace(mutant.from, () => mutant.to));
+    }
+    return (await run(folder)) !== 0;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const jobs: (Mutant | null)[] = [null, ...MUTANTS];
+const results = new Map<Mutant | null, boolean>();
+async function worker(): Promise<void> {
+  for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) results.set(job, await isCaught(job));
+}
+await Promise.all(Array.from({ length: AT_ONCE }, worker));
+
+// 고치지 않은 복사본이 떨어지면 복사가 잘못된 것이라 나머지 결과를 믿을 수 없다.
+if (results.get(null)) throw new Error("고치지 않은 엔진이 장면에서 떨어졌다");
+const survivors = MUTANTS.filter((mutant) => !results.get(mutant));
+for (const mutant of MUTANTS) console.log(`${results.get(mutant) ? "✓ 떨어짐" : "✗ 살아남음"}  ${mutant.name}`);
+console.log(`\n${MUTANTS.length}개 가운데 ${MUTANTS.length - survivors.length}개가 떨어졌다`);
+process.exitCode = survivors.length ? 1 : 0;

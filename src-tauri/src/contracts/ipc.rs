@@ -1,0 +1,429 @@
+//! 화면과 Rust 사이의 명령과 이벤트. 화면은 여기 있는 명령만 부를 수 있다.
+//! 네트워크 요청, 파일, 보안 저장소는 모두 Rust가 맡는다(05-security.md 5장).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::common::{IsoTime, Message, StatusReason, TargetId};
+use super::ingest::Provider;
+use super::screen::ChannelKind;
+
+// ── 오류 ─────────────────────────────────────────────────
+
+/// wrong_provider, project_not_visible: 토큰 바꾸기에서 새 토큰이 다른 공급자의 것이거나, 지금 보는 프로젝트를 볼 수 없음.
+/// update_unavailable: 업데이트 서버가 답은 했지만 새 판의 정보나 파일을 받지 못함. 받은 파일의 서명이나 판이 맞지 않을 때도 이것이고 문구만 다르다. 닿지도 못했으면 network_down
+/// storage_corrupt, storage_full, storage_newer: 앱의 DB 파일이 깨짐, 디스크가 가득 참, 더 새 판의 앱이 쓴 파일(11-6)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    InvalidInput,
+    NotFound,
+    SecretStoreUnavailable,
+    ProviderRefused,
+    NetworkDown,
+    RateLimited,
+    NotAllowedInDemo,
+    Expired,
+    Internal,
+    WrongProvider,
+    ProjectNotVisible,
+    StorageCorrupt,
+    StorageFull,
+    StorageNewer,
+    UpdateUnavailable,
+}
+
+/// 모든 명령은 실패하면 이 모양을 던진다. 공급자의 오류 본문은 넣지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppError {
+    pub code: ErrorCode,
+    pub message: Message,
+    pub retryable: bool,
+    pub reason: Option<StatusReason>,
+}
+
+// ── 시작과 설정 ─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Locale {
+    Ko,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+/// system이면 운영체제의 "애니메이션 효과" / "동작 줄이기"를 따른다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    System,
+    Reduced,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub locale: Locale,
+    pub theme: Theme,
+    pub motion: Motion,
+    pub autostart: bool,
+    pub os_notifications: bool,
+}
+
+/// 바꿀 칸만 적는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingsChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub locale: Option<Locale>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub theme: Option<Theme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub motion: Option<Motion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub autostart: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub os_notifications: Option<bool>,
+}
+
+/// 서비스마다 따로 두는 설정(IN-1)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSettings {
+    /// 사이트에 꼭 있어야 하는 글자. 없으면 null
+    pub site_keyword: Option<String>,
+    /// 운영 도메인 안의 헬스 체크 경로(예: /api/health). "/"로 시작해야 하고 다른 호스트는 받지 않는다. 없으면 null
+    pub health_path: Option<String>,
+    /// 운영 도메인. null이면 앱이 고른다(03-rules.md 9장).
+    pub main_domain: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    Windows,
+    Macos,
+}
+
+/// welcome: 연결이 없음, home: 마지막 상태를 바로 보여 줌
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenScreen {
+    Welcome,
+    Home,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStart {
+    pub version: String,
+    pub platform: Platform,
+    pub settings: Settings,
+    pub open: OpenScreen,
+    pub service: Option<ServiceSummary>,
+    /// 창을 처음 닫은 뒤 "닫아도 켜져 있어요"를 창 안에서 아직 확인하지 않았으면 참(D-1)
+    pub still_open_notice: bool,
+}
+
+// ── 연결 (C-1, C-3, C-5, C-7) ───────────────────────────────
+
+/// 공급자의 프로젝트 하나. choiceId는 앱이 붙인 임시 이름이고 공급자 ID가 아니다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectChoice {
+    pub choice_id: String,
+    pub name: String,
+    pub region: Option<String>,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionCheck {
+    /// 저장할 때 토큰 대신 쓰는 이름. 토큰은 화면에서 Rust로 한 번만 건너간다. 10분 뒤 지워진다.
+    pub check_id: String,
+    pub provider: Provider,
+    pub ok: bool,
+    pub reason: Option<StatusReason>,
+    pub missing_permissions: Vec<String>,
+    /// Vercel 토큰은 쓰기도 할 수 있다. 화면은 이 사실을 숨기지 않는다.
+    pub can_write: bool,
+    pub projects: Vec<ProjectChoice>,
+    /// 토큰의 만료 시각. 공급자가 알려 주지 않으면 null이고, 화면이 사용자에게 고르게 한다.
+    pub expires_at: Option<IsoTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionStatus {
+    Ok,
+    Expired,
+    Invalid,
+}
+
+/// provider: 공급자가 알려 줌, user: 사용자가 고름, unknown: 모름(만료를 미리 알릴 수 없다고 화면에 적는다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpirySource {
+    Provider,
+    User,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    pub id: String,
+    pub provider: Provider,
+    pub status: ConnectionStatus,
+    pub project_count: u32,
+    pub created_at: IsoTime,
+    pub expires_at: Option<IsoTime>,
+    pub expiry_source: ExpirySource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionWhy {
+    OnlyOne,
+    SimilarName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceSuggestion {
+    pub vercel: Option<String>,
+    pub supabase: Option<String>,
+    pub why: SuggestionWhy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceCandidates {
+    pub vercel: Vec<ProjectChoice>,
+    pub supabase: Vec<ProjectChoice>,
+    /// 짝이 하나뿐이거나 이름이 비슷하면 미리 골라 둔다. 사용자가 바꿀 수 있다.
+    pub suggestion: Option<ServiceSuggestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceSummary {
+    pub id: String,
+    pub name: String,
+}
+
+/// "확인했어요"와 끈 규칙(A-17)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleSwitch {
+    pub rule_id: String,
+    pub title: Message,
+    pub off: bool,
+    /// 감시가 끊긴 것을 알리는 규칙(A-6)은 거짓이다.
+    pub can_turn_off: bool,
+}
+
+/// "이 앱이 아직 보지 않는 것"의 한 줄(C-10). 문구는 blind.<id>이고, 사용자가 끈 규칙은 RuleSwitch로 따로 보인다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct BlindSpot {
+    pub id: String,
+    pub text: Message,
+    /// 언제 보기 시작하는가. registry/items.json의 until
+    pub until: String,
+}
+
+/// 문제 하나를 가리킨다. 같은 이름의 문제가 다시 열릴 수 있어 처음 열린 시각을 함께 쓴다(9-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingRef {
+    pub service_id: String,
+    pub finding_id: String,
+    pub opened_at: IsoTime,
+}
+
+// ── 알림 채널 (A-1, A-9) ─────────────────────────────────────
+
+/// 사용자가 웹훅 주소를 넣는 채널
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WebhookKind {
+    Discord,
+    Slack,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AlertChannel {
+    pub id: String,
+    pub kind: ChannelKind,
+    pub enabled: bool,
+    /// 주소가 지워졌을 때처럼 더 보낼 수 없는 이유. 문제가 없으면 null
+    pub problem: Option<Message>,
+}
+
+// ── AI (L-1, L-2, L-3, L-6, L-7, L-8) ────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum AiProvider {
+    #[serde(rename = "openai")]
+    OpenAi,
+    #[serde(rename = "anthropic")]
+    Anthropic,
+    #[serde(rename = "gemini")]
+    Gemini,
+    #[serde(rename = "openai_compatible")]
+    OpenAiCompatible,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSetup {
+    pub provider: AiProvider,
+    pub model: String,
+    /// openai_compatible일 때만 쓴다.
+    pub base_url: Option<String>,
+    pub has_key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskKind {
+    Email,
+    Ip,
+    Token,
+    UrlQuery,
+    PathId,
+    ProjectId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MaskCount {
+    pub kind: MaskKind,
+    pub count: u32,
+}
+
+/// 보내기 전에 보여 주는 글. "AI에게 물어보기"와 "AI용으로 복사"가 같은 글을 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPreview {
+    pub preview_id: String,
+    pub text: String,
+    /// 무엇을 몇 개 가렸는지
+    pub masked: Vec<MaskCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AiChunk {
+    Text { text: String },
+    Done,
+    Failed { error: AppError },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AiRequest {
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LogSample {
+    pub id: u32,
+    pub at: IsoTime,
+    pub target: TargetId,
+    /// 이미 가린 글이다. 화면은 이스케이프해서 글자로만 보여 준다.
+    pub line: String,
+}
+
+// ── 업데이트 (D-5) ─────────────────────────────────────────
+
+/// 서명을 확인한 업데이트만 여기까지 온다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UpdateInfo {
+    pub version: String,
+    /// 받아 두었으면 true. 설치는 사용자가 누를 때, 앱을 끝낼 때, 로그인할 때 창 없이 켜져 처음 확인된 때 한다.
+    pub ready: bool,
+}
+
+/// 받아 둔 판을 배포자가 거둬들여 버렸다. 화면은 "받아 두었어요"를 거둔다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UpdateWithdrawn {
+    pub version: String,
+}
+
+/// 창을 처음 닫았다. 화면은 다시 열렸을 때 보이도록 안내를 띄워 둔다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StillOpen {}
+
+// ── 데모 (DM-1 ~ DM-5) ──────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoSummary {
+    pub id: String,
+    pub title: Message,
+    pub summary: Message,
+    pub duration_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoState {
+    pub id: String,
+    pub playing: bool,
+    pub at_ms: u32,
+    pub caption: Message,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoAction {
+    Play,
+    Pause,
+    Restart,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ConnectionChanged {
+    pub provider: Provider,
+    pub status: ConnectionStatus,
+}
+
+/// 화면으로 보내는 이벤트. 내용의 타입이 이름을 정하므로 둘이 어긋날 수 없다.
+pub trait AppEvent: Serialize + Clone + TS {
+    const NAME: &'static str;
+}
+
+impl AppEvent for FindingRef {
+    const NAME: &'static str = "open-finding";
+}
+
+impl AppEvent for UpdateInfo {
+    const NAME: &'static str = "update-ready";
+}
+
+impl AppEvent for UpdateWithdrawn {
+    const NAME: &'static str = "update-withdrawn";
+}
+
+impl AppEvent for StillOpen {
+    const NAME: &'static str = "still-open";
+}
+
+impl AppEvent for ConnectionChanged {
+    const NAME: &'static str = "connection-changed";
+}
+
+impl AppEvent for DemoState {
+    const NAME: &'static str = "demo-state";
+}

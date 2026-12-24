@@ -1,0 +1,52 @@
+.screen { position: relative; height: 100vh; }
+
+/* 위쪽 전체가 상태의 색으로 물든다. 멀리서도 지금 어떤지 보인다. */
+.frame { position: relative; display: grid; height: 100%; min-height: 560px; overflow: hidden; grid-template: var(--layout-bar) minmax(0, 1fr) var(--layout-shore) / var(--layout-pad) var(--layout-lead) var(--layout-gap) minmax(0, 1fr) var(--layout-pad); background: var(--sheet); }
+.frame::before { content: ""; grid-area: 1 / 1 / 3 / -1; background: var(--field); }
+.frame[data-tone="ok"] { --field: var(--field-calm); }
+.frame[data-tone="info"] { --field: var(--field-change); }
+.frame[data-tone="warning"] { --field: var(--field-warning); }
+.frame[data-tone="critical"] { --field: var(--field-critical); }
+.frame[data-tone="unknown"] { --field: var(--field-unknown); }
+.appbar { z-index: 1; grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; justify-content: space-between; padding-inline: var(--layout-pad); }
+/* 오른쪽 위에는 창 버튼 셋(46px씩)이 있다. */
+.appbar[data-own-frame="true"] { padding-right: calc(3 * 46px + var(--space-3)); }
+.lead { z-index: 1; grid-area: 2 / 2; min-height: 0; margin: 0 -6px; padding: 20px 6px 16px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.lead:focus { outline: none; }
+.headline-detail { margin-top: 12px; max-width: 34em; text-wrap: pretty; }
+.lead > .row { margin-top: var(--space-5); }
+.notices { display: grid; gap: var(--space-3); }
+.notices:not(:empty) { margin-top: var(--space-5); }
+.shore { grid-area: 3 / 2 / 4 / 5; align-self: end; padding-bottom: var(--space-4); }
+
+/* 첫 화면의 그림. 물건은 그림의 오른쪽 58%에만 있고 나머지는 빈 바탕이라, 빈 곳은 왼쪽 글 뒤로 넘긴다. 원본(1727px)보다 크게 늘리지 않는다. */
+:root { --welcome-picture: url("../assets/pictures/welcome-light.webp"); }
+/* 어두운 화면에서는 바탕을 뺀 그림을 놓는다. */
+html[data-theme="dark"] { --welcome-picture: url("../assets/pictures/welcome-dark.webp"); }
+/* 시작 화면이 걷힐 때 늦게 나타나지 않게 미리 읽는다. */
+body::before { content: ""; position: absolute; width: 1px; height: 1px; opacity: 0; background-image: var(--welcome-picture); }
+.welcome-picture { position: relative; grid-area: 2 / 4 / 3 / -1; container-type: size; }
+.welcome-picture::before { content: ""; position: absolute; right: 0; top: 50%; width: min(100cqw / .58, 100cqh * 1727 / 911, 1727px); aspect-ratio: 1727 / 911; transform: translateY(-50%); background: var(--welcome-picture) center / 100% 100%; mask: linear-gradient(to right, transparent 20%, #000 40%), linear-gradient(transparent, #000 8%, #000 96%, transparent); mask-composite: intersect; }
+/* 그림의 바탕색이다. 화면의 바탕을 맞춰 그림의 테두리가 보이지 않게 한다. */
+html:not([data-theme="dark"]) .frame:has(.welcome-picture) { --field: #D9E1E8; }
+html[data-theme="dark"] .welcome-picture::before { filter: brightness(.88); }
+@media (forced-colors: active) { .welcome-picture { display: none; } }
+
+/* 창 버튼. 색은 놓인 화면의 글자색을 따른다. */
+.window-corner { position: fixed; z-index: 2; top: 0; right: 0; }
+
+/* 시작 화면 */
+:root { --splash: #0B5D5B; --on-splash: #FFFFFF; }
+html[data-theme="dark"] { --splash: #0A2627; --on-splash: #7FDCD1; }
+.splash { position: fixed; inset: 0; z-index: 10; background: var(--splash); color: var(--on-splash); }
+.splash-symbol { position: fixed; z-index: 12; left: calc(50% - 66px); top: calc(50% - 142px); color: var(--on-splash); pointer-events: none; }
+.splash-symbol .symbol { display: block; width: 132px; height: 132px; overflow: visible; transform-origin: 0 0; }
+.splash-name { position: absolute; left: calc(50% - 130px); top: calc(50% + 14px); overflow: hidden; }
+.splash-name .logotype { display: block; width: 260px; height: auto; }
+.splash-doing { position: absolute; inset-inline: 0; top: calc(50% + 100px); display: grid; justify-items: center; gap: var(--space-4); animation: fade .3s .4s backwards; }
+.progress { width: 220px; height: 4px; border-radius: 2px; background: transparent; background: color-mix(in srgb, currentColor 25%, transparent); overflow: hidden; }
+.progress i { display: block; height: 100%; background: currentColor; transform: scaleX(.45); transform-origin: left; transition: transform .3s; }
+@media (forced-colors: active) { .progress i { forced-color-adjust: none; background: Highlight; } }
+.progress i[data-done="true"] { transform: none; }
+
+.broken { display: grid; place-content: center; justify-items: center; gap: var(--space-5); height: 100vh; }

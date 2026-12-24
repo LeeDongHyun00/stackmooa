@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "no-unused-vars": ["error", { "ignoreRestSiblings": true }],
+    "no-console": "error",
+    "react/exhaustive-deps": "error",
+    "react/rules-of-hooks": "error",
+    "react/no-danger": "error",
+    "react/react-in-jsx-scope": "off"
+  },
+  "overrides": [
+    { "files": ["scripts/**"], "rules": { "no-console": "off" } },
+    { "files": ["scripts/stage1/design/**"], "rules": { "no-unused-vars": "off" } }
+  ],
+  "ignorePatterns": ["dist", "docs", "src-tauri", "coverage"]
+}

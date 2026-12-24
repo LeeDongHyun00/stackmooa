@@ -1,0 +1,9 @@
+{
+  "name": "stackmooa-stage0-probes",
+  "private": true,
+  "type": "module",
+  "description": "0단계 API 실측 스크립트. 외부 의존성 없음. Node 22.18+ 또는 24에서 node <파일>.ts 로 실행한다.",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

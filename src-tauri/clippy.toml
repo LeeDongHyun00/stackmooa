@@ -1,0 +1,12 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+disallowed-methods = [
+  { path = "tauri::Emitter::emit", reason = "events::send를 쓴다. 이름과 타입이 계약과 어긋나지 않는다" },
+  { path = "tauri::Emitter::emit_to", reason = "events::send를 쓴다. 이름과 타입이 계약과 어긋나지 않는다" },
+  { path = "tauri::Emitter::emit_filter", reason = "events::send를 쓴다. 이름과 타입이 계약과 어긋나지 않는다" },
+  { path = "tauri::Emitter::emit_str", reason = "events::send를 쓴다. 이름과 타입이 계약과 어긋나지 않는다" },
+  { path = "tauri::Emitter::emit_str_to", reason = "events::send를 쓴다. 이름과 타입이 계약과 어긋나지 않는다" },
+]
+disallowed-macros = [
+  { path = "std::eprintln", reason = "배포판에는 남지 않는다. log의 매크로를 쓴다" },
+]

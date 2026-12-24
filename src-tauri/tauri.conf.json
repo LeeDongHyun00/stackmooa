@@ -1,0 +1,43 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "StackMooa",
+  "version": "0.0.1",
+  "identifier": "io.github.stackmooa.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "capabilities": ["main"],
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "img-src": "'self' data:",
+        "font-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "StackMooa",
+    "targets": ["nsis", "app", "dmg"],
+    "icon": ["icons/icon.ico", "icons/icon.icns", "icons/128x128.png"],
+    "resources": { "../src/assets/fonts/WantedSans-OFL.txt": "licenses/WantedSans-OFL.txt" },
+    "category": "DeveloperTool",
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.0" },
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["English", "Korean"] } }
+  },
+  "plugins": {
+    "updater": { "pubkey": "", "endpoints": [], "requireSignedVersion": true }
+  }
+}

@@ -1,0 +1,254 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "pc-5.duplicate-requests",
+      "source": "PC-5",
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["supabase.database"] },
+      "requires": ["DB-5", "SB-4"],
+      "alsoReads": ["AP-4"],
+      "values": {
+        "blocked": { "metric": "db.errors", "agg": "sum", "windowSec": 600, "dims": {"sqlstate": "23505"} },
+        "beforeBlocked": { "metric": "db.errors", "agg": "sum", "windowSec": 600, "offsetSec": 600, "dims": {"sqlstate": "23505"} },
+        "repeats": { "metric": "repeat.same_posts", "agg": "sum", "windowSec": 600, "on": {"kind": "supabase.data_api"} },
+        "retries": { "metric": "repeat.after_timeout", "agg": "sum", "windowSec": 600, "on": {"kind": "vercel.functions"} },
+        "times": { "divide": ["blocked", "beforeBlocked"] }
+      },
+      "levels": [
+        {
+          "severity": "warning",
+          "when": {
+            "all": [
+              { "value": "blocked", "gte": 5 },
+              { "any": [{"value": "times", "gte": 3}, {"value": "beforeBlocked", "eq": 0}] },
+              { "any": [{"value": "repeats", "gte": 3}, {"value": "retries", "gte": 1}] }
+            ]
+          },
+          "forSec": 0
+        }
+      ],
+      "holdWhen": { "value": "blocked", "gte": 2 },
+      "recoverSec": 1800,
+      "title": { "key": "rule.pc-5.duplicate-requests.title" },
+      "impact": { "key": "rule.pc-5.duplicate-requests.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.duplicates" },
+          "value": { "type": "count", "value": "$blocked" },
+          "compare": { "label": {"key": "evidence.previous_ten"}, "value": {"type": "count", "value": "$beforeBlocked"} }
+        },
+        { "label": {"key": "evidence.repeats"}, "value": {"type": "count", "value": "$repeats"} },
+        { "label": {"key": "evidence.retries"}, "value": {"type": "count", "value": "$retries"} }
+      ],
+      "highlight": [{"kind": "vercel.functions"}, {"kind": "supabase.data_api"}, "self"],
+      "docs": [
+        { "labelKey": "doc.pg_codes", "url": "https://www.postgresql.org/docs/current/errcodes-appendix.html" },
+        { "labelKey": "doc.vercel_timeout", "url": "https://vercel.com/docs/errors/function_invocation_timeout" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "10분에 중복 키(23505)가 5건 이상이고 앞 10분의 3배로 늘었으며 반복 요청이 함께 보일 때. 제약 이름별로 나누지 않고 합계로 본다. 로그만으로는 의심까지만 말한다. 5단계에서 조정한다" }
+    },
+    {
+      "id": "pc-7.deploy-regression",
+      "source": "PC-7",
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["vercel.functions", "supabase.data_api", "supabase.edge_functions"] },
+      "requires": ["OP-1"],
+      "alsoReads": ["AP-4", "SB-4", "SB-6"],
+      "appliesWhen": { "value": "deploy", "lte": 1800 },
+      "notApplicableReason": "no_recent_deploy",
+      "values": {
+        "siteDeploy": { "event": "deployment.live", "read": "ageSec", "withinSec": 1800, "on": {"kind": "vercel.site"} },
+        "functionDeploy": { "event": "function.deployed", "read": "ageSec", "withinSec": 1800, "on": {"kind": "group.supabase"} },
+        "deploy": { "least": ["siteDeploy", "functionDeploy"] },
+        "errors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600, "split": {"at": "deploy", "side": "after"} },
+        "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 600, "split": {"at": "deploy", "side": "after"} },
+        "ratio": { "divide": ["errors", "requests"] },
+        "beforeErrors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 3600, "minKnown": 0.15, "split": {"at": "deploy", "side": "before"} },
+        "beforeRequests": { "metric": "http.requests", "agg": "sum", "windowSec": 3600, "minKnown": 0.15, "split": {"at": "deploy", "side": "before"} },
+        "beforeRatio": { "divide": ["beforeErrors", "beforeRequests"] },
+        "times": { "divide": ["ratio", "beforeRatio"] },
+        "justBeforeErrors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 600, "minKnown": 0.5, "split": {"at": "deploy", "side": "before"} },
+        "justBeforeMinutes": { "metric": "http.server_errors", "agg": "minutes", "windowSec": 600, "minKnown": 0.5, "split": {"at": "deploy", "side": "before"} },
+        "justBeforeRequests": { "metric": "http.requests", "agg": "sum", "windowSec": 600, "minKnown": 0.5, "split": {"at": "deploy", "side": "before"} },
+        "justBeforeRatio": { "divide": ["justBeforeErrors", "justBeforeRequests"] },
+        "justBeforeTimes": { "divide": ["ratio", "justBeforeRatio"] },
+        "minutes": { "metric": "http.server_errors", "agg": "minutes", "windowSec": 600, "split": {"at": "deploy", "side": "after"} }
+      },
+      "minimum": { "all": [{"value": "requests", "gte": 30}, {"value": "beforeRequests", "gte": 30}] },
+      "levels": [
+        {
+          "severity": "critical",
+          "when": {
+            "all": [
+              { "value": "errors", "gte": 10 },
+              { "value": "ratio", "gte": 0.05 },
+              { "any": [{"value": "times", "gte": 3}, {"value": "beforeErrors", "eq": 0}] },
+              { "any": [{"value": "justBeforeTimes", "gte": 3}, {"value": "justBeforeErrors", "eq": 0}, {"value": "justBeforeMinutes", "lt": 3}] },
+              { "any": [{"value": "minutes", "gte": 4}, {"value": "ratio", "gte": 0.2}] }
+            ]
+          },
+          "forSec": 0
+        },
+        {
+          "severity": "warning",
+          "when": {
+            "all": [
+              { "value": "errors", "gte": 5 },
+              { "value": "ratio", "gte": 0.02 },
+              { "any": [{"value": "times", "gte": 3}, {"value": "beforeErrors", "eq": 0}] },
+              { "any": [{"value": "justBeforeTimes", "gte": 3}, {"value": "justBeforeErrors", "eq": 0}, {"value": "justBeforeMinutes", "lt": 3}] },
+              { "any": [{"value": "minutes", "gte": 4}, {"value": "ratio", "gte": 0.2}] }
+            ]
+          },
+          "forSec": 0
+        }
+      ],
+      "holdWhen": { "all": [{"value": "errors", "gte": 3}, {"value": "ratio", "gte": 0.02}] },
+      "recoveredBySuccess": true,
+      "worseBy": "ratio",
+      "recoverSec": 600,
+      "covers": ["a-10.errors-up", "a-10.failing-now", "sb-3.health"],
+      "title": { "key": "rule.pc-7.deploy-regression.title" },
+      "impact": { "key": "rule.pc-7.deploy-regression.impact", "params": {"node": {"type": "node", "value": "$self"}} },
+      "evidence": [
+        {
+          "label": { "key": "evidence.error_ratio" },
+          "value": { "type": "percent", "value": "$ratio" },
+          "compare": { "label": {"key": "evidence.before_deploy"}, "value": {"type": "percent", "value": "$beforeRatio"} }
+        },
+        { "label": {"key": "evidence.errors"}, "value": {"type": "count", "value": "$errors"} },
+        { "label": {"key": "evidence.requests"}, "value": {"type": "count", "value": "$requests"} }
+      ],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.vercel_deploy", "url": "https://vercel.com/docs/deployments" },
+        { "labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "assumed", "note": "배포가 연결된 시각으로 앞뒤를 나눈다. 뒤는 최근 10분, 앞은 연결되기 직전 1시간이다(10분은 봤어야 한다). 배포 바로 앞 10분과도 견준다. 실패가 먼저 시작된 뒤 나간 무관한 배포를 탓하지 않기 위해서다. 일부만 실패하면 먼저 시작한 것도 배포 탓으로 볼 수 있어(시간당 240건에서 10%가 실패하면 10~30분 먼저 시작해도 셋이나 다섯에 하나꼴) 확실함을 의심으로 둔다. 짧게 몰린 에러 한 번으로 열지 않게, 에러가 난 분이 4분 이상이거나 20% 이상 실패해야 한다. 배포 뒤 30분 동안 새로 연다. 5건, 2%, 배포 전의 3배부터 주의이고 10건, 5%, 3배부터 위험이다. 5단계에서 조정한다" }
+    },
+    {
+      "id": "pc-10.open-data",
+      "source": "PC-10",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase"] },
+      "requires": ["SB-3"],
+      "values": { "count": {"objects": "advisor.security", "levels": ["ERROR"]} },
+      "levels": [{"severity": "critical", "when": {"value": "count", "gte": 1}, "forSec": 0}],
+      "recoverSec": 0,
+      "groupBy": "object_group",
+      "title": { "key": "advisor.{group}.title", "fallbackKey": "advisor.unknown.title", "params": {"count": {"type": "count", "value": "$count"}} },
+      "impact": { "key": "advisor.{group}.impact", "fallbackKey": "advisor.unknown.impact", "params": {"count": {"type": "count", "value": "$count"}} },
+      "evidence": [
+        { "label": {"key": "evidence.objects"}, "value": {"type": "count", "value": "$count"} },
+        { "label": {"key": "evidence.level"}, "value": {"type": "term", "value": "ERROR"} }
+      ],
+      "highlight": [{"kind": "supabase.data_api"}, {"kind": "supabase.database"}],
+      "docs": [
+        { "labelKey": "doc.sb_rls", "url": "https://supabase.com/docs/guides/database/postgres/row-level-security" },
+        { "labelKey": "doc.sb_advisors", "url": "https://supabase.com/docs/guides/observability/advisors" }
+      ],
+      "question": { "mode": "each", "prompt": {"key": "question.public"} },
+      "notify": { "from": "warning", "repeatSec": 604800, "recovered": true },
+      "basis": { "level": "measured", "note": "Supabase Advisors의 ERROR를 그대로 쓴다. StackMooa가 따로 찾아낸 것처럼 쓰지 않는다" }
+    },
+    {
+      "id": "pc-14.no-backup",
+      "source": "PC-14",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase"] },
+      "requires": ["SB-2"],
+      "values": { "plan": {"fact": "supabase.plan"} },
+      "levels": [{"severity": "warning", "when": {"value": "plan", "eq": "free"}, "forSec": 0}],
+      "recoverSec": 0,
+      "title": { "key": "rule.pc-14.no-backup.title" },
+      "impact": { "key": "rule.pc-14.no-backup.impact" },
+      "evidence": [{"label": {"key": "evidence.plan"}, "value": {"type": "term", "value": "$plan"}}],
+      "highlight": [{"kind": "supabase.database"}],
+      "docs": [{"labelKey": "doc.sb_backups", "url": "https://supabase.com/docs/guides/platform/backups"}],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": false },
+      "basis": { "level": "documented", "note": "Free 플랜은 자동 백업을 주지 않는다. 백업 목록이 비어 있다는 이유만으로 판정하지 않는다" }
+    },
+    {
+      "id": "pc-14.backup-late",
+      "source": "PC-14",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase"] },
+      "requires": ["OP-4"],
+      "alsoReads": ["SB-2"],
+      "appliesWhen": { "value": "plan", "in": ["pro", "team", "enterprise", "platform"] },
+      "notApplicableReason": "plan_free",
+      "values": {
+        "plan": { "fact": "supabase.plan" },
+        "age": { "metric": "backup.age_hours", "agg": "last", "windowSec": 172800 },
+        "ageSec": { "multiply": ["age", 3600] }
+      },
+      "levels": [
+        { "severity": "critical", "when": {"value": "age", "gte": 72}, "forSec": 0 },
+        { "severity": "warning", "when": {"value": "age", "gte": 26}, "forSec": 0 }
+      ],
+      "recoverSec": 0,
+      "covers": ["pc-14.backup-failed"],
+      "title": { "key": "rule.pc-14.backup-late.title", "params": {"age": {"type": "duration", "value": "$ageSec"}} },
+      "impact": { "key": "rule.pc-14.backup-late.impact" },
+      "evidence": [{"label": {"key": "evidence.backup_age"}, "value": {"type": "duration", "value": "$ageSec"}}],
+      "highlight": [{"kind": "supabase.database"}],
+      "docs": [{"labelKey": "doc.sb_backups", "url": "https://supabase.com/docs/guides/platform/backups"}],
+      "notify": { "from": "warning", "repeatSec": 86400, "recovered": true },
+      "basis": { "level": "assumed", "note": "하루 한 번 백업에 여유 2시간을 더한 26시간(PRD). 72시간은 추정" }
+    },
+    {
+      "id": "pc-14.backup-failed",
+      "source": "PC-14",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["group.supabase"] },
+      "requires": ["OP-4"],
+      "values": { "last": {"fact": "backup.last_status"} },
+      "levels": [{"severity": "warning", "when": {"value": "last", "eq": "failed"}, "forSec": 0}],
+      "recoverSec": 0,
+      "title": { "key": "rule.pc-14.backup-failed.title" },
+      "impact": { "key": "rule.pc-14.backup-failed.impact" },
+      "evidence": [{"label": {"key": "evidence.status"}, "value": {"type": "term", "value": "$last"}}],
+      "highlight": [{"kind": "supabase.database"}],
+      "docs": [{"labelKey": "doc.sb_backups", "url": "https://supabase.com/docs/guides/platform/backups"}],
+      "notify": { "from": "warning", "repeatSec": 86400, "recovered": true },
+      "basis": { "level": "documented", "note": "백업 목록의 status가 FAILED일 때" }
+    },
+    {
+      "id": "pc-15.pause-risk",
+      "source": "PC-15",
+      "nature": "preventive",
+      "confidence": "suspected",
+      "scope": { "kinds": ["group.supabase"] },
+      "requires": ["SB-2"],
+      "appliesWhen": { "value": "plan", "eq": "free" },
+      "notApplicableReason": "plan_not_free",
+      "values": {
+        "plan": { "fact": "supabase.plan" },
+        "week": { "metric": "usage.daily_requests", "agg": "sum", "windowSec": 604800 },
+        "busiest": { "metric": "usage.daily_requests", "agg": "max", "windowSec": 604800 },
+        "commits": { "metric": "db.commits", "agg": "sum", "windowSec": 86400, "on": {"kind": "supabase.database"} }
+      },
+      "levels": [{"severity": "warning", "when": {"all": [{"value": "week", "lte": 50}, {"value": "busiest", "lte": 15}]}, "forSec": 0}],
+      "recoverSec": 0,
+      "title": { "key": "rule.pc-15.pause-risk.title" },
+      "impact": { "key": "rule.pc-15.pause-risk.impact" },
+      "evidence": [
+        { "label": {"key": "evidence.requests_7d"}, "value": {"type": "count", "value": "$week"} },
+        { "label": {"key": "evidence.commits_1d"}, "value": {"type": "count", "value": "$commits"} }
+      ],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.sb_pausing", "url": "https://supabase.com/docs/guides/platform/free-project-pausing"}],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": false },
+      "basis": { "level": "assumed", "note": "공식 기준 수치가 없다. 7일 합계 50건, 하루 최대 15건은 시작값이고 5단계에서 조정한다. 요청 수는 앱의 헬스 조회 횟수를 뺀 값이다" }
+    }
+  ]
+}

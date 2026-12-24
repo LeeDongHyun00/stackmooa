@@ -1,0 +1,23 @@
+:root { --splash: #0B5D5B; --on-splash: #FFFFFF; }
+html[data-theme="dark"] { --splash: #0A2627; --on-splash: #7FDCD1; }
+.splash { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: var(--splash); color: var(--on-splash); overflow: hidden; }
+.gather { display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.gather .symbol { width: 132px; height: 132px; color: currentColor; overflow: visible; }
+.gather .name { overflow: hidden; }
+.gather .logotype { width: 260px; }
+.progress { width: 220px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 25%, transparent); overflow: hidden; }
+.progress i { display: block; height: 100%; width: 100%; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .3s; }
+.doing { min-height: 24px; font: var(--font-body) var(--font-family); }
+/* 막이 걷히면 홈과 같은 자리에 문장과 흐름도가 있어야 이어진 화면으로 읽힌다. */
+.field { display: grid; min-height: 100vh; grid-template: var(--layout-bar) auto auto minmax(0, 1fr) var(--layout-shore) / var(--layout-pad) var(--layout-lead) var(--layout-gap) minmax(0, 1fr) var(--layout-pad); background: linear-gradient(var(--field-calm) 0 0) top / 100% calc(100% - var(--layout-shore)) no-repeat var(--sheet); }
+.field > .appbar { grid-area: 1 / 1 / 2 / -1; }
+.field > .headline { --digits: normal; --feature: var(--feature-display); grid-area: 2 / 2; padding-top: 20px; letter-spacing: var(--tracking-headline); }
+.field > .headline-detail { grid-area: 3 / 2; }
+.field > .parts { grid-area: 4 / 2; margin: 18px 0 16px; }
+.field > .stage-frame { grid-area: 2 / 4 / 5 / 5; margin: 6px 0 16px; }
+.field > .legend { display: none; }
+@media (max-width: 859px) {
+  .field { grid-template: auto auto auto auto 460px var(--layout-shore) / var(--layout-pad) minmax(0, 1fr) var(--layout-pad); }
+  .field > .appbar { flex-wrap: wrap; padding-block: 12px; }
+  .field > .stage-frame { grid-area: 5 / 2; }
+}

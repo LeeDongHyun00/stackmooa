@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-still-open-seen"
+description = "Enables the still_open_seen command without any pre-configured scope."
+commands.allow = ["still_open_seen"]
+
+[[permission]]
+identifier = "deny-still-open-seen"
+description = "Denies the still_open_seen command without any pre-configured scope."
+commands.deny = ["still_open_seen"]

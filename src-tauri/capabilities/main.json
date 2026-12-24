@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "창 하나가 쓰는 것만 하나씩 적는다. 묶음(core:default)으로 주지 않는다.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-close",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-minimize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
+    "allow-app-start",
+    "allow-settings-set",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-still-open-seen"
+  ]
+}

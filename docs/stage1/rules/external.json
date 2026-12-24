@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "in-1.site-down",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "values": {
+        "up": { "metric": "probe.ok", "agg": "max", "windowSec": 120 },
+        "online": { "metric": "probe.control_ok", "agg": "min", "windowSec": 120, "on": {"kind": "client"} },
+        "failure": { "fact": "probe.failure" }
+      },
+      "levels": [
+        {
+          "severity": "critical",
+          "when": { "all": [{"value": "up", "eq": 0}, {"value": "online", "eq": 1}, {"value": "failure", "ne": "keyword"}] },
+          "forSec": 0
+        }
+      ],
+      "holdWhen": {"all": [{"value": "up", "eq": 0}, {"value": "failure", "ne": "keyword"}]},
+      "decides": true,
+      "recoverSec": 120,
+      "covers": ["in-1.slow", "in-1.health-failing"],
+      "title": { "key": "rule.in-1.site-down.title" },
+      "impact": { "key": "rule.in-1.site-down.impact" },
+      "evidence": [{"label": {"key": "evidence.failure"}, "value": {"type": "term", "value": "$failure"}}],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [
+        { "labelKey": "doc.vercel_errors", "url": "https://vercel.com/docs/errors" },
+        { "labelKey": "doc.vercel_domain", "url": "https://vercel.com/docs/domains/troubleshooting" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "assumed", "note": "운영 도메인만 본다. 1분 간격으로 두 번 이어서 실패하면 알린다. 그 2분 내내 공개 상태 페이지는 열려야 한다(A-11). 한계: 이 PC의 인터넷이 2분에 한 번꼴로 끊기면 사이트 장애 대신 인터넷이 끊겼다고만 한다" }
+    },
+    {
+      "id": "in-1.health-failing",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "appliesWhen": { "value": "isSet", "eq": true },
+      "notApplicableReason": "not_checked_yet",
+      "values": {
+        "isSet": { "fact": "probe.has_health_url" },
+        "healthy": { "metric": "probe.health_ok", "agg": "max", "windowSec": 120 },
+        "online": { "metric": "probe.control_ok", "agg": "min", "windowSec": 120, "on": {"kind": "client"} }
+      },
+      "levels": [{"severity": "critical", "when": {"all": [{"value": "healthy", "eq": 0}, {"value": "online", "eq": 1}]}, "forSec": 0}],
+      "holdWhen": { "value": "healthy", "eq": 0 },
+      "recoverSec": 120,
+      "title": { "key": "rule.in-1.health-failing.title" },
+      "impact": { "key": "rule.in-1.health-failing.impact" },
+      "evidence": [{"label": {"key": "evidence.health_address"}, "value": {"type": "term", "value": "status"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime"}],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "assumed", "note": "사용자가 적은 헬스 체크 주소가 1분 간격으로 두 번 이어서 2xx가 아닐 때. 첫 화면이 열려도 알린다" }
+    },
+    {
+      "id": "in-1.wrong-content",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "values": { "up": {"metric": "probe.ok", "agg": "max", "windowSec": 120}, "failure": {"fact": "probe.failure"} },
+      "levels": [{"severity": "warning", "when": {"all": [{"value": "up", "eq": 0}, {"value": "failure", "eq": "keyword"}]}, "forSec": 0}],
+      "recoveredWhen": {"value": "up", "eq": 1},
+      "recoverSec": 120,
+      "title": { "key": "rule.in-1.wrong-content.title" },
+      "impact": { "key": "rule.in-1.wrong-content.impact" },
+      "evidence": [{"label": {"key": "evidence.failure"}, "value": {"type": "term", "value": "$failure"}}],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.vercel_errors", "url": "https://vercel.com/docs/errors" },
+        { "labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "사용자가 정한 글자가 있을 때만 본다" }
+    },
+    {
+      "id": "in-1.slow",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "suspected",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "values": {
+        "load": { "metric": "probe.total_ms", "agg": "avg", "windowSec": 600 },
+        "usualLoad": { "usual": "load" },
+        "times": { "divide": ["load", "usualLoad"] }
+      },
+      "levels": [{"severity": "warning", "when": {"all": [{"value": "load", "gte": 1500}, {"value": "times", "gte": 2}]}, "forSec": 600}],
+      "learningLevels": [{"severity": "warning", "when": {"value": "load", "gte": 5000}, "forSec": 600}],
+      "recoverSec": 600,
+      "title": { "key": "rule.in-1.slow.title" },
+      "learningTitle": { "key": "rule.in-1.slow.title_learning" },
+      "impact": { "key": "rule.in-1.slow.impact" },
+      "evidence": [
+        {
+          "label": { "key": "evidence.load_time" },
+          "value": { "type": "ms", "value": "$load" },
+          "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "ms", "value": "$usualLoad"} }
+        }
+      ],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [{"labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime"}],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "평소의 2배이면서 1.5초 이상이 10분 이어질 때. 평소를 배우는 7일 동안은 5초 이상이 10분 이어질 때" }
+    },
+    {
+      "id": "in-2.cert-expiring",
+      "source": "IN-2",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-2"],
+      "values": { "days": {"metric": "tls.days_left", "agg": "last", "windowSec": 3600} },
+      "levels": [
+        { "severity": "critical", "when": {"value": "days", "lte": 3}, "forSec": 0 },
+        { "severity": "warning", "when": {"value": "days", "lte": 14}, "forSec": 0 }
+      ],
+      "recoverSec": 0,
+      "title": { "key": "rule.in-2.cert-expiring.title", "params": {"days": {"type": "days", "value": "$days"}} },
+      "impact": { "key": "rule.in-2.cert-expiring.impact" },
+      "evidence": [{"label": {"key": "evidence.days_left"}, "value": {"type": "days", "value": "$days"}}],
+      "highlight": ["self"],
+      "docs": [{"labelKey": "doc.vercel_ssl", "url": "https://vercel.com/docs/domains/working-with-ssl"}],
+      "notify": { "from": "warning", "repeatSec": null, "recovered": true },
+      "basis": { "level": "assumed", "note": "14일과 3일. Vercel은 자동으로 갱신하므로 14일 아래면 갱신이 멈췄을 수 있다" }
+    },
+    {
+      "id": "in-2.cert-problem",
+      "source": "IN-2",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-2"],
+      "values": { "problem": {"fact": "tls.problem"} },
+      "levels": [{"severity": "critical", "when": {"value": "problem", "ne": null}, "forSec": 0}],
+      "recoverSec": 120,
+      "covers": ["in-1.site-down", "in-1.slow"],
+      "title": { "key": "rule.in-2.cert-problem.title" },
+      "impact": { "key": "rule.in-2.cert-problem.impact" },
+      "evidence": [{"label": {"key": "evidence.problem"}, "value": {"type": "term", "value": "$problem"}}],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [{"labelKey": "doc.vercel_ssl", "url": "https://vercel.com/docs/domains/working-with-ssl"}],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "measured", "note": "연결할 때 받은 인증서를 검사한다" }
+    },
+    {
+      "id": "in-3.dns-problem",
+      "source": "IN-3",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-3"],
+      "values": { "status": {"fact": "dns.status"} },
+      "levels": [
+        { "severity": "critical", "when": {"value": "status", "eq": "failed"}, "forSec": 300 },
+        { "severity": "warning", "when": {"value": "status", "in": ["wrong_target", "unverified"]}, "forSec": 300 }
+      ],
+      "recoverSec": 300,
+      "covers": ["in-1.site-down", "in-1.slow"],
+      "title": { "key": "rule.in-3.dns-problem.title" },
+      "impact": { "key": "rule.in-3.dns-problem.impact" },
+      "evidence": [{"label": {"key": "evidence.problem"}, "value": {"type": "term", "value": "$status"}}],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [{"labelKey": "doc.vercel_domain", "url": "https://vercel.com/docs/domains/troubleshooting"}],
+      "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
+      "basis": { "level": "measured", "note": "CNAME이 가리키는 곳과 Vercel의 verified 값을 본다. IP가 다르다는 이유로는 알리지 않는다" }
+    },
+    {
+      "id": "se-5.exposed-file",
+      "source": "SE-5",
+      "nature": "preventive",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["SE-5"],
+      "values": { "count": {"objects": "exposed.files", "levels": ["ERROR"]} },
+      "levels": [{"severity": "critical", "when": {"value": "count", "gte": 1}, "forSec": 0}],
+      "recoverSec": 0,
+      "title": { "key": "rule.se-5.exposed-file.title" },
+      "impact": { "key": "rule.se-5.exposed-file.impact" },
+      "evidence": [{"label": {"key": "evidence.files"}, "value": {"type": "count", "value": "$count"}}],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [{"labelKey": "doc.vercel_deploy", "url": "https://vercel.com/docs/deployments"}],
+      "notify": { "from": "warning", "repeatSec": 604800, "recovered": true },
+      "basis": { "level": "measured", "note": "상태 코드만 보지 않고 임의 경로의 응답과 비교하고 파일 내용의 특징까지 맞아야 한다" }
+    }
+  ]
+}

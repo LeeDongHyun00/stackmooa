@@ -1,0 +1,907 @@
+{
+  "$comment": "src-tauri/src/contracts/rules.rs에서 만든 파일. 직접 고치지 않는다.",
+  "$defs": {
+    "Aggregation": {
+      "enum": [
+        "sum",
+        "avg",
+        "max",
+        "min",
+        "last",
+        "minutes"
+      ],
+      "type": "string"
+    },
+    "Basis": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/BasisLevel"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "note"
+      ],
+      "type": "object"
+    },
+    "BasisLevel": {
+      "description": "measured: 실제 응답으로 봄, documented: 문서로만 봄, assumed: 정하거나 짐작함",
+      "enum": [
+        "measured",
+        "documented",
+        "assumed"
+      ],
+      "type": "string"
+    },
+    "Compare": {
+      "additionalProperties": false,
+      "description": "값이 \"모름\"(아직 못 읽음)이면 결과도 \"모름\"이다(참·거짓·모름 세 값 논리). 값이 null(없다는 것을 앎. 예: 최근 배포 없음)이면 크기 비교는 거짓이다.",
+      "properties": {
+        "eq": {
+          "anyOf": [
+            {
+              "$ref": "ingest.schema.json#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gt": {
+          "type": "number"
+        },
+        "gte": {
+          "type": "number"
+        },
+        "in": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lt": {
+          "type": "number"
+        },
+        "lte": {
+          "type": "number"
+        },
+        "ne": {
+          "anyOf": [
+            {
+              "$ref": "ingest.schema.json#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "Condition": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "items": {
+                "$ref": "#/$defs/Condition"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "any": {
+              "items": {
+                "$ref": "#/$defs/Condition"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/Condition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Compare"
+        }
+      ]
+    },
+    "CoverageRead": {
+      "enum": [
+        "count",
+        "ageSec"
+      ],
+      "type": "string"
+    },
+    "EventRead": {
+      "description": "count: 개수, ageSec: 가장 최근 것이 몇 초 전인지, open: 아직 끝나지 않은 것의 개수",
+      "enum": [
+        "count",
+        "ageSec",
+        "open"
+      ],
+      "type": "string"
+    },
+    "EvidenceCompareDef": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/MessageDef"
+        },
+        "value": {
+          "$ref": "#/$defs/ParamDef"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "EvidenceDef": {
+      "additionalProperties": false,
+      "properties": {
+        "compare": {
+          "$ref": "#/$defs/EvidenceCompareDef"
+        },
+        "label": {
+          "$ref": "#/$defs/MessageDef"
+        },
+        "value": {
+          "$ref": "#/$defs/ParamDef"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "GroupKind": {
+      "enum": [
+        "group.vercel",
+        "group.supabase"
+      ],
+      "type": "string"
+    },
+    "Level": {
+      "additionalProperties": false,
+      "properties": {
+        "forSec": {
+          "description": "이만큼 이어져야 알린다(A-3).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "severity": {
+          "$ref": "common.schema.json#/$defs/Severity"
+        },
+        "when": {
+          "$ref": "#/$defs/Condition"
+        }
+      },
+      "required": [
+        "severity",
+        "when",
+        "forSec"
+      ],
+      "type": "object"
+    },
+    "MessageDef": {
+      "additionalProperties": false,
+      "properties": {
+        "fallbackKey": {
+          "type": "string"
+        },
+        "key": {
+          "description": "\"{group}\"은 묶음 키로 바뀐다. 번역이 없으면 fallbackKey를 쓴다.",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamDef"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "NotifyDef": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "이 심각도부터 알림을 보낸다. null이면 화면에만 보여 준다."
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "repeatSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "이어지는 동안 다시 알리는 간격(초). null이면 다시 알리지 않는다."
+        }
+      },
+      "required": [
+        "from",
+        "repeatSec",
+        "recovered"
+      ],
+      "type": "object"
+    },
+    "ParamDef": {
+      "additionalProperties": false,
+      "description": "\"$이름\"은 values에서 읽는다. \"$self\"는 규칙이 보고 있는 대상이다.",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/ParamType"
+        },
+        "value": {
+          "$ref": "#/$defs/ParamValue"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ParamType": {
+      "description": "`MessageParam`의 종류",
+      "enum": [
+        "text",
+        "count",
+        "percent",
+        "times",
+        "ms",
+        "bytes",
+        "days",
+        "duration",
+        "time",
+        "message",
+        "node",
+        "term"
+      ],
+      "type": "string"
+    },
+    "ParamValue": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "QuestionDef": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "screen.schema.json#/$defs/QuestionMode"
+        },
+        "prompt": {
+          "$ref": "#/$defs/MessageDef"
+        }
+      },
+      "required": [
+        "mode",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "properties": {
+        "alsoReads": {
+          "description": "읽지만, 못 읽어도 나머지로 판단할 수 있는 항목",
+          "items": {
+            "$ref": "common.schema.json#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "appliesWhen": {
+          "$ref": "#/$defs/Condition",
+          "description": "거짓이면 \"해당 없음\", 모르면 \"확인 불가\""
+        },
+        "basis": {
+          "$ref": "#/$defs/Basis",
+          "description": "기준값을 어디서 가져왔는지. 화면에는 보이지 않는다."
+        },
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/Confidence"
+        },
+        "covers": {
+          "description": "이 규칙이 열려 있는 동안 같은 대상(또는 그 대상을 품은 묶음, 그 묶음 안의 대상)에서 따로 보여 주지 않을 규칙. 닫힌 뒤 30분까지 이어진다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decides": {
+          "description": "이 규칙이 \"이상 없음\"이라고 해야 그 대상에 \"문제 없어요\"를 붙일 수 있다.",
+          "type": "boolean"
+        },
+        "docs": {
+          "items": {
+            "$ref": "common.schema.json#/$defs/DocLink"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceDef"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "groupBy": {
+          "description": "object_group: 목록의 묶음(점검 이름)마다 문제 하나(A-13)",
+          "enum": [
+            "object_group"
+          ]
+        },
+        "highlight": {
+          "items": {
+            "$ref": "#/$defs/TargetRef"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "holdWhen": {
+          "$ref": "#/$defs/Condition",
+          "description": "한 번 열린 뒤에는 이 조건이 참인 동안 이어진다고 본다. 없으면 levels를 그대로 쓴다. 비교 구간이 문제 구간으로 밀려 들어와 저절로 풀리는 것과, 기준값 언저리에서 열렸다 닫히기를 되풀이하는 것을 막는다."
+        },
+        "id": {
+          "pattern": "^[a-z]+-[0-9]+\\.[a-z0-9-]+$",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "#/$defs/MessageDef"
+        },
+        "learningLevels": {
+          "description": "평소값이 \"배우는 중\"인 7일 동안 levels 대신 쓰는 고정 기준(A-10). 없으면 그동안 판단하지 않는다.",
+          "items": {
+            "$ref": "#/$defs/Level"
+          },
+          "type": "array"
+        },
+        "learningTitle": {
+          "$ref": "#/$defs/MessageDef",
+          "description": "평소를 배우는 7일 동안 쓰는 제목. 평소값을 쓰는 제목(예: 배수)은 이때 만들 수 없다. 키는 .title_learning으로 끝난다."
+        },
+        "levels": {
+          "description": "위에서부터 보고 처음 맞는 단계를 쓴다.",
+          "items": {
+            "$ref": "#/$defs/Level"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "minimum": {
+          "$ref": "#/$defs/Condition",
+          "description": "거짓이면 \"판단 불가\"(표본이 모자람)"
+        },
+        "nature": {
+          "$ref": "common.schema.json#/$defs/Nature"
+        },
+        "notApplicableReason": {
+          "$ref": "common.schema.json#/$defs/StatusReason"
+        },
+        "notify": {
+          "$ref": "#/$defs/NotifyDef"
+        },
+        "question": {
+          "$ref": "#/$defs/QuestionDef"
+        },
+        "recoverSec": {
+          "description": "조건이 풀린 채 이만큼 지나면 \"정상화됨\"(A-4)",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recoveredBySuccess": {
+          "description": "요청을 세는 규칙에 쓴다. 조건이 풀린 뒤 성공한 요청을 3건 이상 봐야 닫는다. 그전에는 열어 둔다. 요청이 끊긴 것을 나아진 것으로 읽지 않게 한다.",
+          "type": "boolean"
+        },
+        "recoveredWhen": {
+          "$ref": "#/$defs/Condition",
+          "description": "닫을 때 이 조건이 참이어야 \"끝났다\"고 말한다(Finding.recovery). 거짓이거나 모르면 문제만 조용히 닫고 정상화 알림도 보내지 않는다. 조건이 풀린 까닭이 \"나아짐\"이 아닐 수 있는 규칙에 쓴다. 예: 멈춤에서 복구 실패로 바뀜, 시간이 지나 기록이 빠짐"
+        },
+        "requires": {
+          "description": "이 항목들을 읽을 수 있어야 판단한다. source가 감시 항목이면 그것도 필요한 것으로 본다.",
+          "items": {
+            "$ref": "common.schema.json#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope",
+          "description": "어떤 대상마다 한 번씩 평가하는지"
+        },
+        "source": {
+          "$ref": "#/$defs/RuleSource"
+        },
+        "title": {
+          "$ref": "#/$defs/MessageDef"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ValueDef"
+          },
+          "type": "object"
+        },
+        "worseBy": {
+          "description": "\"확인했어요\"라고 답한 뒤 이 값이 답할 때의 두 배가 되거나, 실패율이 20%포인트 넘게 오르고 성공한 몫이 절반 아래로 줄면 더 나빠진 것으로 보고 다시 알린다.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "nature",
+        "confidence",
+        "scope",
+        "requires",
+        "values",
+        "levels",
+        "recoverSec",
+        "title",
+        "impact",
+        "evidence",
+        "highlight",
+        "docs",
+        "notify",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "RuleFile": {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "rules"
+      ],
+      "type": "object"
+    },
+    "RuleSource": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceId"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "client": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "group.supabase": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "group.vercel": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.auth": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.data_api": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.database": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.edge_functions": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.realtime": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "supabase.storage": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "vercel.functions": {
+              "$ref": "#/$defs/SourceId"
+            },
+            "vercel.site": {
+              "$ref": "#/$defs/SourceId"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "description": "감시 항목이나 점검의 ID. 한 규칙을 여러 노드가 함께 쓰면 노드 종류마다 적는다."
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "kinds": {
+          "items": {
+            "$ref": "#/$defs/TargetKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kinds"
+      ],
+      "type": "object"
+    },
+    "SourceId": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/ItemId"
+        },
+        {
+          "$ref": "common.schema.json#/$defs/CheckId"
+        },
+        {
+          "$ref": "common.schema.json#/$defs/SystemId"
+        }
+      ],
+      "description": "감시 항목, 점검, 앱 자신의 규칙 가운데 하나"
+    },
+    "Split": {
+      "additionalProperties": false,
+      "description": "at은 \"몇 초 전인지\"를 담은 값의 이름이다. 그 시각의 앞이나 뒤만 본다. before는 그 시각에서 끝나는 windowSec 길이의 구간이다. 그 값이 null이면 before는 null이고 after는 구간 전체다.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "side": {
+          "$ref": "#/$defs/SplitSide"
+        }
+      },
+      "required": [
+        "at",
+        "side"
+      ],
+      "type": "object"
+    },
+    "SplitSide": {
+      "enum": [
+        "before",
+        "after"
+      ],
+      "type": "string"
+    },
+    "TargetKind": {
+      "anyOf": [
+        {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        {
+          "$ref": "#/$defs/GroupKind"
+        }
+      ],
+      "description": "규칙이 볼 수 있는 대상의 종류. 노드 종류에 묶음(Vercel 프로젝트, Supabase 프로젝트)을 더한 것"
+    },
+    "TargetRef": {
+      "anyOf": [
+        {
+          "enum": [
+            "self"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/TargetKind"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "값을 어디에서 읽을지. 생략하면 규칙이 보고 있는 대상(self)"
+    },
+    "UsualPick": {
+      "enum": [
+        "max",
+        "min"
+      ],
+      "type": "string"
+    },
+    "ValueDef": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "agg": {
+              "$ref": "#/$defs/Aggregation"
+            },
+            "dims": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "metric": {
+              "type": "string"
+            },
+            "minKnown": {
+              "type": "number"
+            },
+            "offsetSec": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "on": {
+              "$ref": "#/$defs/TargetRef"
+            },
+            "split": {
+              "$ref": "#/$defs/Split"
+            },
+            "windowSec": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "metric",
+            "agg",
+            "windowSec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "pick": {
+              "$ref": "#/$defs/UsualPick"
+            },
+            "usual": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "usual"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "atLeast": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "beforeSec": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "dims": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "on": {
+              "$ref": "#/$defs/TargetRef"
+            },
+            "shareBefore": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "withinSec": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "shareBefore",
+            "beforeSec",
+            "atLeast",
+            "withinSec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "divide": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "divide"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "multiply": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            }
+          },
+          "required": [
+            "multiply"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "least": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "least"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fact": {
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "fact"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "$ref": "ingest.schema.json#/$defs/EventKind"
+            },
+            "on": {
+              "$ref": "#/$defs/TargetRef"
+            },
+            "read": {
+              "$ref": "#/$defs/EventRead"
+            },
+            "withinSec": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "read",
+            "withinSec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "levels": {
+              "items": {
+                "$ref": "ingest.schema.json#/$defs/ObjectLevel"
+              },
+              "type": "array"
+            },
+            "objects": {
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "objects",
+            "levels"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coverage": {
+              "items": {
+                "$ref": "common.schema.json#/$defs/StatusReason"
+              },
+              "type": "array"
+            },
+            "read": {
+              "$ref": "#/$defs/CoverageRead"
+            }
+          },
+          "required": [
+            "coverage",
+            "read"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "이름 붙은 값 하나를 어떻게 구하는지. 모양마다의 뜻은 아래와 같다. - metric: 구간의 지표. 구간의 끝은 \"지금\"이 아니라 그 지표를 어디까지 읽었는지(읽은 끝)이고, offsetSec만큼 앞으로 옮긴다. 구간의 80% 이상(minKnown으로 바꾼다)에 값이 있어야 계산하고, 읽은 끝이 10분(또는 칸 길이의 3배)보다 오래되면 \"모름\"이다. minutes는 값이 0보다 큰 칸의 수다. 1분 칸이면 분의 수와 같다. 1분보다 긴 칸(지난 기록을 채운 것)이 섞이면 어느 분인지 몰라 \"모름\"이다. 한 사람이 이어서 실패한 것과 여럿이 실패한 것을 가르는 데 쓴다. last는 구간 안의 마지막 값이다. 하루 한 번 오는 값은 last와 긴 windowSec을 쓴다. - usual: 이름 붙은 지표 값의 \"평소\"(A-10). 같은 시간대의 30분 값 최근 7개의 중앙값이다. 7일치가 안 되면 \"배우는 중\"이다. pick: 구간이 두 칸에 걸칠 때 큰 쪽(늘었는지 볼 때)과 작은 쪽(줄었는지 볼 때) - shareBefore: 앞서 본 요청 가운데의 몫(둘째 지표에서 첫째 지표가 차지하는 비율). 읽은 끝에서 beforeSec보다 앞의 칸을, 둘째 지표가 atLeast건이 될 때까지 거꾸로 모은다. 앱이 꺼져 있던 시간은 건너뛴다. \"앞 24시간의 80%\"로 적으면 밤마다 PC를 끄는 사람에게는 늘 \"모름\"이 된다. withinSec 안에서 못 채우면 \"모름\"이다. - divide: 뒤의 값이 0이면 null(없다는 것을 앎)이다. 모름이 섞이면 모름이다. - least: 둘 가운데 작은 수. 한쪽이 null이면 다른 쪽이다. - objects: \"의도했어요\"라고 답한 대상은 빼고 센다. - coverage: 이 이유로 못 읽고 있는 항목 수, 또는 가장 오래된 것이 못 읽게 된 뒤 지난 시간"
+    }
+  },
+  "$id": "rules.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,587 @@
+{
+  "$comment": "src-tauri/src/contracts/registry.rs에서 만든 파일. 직접 고치지 않는다.",
+  "$defs": {
+    "BlindSpotEntry": {
+      "additionalProperties": false,
+      "description": "\"이 앱이 아직 보지 않는 것\". 문구는 `blind.<id>`다.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "until": {
+          "description": "언제 보기 시작하는가",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "until"
+      ],
+      "type": "object"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "description": "요청 한도를 함께 쓰는 묶음 하나",
+      "properties": {
+        "capPerMin": {
+          "description": "앱이 스스로 지키는 상한",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "evidence": {
+          "$ref": "rules.schema.json#/$defs/BasisLevel"
+        },
+        "limitPerMin": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "공급자의 한도. 모르면 null"
+        },
+        "name": {
+          "type": "string"
+        },
+        "resetHeader": {
+          "$ref": "#/$defs/ResetHeader"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "shares": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "한 예산을 나눠 쓰는 몫(분당 횟수). 합은 capPerMin을 넘지 않는다.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "limitPerMin",
+        "capPerMin",
+        "resetHeader",
+        "scope",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "Budgets": {
+      "additionalProperties": false,
+      "properties": {
+        "budgets": {
+          "items": {
+            "$ref": "#/$defs/Budget"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "note",
+        "budgets"
+      ],
+      "type": "object"
+    },
+    "CheckEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/CheckId"
+        },
+        "items": {
+          "description": "판단에 쓰는 감시 항목",
+          "items": {
+            "$ref": "common.schema.json#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "screens": {
+          "items": {
+            "$ref": "#/$defs/ScreenName"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "items",
+        "screens"
+      ],
+      "type": "object"
+    },
+    "EmptyPromise": {
+      "additionalProperties": false,
+      "description": "아직 못 하는 약속. gap은 추적표의 번호다.",
+      "properties": {
+        "gap": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "gap",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "FactEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on": {
+          "items": {
+            "$ref": "rules.schema.json#/$defs/TargetKind"
+          },
+          "type": "array"
+        },
+        "type": {
+          "$ref": "#/$defs/FactType"
+        },
+        "uses": {
+          "items": {
+            "$ref": "#/$defs/Use"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "on",
+        "uses",
+        "note"
+      ],
+      "type": "object"
+    },
+    "FactType": {
+      "enum": [
+        "string",
+        "boolean"
+      ],
+      "type": "string"
+    },
+    "ItemEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "card": {
+          "description": "노드 카드(H-3)에 보여 줄 지표, 사실, 목록의 이름",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "coverageOn": {
+          "$ref": "rules.schema.json#/$defs/TargetKind",
+          "description": "권한 점검(C-7)과 \"확인 불가\"를 기록하는 대상의 종류. 항목마다 하나다."
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/ItemId"
+        },
+        "mainFor": {
+          "description": "이 항목을 못 읽으면 \"확인 불가\"로 보여 줄 대상. 대상마다 대표 항목은 하나뿐이다.",
+          "items": {
+            "$ref": "rules.schema.json#/$defs/TargetKind"
+          },
+          "type": "array"
+        },
+        "notApplicable": {
+          "description": "\"해당 없음\"이 되는 이유",
+          "items": {
+            "$ref": "common.schema.json#/$defs/StatusReason"
+          },
+          "type": "array"
+        },
+        "screens": {
+          "items": {
+            "$ref": "#/$defs/ScreenName"
+          },
+          "type": "array"
+        },
+        "showOn": {
+          "description": "결과가 보이는 대상",
+          "items": {
+            "$ref": "rules.schema.json#/$defs/TargetKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "coverageOn",
+        "mainFor",
+        "showOn",
+        "screens",
+        "notApplicable",
+        "card"
+      ],
+      "type": "object"
+    },
+    "ItemRegistry": {
+      "additionalProperties": false,
+      "properties": {
+        "blindSpots": {
+          "items": {
+            "$ref": "#/$defs/BlindSpotEntry"
+          },
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckEntry"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemEntry"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        },
+        "screens": {
+          "$ref": "#/$defs/ScreenNotes"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "note",
+        "items",
+        "checks",
+        "blindSpots",
+        "screens"
+      ],
+      "type": "object"
+    },
+    "MetricEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "dims": {
+          "description": "값을 나누는 꼬리표의 이름",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/MetricKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on": {
+          "items": {
+            "$ref": "#/$defs/MetricTarget"
+          },
+          "type": "array"
+        },
+        "splits": {
+          "description": "이 꼬리표가 붙은 값은 전체를 대표하지 않는다. 꼬리표를 묻지 않은 읽기에서는 뺀다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unit": {
+          "$ref": "#/$defs/Unit"
+        },
+        "uses": {
+          "items": {
+            "$ref": "#/$defs/Use"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "unit",
+        "on",
+        "dims",
+        "uses",
+        "note"
+      ],
+      "type": "object"
+    },
+    "MetricKind": {
+      "description": "count: 칸 동안 센 값(더할 수 있다), gauge: 그 순간의 값(평균을 낸다)",
+      "enum": [
+        "count",
+        "gauge"
+      ],
+      "type": "string"
+    },
+    "MetricTarget": {
+      "anyOf": [
+        {
+          "$ref": "rules.schema.json#/$defs/TargetKind"
+        },
+        {
+          "enum": [
+            "edge"
+          ]
+        }
+      ]
+    },
+    "ObjectSetEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on": {
+          "items": {
+            "$ref": "rules.schema.json#/$defs/TargetKind"
+          },
+          "type": "array"
+        },
+        "uses": {
+          "items": {
+            "$ref": "#/$defs/Use"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "on",
+        "uses",
+        "note"
+      ],
+      "type": "object"
+    },
+    "OutsidePromises": {
+      "additionalProperties": false,
+      "description": "규칙으로 볼 수 없어 앱으로 확인하는 P0 항목. stage는 PRD 10장의 단계다.",
+      "properties": {
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "items"
+      ],
+      "type": "object"
+    },
+    "PromiseEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "empty": {
+          "$ref": "#/$defs/EmptyPromise"
+        },
+        "item": {
+          "description": "PRD의 항목 번호(예: IN-1, A-4)",
+          "type": "string"
+        },
+        "rules": {
+          "description": "이 약속을 지키는 규칙. 화면의 말에 관한 약속이면 비어 있다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scenes": {
+          "description": "약속을 지키는지 보는 시험의 이름이나 앞 번호",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "text",
+        "rules",
+        "scenes"
+      ],
+      "type": "object"
+    },
+    "PromiseRegistry": {
+      "additionalProperties": false,
+      "description": "PRD의 P0 약속을 낱개로 나눈 것(registry/promises.json, 7-2)",
+      "properties": {
+        "note": {
+          "type": "string"
+        },
+        "outside": {
+          "items": {
+            "$ref": "#/$defs/OutsidePromises"
+          },
+          "type": "array"
+        },
+        "promises": {
+          "items": {
+            "$ref": "#/$defs/PromiseEntry"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "note",
+        "promises",
+        "outside"
+      ],
+      "type": "object"
+    },
+    "ResetHeader": {
+      "description": "남은 시간을 알려 주는 방식. Supabase는 남은 초, Vercel은 유닉스 초다.",
+      "enum": [
+        "seconds_left",
+        "unix_seconds",
+        "none"
+      ],
+      "type": "string"
+    },
+    "ScreenName": {
+      "enum": [
+        "flow",
+        "finding_card",
+        "question_card",
+        "node_card",
+        "timeline",
+        "coverage"
+      ],
+      "type": "string"
+    },
+    "ScreenNotes": {
+      "additionalProperties": false,
+      "description": "화면마다의 설명. 여섯 화면이 모두 있어야 한다.",
+      "properties": {
+        "coverage": {
+          "type": "string"
+        },
+        "finding_card": {
+          "type": "string"
+        },
+        "flow": {
+          "type": "string"
+        },
+        "node_card": {
+          "type": "string"
+        },
+        "question_card": {
+          "type": "string"
+        },
+        "timeline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "flow",
+        "finding_card",
+        "question_card",
+        "node_card",
+        "timeline",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "Unit": {
+      "enum": [
+        "bool",
+        "ms",
+        "days",
+        "hours",
+        "count",
+        "bytes",
+        "ratio"
+      ],
+      "type": "string"
+    },
+    "Use": {
+      "description": "이 값을 어디에 쓰는지. flow: 흐름도, card: 노드 카드, rule: 규칙",
+      "enum": [
+        "flow",
+        "card",
+        "rule"
+      ],
+      "type": "string"
+    },
+    "Vocabulary": {
+      "additionalProperties": false,
+      "properties": {
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/FactEntry"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/MetricEntry"
+          },
+          "type": "array"
+        },
+        "objectSets": {
+          "items": {
+            "$ref": "#/$defs/ObjectSetEntry"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "metrics",
+        "facts",
+        "objectSets"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "registry.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

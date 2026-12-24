@@ -1,0 +1,21 @@
+.page section { margin-top: 48px; }
+.page h2 { --feature: var(--feature-display); font: var(--font-section) var(--font-family); letter-spacing: var(--tracking-title); margin-bottom: 8px; }
+.page section > p { max-width: 68ch; margin-bottom: 20px; }
+.fields { display: grid; grid-template-columns: repeat(5, 1fr); border-radius: var(--radius-card); overflow: hidden; }
+.fields > div { padding: 20px 18px 56px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 20px 28px; }
+.swatches li { width: 132px; }
+.swatches i { display: block; height: 44px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 6px; }
+.states { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+.stones { position: relative; height: 104px; background: var(--field-calm); border-radius: var(--radius-card); overflow-x: auto; }
+.type { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px 24px; align-items: baseline; }
+.type dt { color: var(--ink-soft); font: var(--font-small) var(--font-family); }
+.radii { display: flex; flex-wrap: wrap; gap: 24px; }
+.radii i { display: block; width: 132px; height: 72px; margin-bottom: 6px; background: var(--card-ok); border: 1px solid var(--edge-ok); }
+.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.levels > div { padding: 14px 16px; border: 1px solid; border-radius: var(--radius-card-folded); }
+.spaces { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px; }
+.spaces i { display: block; background: var(--water); }
+.moves { width: 100%; border-collapse: collapse; }
+.moves td, .moves th { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+@media (max-width: 760px) { .fields { grid-template-columns: 1fr; } .fields > div { padding-bottom: 20px; } }

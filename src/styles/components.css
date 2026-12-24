@@ -1,0 +1,83 @@
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 9px 16px; border-radius: var(--radius-control); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); font: var(--font-label) var(--font-family); cursor: pointer; }
+.button:hover { border-color: var(--ink); }
+.button:active { transform: translateY(1px); }
+.button.main { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.button.main:hover { filter: brightness(1.12); }
+.button[aria-disabled="true"] { opacity: .55; cursor: default; transform: none; filter: none; }
+
+.mark { flex: none; width: 20px; height: 20px; }
+.mark-ok { color: var(--ok); }
+.mark-info { color: var(--info); }
+.mark-warning { color: var(--warning); }
+.mark-critical { color: var(--critical); }
+.mark-unknown { color: var(--unknown); }
+
+.wordmark { display: inline-flex; flex: none; align-items: center; gap: 9px; color: var(--brand); }
+.wordmark .symbol { flex: none; width: 28px; height: 28px; }
+.wordmark .logotype { display: block; width: 140px; height: auto; }
+
+/* 위험도는 배경으로 먼저 보인다. 표시와 글이 같은 말을 한 번 더 한다. */
+.notice { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 12px; padding: var(--layout-lead-pad); border: 1px solid; border-radius: var(--radius-card); }
+.notice h2 { font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-title); margin-top: -4px; text-wrap: balance; }
+.notice p { margin-top: 6px; text-wrap: pretty; }
+.notice .row { margin-top: 14px; }
+.notice[data-tone="ok"] { background: var(--card-ok); border-color: var(--edge-ok); }
+.notice[data-tone="info"] { background: var(--card-info); border-color: var(--edge-info); }
+.notice[data-tone="warning"] { background: var(--card-warning); border-color: var(--edge-warning); }
+.notice[data-tone="critical"] { background: var(--card-critical); border-color: var(--edge-critical); }
+.notice[data-tone="unknown"] { background: var(--card-unknown); border-color: var(--edge-unknown); }
+
+.choice legend { padding: 0; margin-bottom: var(--space-2); font: var(--font-label) var(--font-family); }
+.choice-options { display: flex; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); }
+.choice label { position: relative; flex: 1 1 auto; }
+.choice label + label { border-left: 1px solid var(--line); }
+.choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: grid; place-items: center; min-height: 40px; padding: 6px 12px; text-align: center; font: var(--font-label) var(--font-family); }
+.choice label:first-child span { border-radius: 9px 0 0 9px; }
+.choice label:last-child span { border-radius: 0 9px 9px 0; }
+.choice label:hover span { background: var(--sheet); }
+.choice input:checked + span { background: var(--ink); color: var(--sheet); }
+.choice input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+.switch { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-4); }
+.switch label { min-height: 40px; padding: 9px 0; font: var(--font-label) var(--font-family); cursor: pointer; }
+.switch p { grid-column: 1 / -1; }
+.switch input { appearance: none; position: relative; width: 48px; height: 28px; margin: 0; border: 2px solid var(--ink-soft); border-radius: 14px; background: var(--surface); cursor: pointer; }
+/* 손잡이는 돌이다. 켜면 오른쪽으로 굴러간다. */
+.switch input::after { content: ""; position: absolute; inset: -8px -2px; }
+.switch input::before { content: ""; position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; border-radius: 52% 46% 54% 48% / 50% 54% 46% 52%; background: var(--ink-soft); transition: transform var(--motion-answer) var(--motion-settle); }
+.switch input:checked { border-color: var(--brand); background: var(--brand); }
+.switch input:checked::before { background: var(--on-brand); transform: translateX(20px) rotate(140deg); }
+.switch input:focus-visible { border-radius: 14px; }
+
+.drawer { inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(420px, 100vw); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--ink); animation: drawer var(--motion-open) var(--motion-settle); }
+.drawer-body { flex: 1; display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; padding: var(--space-5); overflow: auto; }
+/* 창 버튼은 설정의 것이 아니라 창의 것이다. 띠로 나누고, 설정이 밀려올 때도 제자리에 둔다. */
+.drawer-bar { order: -1; flex: none; display: flex; justify-content: flex-end; border-bottom: 1px solid var(--line); background: var(--sheet); animation: drawer-bar var(--motion-open) var(--motion-settle); }
+.drawer-body:not(:last-child) { padding-top: var(--space-4); }
+.drawer::backdrop { background: rgb(8 24 24 / .42); animation: fade var(--motion-open); }
+.drawer header { display: flex; align-items: center; justify-content: space-between; }
+@keyframes drawer { from { transform: translateX(32px); opacity: 0; } }
+@keyframes drawer-bar { from { transform: translateX(-32px); } }
+@keyframes fade { from { opacity: 0; } }
+.problem { margin-top: calc(-1 * var(--space-4)); color: var(--critical); }
+.version { display: grid; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--line); }
+.version:focus { outline: none; }
+.version output { min-height: 1.5em; }
+
+/* 운영체제의 제목 표시줄 대신 앱이 그리는 버튼. 크기는 Windows의 것과 같다. */
+.window-controls { display: flex; }
+.window-control { display: grid; place-items: center; width: 46px; height: 32px; padding: 0; border: 0; background: transparent; }
+.window-control svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
+.window-control:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.window-control:active { background: color-mix(in srgb, currentColor 20%, transparent); }
+.window-control[data-action="close"]:hover { background: #C42B1C; color: #FFFFFF; }
+.window-control:focus-visible { outline-color: currentColor; outline-offset: -3px; }
+
+/* Windows의 고대비에서는 배경색이 지워진다. 고른 것과 켜진 것을 시스템 색으로 그린다. */
+@media (forced-colors: active) {
+  .choice input:checked + span { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .switch input::before { forced-color-adjust: none; background: ButtonText; }
+  .switch input:checked { forced-color-adjust: none; border-color: Highlight; background: Highlight; }
+  .switch input:checked::before { background: HighlightText; }
+}

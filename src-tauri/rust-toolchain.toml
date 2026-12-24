@@ -1,0 +1,5 @@
+# CI와 개발하는 PC가 같은 판을 쓴다. 판이 다르면 cargo fmt와 clippy의 결과가 달라진다. 올릴 때는 이 숫자만 바꾼다.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

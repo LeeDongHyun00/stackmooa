@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>홈 화면 레이아웃 | StackMooa 디자인팀</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root { --font-family: "Pretendard Variable", Pretendard, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; --font-label: 600 14px/1.4; --ink: #12302F; --ink-soft: #435B59; --surface: #FFFFFF; --sheet: #F4F8F7; --line: #CBD9D6; --brand: #0B5D5B; --on-brand: #FFFFFF; --water: #0A727C; --focus: #12302F; --ok: #0F6B5C; --info: #3D50C2; --warning: #8A4F00; --critical: #B3241D; --unknown: #55626A; --field-calm: #D0E8E3; --field-change: #DCE2FA; --field-warning: #FBE1B6; --field-critical: #F9D2CB; --field-unknown: #E0E5E8; --card-critical: #FCE3DE; --card-warning: #FDF0D3; --card-info: #E9EDFC; --card-unknown: #E9EDEF; --card-ok: #E3F2EE; --edge-critical: #E9A79D; --edge-warning: #E3BF77; --edge-info: #B4BFEF; --edge-unknown: #BFC8CD; --edge-ok: #A6D0C6; --zone: #FFFFFF73; --route: #12302F8C; }
+html[data-theme="dark"] { --ink: #E8F3F1; --ink-soft: #AEC4C1; --surface: #1A2E30; --sheet: #0F1E20; --line: #35504F; --brand: #7FDCD1; --on-brand: #0F1E20; --water: #79D8DA; --focus: #E8F3F1; --ok: #7FDCC0; --info: #B0BEFF; --warning: #F7BE58; --critical: #FF9F95; --unknown: #B2BFC4; --field-calm: #123A3B; --field-change: #222C58; --field-warning: #49340F; --field-critical: #54211D; --field-unknown: #2A3439; --card-critical: #6B302B; --card-warning: #57431A; --card-info: #20294A; --card-unknown: #263136; --card-ok: #16352F; --edge-critical: #A85F57; --edge-warning: #94773A; --edge-info: #4A5899; --edge-unknown: #4C5A61; --edge-ok: #2F6558; --zone: #FFFFFF0F; --route: #E8F3F173; }
+* { box-sizing: border-box; }
+html { color-scheme: light; background: var(--sheet); scroll-padding-top: 72px; }
+html[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; color: var(--ink); background: var(--sheet); font: 400 15px/1.6 var(--font-family); word-break: keep-all; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; } ul, ol { list-style: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.hidden-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/* ── 앱 화면. 총괄이 옮겨 갈 부분은 여기부터 "앱 화면 끝"까지다 ── */
+.app { --pad: 32px; --bar: 64px; --lead: 432px; --gap: 32px; --shore: 156px; --display: 700 34px/1.27 var(--font-family); --lead-pad: 24px;
+  position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; color: var(--ink); background: var(--sheet); font: 400 15px/1.55 var(--font-family); text-align: left; }
+.app[data-w="s"] { --pad: 20px; --bar: 52px; --lead: 336px; --gap: 20px; --shore: 138px; --display: 700 25px/1.3 var(--font-family); --lead-pad: 16px; font-size: 14px; }
+.app[data-w="l"] { --pad: 40px; --bar: 72px; --lead: 480px; --gap: 48px; --shore: 184px; --display: 700 40px/1.25 var(--font-family); --lead-pad: 28px; }
+.app { --halo: var(--field-calm); } .app[data-tone="critical"] { --halo: var(--field-critical); } .app[data-tone="warning"] { --halo: var(--field-warning); }
+.tint { background: var(--field-calm); transition: background-color .5s; }
+.app[data-tone="critical"] .tint { background: var(--field-critical); }
+.app[data-tone="warning"] .tint { background: var(--field-warning); }
+.bar { display: flex; align-items: center; gap: 14px; padding: 0 var(--pad); min-width: 0; white-space: nowrap; }
+.bar .service { padding-left: 14px; border-left: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); font: var(--font-label) var(--font-family); }
+.bar .push { margin-left: auto; }
+.logo { display: inline-flex; align-items: center; gap: 9px; font: 700 18px/1 var(--font-family); letter-spacing: -.01em; }
+.logo svg { width: 28px; height: 28px; color: var(--brand); }
+.badge { padding: 3px 10px; border: 1.5px dashed var(--ink-soft); border-radius: 8px; font: 600 13px/1.4 var(--font-family); }
+.answer { margin: 0; font: var(--display); letter-spacing: -.025em; text-wrap: balance; }
+.app[data-state="calm"] .answer { font-size: 44px; }
+.app[data-state="calm"][data-w="s"] .answer { font-size: 34px; }
+.app[data-state="calm"][data-w="l"] .answer { font-size: 52px; }
+.soft { color: var(--ink-soft); }
+.small { font: 400 13px/1.5 var(--font-family); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 15px; border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent); border-radius: 10px; color: var(--ink); background: var(--surface); font: 600 14px/1.4 var(--font-family); text-decoration: none; white-space: nowrap; }
+.btn:hover { border-color: var(--ink); }
+.btn.main { color: var(--on-brand); background: var(--brand); border-color: var(--brand); }
+.btn.main:hover { filter: brightness(1.12); }
+.btn.link { padding-inline: 4px; border-color: transparent; background: none; color: var(--brand); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.text-btn { min-height: 28px; font: 400 13px/1.5 var(--font-family); text-decoration: underline; text-underline-offset: 3px; color: inherit; }
+
+.mark { flex: none; width: 20px; height: 20px; }
+.mark-info { color: var(--info); } .mark-warning { color: var(--warning); } .mark-critical { color: var(--critical); } .mark-ok { color: var(--ok); }
+
+/* 점검 카드: 펼친 것 */
+.card { background: var(--card-critical); border: 1px solid var(--edge-critical); border-radius: 20px; padding: var(--lead-pad); min-width: 0; }
+.card[data-sev="warning"], .fold[data-sev="warning"] { background: var(--card-warning); border-color: var(--edge-warning); }
+.card .who { display: flex; align-items: center; gap: 8px; font: 600 14px/1.4 var(--font-family); }
+.card .who .when { font-weight: 400; color: var(--ink-soft); }
+.card .who .sus, .fold .sus { border-bottom: 2px dotted var(--ink-soft); }
+.card .answer, .card .name { margin: 10px 0 0; }
+.card .name { font: 700 22px/1.35 var(--font-family); letter-spacing: -.015em; text-wrap: balance; }
+.app[data-w="s"] .card .name { font-size: 19px; }
+.card .impact { margin: 10px 0 0; text-wrap: pretty; }
+.card .impact.lead-in { font: 600 18px/1.5 var(--font-family); }
+/* 근거: 가장 센 비교 하나는 크게, 나머지는 작게 */
+.proof { margin-top: 20px; min-width: 0; }
+.versus { display: grid; grid-template-columns: auto 1fr; gap: 0 18px; align-items: end; }
+.versus .big { font: 700 44px/1 var(--font-family); letter-spacing: -.035em; }
+.versus .cap { font: 400 13px/1.4 var(--font-family); color: var(--ink-soft); margin-bottom: 4px; }
+.meters { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font: 400 13px/1.3 var(--font-family); }
+.meters .row { display: grid; grid-template-columns: 1fr 34px; gap: 8px; align-items: center; }
+.meters .track { height: 8px; border-radius: 2px 4px 4px 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.meters .track i { display: block; height: 100%; min-width: 3px; border-radius: inherit; background: var(--ink-soft); }
+.meters .track i.hot { background: var(--critical); }
+[data-sev="warning"] .meters .track i.hot { background: var(--warning); }
+.rest { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 14px 0 0; font: 400 14px/1.6 var(--font-family); }
+.rest div { display: flex; gap: 7px; }
+.rest dt { color: var(--ink-soft); } .rest dd { margin: 0; font-weight: 700; }
+.minutes { margin: 18px 0 0; }
+.minutes svg { display: block; width: 100%; height: 76px; }
+.minutes .all { fill: color-mix(in srgb, var(--ink) 52%, transparent); } .minutes .fail { fill: var(--critical); }
+.minutes .rule { stroke: var(--ink-soft); stroke-width: 1; }
+.minutes figcaption { position: relative; display: flex; justify-content: space-between; margin-top: 3px; font: 400 13px/1.4 var(--font-family); color: var(--ink-soft); }
+.minutes figcaption b { position: absolute; transform: translateX(-50%); font-weight: 600; color: var(--ink); }
+.next { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+/* 질문 */
+.ask h3 { margin: 0 0 10px; font: 700 17px/1.4 var(--font-family); }
+.ask .each { display: grid; gap: 12px; }
+.ask code { display: block; margin-bottom: 5px; font: 600 14px/1.4 var(--font-family); }
+.seg { display: flex; border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 10px; background: var(--surface); }
+.seg button { flex: 1 1 auto; min-height: 40px; padding: 6px 10px; text-align: center; font: 600 14px/1.3 var(--font-family); border-left: 1px solid var(--line); }
+.seg button:first-child { border-left: 0; border-radius: 9px 0 0 9px; } .seg button:last-child { border-radius: 0 9px 9px 0; }
+.seg button:hover { background: var(--sheet); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.ask details { margin-top: 10px; } .ask summary { min-height: 28px; cursor: pointer; font: 600 13px/28px var(--font-family); }
+.ask details ul { font: 400 13px/1.7 var(--font-family); color: var(--ink-soft); }
+.ask .note { margin: 10px 0 0; font: 400 13px/1.5 var(--font-family); color: var(--ink-soft); }
+
+/* 점검 카드: 접힌 것 */
+.fold { display: block; border: 1px solid var(--edge-critical); border-radius: 12px; background: var(--card-critical); min-width: 0; }
+.fold h2, .fold h1 { margin: 0; font: inherit; }
+.fold button { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 52px; padding: 7px 14px; border-radius: 11px; font: 600 14px/1.4 var(--font-family); }
+.fold[data-sev="critical"] button { min-height: 60px; font-size: 17px; font-weight: 700; }
+.app[data-w="s"] .fold button { min-height: 46px; padding: 5px 12px; font-size: 13px; line-height: 1.35; }
+.app[data-w="s"] .fold[data-sev="critical"] button { min-height: 54px; font-size: 16px; }
+.fold button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.fold .tail { display: flex; align-items: center; gap: 8px; font-weight: 400; font-size: 13px; color: var(--ink-soft); }
+.fold .tail svg { width: 16px; height: 16px; }
+
+/* 흐름도 */
+.flow { position: relative; min-width: 0; min-height: 0; }
+.flow > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.zone { position: absolute; border-radius: 36px; background: var(--zone); }
+.zone span { position: absolute; left: 22px; top: 10px; font: 600 14px/1.4 var(--font-family); white-space: nowrap; }
+.app[data-w="s"] .zone { border-radius: 26px; } .app[data-w="s"] .zone span { left: 14px; top: 8px; font-size: 13px; }
+.road { fill: none; stroke: var(--route); stroke-width: 2; }
+.road.assumed { stroke-dasharray: 3 7; stroke-linecap: round; }
+.road.bad { stroke: var(--critical); stroke-width: 2.5; }
+.drop { fill: var(--water); offset-rotate: 0deg; }
+.drop.fail { fill: var(--critical); }
+.drop.run { animation: run linear infinite; }
+@keyframes run { from { offset-distance: 0%; opacity: 0; } 8%, 92% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
+.vol { position: absolute; transform: translate(-50%, -50%); font: 400 13px/1.3 var(--font-family); white-space: nowrap; pointer-events: none; text-shadow: 0 0 2px var(--halo), 0 0 3px var(--halo), 0 0 4px var(--halo), 0 0 5px var(--halo); }
+.vol.before { transform: translate(-100%, -50%); }
+.vol.bad { font-weight: 700; color: var(--critical); }
+.stone { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 12px; transform: translate(-50%, -50%); border: 2px solid transparent; border-radius: 26px 22px 28px 20px / 24px 28px 20px 26px; background: var(--surface); font: 600 14px/1.2 var(--font-family); white-space: nowrap; }
+.stone:hover { border-color: var(--ink-soft); }
+.app[data-w="s"] .stone { padding: 0 6px; font-size: 13px; }
+.stone .icon { flex: none; width: 21px; height: 21px; color: var(--ink-soft); }
+.stone .mark { position: absolute; right: -8px; top: -9px; width: 25px; height: 25px; }
+.stone[data-health="critical"] { border-color: var(--critical); box-shadow: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
+.stone[data-health="warning"] { border-color: var(--warning); }
+.stone .todo { position: absolute; right: 12px; bottom: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.flow-foot { display: flex; gap: 18px; justify-content: flex-end; color: var(--ink-soft); }
+.pop { position: absolute; z-index: 5; right: 0; bottom: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font: 400 14px/1.5 var(--font-family); max-width: 100%; }
+.pop ul { display: grid; gap: 8px; } .pop li { display: grid; grid-template-columns: 40px 1fr; align-items: center; } .pop svg { width: 34px; height: 12px; }
+.pop table { border-collapse: collapse; } .pop th, .pop td { padding: 4px 12px 4px 0; text-align: left; font: 400 13px/1.4 var(--font-family); white-space: nowrap; } .pop th { font-weight: 600; }
+.pop.node { right: auto; bottom: auto; width: 250px; } .pop.node strong { display: block; font: 700 17px/1.4 var(--font-family); }
+
+/* 오늘 있었던 일: 왼쪽이 먼저, 오른쪽 끝이 지금 */
+.today { min-width: 0; }
+.today h2 { margin: 0; font: 700 16px/1.4 var(--font-family); }
+.steps { display: flex; margin-top: 12px; }
+.steps li { position: relative; flex: 1 1 0; max-width: 300px; padding: 24px 18px 0 0; font: 400 14px/1.45 var(--font-family); }
+.steps li::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; border-top: 2px solid var(--line); }
+.steps .mark { position: absolute; left: 0; top: 0; width: 18px; height: 18px; box-shadow: 0 0 0 5px var(--under, var(--sheet)); border-radius: 50%; background: var(--under, var(--sheet)); }
+.steps time { display: block; font: 400 13px/1.4 var(--font-family); color: var(--ink-soft); }
+.steps li:nth-last-child(2) { max-width: none; }
+.steps li.now { flex: 0 0 auto; padding-right: 0; }
+.steps li.now i { position: absolute; right: 0; top: 3px; width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--ink-soft); background: var(--under, var(--sheet)); }
+.app[data-w="s"] .steps { margin-top: 8px; } .app[data-w="s"] .steps li { font-size: 13px; padding-top: 22px; padding-right: 8px; line-height: 1.35; }
+
+.facts { display: grid; margin: 0; }
+.facts div { display: grid; grid-template-columns: 104px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
+.facts dt { font-weight: 600; } .facts dd { margin: 0; color: var(--ink-soft); }
+
+/* ── 1안 물가: 가로 층. 카드가 색과 바탕의 경계에 걸친다 ── */
+.app[data-layout="a"] { grid-template: var(--bar) auto minmax(0, 1fr) 24px auto 24px auto / var(--pad) minmax(0, 1fr) var(--pad); }
+.app[data-layout="a"] .tint { grid-area: 1 / 1 / 6 / -1; margin-bottom: 72px; }
+.app[data-layout="a"] .bar { grid-area: 1 / 1 / 2 / -1; }
+.app[data-layout="a"] .say { grid-area: 2 / 2; display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; padding-bottom: 14px; }
+.app[data-layout="a"] .flow { grid-area: 3 / 2; }
+.app[data-layout="a"] .flow-foot { grid-area: 4 / 2; margin-top: -2px; }
+.app[data-layout="a"] .dock { grid-area: 5 / 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; margin-top: 10px; }
+.app[data-layout="a"][data-state="many"] .dock { grid-template-columns: minmax(0, 1fr) 372px; }
+.app[data-layout="a"] .stack { display: grid; gap: 8px; align-content: stretch; }
+.app[data-layout="a"] .card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 0 36px; grid-template-rows: auto 1fr; }
+.app[data-layout="a"] .proof { grid-area: 1 / 2 / 3 / 3; margin: 0; align-self: center; }
+.app[data-layout="a"] .next { align-self: end; margin-top: 16px; }
+.app[data-layout="a"] .today { grid-area: 7 / 2; padding-bottom: 20px; min-height: 106px; }
+.app[data-layout="a"][data-state="calm"] .tint { margin-bottom: 0; }
+.app[data-layout="a"] .facts { grid-auto-flow: column; grid-auto-columns: 1fr; gap: 24px; padding: 14px 0 20px; }
+.app[data-layout="a"] .facts div { display: block; }
+.app[data-layout="a"][data-w="s"] { grid-template-rows: var(--bar) auto minmax(0, 1fr) 20px auto 14px auto; }
+.app[data-layout="a"][data-w="s"][data-state="many"] .dock { grid-template-columns: minmax(0, 1fr) 280px; }
+.app[data-layout="a"][data-w="s"] .today { min-height: 0; padding-bottom: 10px; }
+
+/* ── 2안 펼친 돌: 창 전체가 흐름도. 문제가 난 돌이 카드로 커진다 ── */
+.app[data-layout="b"] { --under: var(--field-critical); grid-template: var(--bar) auto minmax(0, 1fr) 28px auto auto / var(--pad) minmax(0, 1fr) var(--pad); }
+.app[data-layout="b"][data-state="calm"] { --under: var(--field-calm); }
+.app[data-layout="b"] .tint { grid-area: 1 / 1 / -1 / -1; }
+.app[data-layout="b"] .bar { grid-area: 1 / 1 / 2 / -1; }
+.app[data-layout="b"] .say { grid-area: 2 / 2; display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; padding-bottom: 14px; }
+.app[data-layout="b"] .flow { grid-area: 3 / 2; }
+.app[data-layout="b"] .flow-foot { grid-area: 4 / 2; }
+.app[data-layout="b"] .stack { grid-area: 5 / 2; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; padding-top: 6px; }
+.app[data-layout="b"] .today { grid-area: 6 / 2; padding: 14px 0 18px; }
+.app[data-layout="b"] .steps li::before { border-color: var(--route); }
+.app[data-layout="b"] .flow .card { position: absolute; z-index: 2; border: 2px solid var(--critical); border-radius: 34px 26px 36px 24px / 30px 34px 26px 32px; }
+.app[data-layout="b"] .flow .card[data-sev="warning"] { border-color: var(--warning); }
+
+/* ── 3안 첫 문장: 답과 카드가 한 덩어리. 왼쪽 기둥이 물가를 넘어 내려온다 ── */
+.app[data-layout="c"] { grid-template: var(--bar) minmax(0, 1fr) 28px var(--shore) / var(--pad) var(--lead) var(--gap) minmax(0, 1fr) var(--pad); }
+.app[data-layout="c"] .tint { grid-area: 1 / 1 / 4 / -1; }
+.app[data-layout="c"] .bar { grid-area: 1 / 1 / 2 / -1; }
+.app[data-layout="c"] .col { grid-area: 2 / 2 / 4 / 3; display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0 -6px; padding: 8px 6px 14px; overflow: auto; scrollbar-width: thin; }
+.app[data-layout="c"] .col > * { flex: none; }
+.app[data-layout="c"][data-w="s"] .col { gap: 6px; padding-block: 4px 14px; }
+.app[data-layout="c"] .flow { grid-area: 2 / 4; margin: 8px 0 6px; }
+.app[data-layout="c"] .flow-foot { grid-area: 3 / 4; }
+.app[data-layout="c"] .today { grid-area: 4 / 2 / 5 / 5; padding-top: 18px; }
+.app[data-layout="c"][data-cross] .col { grid-row: 2 / 5; }
+.app[data-layout="c"][data-cross] .today { grid-column: 4; }
+.app[data-layout="c"] .card[data-fill] { flex: 1 0 auto; display: flex; flex-direction: column; }
+.app[data-layout="c"][data-w] .card[data-fill] .next { margin-top: auto; padding-top: 16px; }
+.card[data-fill] .proof:has(.minutes), .card[data-fill] .minutes { flex: 1; display: flex; flex-direction: column; }
+.card[data-fill] .minutes svg { flex: 1; min-height: 76px; }
+.app[data-layout="c"][data-w="s"] .today { padding-top: 10px; }
+.app[data-layout="c"] .next .main { flex: 1 1 auto; }
+.app[data-layout="c"][data-state="calm"] .col { justify-content: space-between; padding: 20px 6px 22px; }
+.app[data-layout="c"]:not([data-w="s"]) .facts div { padding-block: 15px; }
+.app[data-layout="c"][data-w="s"] .card :is(.proof, .next) { margin-top: 14px; }
+.app[data-layout="c"][data-w="s"] .btn.link { min-height: 28px; padding-block: 3px; }
+.app[data-layout="c"] .calm-say p { margin-top: 12px; max-width: 30em; }
+/* ── 앱 화면 끝 ── */
+/* ── 시안을 보여 주는 문서 ── */
+html[data-solo] body { overflow: hidden; } html[data-solo] .doc { display: none; }
+#solo { width: 100vw; height: 100vh; }
+.doc { padding: 28px max(24px, calc((100vw - 1328px) / 2)) 80px; }
+.doc > h1 { font: 700 28px/1.3 var(--font-family); letter-spacing: -.02em; }
+.doc > .pick { max-width: 80ch; margin: 6px 0 20px; }
+.doc > h2 { margin: 72px 0 6px; font: 700 22px/1.35 var(--font-family); letter-spacing: -.015em; }
+.doc > h2 + p { max-width: 80ch; margin-bottom: 22px; color: var(--ink-soft); }
+.cands { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.cand { display: block; width: 100%; }
+.shot { position: relative; display: block; overflow: hidden; border-radius: 6px; border: 1px solid var(--line); background: var(--sheet); }
+.cand[aria-pressed="true"] .shot { outline: 3px solid var(--brand); outline-offset: 2px; }
+.cand strong { display: flex; gap: 10px; align-items: baseline; margin-top: 12px; font: 700 17px/1.4 var(--font-family); }
+.cand em { font: 600 14px/1.4 var(--font-family); color: var(--brand); }
+.cand .why { display: block; color: var(--ink-soft); font-size: 14px; }
+.tools { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 28px calc(50% - 50vw) 20px; padding: 10px max(24px, calc((100vw - 1328px) / 2)); color: var(--sheet); background: var(--ink); font-size: 13px; }
+.tools div { display: flex; } .tools .end { margin-left: auto; }
+.tools button { min-height: 32px; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--sheet) 40%, transparent); margin-left: -1px; }
+.tools div button:first-child { border-radius: 7px 0 0 7px; } .tools div button:last-child { border-radius: 0 7px 7px 0; }
+.tools button[aria-pressed="true"] { color: var(--ink); background: var(--sheet); font-weight: 600; }
+.tools a { color: inherit; } .tools :focus-visible { outline-color: var(--sheet); outline-offset: 3px; }
+.stage-box { position: relative; overflow: hidden; } .stage-box > .app, .shot > .app { transform-origin: 0 0; position: absolute; left: 0; top: 0; }
+.stage-box { box-shadow: 0 0 0 1px var(--line); }
+.stage-note { margin-top: 8px; font-size: 14px; color: var(--ink-soft); }
+.sizes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 28px; } .sizes figcaption { margin-top: 8px; font-size: 14px; color: var(--ink-soft); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 36px 28px; align-items: start; }
+.gallery > div { max-width: 432px; } .gallery .app { display: block; overflow: visible; height: auto; background: none; } .gallery > div > h3 { margin-bottom: 8px; font: 600 14px/1.5 var(--font-family); color: var(--ink-soft); }
+.gallery .fold + .fold { margin-top: 8px; } .gallery .next .main { flex: 1 1 auto; }
+.wide { overflow-x: auto; }
+.spec { width: 100%; border-collapse: collapse; margin-bottom: 32px; }
+.spec caption { text-align: left; font: 700 16px/1.5 var(--font-family); padding-bottom: 6px; }
+.spec th, .spec td { padding: 8px 18px 8px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 14px; line-height: 1.55; } .spec th { font-weight: 600; }
+.spec thead th { color: var(--ink-soft); white-space: nowrap; }
+.spec code { font: 600 13px/1.5 ui-monospace, Consolas, monospace; }
+.rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 48px; margin-bottom: 40px; } .rules b { display: block; } .rules li { font-size: 14px; }
+@media (max-width: 900px) { .cands, .rules { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main class="doc">
+<h1>홈 화면 레이아웃</h1>
+<p class="pick"><b>3안 “첫 문장”을 추천한다.</b> 답과 문제 카드를 한 덩어리로 합쳐 왼쪽에 두고 흐름도를 오른쪽에 둔다. 같은 문장을 두 번 쓰지 않고, 가장 작은 창에서도 버튼까지 한 화면에 들어온다.</p>
+<div class="cands">
+<button class="cand" type="button" data-v="a" aria-pressed="false"><span class="shot"></span><strong>1안 물가</strong><span class="why">가로로 층을 쌓고, 카드가 색의 경계에 걸친다. 흐름도가 가장 넓다. 카드와 흐름도가 높이를 나눠 써서 960×640에서 서로 겹친다.</span></button>
+<button class="cand" type="button" data-v="b" aria-pressed="false"><span class="shot"></span><strong>2안 펼친 돌</strong><span class="why">문제가 난 돌이 카드로 커진다. “어디”와 “무엇”이 한곳에 있다. 문제마다 흐름도 모양이 바뀌고, 질문이 길면 넘친다.</span></button>
+<button class="cand" type="button" data-v="c" aria-pressed="false"><span class="shot"></span><strong>3안 첫 문장 <em>추천</em></strong><span class="why">큰 문장이 곧 카드의 제목이다. 카드가 아래로 늘어나도 흐름도는 그대로다. 흐름도 폭은 1안의 약 6할이다.</span></button>
+</div>
+
+<div class="tools" role="group" aria-label="시안 도구">
+<div role="group" aria-label="후보"><button type="button" data-k="layout" data-v="a">1안 물가</button><button type="button" data-k="layout" data-v="b">2안 펼친 돌</button><button type="button" data-k="layout" data-v="c">3안 첫 문장</button></div>
+<div role="group" aria-label="상태"><button type="button" data-k="state" data-v="calm">정상</button><button type="button" data-k="state" data-v="one">위험 1건</button><button type="button" data-k="state" data-v="ask">위험 1건, 질문</button><button type="button" data-k="state" data-v="many">위험 1, 주의 3</button></div>
+<div role="group" aria-label="창 크기"><button type="button" data-k="size" data-v="960x640">960×640</button><button type="button" data-k="size" data-v="1280x800">1280×800</button><button type="button" data-k="size" data-v="1600x1000">1600×1000</button></div>
+<div role="group" aria-label="밝기"><button type="button" data-k="theme" data-v="light">라이트</button><button type="button" data-k="theme" data-v="dark">다크</button></div>
+<div role="group" aria-label="언어"><button type="button" data-k="lang" data-v="ko">한국어</button><button type="button" data-k="lang" data-v="en">English</button></div>
+<div role="group" aria-label="움직임"><button type="button" data-k="motion" data-v="full">움직임</button><button type="button" data-k="motion" data-v="reduce">정지</button></div>
+</div>
+<div class="stage-box"></div>
+<p class="stage-note"><span class="zoom"></span> 카드를 펼치고, 질문에 답하고, 돌을 눌러 볼 수 있다. AI와 복사 버튼은 모양만 있다. <a class="solo" href="#">이 화면만 창 가득 열기</a></p>
+
+<h2>창 크기 세 가지</h2>
+<p>위에서 고른 후보와 상태를 그대로 줄인 그림이다. 창이 커지면 첫 문장, 흐름도, 그래프의 자리가 늘어난다.</p>
+<div class="sizes"></div>
+
+<h2>점검 카드</h2>
+<p>읽는 순서는 위험도, 무슨 일, 영향, 근거나 질문, 다음에 누를 것이다. 가장 센 비교 하나만 크게 쓰고 나머지 숫자는 본문 크기로 내린다. 질문 카드는 답이 먼저이므로 채운 버튼이 없다. “아니요”나 “잘 모르겠어요”를 고르면 그때 “AI에게 물어보기”가 채워진다.</p>
+<div class="gallery"></div>
+
+<h2>추천안의 치수</h2>
+<p>3안을 앱으로 옮길 때 쓰는 값이다. 이 파일 CSS의 “앱 화면”부터 “앱 화면 끝”까지가 그대로 옮길 부분이다.</p>
+<div class="wide">
+<table class="spec"><caption>폭별 격자</caption>
+<thead><tr><th scope="col">이름</th><th scope="col">좁음, 960–1099px</th><th scope="col">기본, 1100–1499px</th><th scope="col">넓음, 1500px 이상</th></tr></thead>
+<tbody>
+<tr><th scope="row">창 양옆 여백 <code>--pad</code></th><td>20px</td><td>32px</td><td>40px</td></tr>
+<tr><th scope="row">왼쪽 기둥 <code>--lead</code></th><td>336px</td><td>432px</td><td>480px</td></tr>
+<tr><th scope="row">기둥과 흐름도 사이 <code>--gap</code></th><td>20px</td><td>32px</td><td>48px</td></tr>
+<tr><th scope="row">흐름도 폭, 나머지 전부</th><td>564px (창 960)</td><td>752px (창 1280)</td><td>992px (창 1600)</td></tr>
+<tr><th scope="row">위 막대 <code>--bar</code></th><td>52px</td><td>64px</td><td>72px</td></tr>
+<tr><th scope="row">타임라인 영역 <code>--shore</code></th><td>138px</td><td>156px</td><td>184px</td></tr>
+<tr><th scope="row">색이 물드는 높이, 나머지 전부</th><td>502px (창 640)</td><td>644px (창 800)</td><td>816px (창 1000)</td></tr>
+<tr><th scope="row">흐름도 높이</th><td>408px</td><td>538px</td><td>702px, 최대 720px</td></tr>
+<tr><th scope="row">돌</th><td>100×46px, 그림 없음</td><td>140×56px</td><td>140×56px</td></tr>
+</tbody></table>
+<table class="spec"><caption>카드와 글자</caption>
+<thead><tr><th scope="col">이름</th><th scope="col">좁음</th><th scope="col">기본</th><th scope="col">넓음</th></tr></thead>
+<tbody>
+<tr><th scope="row">첫 문장(문제가 있을 때)</th><td>700 25px/1.3</td><td>700 34px/1.27</td><td>700 40px/1.25</td></tr>
+<tr><th scope="row">첫 문장(정상)</th><td>700 34px/1.3</td><td>700 44px/1.27</td><td>700 52px/1.25</td></tr>
+<tr><th scope="row">두 번째부터의 카드 제목, 펼쳤을 때</th><td>700 19px/1.35</td><td>700 22px/1.35</td><td>700 22px/1.35</td></tr>
+<tr><th scope="row">가장 큰 근거 숫자</th><td colspan="3">700 44px/1, 자간 −0.035em</td></tr>
+<tr><th scope="row">펼친 카드 안쪽 여백</th><td>16px</td><td>24px</td><td>28px</td></tr>
+<tr><th scope="row">접힌 카드 높이</th><td colspan="3">위험 60px 이상, 글자 700 17px. 주의 52px 이상, 글자 600 14px. 안쪽 여백 7px 14px. 좁은 창에서는 위험 54px(글자 16px), 주의 46px(글자 13px)</td></tr>
+<tr><th scope="row">카드 사이</th><td>6px</td><td>8px</td><td>8px</td></tr>
+<tr><th scope="row">카드 안 덩어리 사이</th><td>10px, 14px</td><td colspan="2">제목과 영향 10px, 근거 앞 20px, 버튼 앞 20px</td></tr>
+<tr><th scope="row">분 단위 그래프</th><td>없음</td><td colspan="2">높이 76px부터. 창 높이가 740px 이상이고 자리가 남을 때만 넣고, 남는 높이를 채운다</td></tr>
+<tr><th scope="row">버튼, 답 고르기</th><td colspan="3">높이 40px. 답 셋은 한 줄로 붙은 하나의 묶음이다. 좁은 창의 “공식 문서 열기”만 28px</td></tr>
+</tbody></table>
+<table class="spec"><caption>바뀌어야 할 토큰(<code>tokens.json</code>)</caption>
+<thead><tr><th scope="col">토큰</th><th scope="col">지금</th><th scope="col">제안</th><th scope="col">까닭</th></tr></thead>
+<tbody>
+<tr><td><code>radius.card</code></td><td>16px</td><td>20px</td><td>펼친 카드에만 쓴다</td></tr>
+<tr><td><code>radius.card-folded</code></td><td>없음</td><td>12px</td><td>접힌 카드는 작으므로 모서리도 작다</td></tr>
+<tr><td><code>radius.zone</code></td><td>44px</td><td>36px, 좁은 창 26px</td><td>좁아진 Vercel 영역에 맞춘다</td></tr>
+<tr><td><code>font.headline</code></td><td>700 38px/1.25</td><td>25 / 34 / 40px</td><td>432px 기둥에서 두 줄로 떨어진다</td></tr>
+<tr><td><code>font.headline-calm</code></td><td>없음</td><td>34 / 44 / 52px</td><td>짧은 문장이 빈 카드 자리를 채운다</td></tr>
+<tr><td><code>font.figure</code></td><td>700 20px</td><td>700 44px/1</td><td>근거 숫자 하나가 먼저 보인다</td></tr>
+<tr><td><code>color.light.route</code></td><td>#12302F40</td><td>#12302F8C</td><td>물길의 명암비가 3:1에 못 미친다. 바꾸면 모든 바탕에서 3:1을 넘는다</td></tr>
+<tr><td><code>color.dark.route</code></td><td>#E8F3F14D</td><td>#E8F3F173</td><td>같은 까닭</td></tr>
+<tr><td><code>color.dark.card-critical</code></td><td>#45201F</td><td>#6B302B</td><td>지금은 바탕(#54211D)보다 어두워 카드가 파인 것처럼 보인다</td></tr>
+<tr><td><code>color.dark.card-warning</code></td><td>#3A2E14</td><td>#57431A</td><td>같은 까닭</td></tr>
+<tr><td><code>color.dark.edge-critical</code></td><td>#8A4640</td><td>#A85F57</td><td>밝아진 카드에 맞춘다</td></tr>
+<tr><td><code>color.dark.edge-warning</code></td><td>#7A602A</td><td>#94773A</td><td>같은 까닭</td></tr>
+</tbody></table>
+<table class="spec contrast"><caption>카드 글자의 명암비(제안한 색, 이 페이지가 계산한 값)</caption><thead></thead><tbody></tbody></table>
+</div>
+
+<h2>규칙</h2>
+<p>자리와 모양이 뜻을 갖도록 정했다.</p>
+<ul class="rules">
+<li><b>모서리</b>창에 닿는 면은 각지다. 펼친 카드 20px, 접힌 카드 12px, 버튼 10px, 막대와 그래프 2–4px, 묶음 영역 36px다. 고르지 않은 조약돌 모양은 흐름도의 돌에만 쓴다.</li>
+<li><b>겹침</b>겹치는 것은 왼쪽 기둥 하나뿐이다. 카드가 색 안에 다 들어가면 겹치지 않고 타임라인이 창 폭 전체로 펴진다. 넘치면 기둥이 색의 경계를 지나 내려오고 타임라인은 오른쪽으로 물러난다. 카드를 여닫는 동안에는 바꾸지 않는다.</li>
+<li><b>가장 급한 것</b>늘 맨 위, 가장 큰 글자다. 다른 카드를 펼치면 낮게 접히지만 맨 위 자리는 지킨다. 한 번에 하나만 펼친다.</li>
+<li><b>빈 공간</b>남는 높이는 그래프와 흐름도의 물길 간격이 가져간다. 글자 옆에 뜻 없는 칸을 남기지 않는다. 정상일 때 문장은 위, 서비스 네 곳의 값은 색의 바닥에 붙인다.</li>
+<li><b>흐름도</b>사이트와 서버 함수를 위아래로 놓아 다섯 칸을 네 칸으로 줄인다. 창이 바뀌어도 글자를 줄이지 않고 물길의 길이만 바꾼다. 브라우저가 Supabase를 바로 부르는 물길은 Vercel 영역 아래 28px로 지나간다.</li>
+<li><b>범례</b>늘 펴 두지 않는다. “그림 읽는 법”과 “표로 보기”를 흐름도 오른쪽 아래에 나란히 둔다.</li>
+<li><b>초점 순서</b>연결하기, 펼친 카드의 답과 버튼, 접힌 카드, 돌 일곱 개, 그림 읽는 법, 표로 보기 순서다. DOM 순서와 같다. 카드를 펼치면 초점이 그 카드로 가고, 돌에 연 창은 Esc로 닫히며 초점이 돌로 돌아간다.</li>
+<li><b>로고와 글꼴 자리</b>로고는 왼쪽 위 28px 그림에 18px 이름이다. 기본 창에서 첫 문장과 로고 이름의 크기 비는 약 1.9 대 1이다. 새 로고 이름의 폭은 좁은 창에서 160px를 넘지 않아야 한다.</li>
+</ul>
+
+<h2>후보를 비교한 결과</h2>
+<div class="wide">
+<table class="spec"><thead><tr><th scope="col">볼 것</th><th scope="col">1안 물가</th><th scope="col">2안 펼친 돌</th><th scope="col">3안 첫 문장</th></tr></thead>
+<tbody><tr><th scope="row">흐름도 폭(창 1280)</th><td>1216px</td><td>1216px, 이 가운데 카드가 432px</td><td>752px</td></tr>
+<tr><th scope="row">흐름도 높이(창 800, 위험 1건 → 질문)</th><td>341px → 245px</td><td>522px 그대로</td><td>538px 그대로</td></tr>
+<tr><th scope="row">질문 카드(창 1280×800)</th><td>들어온다</td><td>흐름도가 96px 넘쳐 타임라인과 겹친다</td><td>들어온다</td></tr>
+<tr><th scope="row">창 960×640</th><td>문제가 있으면 흐름도가 19–87px 넘쳐, 질문과 여러 문제에서는 돌이 카드에 가린다</td><td>134–286px 넘쳐 돌이 카드와 타임라인에 가린다</td><td>네 상태 모두 들어온다</td></tr>
+<tr><th scope="row">같은 문장 되풀이</th><td>카드 제목을 숨겨 막는다</td><td>카드 제목을 숨겨 막는다</td><td>첫 문장이 카드 제목이다</td></tr>
+<tr><th scope="row">고르지 않은 까닭</th><td>흐름도를 가장 크게 보여 주지만 작은 창에서 깨진다</td><td>문제마다 돌의 자리가 달라져 “어디”를 외울 수 없다</td><td>추천한다. 대신 흐름도가 좁다</td></tr></tbody></table>
+</div>
+<p class="stage-note">“위험 1, 주의 3”은 데모 네 개(recording, duplicate-requests, open-table, pause-risk)의 카드를 한 화면에 모은 것이다. 중복 요청이 시작된 시각만 오후 3:09로 바꿨다. “그림 읽는 법”과 그래프의 “배포”는 아직 <code>locales/</code>에 없는 말이다.</p>
+</main>
+<script type="module">
+const DATA = {"ko":{"names":{"client":"사용자","site":"사이트","functions":"서버 함수","data_api":"Data API","auth":"로그인","storage":"파일 저장소","realtime":"실시간 연결","edge_functions":"Edge Functions","database":"데이터베이스"},"hints":{"client":"내 서비스를 쓰는 사람들이에요.","site":"사용자가 처음 만나는 화면이에요.","functions":"화면 뒤에서 일을 처리하는 코드예요.","data_api":"데이터를 읽고 쓰는 창구예요.","auth":"가입과 로그인을 맡아요.","storage":"사진 같은 파일을 보관해요.","realtime":"바뀐 내용을 화면에 바로 알려 줘요.","edge_functions":"Supabase에서 돌아가는 내 코드예요.","database":"모든 데이터가 저장되는 곳이에요."},"t":{"ask":"AI에게 물어보기","copy":"AI용으로 복사","docs":"공식 문서 열기","undo":"되돌리기","list":"목록 보기","close":"닫기","connect":"내 서비스 연결하기","badge":"데모 데이터","service":"데모 가게","checked":"마지막 확인 10초 전","timeline":"오늘 있었던 일","now":"지금","local":"답은 이 컴퓨터에만 저장되고 Supabase 설정은 바뀌지 않아요.","no":"아니요","unsure":"잘 모르겠어요","answered":"{count}개는 의도한 설정으로 접어 뒀어요","legend":["점이 촘촘할수록 요청이 많아요","빨간 마름모는 실패한 요청이에요","빈 동그라미는 앱이 보낸 확인 요청이에요","점선은 짐작한 연결이에요"],"req":"요청 수","err":"서버 에러","todo":"미리 챙길 일"},"states":{"calm":{"tone":"calm","headline":"지금은 괜찮아요","finds":[],"tl":[{"t":"오후 3:01","mark":"info","text":"새 배포가 서비스에 연결됐어요"}],"flows":[{"from":"client","to":"site","n":12.2,"label":"분당 12건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":12.2,"label":"분당 12건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.4,"label":"분당 10건","bad":false,"err":0,"errT":"0%","ms":147,"msT":"147밀리초","assumed":false},{"from":"client","to":"data_api","n":8,"label":"분당 8건","bad":false,"err":0,"errT":"0%","ms":147,"msT":"147밀리초","assumed":false},{"from":"client","to":"auth","n":3,"label":"분당 3건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":4,"label":"분당 4건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18.4,"label":"분당 18건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"분당 3건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":4,"label":"분당 4건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"2곳을 살펴보고 있어요","supabase":"4곳을 살펴보고 있어요","client":"요청이 여기서 출발해요","site":"137밀리초 만에 열려요","functions":"최근 1시간 요청 692건, 문제 없어요","data_api":"최근 1시간 요청 1,072건, 문제 없어요","auth":"최근 1시간 요청 175건, 문제 없어요","storage":"최근 1시간 요청 235건, 문제 없어요","database":"디스크 19%, 연결 22%를 쓰고 있어요"},"facts":[["사이트","137밀리초 만에 열려요"],["서버 함수","최근 1시간 요청 692건"],["Data API","최근 1시간 요청 1,072건"],["데이터베이스","디스크 19%, 연결 22%를 쓰고 있어요"]]},"one":{"tone":"critical","headline":"방금 배포한 뒤부터 에러가 늘었어요","finds":[{"id":"pc-7.deploy-regression","sev":"critical","sevText":"위험","suspected":null,"when":"오후 3:02","preventive":false,"node":"functions","nodes":["functions"],"title":"방금 배포한 뒤부터 에러가 늘었어요","impact":"서버 함수에서 요청이 실패하고 있어요. 배포 전에는 드물던 일이에요.","official":null,"ev":[{"l":"에러 비율","v":"23%","n":0.23140495867768596,"t":"percent","cl":"배포 전","cv":"0%","cn":0},{"l":"서버 에러","v":"28","n":28,"t":"count"},{"l":"요청 수","v":"121","n":121,"t":"count"}],"doc":"https://vercel.com/docs/deployments","q":null,"chart":{"req":[12,14,11,13,10,14,12,13,11,11,11,11,11,12,12,12,14,12,14,11,12,12,11,10,12,13],"err":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,3,3,3,2,3,3,3,3,2],"deploy":15,"from":"오후 2:45","to":"오후 3:11"}}],"tl":[{"t":"오후 3:00","mark":"info","text":"새 배포가 서비스에 연결됐어요"},{"t":"오후 3:02","mark":"critical","text":"방금 배포한 뒤부터 에러가 늘었어요"}],"flows":[{"from":"client","to":"site","n":11.6,"label":"분당 12건","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.6,"label":"분당 12건","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"분당 11건","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141밀리초","assumed":false},{"from":"client","to":"data_api","n":7.4,"label":"분당 7건","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141밀리초","assumed":false},{"from":"client","to":"auth","n":3,"label":"분당 3건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":3.8,"label":"분당 4건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18,"label":"분당 18건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"분당 3건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":3.8,"label":"분당 4건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"2곳을 살펴보고 있어요","supabase":"4곳을 살펴보고 있어요","client":"요청이 여기서 출발해요","site":"119밀리초 만에 열려요","functions":"방금 배포한 뒤부터 에러가 늘었어요","data_api":"최근 1시간 요청 1,015건, 문제 없어요","auth":"최근 1시간 요청 176건, 문제 없어요","storage":"최근 1시간 요청 221건, 문제 없어요","database":"디스크 19%, 연결 21%를 쓰고 있어요"}},"ask":{"tone":"critical","headline":"누구나 읽고 쓸 수 있는 테이블이 2개 있어요","finds":[{"id":"pc-10.open-data","sev":"critical","sevText":"위험","suspected":null,"when":"미리 챙길 일","preventive":true,"node":"data_api","nodes":["data_api","database"],"title":"누구나 읽고 쓸 수 있는 테이블이 2개 있어요","impact":"행 보안(RLS)이 꺼져 있어서, 사이트에 공개된 키만 있으면 내용을 읽고 고칠 수 있어요.","official":"Supabase Advisors의 공식 점검 결과예요.","ev":[{"l":"해당하는 곳","v":"2","n":2,"t":"count"},{"l":"Supabase가 매긴 등급","v":"오류(ERROR)","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/database/postgres/row-level-security","q":{"mode":"each","prompt":"공개해도 되는 데이터인가요?","yes":"네, 공개해도 돼요","subjects":["public.coupons","public.order_memos"]}}],"tl":[{"t":"오후 3:02","mark":"critical","text":"누구나 읽고 쓸 수 있는 테이블이 2개 있어요"}],"flows":[{"from":"client","to":"site","n":11.2,"label":"분당 11건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.2,"label":"분당 11건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"분당 11건","bad":false,"err":0,"errT":"0%","ms":139,"msT":"139밀리초","assumed":false},{"from":"client","to":"data_api","n":8,"label":"분당 8건","bad":false,"err":0,"errT":"0%","ms":139,"msT":"139밀리초","assumed":false},{"from":"client","to":"auth","n":2.8,"label":"분당 3건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":4.2,"label":"분당 4건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18.6,"label":"분당 19건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":2.8,"label":"분당 3건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":4.2,"label":"분당 4건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"2곳을 살펴보고 있어요","supabase":"4곳을 살펴보고 있어요","client":"요청이 여기서 출발해요","site":"123밀리초 만에 열려요","functions":"최근 1시간 요청 725건, 문제 없어요","data_api":"누구나 읽고 쓸 수 있는 테이블이 2개 있어요","auth":"최근 1시간 요청 173건, 문제 없어요","storage":"최근 1시간 요청 239건, 문제 없어요","database":"누구나 읽고 쓸 수 있는 테이블이 2개 있어요"}},"many":{"tone":"critical","headline":"방금 배포한 뒤부터 에러가 늘었어요","detail":"그 밖에 3개가 더 있어요","finds":[{"id":"pc-7.deploy-regression","sev":"critical","sevText":"위험","suspected":null,"when":"오후 3:02","preventive":false,"node":"functions","nodes":["functions"],"title":"방금 배포한 뒤부터 에러가 늘었어요","impact":"서버 함수에서 요청이 실패하고 있어요. 배포 전에는 드물던 일이에요.","official":null,"ev":[{"l":"에러 비율","v":"23%","n":0.23140495867768596,"t":"percent","cl":"배포 전","cv":"0%","cn":0},{"l":"서버 에러","v":"28","n":28,"t":"count"},{"l":"요청 수","v":"121","n":121,"t":"count"}],"doc":"https://vercel.com/docs/deployments","q":null,"chart":{"req":[12,14,11,13,10,14,12,13,11,11,11,11,11,12,12,12,14,12,14,11,12,12,11,10,12,13],"err":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,3,3,3,2,3,3,3,3,2],"deploy":15,"from":"오후 2:45","to":"오후 3:11"}},{"id":"pc-5.duplicate-requests","sev":"warning","sevText":"주의","suspected":"의심","when":"오후 3:09","preventive":false,"node":"database","nodes":["functions","data_api","database"],"title":"같은 요청이 두 번 들어오려다 DB가 막은 것 같아요","impact":"DB가 막지 못하는 곳에서는 주문이나 결제가 두 번 처리될 수 있어요.","official":null,"ev":[{"l":"DB가 막은 중복 저장","v":"9","n":9,"t":"count","cl":"그 앞 10분","cv":"0","cn":0},{"l":"몇 초 안에 반복된 저장 요청","v":"5","n":5,"t":"count"},{"l":"시간 초과 뒤 다시 온 요청","v":"5","n":5,"t":"count"}],"doc":"https://www.postgresql.org/docs/current/errcodes-appendix.html","q":null},{"id":"sb-3.review","sev":"warning","sevText":"주의","suspected":null,"when":"미리 챙길 일","preventive":true,"node":"data_api","nodes":["data_api"],"title":"로그인한 사용자가 관리자 권한으로 도는 함수 6개를 실행할 수 있어요","impact":"함수 안에서 따로 막지 않으면, 로그인한 누구나 원래 볼 수 없는 데이터를 읽거나 고칠 수 있어요.","official":"Supabase Advisors의 공식 점검 결과예요.","ev":[{"l":"해당하는 곳","v":"6","n":6,"t":"count"},{"l":"Supabase가 매긴 등급","v":"경고(WARN)","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/observability/advisors","q":{"mode":"group","prompt":"의도한 건가요?","yes":"의도했어요","subjects":["public.approve_refund()","public.close_month()","public.export_orders()","public.merge_accounts()","public.recount_stock()","public.set_role()"]}},{"id":"pc-14.no-backup","sev":"warning","sevText":"주의","suspected":null,"when":"미리 챙길 일","preventive":true,"node":"database","nodes":["database"],"title":"이 프로젝트는 자동 백업이 없어요","impact":"데이터를 실수로 지우거나 망가뜨리면 되돌릴 수 없어요.","official":null,"ev":[{"l":"플랜","v":"무료(Free)","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/platform/backups","q":null}],"tl":[{"t":"오후 3:00","mark":"info","text":"새 배포가 서비스에 연결됐어요"},{"t":"오후 3:02","mark":"critical","text":"방금 배포한 뒤부터 에러가 늘었어요"},{"t":"오후 3:09","mark":"warning","text":"같은 요청이 두 번 들어오려다 DB가 막은 것 같아요"}],"flows":[{"from":"client","to":"site","n":11.6,"label":"분당 12건","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.6,"label":"분당 12건","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"분당 11건","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141밀리초","assumed":false},{"from":"client","to":"data_api","n":7.4,"label":"분당 7건","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141밀리초","assumed":false},{"from":"client","to":"auth","n":3,"label":"분당 3건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":3.8,"label":"분당 4건","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18,"label":"분당 18건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"분당 3건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":3.8,"label":"분당 4건","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"2곳을 살펴보고 있어요","supabase":"4곳을 살펴보고 있어요","client":"요청이 여기서 출발해요","site":"119밀리초 만에 열려요","functions":"방금 배포한 뒤부터 에러가 늘었어요","data_api":"최근 1시간 요청 1,015건, 문제 없어요","auth":"최근 1시간 요청 176건, 문제 없어요","storage":"최근 1시간 요청 221건, 문제 없어요","database":"같은 요청이 두 번 들어오려다 DB가 막은 것 같아요"}}}},"en":{"names":{"client":"Users","site":"Site","functions":"Functions","data_api":"Data API","auth":"Auth","storage":"Storage","realtime":"Realtime","edge_functions":"Edge Functions","database":"Database"},"hints":{"client":"The people using your service.","site":"The pages people see first.","functions":"Code that does the work behind the pages.","data_api":"The counter where data is read and written.","auth":"Handles sign-up and sign-in.","storage":"Keeps files such as photos.","realtime":"Pushes changes to the page right away.","edge_functions":"Your code running on Supabase.","database":"Where all your data lives."},"t":{"ask":"Ask AI","copy":"Copy for AI","docs":"Open official docs","undo":"Undo","list":"Show the list","close":"Close","connect":"Connect my service","badge":"Demo data","service":"Demo shop","checked":"Checked 10 seconds ago","timeline":"What happened today","now":"Now","local":"Your answer stays on this computer and doesn't change your Supabase settings.","no":"No","unsure":"I'm not sure","answered":{"by":"count","one":"{count} hidden as intended","other":"{count} hidden as intended"},"legend":["More dots mean more requests","Red diamonds are failed requests","Hollow circles are the app's own checks","Dashed lines are our best guess"],"req":"Requests","err":"Server errors","todo":"Worth a look"},"states":{"calm":{"tone":"calm","headline":"Everything looks fine","finds":[],"tl":[{"t":"3:01 PM","mark":"info","text":"A new deploy went live"}],"flows":[{"from":"client","to":"site","n":12.2,"label":"12 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":12.2,"label":"12 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.4,"label":"10 per min","bad":false,"err":0,"errT":"0%","ms":147,"msT":"147 ms","assumed":false},{"from":"client","to":"data_api","n":8,"label":"8 per min","bad":false,"err":0,"errT":"0%","ms":147,"msT":"147 ms","assumed":false},{"from":"client","to":"auth","n":3,"label":"3 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":4,"label":"4 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18.4,"label":"18 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"3 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":4,"label":"4 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"Watching 2 parts","supabase":"Watching 4 parts","client":"Requests start here","site":"Loads in 137 ms","functions":"692 requests in the last hour, no problems","data_api":"1,072 requests in the last hour, no problems","auth":"175 requests in the last hour, no problems","storage":"235 requests in the last hour, no problems","database":"Using 19% of disk and 22% of connections"},"facts":[["Site","Loads in 137 ms"],["Functions","692 requests in the last hour"],["Data API","1,072 requests in the last hour"],["Database","Using 19% of disk and 22% of connections"]]},"one":{"tone":"critical","headline":"Errors went up right after your deploy","finds":[{"id":"pc-7.deploy-regression","sev":"critical","sevText":"Critical","suspected":null,"when":"3:02 PM","preventive":false,"node":"functions","nodes":["functions"],"title":"Errors went up right after your deploy","impact":"Requests are failing in Functions. That was rare before the deploy.","official":null,"ev":[{"l":"Error rate","v":"23%","n":0.23140495867768596,"t":"percent","cl":"Before the deploy","cv":"0%","cn":0},{"l":"Server errors","v":"28","n":28,"t":"count"},{"l":"Requests","v":"121","n":121,"t":"count"}],"doc":"https://vercel.com/docs/deployments","q":null,"chart":{"req":[12,14,11,13,10,14,12,13,11,11,11,11,11,12,12,12,14,12,14,11,12,12,11,10,12,13],"err":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,3,3,3,2,3,3,3,3,2],"deploy":15,"from":"2:45 PM","to":"3:11 PM"}}],"tl":[{"t":"3:00 PM","mark":"info","text":"A new deploy went live"},{"t":"3:02 PM","mark":"critical","text":"Errors went up right after your deploy"}],"flows":[{"from":"client","to":"site","n":11.6,"label":"12 per min","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.6,"label":"12 per min","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"11 per min","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141 ms","assumed":false},{"from":"client","to":"data_api","n":7.4,"label":"7 per min","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141 ms","assumed":false},{"from":"client","to":"auth","n":3,"label":"3 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":3.8,"label":"4 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18,"label":"18 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"3 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":3.8,"label":"4 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"Watching 2 parts","supabase":"Watching 4 parts","client":"Requests start here","site":"Loads in 119 ms","functions":"Errors went up right after your deploy","data_api":"1,015 requests in the last hour, no problems","auth":"176 requests in the last hour, no problems","storage":"221 requests in the last hour, no problems","database":"Using 19% of disk and 21% of connections"}},"ask":{"tone":"critical","headline":"2 tables can be read and changed by anyone","finds":[{"id":"pc-10.open-data","sev":"critical","sevText":"Critical","suspected":null,"when":"Worth a look","preventive":true,"node":"data_api","nodes":["data_api","database"],"title":"2 tables can be read and changed by anyone","impact":"Row Level Security is off, so the public key in your site is enough to read and change the data.","official":"This is an official result from Supabase Advisors.","ev":[{"l":"Places affected","v":"2","n":2,"t":"count"},{"l":"Level from Supabase","v":"Error (ERROR)","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/database/postgres/row-level-security","q":{"mode":"each","prompt":"Is this data meant to be public?","yes":"Yes, it can be public","subjects":["public.coupons","public.order_memos"]}}],"tl":[{"t":"3:02 PM","mark":"critical","text":"2 tables can be read and changed by anyone"}],"flows":[{"from":"client","to":"site","n":11.2,"label":"11 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.2,"label":"11 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"11 per min","bad":false,"err":0,"errT":"0%","ms":139,"msT":"139 ms","assumed":false},{"from":"client","to":"data_api","n":8,"label":"8 per min","bad":false,"err":0,"errT":"0%","ms":139,"msT":"139 ms","assumed":false},{"from":"client","to":"auth","n":2.8,"label":"3 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":4.2,"label":"4 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18.6,"label":"19 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":2.8,"label":"3 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":4.2,"label":"4 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"Watching 2 parts","supabase":"Watching 4 parts","client":"Requests start here","site":"Loads in 123 ms","functions":"725 requests in the last hour, no problems","data_api":"2 tables can be read and changed by anyone","auth":"173 requests in the last hour, no problems","storage":"239 requests in the last hour, no problems","database":"2 tables can be read and changed by anyone"}},"many":{"tone":"critical","headline":"Errors went up right after your deploy","detail":"3 more to look at","finds":[{"id":"pc-7.deploy-regression","sev":"critical","sevText":"Critical","suspected":null,"when":"3:02 PM","preventive":false,"node":"functions","nodes":["functions"],"title":"Errors went up right after your deploy","impact":"Requests are failing in Functions. That was rare before the deploy.","official":null,"ev":[{"l":"Error rate","v":"23%","n":0.23140495867768596,"t":"percent","cl":"Before the deploy","cv":"0%","cn":0},{"l":"Server errors","v":"28","n":28,"t":"count"},{"l":"Requests","v":"121","n":121,"t":"count"}],"doc":"https://vercel.com/docs/deployments","q":null,"chart":{"req":[12,14,11,13,10,14,12,13,11,11,11,11,11,12,12,12,14,12,14,11,12,12,11,10,12,13],"err":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,3,3,3,2,3,3,3,3,2],"deploy":15,"from":"2:45 PM","to":"3:11 PM"}},{"id":"pc-5.duplicate-requests","sev":"warning","sevText":"Warning","suspected":"Suspected","when":"3:09 PM","preventive":false,"node":"database","nodes":["functions","data_api","database"],"title":"The database seems to have blocked the same request twice","impact":"Where the database can't catch it, an order or payment could go through twice.","official":null,"ev":[{"l":"Duplicate writes blocked","v":"9","n":9,"t":"count","cl":"10 minutes before","cv":"0","cn":0},{"l":"Writes repeated within seconds","v":"5","n":5,"t":"count"},{"l":"Requests repeated after a timeout","v":"5","n":5,"t":"count"}],"doc":"https://www.postgresql.org/docs/current/errcodes-appendix.html","q":null},{"id":"sb-3.review","sev":"warning","sevText":"Warning","suspected":null,"when":"Worth a look","preventive":true,"node":"data_api","nodes":["data_api"],"title":"Signed-in users can run 6 functions with admin rights","impact":"Unless the function checks for itself, any signed-in user could read or change data they shouldn't.","official":"This is an official result from Supabase Advisors.","ev":[{"l":"Places affected","v":"6","n":6,"t":"count"},{"l":"Level from Supabase","v":"Warning (WARN)","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/observability/advisors","q":{"mode":"group","prompt":"Is this on purpose?","yes":"Yes, on purpose","subjects":["public.approve_refund()","public.close_month()","public.export_orders()","public.merge_accounts()","public.recount_stock()","public.set_role()"]}},{"id":"pc-14.no-backup","sev":"warning","sevText":"Warning","suspected":null,"when":"Worth a look","preventive":true,"node":"database","nodes":["database"],"title":"This project has no automatic backups","impact":"If data is deleted or damaged by mistake, you can't get it back.","official":null,"ev":[{"l":"Plan","v":"Free","n":null,"t":"term"}],"doc":"https://supabase.com/docs/guides/platform/backups","q":null}],"tl":[{"t":"3:00 PM","mark":"info","text":"A new deploy went live"},{"t":"3:02 PM","mark":"critical","text":"Errors went up right after your deploy"},{"t":"3:09 PM","mark":"warning","text":"The database seems to have blocked the same request twice"}],"flows":[{"from":"client","to":"site","n":11.6,"label":"12 per min","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"site","to":"functions","n":11.6,"label":"12 per min","bad":true,"err":0.241,"errT":"24%","ms":null,"msT":"–","assumed":false},{"from":"functions","to":"data_api","n":10.6,"label":"11 per min","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141 ms","assumed":false},{"from":"client","to":"data_api","n":7.4,"label":"7 per min","bad":false,"err":0,"errT":"0%","ms":141,"msT":"141 ms","assumed":false},{"from":"client","to":"auth","n":3,"label":"3 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"client","to":"storage","n":3.8,"label":"4 per min","bad":false,"err":null,"errT":"–","ms":null,"msT":"–","assumed":false},{"from":"data_api","to":"database","n":18,"label":"18 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"auth","to":"database","n":3,"label":"3 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":false},{"from":"storage","to":"database","n":3.8,"label":"4 per min","bad":false,"err":0,"errT":"0%","ms":null,"msT":"–","assumed":true}],"sum":{"vercel":"Watching 2 parts","supabase":"Watching 4 parts","client":"Requests start here","site":"Loads in 119 ms","functions":"Errors went up right after your deploy","data_api":"1,015 requests in the last hour, no problems","auth":"176 requests in the last hour, no problems","storage":"221 requests in the last hour, no problems","database":"The database seems to have blocked the same request twice"}}}}};
+const NS = "http://www.w3.org/2000/svg";
+/** 글은 늘 글자로만 넣는다. */
+function h(tag, attrs = {}, ...kids) {
+  const el = tag.startsWith("svg:") ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...kids.flat(9).filter((k) => k !== null && k !== undefined && k !== false));
+  return el;
+}
+const MARKS = {
+  ok: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z", "m8 12.2 2.8 2.8L16.2 9.4"], info: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z", "M12 11v5.5M12 7.6v.2"],
+  warning: ["M12 3.2 22 20.5H2Z", "M12 9.5v5M12 17.3v.2"], critical: ["M8 2.8h8L21.2 8v8L16 21.2H8L2.8 16V8Z", "M12 7v6.2M12 16.6v.2"],
+};
+const line = (d, extra = {}) => h("svg:path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", ...extra });
+const mark = (s) => h("svg:svg", { viewBox: "0 0 24 24", class: `mark mark-${s}`, "aria-hidden": "true" }, h("svg:path", { d: MARKS[s][0], fill: "currentColor" }), line(MARKS[s][1], { stroke: "var(--surface)", "stroke-width": 2.3 }));
+const ICONS = {
+  client: "M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 9c.6-4 3.7-6 7.5-6s6.9 2 7.5 6", site: "M3.5 5h17v14h-17zM3.5 9.5h17", functions: "m8.5 7-5 5 5 5m7-10 5 5-5 5",
+  data_api: "M4 8h13m-3.5-3.5L17 8l-3.5 3.5M20 16H7m3.5-3.5L7 16l3.5 3.5", auth: "M8.5 14.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm4.3-3H21v4m-4-4v3", storage: "M4 6h6l2 2.5h8V19H4z",
+  database: "M5 6.5C5 4.8 8 4 12 4s7 .8 7 2.5S16 9 12 9 5 8.2 5 6.5Zm0 0v11C5 19.2 8 20 12 20s7-.8 7-2.5v-11M5 12c0 1.7 3 2.5 7 2.5s7-.8 7-2.5",
+};
+const PEBBLES = ["M9 24.6c0-3.1 4.7-4.6 11-4.6s11.4 1.3 11.4 4.4c0 3.2-4.9 4.8-11.3 4.8S9 27.8 9 24.6Z", "M12.4 16.4c0-2.7 3.4-4 8-4s8.1 1.4 8.1 4-3.6 3.8-8.2 3.8-7.9-1.2-7.9-3.8Z", "M15.8 9c0-2.3 2.1-3.6 4.8-3.6S25 6.8 25 9s-1.9 3.3-4.6 3.3S15.8 11.2 15.8 9Z"];
+/** locales에 없는 말. 앱에 넣으려면 번역 키를 만들어야 한다 */
+const EXTRA = {
+  ko: { calm: "챙길 일이 없어요. 돌을 누르면 그곳의 자세한 값을 볼 수 있어요.", legend: "그림 읽는 법", table: "표로 보기", heads: ["어디에서", "어디로", "요청 수", "실패", "응답 시간"], chart: "분마다 온 요청과 실패. 배포한 뒤부터 분마다 두세 건씩 실패했어요", deploy: "배포" },
+  en: { calm: "Nothing needs your attention. Select a stone to see its details.", legend: "How to read this", table: "View as table", heads: ["From", "To", "Requests", "Failed", "Response time"], chart: "Requests and failures per minute. Two or three failed every minute after the deployment", deploy: "Deploy" },
+};
+
+// ── 흐름도의 자리. 폭과 높이를 받아 돌의 중심, 묶음 영역, 물길을 돌려준다. 글자는 줄이지 않는다 ──
+
+/** 브라우저가 Supabase를 바로 부르는 물길은 Vercel 영역 아래로 이만큼 떨어져 지나간다. 요청 수 글자가 그 사이에 들어간다 */
+const LANE = 28;
+const CARD_TOP = 14;
+const stoneSize = (w) => (w >= 1000 ? [152, 58] : w >= 700 ? [140, 56] : [100, 46]);
+
+function placeWide(w, H) {
+  const [sw, full] = stoneSize(w), sh = H < 290 ? Math.min(full, 44) : full, pad = w >= 700 ? 18 : 10;
+  const ht = Math.max(H, 4 * sh + LANE + 40), top = 36 + sh / 2, low = ht - 14 - sh / 2, vBottom = top + sh / 2 + 14, mid = Math.max((top + low) / 2, vBottom + LANE + 32);
+  const free = (w - 5 * sw - 2 * pad - 4) / 4, x = [0, 1, 2, 3, 4].map((i) => sw / 2 + 2 + i * (sw + free) + (i > 2 ? pad : 0));
+  const p = { client: [x[0], mid + (low - mid) * .3], site: [x[1], top], functions: [x[2], top], data_api: [x[3], top], auth: [x[3], mid], storage: [x[3], low], database: [x[4], mid] };
+  return finish({ ht, sw, sh, pad, p, vBottom });
+}
+
+/** 3안: 사이트와 서버 함수를 위아래로 놓아 다섯 칸을 네 칸으로 줄인다 */
+function placeStack(w, H) {
+  const [sw, sh] = stoneSize(w), pad = w >= 700 ? 18 : 10;
+  const ht = Math.min(H, 720), top = 38 + sh / 2, low = ht - 18 - sh / 2, mid = (top + low) / 2;
+  const free = (w - 4 * sw - pad - 4) / 3, x = [0, 1, 2, 3].map((i) => sw / 2 + 2 + i * (sw + free));
+  const fn = top + sh + Math.max(26, ht * .085), vBottom = fn + sh / 2 + 16, auth = Math.max(mid + sh * .35, vBottom + LANE + 34);
+  const p = { client: [x[0], auth + (low - auth) * .3], site: [x[1], top], functions: [x[1], fn], data_api: [x[2], top], auth: [x[2], auth], storage: [x[2], low], database: [x[3], mid] };
+  return finish({ ht, sw, sh, pad, p, vBottom, stacked: true });
+}
+
+/** 2안: 문제가 난 돌의 자리를 카드 폭만큼 벌린다 */
+function placeOpen(w, H, at, cw, ch) {
+  const [sw, sh] = w >= 1000 ? [140, 56] : [92, 44], pad = w >= 1000 ? 16 : 8;
+  const col = { site: 1, functions: 2, data_api: 3, database: 4 }[at];
+  const widths = [0, 1, 2, 3, 4].map((i) => (i === col ? cw : sw)), free = (w - widths.reduce((a, b) => a + b) - 2 * pad - 4) / 4;
+  const x = widths.map((own, i) => 2 + widths.slice(0, i).reduce((a, b) => a + b + free, 0) + own / 2 + (i > 2 ? pad : 0));
+  const top = 36 + sh / 2, under = CARD_TOP + ch + 12 + LANE + 34, crossed = col === 2 || col === 3;
+  const auth = crossed ? Math.max(under, H * .62) : Math.max(H * .5, top + sh + 16), low = Math.max(auth + sh + 10, H - 12 - sh / 2);
+  const p = { client: [x[0], col === 4 ? H * .5 : auth + 14], site: [x[1], top], functions: [x[2], top], data_api: [x[3], top], auth: [x[3], auth], storage: [x[3], low], database: [x[4], col === 4 ? CARD_TOP + ch / 2 : auth] };
+  return finish({ ht: low + 12 + sh / 2, sw, sh, pad, p, vBottom: col === 2 ? CARD_TOP + ch + 12 : top + sh / 2 + 16, open: { at, cw } });
+}
+
+function finish({ ht, sw, sh, pad, p, vBottom, stacked = false, open = null, off = 0 }) {
+  const half = (id) => (open?.at === id ? open.cw / 2 : sw / 2);
+  const endOf = stacked ? "site" : "functions";
+  const zone = (id, from, to, height) => { const left = p[from][0] - half(from) - pad; return [id, left, 0, p[to][0] + half(to) + pad - left, height]; };
+  const zones = [zone("vercel", "site", endOf, vBottom), zone("supabase", "data_api", "database", ht)];
+  const vRight = zones[0][1] + zones[0][3];
+  const path = (a, b) => {
+    if (stacked && a === "site") return `M${p.site[0]} ${p.site[1] + sh / 2} L${p.functions[0]} ${p.functions[1] - sh / 2}`;
+    const [x1, y1, x2, y2] = [p[a][0] + half(a), p[a][1], p[b][0] - half(b), p[b][1]];
+    if (a === "client" && b === "data_api") {
+      const down = vBottom + LANE, lift = p.site[0] - half("site") - x1;
+      return `M${x1} ${y1 - 4} C ${x1 + lift / 2} ${y1 - 4}, ${x1 + lift / 2} ${down}, ${x1 + lift} ${down} L ${vRight - 40} ${down} C ${vRight + 16} ${down}, ${x2 - 34} ${y2 + 14}, ${x2} ${y2 + 12}`;
+    }
+    if (a === "client" && b === "storage") { const bend = (x2 - x1) * .2; return `M${x1} ${y1 + 12} C ${x1 + bend} ${y1 + 12}, ${x1 + bend} ${y2}, ${x2} ${y2}`; }
+    const bend = Math.max(18, (x2 - x1) * .5), leave = y1 + (a !== "client" ? 0 : b === "site" ? -12 : 4);
+    return `M${x1} ${leave} C ${x1 + bend} ${leave}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+  };
+  return { ht, sw, sh, p, zones, path, stacked, off };
+}
+
+// ── 앱 ──────────────────────────────────────────────────────
+
+const NODE_ORDER = ["client", "site", "functions", "data_api", "auth", "storage", "database"];
+
+class App {
+  constructor(root, { live = true } = {}) {
+    Object.assign(this, { root, live, answers: {}, openId: null, pop: null });
+    if (!live) { root.inert = true; root.setAttribute("aria-hidden", "true"); }
+    new ResizeObserver(() => { if (this.view && (this.w !== root.clientWidth || this.hh !== root.clientHeight)) this.draw(); }).observe(root);
+  }
+  set(view) {
+    if (this.view && this.view.state !== view.state) Object.assign(this, { openId: null, pop: null, answers: {} });
+    this.view = { ...view };
+    this.draw();
+  }
+  get data() { return DATA[this.view.lang]; }
+  get s() { return this.data.states[this.view.state]; }
+
+  /** 다시 그려도 초점은 누르던 곳에 남는다 */
+  redraw(focus) {
+    const key = focus ?? (this.root.contains(document.activeElement) ? document.activeElement.dataset.f : null);
+    this.draw();
+    if (key) this.root.querySelector(`[data-f="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  }
+  open(id) { this.openId = id; this.pop = null; this.redraw(`card-${id}`); }
+
+  draw() {
+    const { root, view, s } = this;
+    this.w = root.clientWidth; this.hh = root.clientHeight;
+    if (!this.w) return;
+    Object.assign(root.dataset, { layout: view.layout, state: view.state, tone: s.tone, w: this.w < 1100 ? "s" : this.w >= 1500 ? "l" : "m" });
+    root.classList.add("app"); root.lang = view.lang;
+    this.current = s.finds.find((f) => f.id === this.openId) ?? s.finds[0];
+    root.replaceChildren(h("div", { class: "tint" }), this.bar(), ...this[`layout_${view.layout}`](this.current).filter(Boolean));
+    this.settle(root.querySelector(".col"));
+    this.flowInto(root.querySelector(".flow"));
+  }
+
+  /** 3안: 왼쪽 기둥이 색 안에 다 들어가면 타임라인을 창 폭 전체로 편다. 카드를 여닫을 때마다 바뀌지 않게 상태나 창 크기가 바뀔 때만 다시 잰다 */
+  settle(col) {
+    const { view, w, hh, root, s } = this, key = [view.layout, view.state, view.lang, w, hh, document.fonts?.status].join();
+    if (!col) return;
+    if (this.settled !== key) {
+      this.settled = key; delete root.dataset.cross;
+      this.cross = view.state !== "calm" && col.scrollHeight > col.clientHeight + 1;
+    }
+    if (this.cross) root.dataset.cross = ""; else delete root.dataset.cross;
+    // 자리가 남으면 분 단위 그래프로 채워 흐름도와 바닥을 맞춘다. 그래프가 들어갈 자리가 없으면 뺀다
+    const card = col.querySelector(".card"), graph = card?.querySelector(".minutes");
+    if (graph && col.scrollHeight > col.clientHeight + 1) graph.remove();
+    const spare = card ? col.clientHeight - [...col.children].reduce((sum, one) => sum + one.offsetHeight, 0) : 0;
+    if (card?.querySelector(".minutes") || (s.finds.length === 1 && !this.cross && spare < 96)) card.dataset.fill = "";
+  }
+  bar() {
+    const { t } = this.data;
+    return h("header", { class: "bar" }, h("span", { class: "logo" }, h("svg:svg", { viewBox: "5 3 30 28", "aria-hidden": "true" }, PEBBLES.map((d, i) => h("svg:path", { d, fill: "currentColor", "fill-opacity": [1, .78, .56][i] }))), "StackMooa"),
+      h("span", { class: "service" }, t.service), h("span", { class: "small soft" }, t.checked), h("span", { class: "push" }), h("span", { class: "badge" }, t.badge), h("button", { class: "btn", "data-f": "connect" }, t.connect));
+  }
+  say(note) { return h("div", { class: "say" }, h("h1", { class: "answer" }, this.s.headline), note ? h("p", { class: "soft" }, note) : null); }
+
+  layout_a(cur) {
+    const { s } = this, rest = s.finds.filter((f) => f !== cur);
+    return [this.say(s.detail), h("section", { class: "flow" }), this.foot(),
+      h("div", { class: "dock" }, cur ? this.card(cur, { repeat: cur === s.finds[0] }) : this.facts(), rest.length ? h("div", { class: "stack" }, rest.map((f) => this.fold(f))) : null), this.today()];
+  }
+  layout_b(cur) {
+    const { s } = this, rest = s.finds.filter((f) => f !== cur);
+    return [this.say(s.detail ?? (cur ? null : EXTRA[this.view.lang].calm)), h("section", { class: "flow" }), this.foot(), rest.length ? h("div", { class: "stack" }, rest.map((f) => this.fold(f))) : null, this.today()];
+  }
+  layout_c(cur) {
+    const { s } = this;
+    const cards = s.finds.map((f, i) => (f === cur ? this.card(f, { headline: i === 0, chart: this.hh >= 740 }) : this.fold(f, i === 0)));
+    const calm = () => [h("div", { class: "calm-say" }, h("h1", { class: "answer" }, s.headline), h("p", { class: "soft" }, EXTRA[this.view.lang].calm)), this.facts()];
+    return [h("div", { class: "col" }, cur ? cards : calm()), h("section", { class: "flow" }), this.foot(), this.today()];
+  }
+  facts() { return h("dl", { class: "facts" }, this.s.facts.map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b)))); }
+
+  /** 펼친 카드: 위험도와 때 → 무엇 → 영향 → 근거나 질문 → 다음에 누를 것 */
+  card(f, { headline = false, repeat = false, chart = false } = {}) {
+    const { t } = this.data, unsure = Object.values(this.answers[f.id] ?? {}).some((a) => a === "no" || a === "unsure"), primary = !f.q || unsure;
+    const title = headline ? h("h1", { class: "answer" }, f.title) : repeat ? h("h2", { class: "hidden-text" }, f.title) : h("h2", { class: "name" }, f.title);
+    return h("article", { class: "card", "data-sev": f.sev, tabindex: "-1", "data-f": `card-${f.id}`, "aria-label": f.title },
+      h("div", { class: "what" }, h("p", { class: "who" }, mark(f.sev), h("span", {}, f.sevText), f.suspected ? h("span", { class: "sus" }, f.suspected) : null, h("span", { class: "when" }, f.when)), title, h("p", { class: `impact${repeat ? " lead-in" : ""}` }, f.impact)),
+      f.q ? this.question(f) : this.proof(f, chart),
+      h("div", { class: "next" }, h("button", { class: `btn${primary ? " main" : ""}`, "data-f": `${f.id}-ai` }, t.ask), h("button", { class: "btn", "data-f": `${f.id}-copy` }, t.copy), h("a", { class: "btn link", href: f.doc, target: "_blank", rel: "noreferrer", "data-f": `${f.id}-doc` }, t.docs)));
+  }
+  proof(f, chart) {
+    const top = f.ev.find((e) => e.cv), rest = f.ev.filter((e) => e !== top), max = top?.t === "percent" ? 1 : Math.max(top?.n ?? 0, top?.cn ?? 0, 1);
+    const meter = (label, n, text, hot) => [h("span", {}, label), h("span", { class: "row" }, h("span", { class: "track" }, h("i", { class: hot ? "hot" : null, style: `width:${(n / max) * 100}%` })), h("span", {}, text))];
+    return h("div", { class: "proof" },
+      top ? h("div", { class: "versus" }, h("div", {}, h("p", { class: "cap" }, top.l), h("p", { class: "big" }, top.v)), h("div", { class: "meters" }, meter(top.cl, top.cn, top.cv, false), meter(this.data.t.now, top.n, top.v, true))) : null,
+      rest.length ? h("dl", { class: "rest", style: top ? null : "margin-top:0" }, rest.map((e) => h("div", {}, h("dt", {}, e.l), h("dd", {}, e.v)))) : null,
+      chart && f.chart ? this.minutes(f.chart) : null);
+  }
+  minutes({ req, err, deploy, from, to }) {
+    const x = EXTRA[this.view.lang], step = 384 / req.length, top = Math.max(...req) * 1.05, y = (v) => (v / top) * 74;
+    const bar = (cls, i, bottom, tall) => h("svg:rect", { class: cls, x: i * step + 1.5, y: 76 - bottom - tall, width: step - 3, height: tall });
+    return h("figure", { class: "minutes", role: "img", "aria-label": x.chart }, h("svg:svg", { viewBox: "0 0 384 76", preserveAspectRatio: "none" },
+      req.map((v, i) => [bar("all", i, y(err[i]) + (err[i] ? 1.5 : 0), y(v - err[i])), err[i] ? bar("fail", i, 0, y(err[i])) : null]),
+      h("svg:line", { class: "rule", x1: deploy * step, x2: deploy * step, y1: 0, y2: 76, "stroke-dasharray": "3 3" })),
+      h("figcaption", {}, h("span", {}, from), h("b", { style: `left:${(deploy / req.length) * 100}%` }, x.deploy), h("span", {}, to)));
+  }
+  question(f) {
+    const { t } = this.data, mine = this.answers[f.id] ?? {}, { prompt, subjects, mode } = f.q;
+    const save = (next) => { this.answers = { ...this.answers, [f.id]: next }; this.redraw(); if (!this.root.contains(document.activeElement)) this.root.querySelector(`[data-f="card-${f.id}"]`)?.focus({ preventScroll: true }); };
+    const pick = (names, a) => save({ ...mine, ...Object.fromEntries(names.map((n) => [n, mine[n] === a ? null : a])) });
+    const seg = (names, key, label) => h("div", { class: "seg", role: "group", "aria-label": label }, [["yes", f.q.yes], ["no", t.no], ["unsure", t.unsure]].map(([a, text]) => h("button", { "aria-pressed": String(mine[names[0]] === a), "data-f": `${key}-${a}`, onclick: () => pick(names, a) }, text)));
+    const left = subjects.filter((n) => mine[n] !== "yes"), folded = subjects.filter((n) => mine[n] === "yes");
+    const done = typeof t.answered === "string" ? t.answered : folded.length === 1 ? t.answered.one : t.answered.other;
+    const undo = () => save(Object.fromEntries(Object.entries(mine).filter(([, a]) => a !== "yes")));
+    return h("div", { class: "proof ask" }, left.length ? h("h3", {}, prompt) : null,
+      left.length && mode === "each" ? h("div", { class: "each" }, left.map((n) => h("div", {}, h("code", {}, n), seg([n], n, `${n}. ${prompt}`)))) : null,
+      left.length && mode !== "each" ? [seg(left, f.id, prompt), h("details", {}, h("summary", {}, t.list), h("ul", {}, left.map((n) => h("li", {}, n))))] : null,
+      folded.length ? h("p", { class: "note" }, done.replace("{count}", folded.length), " ", h("button", { class: "text-btn", "data-f": `${f.id}-undo`, onclick: undo }, t.undo)) : null,
+      h("p", { class: "note" }, t.local));
+  }
+  /** 접힌 카드. 눌러 펼치면 펼쳐져 있던 것이 접힌다 */
+  fold(f, first = false) {
+    const button = h("button", { "aria-expanded": "false", "data-f": `fold-${f.id}`, onclick: () => this.open(f.id) }, mark(f.sev), h("span", {}, h("span", { class: "hidden-text" }, `${f.sevText}. `), f.title),
+      h("span", { class: "tail" }, f.suspected ? h("span", { class: "sus" }, f.suspected) : null, h("svg:svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, line("m4 6 4 4 4-4"))));
+    return h("div", { class: "fold", "data-sev": f.sev }, h(first && this.view.layout === "c" ? "h1" : "h2", {}, button));
+  }
+
+  today() {
+    const { s, data: { t } } = this;
+    return h("section", { class: "today", "aria-label": t.timeline }, h("h2", {}, t.timeline), h("ol", { class: "steps" }, s.tl.map((e) => h("li", {}, mark(e.mark), h("time", {}, e.t), e.text)), h("li", { class: "now" }, h("i", {}), h("time", {}, t.now))));
+  }
+  foot() {
+    const x = EXTRA[this.view.lang], toggle = (name) => { this.pop = this.pop === name ? null : name; this.redraw(); };
+    return h("div", { class: "flow-foot" }, [["legend", x.legend], ["table", x.table]].map(([k, text]) => h("button", { class: "text-btn", "data-f": `foot-${k}`, "aria-expanded": String(this.pop === k), onclick: () => toggle(k) }, text)));
+  }
+  popup() {
+    const x = EXTRA[this.view.lang], { t, names } = this.data;
+    const svg = (...k) => h("svg:svg", { viewBox: "0 0 34 12", "aria-hidden": "true" }, k), dot = (cx) => h("svg:circle", { cx, cy: 6, r: 3.6, fill: "var(--water)" });
+    if (this.pop === "legend") {
+      const pics = [svg(dot(5), dot(14), dot(23)), svg(h("svg:path", { d: "M17 0 23 6 17 12 11 6Z", fill: "var(--critical)" })), svg(h("svg:circle", { cx: 17, cy: 6, r: 4.6, fill: "none", stroke: "var(--water)", "stroke-width": 1.8 })), svg(line("M2 6h30", { stroke: "var(--ink-soft)", "stroke-dasharray": "2 6", "stroke-width": 2 }))];
+      return h("div", { class: "pop" }, h("ul", {}, t.legend.map((text, i) => h("li", {}, pics[i], text))));
+    }
+    if (this.pop === "table") return h("div", { class: "pop" }, h("table", {}, h("tr", {}, x.heads.map((q) => h("th", { scope: "col" }, q))), this.s.flows.map((f) => h("tr", {}, [names[f.from], names[f.to], f.label, f.errT, f.msT].map((q) => h("td", {}, q))))));
+    return null;
+  }
+
+  flowInto(box) {
+    const { s, view, current: cur, data: { names } } = this, w = box.clientWidth, H = box.clientHeight;
+    let plan, cardEl = null;
+    if (view.layout === "b" && cur) {
+      const cw = this.w < 1100 ? 320 : this.w >= 1500 ? 480 : 432;
+      cardEl = this.card(cur, { repeat: cur === s.finds[0] });
+      cardEl.style.width = `${cw}px`;
+      box.append(cardEl);
+      plan = placeOpen(w, H, cur.node, cw, cardEl.offsetHeight);
+      Object.assign(cardEl.style, { left: `${plan.p[cur.node][0] - cw / 2}px`, top: `${CARD_TOP}px` });
+    } else plan = view.layout === "c" ? placeStack(w, H) : placeWide(w, H);
+    const { p, sw, sh, zones, path, off } = plan;
+    const layer = h("svg:g", { transform: `translate(0 ${off})` });
+    const area = ([, l, top, zw, zh]) => h("div", { class: "zone", style: `left:${l}px;top:${top + off}px;width:${zw}px;height:${zh}px` });
+    const label = ([id, l, top]) => h("div", { class: "zone", style: `left:${l}px;top:${top + off}px;background:none` }, h("span", {}, id === "vercel" ? "Vercel" : "Supabase"));
+    box.append(...zones.map(area), h("svg:svg", { "aria-hidden": "true" }, layer));
+    const volumes = s.flows.map((f) => this.road(f, layer, path(f.from, f.to), plan, w)).filter(Boolean);
+    const stones = NODE_ORDER.map((id) => (cardEl && id === cur.node ? cardEl : this.stone(id, p[id][0], p[id][1] + off, sw, sh)));
+    box.append(...zones.map(label), ...volumes, ...stones, ...[this.popup(), this.nodeCard(plan, w, H)].filter(Boolean));
+    this.overflow = Math.max(0, Math.round(plan.ht - H));
+  }
+  stone(id, x, y, sw, sh) {
+    const { s, data: { names } } = this, linked = s.finds.find((f) => f.nodes.includes(id) || f.node === id);
+    // 미리 챙길 주의는 돌을 물들이지 않고 작은 점만 단다
+    const state = s.finds.find((f) => f.nodes.includes(id) && (!f.preventive || f.sev === "critical"))?.sev ?? "ok";
+    return h("button", { class: "stone", "data-health": state, "data-f": `stone-${id}`, "aria-label": `${names[id]}. ${linked ? `${linked.sevText}. ${linked.title}` : s.sum[id]}`, style: `left:${x}px;top:${y}px;width:${sw}px;height:${sh}px`, onclick: () => (linked ? this.open(linked.id) : this.node(id)) },
+      sw < 120 ? null : h("svg:svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, line(ICONS[id])), h("span", {}, names[id]), state !== "ok" ? mark(state) : linked ? h("i", { class: "todo" }) : null);
+  }
+  /** 물길 하나와 그 위의 점. 요청 수 글자를 돌려준다 */
+  road(f, layer, d, plan, w) {
+    const road = h("svg:path", { d, class: `road${f.assumed ? " assumed" : ""}${f.bad ? " bad" : ""}` });
+    layer.append(road);
+    const length = road.getTotalLength(), gap = Math.min(4, 2.4 / Math.log2(1 + f.n / 2.5)), travel = (.7 + length / 210) * (1 + .4 * Math.log10(1 + (f.ms ?? 80) / 100));
+    const still = !this.live || this.view.motion === "reduce";
+    // 실패가 섞인 길에는 성공한 점도 함께 보여 준다. 마름모만 있으면 모두 실패한 것으로 읽힌다
+    const least = f.err ? (length < 80 ? 2 : 3) : 1, count = Math.max(least, still ? Math.min(4, Math.round(length / 110)) : Math.round(travel / gap)), failed = f.err ? Math.max(1, Math.round(count * f.err)) : 0;
+    for (let i = 0; i < count; i += 1) {
+      const bad = i < failed, when = still ? `offset-distance:${((i + .62) / (count + .3)) * 100}%` : `animation-duration:${travel}s;animation-delay:-${(i / count) * travel}s`;
+      layer.append(h("svg:path", { class: `drop${bad ? " fail" : ""}${still ? "" : " run"}`, d: bad ? "M0-6.5 6.5 0 0 6.5-6.5 0Z" : "M-4.2 0a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0", style: `offset-path:path("${d}");${when}` }));
+    }
+    if (f.to === "database") return null;
+    const { stacked, zones: [[, vLeft, , vWide]], p, off } = plan, roomy = w >= 700;
+    let [spot, dx, dy] = [road.getPointAtLength(length / 2), 0, -13];
+    if (f.from === "client" && f.to !== "site") {
+      const goal = stacked ? p.site[0] + (f.to === "storage" ? p.site[0] * .16 : 0) : vLeft + vWide - (roomy ? 74 : 50);
+      spot = Array.from({ length: 61 }, (_, i) => road.getPointAtLength((length * i) / 60)).find((q) => q.x >= goal) ?? spot;
+    } else if (f.from === "client") [dx, dy] = [-10, -6];
+    else if (stacked && f.from === "site") [dx, dy] = [-9, 0];
+    const before = f.to === "site" || (stacked && f.from === "site");
+    return h("span", { class: `vol${f.bad ? " bad" : ""}${before ? " before" : ""}`, "aria-hidden": "true", style: `left:${spot.x + dx}px;top:${spot.y + dy + off}px` }, f.label);
+  }
+  node(id) { this.pop = `node:${id}`; this.redraw("node"); }
+  nodeCard({ p, sh, off }, w, H) {
+    if (!this.pop?.startsWith("node:")) return null;
+    const id = this.pop.slice(5), { names, hints, t } = this.data, close = () => { this.pop = null; this.redraw(`stone-${id}`); };
+    return h("div", { class: "pop node", role: "dialog", "aria-label": names[id], tabindex: "-1", "data-f": "node", style: `left:${Math.max(0, Math.min(w - 250, p[id][0] - 125))}px;top:${Math.min(p[id][1] + off + sh / 2 + 10, H - 176)}px`, onkeydown: (e) => { if (e.key === "Escape") close(); } },
+      h("strong", {}, names[id]), h("p", { class: "soft small" }, hints[id]), h("p", { style: "margin:8px 0" }, this.s.sum[id]), h("button", { class: "btn", "data-f": "node-close", onclick: close }, t.close));
+  }
+}
+// 주소: ?solo=1&layout=a|b|c&state=calm|one|ask|many&theme=light|dark&lang=ko|en&motion=full|reduce&size=960x640|1280x800|1600x1000
+const query = new URLSearchParams(location.search), pickOf = (k, all, d) => (all.includes(query.get(k)) ? query.get(k) : d);
+const prefers = (m) => matchMedia(m).matches;
+const look = {
+  layout: pickOf("layout", ["a", "b", "c"], "c"), state: pickOf("state", ["calm", "one", "ask", "many"], "one"), lang: pickOf("lang", ["ko", "en"], "ko"), size: pickOf("size", ["960x640", "1280x800", "1600x1000"], "1280x800"),
+  theme: pickOf("theme", ["light", "dark"], prefers("(prefers-color-scheme: dark)") ? "dark" : "light"), motion: pickOf("motion", ["full", "reduce"], prefers("(prefers-reduced-motion: reduce)") ? "reduce" : "full"),
+};
+document.documentElement.dataset.theme = look.theme;
+if (query.get("solo")) startSolo(); else startDoc();
+
+function startSolo() {
+  document.documentElement.dataset.solo = "";
+  const box = h("div", { id: "solo" });
+  document.body.prepend(box);
+  const app = new App(box);
+  Object.assign(app, { openId: query.get("open"), pop: query.get("pop") });
+  app.set(look);
+  document.fonts?.ready.then(() => app.draw());
+  window.app = app;
+}
+
+function startDoc() {
+  const holder = document.querySelector(".cands"), stageBox = document.querySelector(".stage-box"), stage = h("div", {});
+  stageBox.append(stage);
+  const big = new App(stage);
+  const mini = (box) => { const el = h("div", {}); box.append(el); return { box, el, app: new App(el, { live: false }) }; };
+  const cands = [...document.querySelectorAll(".cand")].map((button) => ({ button, ...mini(button.querySelector(".shot")) }));
+  const sizes = [[960, 640], [1280, 800], [1600, 1000]].map((size) => { const box = h("div", { class: "shot" }); document.querySelector(".sizes").append(h("figure", {}, box, h("figcaption", {}, `${size[0]}×${size[1]}`))); return { size, ...mini(box) }; });
+
+  const fit = (box, el, [w, tall], width) => {
+    const k = Math.min(1, width / w);
+    Object.assign(el.style, { width: `${w}px`, height: `${tall}px`, transform: `scale(${k})` });
+    Object.assign(box.style, { height: `${tall * k}px`, width: `${w * k}px` });
+    return k;
+  };
+  function resize() {
+    const size = look.size.split("x").map(Number), k = fit(stageBox, stage, size, holder.clientWidth);
+    document.querySelector(".zoom").textContent = k < 1 ? `이 창에서는 ${Math.round(k * 100)}%로 줄여 보인다.` : "실제 크기로 보인다.";
+    cands.forEach(({ box, el, button }) => fit(box, el, [1280, 800], button.clientWidth - 2));
+    sizes.forEach(({ box, el, size: s }) => fit(box, el, s, s[0] * Math.min(.34, (holder.clientWidth - 64) / 3840)));
+  }
+  const headless = (el) => { el.querySelectorAll("h1").forEach((old) => old.replaceWith(h("h3", { class: old.className }, ...old.childNodes))); return el; };
+  function gallery() {
+    const { many, ask } = DATA[look.lang].states;
+    const show = (title, make) => {
+      const el = h("div", { class: "app", "data-w": "m" }), app = new App(el);
+      app.view = { ...look, layout: "c", state: "many" };
+      app.draw = () => { app.w = el.clientWidth; app.hh = el.clientHeight; el.replaceChildren(...[make(app)].flat().map(headless)); };
+      app.draw();
+      return h("div", {}, h("h3", {}, title), el);
+    };
+    document.querySelector(".gallery").replaceChildren(
+      show("근거 숫자 카드. 가장 급한 것 하나", (a) => a.card(many.finds[0], { headline: true, chart: true })), show("질문 카드. ERROR는 대상마다 하나씩 답한다", (a) => a.card(ask.finds[0], { headline: true })),
+      show("질문 카드. WARN은 묶음에 한 번에 답한다", (a) => a.card(many.finds[2])), show("근거가 약하면 “의심”을 붙인다", (a) => a.card(many.finds[1])),
+      show("비교할 값이 없는 근거", (a) => a.card(many.finds[3])), show("접힌 카드. 위험은 60px, 주의는 52px", (a) => many.finds.map((f) => a.fold(f))));
+  }
+  /** WCAG 2.x 명암비를 지금 화면의 색으로 계산한다 */
+  function contrast() {
+    const style = getComputedStyle(document.documentElement), hex = (name) => style.getPropertyValue(`--${name}`).trim();
+    const light = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    const ratio = (a, b) => { const [x, y] = [light(hex(a)), light(hex(b))]; return ((Math.max(x, y) + .05) / (Math.min(x, y) + .05)).toFixed(1); };
+    const backs = [["card-critical", "위험 카드"], ["card-warning", "주의 카드"], ["field-critical", "위험 바탕"], ["field-calm", "정상 바탕"]], texts = [["ink", "본문"], ["ink-soft", "흐린 글자"], ["brand", "링크"], ["critical", "위험 표시"], ["warning", "주의 표시"]];
+    const table = document.querySelector(".contrast");
+    table.tHead.replaceChildren(h("tr", {}, ["바탕", ...texts.map(([, name]) => name)].map((name) => h("th", { scope: "col" }, name))));
+    table.tBodies[0].replaceChildren(...backs.map(([back, name]) => h("tr", {}, h("th", { scope: "row" }, name), texts.map(([text]) => h("td", {}, ratio(text, back))))));
+  }
+  function change(part = {}) {
+    Object.assign(look, part);
+    document.documentElement.dataset.theme = look.theme;
+    resize();
+    contrast();
+    document.querySelectorAll(".tools [data-k]").forEach((b) => b.setAttribute("aria-pressed", String(look[b.dataset.k] === b.dataset.v)));
+    cands.forEach(({ button, app }) => { button.setAttribute("aria-pressed", String(button.dataset.v === look.layout)); app.set({ ...look, layout: button.dataset.v }); });
+    big.set(look);
+    sizes.forEach(({ app }) => app.set(look));
+    if (!Object.keys(part).length || part.lang || part.motion) gallery();
+    const { layout, state, theme, lang, motion } = look;
+    document.querySelector(".solo").href = `?solo=1&${new URLSearchParams({ layout, state, theme, lang, motion })}`;
+  }
+  cands.forEach(({ button }) => button.addEventListener("click", () => change({ layout: button.dataset.v })));
+  document.querySelectorAll(".tools [data-k]").forEach((b) => b.addEventListener("click", () => change({ [b.dataset.k]: b.dataset.v })));
+  addEventListener("resize", resize);
+  change();
+  document.fonts?.ready.then(() => change());
+}
+</script>
+</body>
+</html>
