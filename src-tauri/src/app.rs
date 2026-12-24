@@ -1,7 +1,8 @@
 //! 앱을 켠다. 창이 없어도 트레이와 함께 살아 있고, 끝내기를 눌러야 꺼진다.
 
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 
+use crate::home::Feed;
 use crate::state::{AppState, system_locale};
 use crate::updates::Updates;
 use crate::window::Visits;
@@ -16,27 +17,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(folder) = logs::folder(&context.config().identifier) {
         logs::start(&folder);
     }
-    let app = tauri::Builder::default()
-        // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
-        .manage(Visits::default())
-        .manage(Updates::default())
+    let builder = tauri::Builder::default()
         // 가장 먼저 넣어야 두 번째로 켠 앱이 아무것도 하지 않고 끝난다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !is_hidden(&args) {
                 window::show(app);
             }
-        }))
-        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![
-            commands::app_start,
-            commands::settings_set,
-            commands::update_check,
-            commands::update_install,
-            commands::still_open_seen
-        ])
-        .on_window_event(window::on_event)
+        }));
+    let app = set_up(builder)
         .setup(|app| {
             start(app.handle()).unwrap_or_else(|error| give_up(&error));
             Ok(())
@@ -47,13 +35,43 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 창의 이벤트를 잇는 줄만은 가짜 런타임이 이벤트를 보내지 않아 시험이 보지 못한다.
+fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
+    builder
+        // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
+        .manage(Visits::default())
+        .manage(Updates::default())
+        .manage(Feed::default())
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            commands::start::app_start,
+            commands::settings::settings_set,
+            commands::updates::update_check,
+            commands::updates::update_install,
+            commands::start::still_open_seen,
+            commands::demo::demo_list,
+            commands::demo::demo_start,
+            commands::demo::demo_control,
+            commands::demo::demo_stop,
+            commands::home::home_subscribe,
+            commands::home::target_detail,
+            commands::findings::finding_fold,
+            commands::findings::intent_answer,
+            commands::ai::ai_preview,
+            commands::links::link_open
+        ])
+        .on_window_event(window::on_event)
+}
+
 /// 로그인할 때 켜지는 것은 조용해야 한다. 이미 켜져 있을 때도 그렇다.
 fn is_hidden(args: &[String]) -> bool {
     args.iter().any(|arg| arg == HIDDEN)
 }
 
 #[expect(clippy::disallowed_macros, reason = "Tauri가 만든 코드 안에 eprintln!이 있다")]
-fn context() -> tauri::Context {
+fn context<R: Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
 
@@ -64,7 +82,7 @@ fn give_up(error: &tauri::Error) -> ! {
     std::process::exit(1)
 }
 
-fn start(app: &AppHandle) -> tauri::Result<()> {
+fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     autostart::leave_login_to_us();
     let state = AppState::new(app.path().app_local_data_dir()?.join(DB_FILE));
@@ -93,7 +111,7 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn on_run_event(app: &AppHandle, event: RunEvent) {
+fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
     match event {
         // 창이 모두 없어진 것이면(code가 없음) 계속 살아 있는다.
         RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
@@ -105,5 +123,132 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
         _ => {
             let _ = app;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Real calls through Tauri: the same state, handler and permissions as in the app. Only the runtime is a stand-in.
+
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread::{ThreadId, current};
+
+    use serde_json::{Value, json};
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
+    use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder};
+    use tauri::webview::InvokeRequest;
+    use tauri::{App, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+    use super::{context, set_up};
+    use crate::window;
+
+    type Answer = Result<Value, Value>;
+
+    fn opened() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+        let app = set_up(mock_builder()).build(context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        (app, window)
+    }
+
+    /// The answer, and the thread that gave it
+    fn send(window: &WebviewWindow<MockRuntime>, command: &str, args: Value) -> Receiver<(Answer, ThreadId)> {
+        let (sender, receiver) = channel();
+        let request = InvokeRequest {
+            cmd: command.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: window.url().unwrap(),
+            body: InvokeBody::Json(args),
+            headers: tauri::http::HeaderMap::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        let respond = move |_: tauri::Webview<MockRuntime>, _: String, response: InvokeResponse, _: CallbackFn, _: CallbackFn| {
+            let answer = match response {
+                InvokeResponse::Ok(InvokeResponseBody::Json(json)) => Ok(serde_json::from_str(&json).unwrap()),
+                InvokeResponse::Ok(InvokeResponseBody::Raw(_)) => panic!("not JSON"),
+                InvokeResponse::Err(error) => Err(error.0),
+            };
+            sender.send((answer, current().id())).unwrap();
+        };
+        window.as_ref().clone().on_message(request, Box::new(respond));
+        receiver
+    }
+
+    fn call(window: &WebviewWindow<MockRuntime>, command: &str, args: Value) -> Answer {
+        send(window, command, args).recv().unwrap().0
+    }
+
+    fn start(window: &WebviewWindow<MockRuntime>) -> Answer {
+        call(window, "demo_start", json!({ "scenarioId": "normal", "recording": false }))
+    }
+
+    fn subscribe(window: &WebviewWindow<MockRuntime>) -> Answer {
+        call(window, "home_subscribe", json!({ "serviceId": "demo", "updates": "__CHANNEL__:7" }))
+    }
+
+    fn code(answer: &Answer) -> &str {
+        answer.as_ref().unwrap_err()["code"].as_str().unwrap_or("refused before it reached the command")
+    }
+
+    #[test]
+    fn the_window_opens_the_demo_listens_to_it_and_ends_it() {
+        let (_app, window) = opened();
+        assert_eq!(code(&subscribe(&window)), "not_found", "nothing is shown before the start");
+        let state = start(&window).unwrap();
+        assert_eq!((&state["id"], &state["atMs"]), (&json!("normal"), &json!(0)));
+        assert_eq!(subscribe(&window), Ok(Value::Null));
+        assert_eq!(call(&window, "demo_stop", json!({})), Ok(Value::Null));
+        assert_eq!(code(&subscribe(&window)), "not_found", "nothing is left after the end");
+        assert!(call(&window, "demo_list", json!({})).unwrap().as_array().is_some_and(|list| !list.is_empty()));
+    }
+
+    /// An async command would answer from another thread, and two of them could overtake each other: a late stop would end a newer demo.
+    #[test]
+    fn starting_stopping_and_listening_happen_in_the_order_of_the_calls() {
+        let (_app, window) = opened();
+        for (command, args) in [
+            ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
+            ("home_subscribe", json!({ "serviceId": "demo", "updates": "__CHANNEL__:7" })),
+            ("demo_stop", json!({})),
+        ] {
+            let (answer, thread) = send(&window, command, args).recv().unwrap();
+            assert!(answer.is_ok(), "{command}: {answer:?}");
+            assert_eq!(thread, current().id(), "{command} ran somewhere else and has no fixed order");
+        }
+    }
+
+    #[test]
+    fn what_is_not_built_yet_says_so_and_does_not_ask_to_try_again() {
+        let (_app, window) = opened();
+        let place = json!({ "serviceId": "demo", "findingId": "a", "openedAt": "2026-01-01T00:00:00Z" });
+        let with = |more: Value| {
+            let fields = place.as_object().unwrap().clone().into_iter().chain(more.as_object().unwrap().clone());
+            Value::Object(fields.collect())
+        };
+        for (command, args) in [
+            ("demo_start", json!({ "scenarioId": "normal", "recording": true })),
+            ("demo_control", json!({ "action": "play" })),
+            ("target_detail", json!({ "serviceId": "demo", "target": "vercel" })),
+            ("finding_fold", with(json!({ "folded": true }))),
+            ("intent_answer", with(json!({ "subjectKeys": ["a"], "answer": null }))),
+            ("ai_preview", with(json!({ "question": null, "logSampleIds": [] }))),
+            ("link_open", json!({ "url": "https://supabase.com/docs" })),
+        ] {
+            let answer = call(&window, command, args);
+            assert_eq!((code(&answer), &answer.as_ref().unwrap_err()["retryable"]), ("internal", &json!(false)), "{command}: {answer:?}");
+        }
+        assert_eq!(code(&subscribe(&window)), "not_found", "a refused start shows nothing");
+    }
+
+    #[test]
+    fn a_window_that_is_gone_ends_the_demo() {
+        let (_app, window) = opened();
+        start(&window).unwrap();
+        subscribe(&window).unwrap();
+        window::on_event(&window.as_ref().window(), &WindowEvent::Focused(false));
+        assert_eq!(subscribe(&window), Ok(Value::Null), "only its end counts");
+        window::on_event(&window.as_ref().window(), &WindowEvent::Destroyed);
+        assert_eq!(code(&subscribe(&window)), "not_found");
+        assert_eq!(start(&window).unwrap()["id"], "normal", "a new window can open it again");
     }
 }
