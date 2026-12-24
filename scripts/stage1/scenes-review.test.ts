@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageUpdate, IngestItem } from "../../docs/stage1/contracts/ingest.ts";
+import type { Finding, TargetState } from "../../docs/stage1/contracts/screen.ts";
 import { cardOf } from "./lib/card.ts";
 import { advisor, fact, SUPABASE, NODE, VERCEL } from "./lib/demo-data.ts";
 import { visibleFindings } from "./lib/engine.ts";
@@ -500,6 +501,24 @@ test("no requests is not a failure rate of zero", () => {
   const { flows } = screenAt(steadyWorld({ functions: quiet, api: quiet }), 0, 30);
   const flow = flows.find((one) => one.edge === `${SITE}>${FUNCTIONS}`)!;
   assert.deepEqual([flow.perMinute, flow.errorRatio, flow.latencyMs], [0, null, null]);
+});
+
+test("a headline that cannot judge still counts the things to take care of", () => {
+  const { input, states } = screenAt(steadyWorld(), 0, 30);
+  const todo = { id: "todo", ruleId: "pc-14.no-backup", status: "open", severity: "warning", nature: "preventive", foldedAt: null, acknowledgedAt: null, unconfirmedSince: null } as unknown as Finding;
+  const detailOf = (patch: Partial<TargetState>, findings: Finding[]) =>
+    headlineOf(input, findings, states.map((one) => (one.target === DATA_API ? { ...one, ...patch } : one))).detail;
+  for (const [reason, name] of [["requests_stopped", "stopped_where"], ["warming_up", "warming_up_where"], ["no_rule", "failing_where"]] as const) {
+    const patch = { verdict: "unavailable" as const, health: "unknown" as const, reason };
+    assert.equal(detailOf(patch, [])?.key, `headline.${name}`);
+    const told = detailOf(patch, [todo])!;
+    assert.deepEqual([told.key, told.params?.count, told.params?.node?.type], [`headline.${name}_todo`, { type: "count", value: 1 }, "node"]);
+    assert.equal(detailOf(patch, [{ ...todo, foldedAt: stamp(1) }])?.key, `headline.${name}`, "a folded one is not counted");
+  }
+  const few = states.map((one) => (one.verdict === "clear" && one.target !== SITE ? { ...one, verdict: "insufficient" as const, reason: "low_traffic" as const } : one));
+  const told = headlineOf(input, [todo, { ...todo, id: "todo-2" }], few);
+  assert.deepEqual([told.message.key, told.detail], ["headline.site_only", { key: "headline.few_requests_rest_todo", params: { count: { type: "count", value: 2 } } }]);
+  assert.equal(headlineOf(input, [], few).detail?.key, "headline.few_requests_rest");
 });
 
 test("a partly read hour is not called the last hour, and is again once it was all read", () => {

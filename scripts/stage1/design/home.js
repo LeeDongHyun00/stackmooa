@@ -65,8 +65,10 @@ const timeline = (entries) => entries.map((entry) => ({ at: entry.at, mark: entr
 
 /** 미리 챙길 일의 수는 접어 둔 것을 빼고 다시 센다. */
 function withoutPutAway(top, open) {
-  if (top.detail?.key !== "headline.todo") return top;
+  const { key, params } = top.detail ?? {};
   const count = open.filter((finding) => finding.nature === "preventive" && finding.severity !== "critical").length;
+  if (key?.endsWith("_todo")) return { ...top, detail: count ? { key, params: { ...params, count: { type: "count", value: count } } } : { key: key.replace(/_todo$/, ""), params } };
+  if (key !== "headline.todo") return top;
   return { ...top, detail: count ? { key: "headline.todo", params: { count: { type: "count", value: count } } } : null };
 }
 

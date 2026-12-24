@@ -312,9 +312,29 @@
   "headline.calm": "Everything looks fine",
   "headline.deployed": "A new deploy is live. We're watching for problems",
   "headline.failing_few_where": "We see failures in {node}, but there are too few requests to be sure",
+  "headline.failing_few_where_todo": {
+    "by": "count",
+    "one": "We see failures in {node}, but there are too few requests to be sure. Also, {count} thing is worth a look",
+    "other": "We see failures in {node}, but there are too few requests to be sure. Also, {count} things are worth a look"
+  },
   "headline.failing_where": "We see failures in {node}, but have no rule to judge them yet",
+  "headline.failing_where_todo": {
+    "by": "count",
+    "one": "We see failures in {node}, but have no rule to judge them yet. Also, {count} thing is worth a look",
+    "other": "We see failures in {node}, but have no rule to judge them yet. Also, {count} things are worth a look"
+  },
   "headline.few_requests": "There are too few requests to know if things are fine",
   "headline.few_requests_rest": "There are too few requests to tell about the rest yet",
+  "headline.few_requests_rest_todo": {
+    "by": "count",
+    "one": "There are too few requests to tell about the rest yet, and {count} thing is worth a look",
+    "other": "There are too few requests to tell about the rest yet, and {count} things are worth a look"
+  },
+  "headline.few_requests_todo": {
+    "by": "count",
+    "one": "There are too few requests to know if things are fine, and {count} thing is worth a look",
+    "other": "There are too few requests to know if things are fine, and {count} things are worth a look"
+  },
   "headline.health_failing": "Your health check address isn't responding normally",
   "headline.more": {
     "by": "count",
@@ -336,6 +356,11 @@
   "headline.some_failing": "We're seeing failed requests in {node}",
   "headline.starting": "Checking your services",
   "headline.stopped_where": "Requests to {node} suddenly stopped",
+  "headline.stopped_where_todo": {
+    "by": "count",
+    "one": "Requests to {node} suddenly stopped. Also, {count} thing is worth a look",
+    "other": "Requests to {node} suddenly stopped. Also, {count} things are worth a look"
+  },
   "headline.todo": {
     "by": "count",
     "one": "{count} thing is worth a look",
@@ -346,6 +371,11 @@
   "headline.unknown": "There are places we couldn't check",
   "headline.unknown_where": "We couldn't read {node}",
   "headline.warming_up_where": "Collecting data from {node}",
+  "headline.warming_up_where_todo": {
+    "by": "count",
+    "one": "Collecting data from {node}. Also, {count} thing is worth a look",
+    "other": "Collecting data from {node}. Also, {count} things are worth a look"
+  },
   "health.critical": "Critical",
   "health.info": "Info",
   "health.ok": "OK",
@@ -471,7 +501,7 @@
   "reason.no_history": "No history to compare with",
   "reason.no_new_data": "No new data is coming in",
   "reason.no_recent_deploy": "No deploy in the last 30 minutes",
-  "reason.no_rule": "We can't judge this yet",
+  "reason.no_rule": "No way to judge this yet",
   "reason.not_checked_yet": "Not checked yet",
   "reason.pc_sleep": "The computer was asleep",
   "reason.plan_free": "Only applies to paid plans",

@@ -321,6 +321,15 @@ function gapMessage({ offGap }: HomeInput): Message | null {
   return { key: offGap.unseen ? "headline.off_gap" : "headline.off_gap_clear", params: { duration } };
 }
 
+/** 판단하지 못한 까닭만 말하면 챙길 일이 있는 줄 모른다. 까닭 뒤에 그 수를 함께 적는다. */
+const REASONS_WITH_TODO = new Set(["few_requests", "few_requests_rest", "failing_few_where", "failing_where", "stopped_where", "warming_up_where"].map((name) => `headline.${name}`));
+
+function withTodo(headline: Headline, count: number): Headline {
+  const { detail } = headline;
+  if (!count || !detail || !REASONS_WITH_TODO.has(detail.key)) return headline;
+  return { ...headline, detail: { key: `${detail.key}_todo`, params: { ...detail.params, count: { type: "count", value: count } } } };
+}
+
 export function headlineOf(given: HomeInput, findings: Finding[], states: TargetState[]): Headline {
   const input = { ...given, world: expireCoverage(given.world, given.now) };
   const open = findings.filter((finding) => finding.status === "open" && finding.foldedAt === null);
@@ -331,7 +340,7 @@ export function headlineOf(given: HomeInput, findings: Finding[], states: Target
   const later = gapMessage(input) ?? partlyUnread(input) ?? (todo.length ? counted("headline.todo", todo.length) : null);
   const top = loud[0];
   if (!top) {
-    const quiet = quietHeadline(input, states, open, later);
+    const quiet = withTodo(quietHeadline(input, states, open, later), todo.length);
     // 꺼져 있던 동안 찾은 문제는 지금 무엇을 못 읽는지보다 먼저 알아야 한다.
     return input.offGap?.found && quiet.tone === "unknown" ? { ...quiet, detail: gapMessage(input) } : quiet;
   }

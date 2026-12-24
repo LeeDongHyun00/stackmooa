@@ -96,6 +96,7 @@ const MUTANTS: Mutant[] = [
   { name: "a stream keeps the value read before the cut", file: `${LIB}home.ts`, from: "const source = found && isReadable(input,", to: "const source = found && (found.target ||" },
   { name: "no requests is shown as 0% failed", file: `${LIB}home.ts`, from: "errorRatio: errors === null || requests === 0 ? null :", to: "errorRatio: errors === null ? null : requests === 0 ? 0 :" },
   { name: "a partly read hour is told as the whole hour", file: `${LIB}home.ts`, from: "  return isPart ? {", to: "  return isPart && !message.key ? {" },
+  { name: "the headline hides the things to take care of behind few requests", file: `${LIB}home.ts`, from: "withTodo(quietHeadline(input, states, open, later), todo.length)", to: "withTodo(quietHeadline(input, states, open, later), 0)" },
   { name: "the headline does not say that some time was not read", file: `${LIB}home.ts`, from: "gapMessage(input) ?? partlyUnread(input) ??", to: "gapMessage(input) ?? (input.now < 0 ? partlyUnread(input) : null) ??" },
   { name: "a card keeps the value read before the cut", file: `${LIB}card.ts`, from: "return !mine.length || mine.some((row) => row.capability === \"on\" && row.reading === \"ok\");", to: "return !mine.length || mine.length > 0;" },
   { name: "a lost permission does not hide the old value", file: `${LIB}card.ts`, from: "ids.includes(row.itemId) && row.capability !== \"not_applicable\")", to: "ids.includes(row.itemId) && row.capability === \"on\")" },
