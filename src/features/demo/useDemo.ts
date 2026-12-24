@@ -63,11 +63,7 @@ export function useDemo(): DemoControl {
     ending.current = call("demo_stop", {}).catch(() => undefined);
   }, []);
   // Rust started the demo, but the window cannot listen to it. It must not run on for nobody.
-  useEffect(() => {
-    if (!error) return;
-    setAsked({ ...CLOSED, problem: error });
-    tellRustToStop();
-  }, [error, tellRustToStop]);
+  useEffect(() => { if (error) tellRustToStop(); }, [error, tellRustToStop]);
 
   const ask = useCallback(async (scenarioId: string) => {
     count.current += 1;
@@ -101,7 +97,7 @@ export function useDemo(): DemoControl {
     const answered = (reason: AppError | null) => setAsked((now) => (now.playhead ? { ...now, problem: reason } : now));
     call("demo_control", { action }).then(() => answered(null), (reason: unknown) => answered(toAppError(reason)));
   }, []);
-  const isPlaying = asked.playhead?.state.playing ?? false;
+  const isPlaying = !error && (asked.playhead?.state.playing ?? false);
   // Rust sees the window being closed to the tray and, on Windows, minimized. On macOS only the page learns that it was minimized.
   useEffect(() => {
     if (!isPlaying) return undefined;

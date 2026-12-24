@@ -42,9 +42,10 @@ describe("opening the demo from the first screen", () => {
 
   test("the first screen stays, busy and with the keyboard on its button, until the first picture is here", async () => {
     const started = later<DemoState>();
-    const { feed, names } = await openDemo({ demo_start: () => started.promise });
+    const { feed, names } = await openDemo({ demo_start: () => started.promise, app_start: () => ({ ...START, stillOpenNotice: true }) });
     const button = await tryDemo();
     const staysOpening = async () => {
+      expect(screen.getByText("창을 닫아도 StackMooa는 켜져 있어요")).toBeTruthy();
       expect(button.getAttribute("aria-busy")).toBe("true");
       expect(document.activeElement).toBe(button);
       expect(screen.getByRole("status").textContent).toBe("데모를 여는 중이에요");
@@ -77,6 +78,15 @@ describe("opening the demo from the first screen", () => {
     expect(screen.queryByText("데모를 열지 못했어요")).toBeNull();
     await rust.send("demo", homeOf(first));
     expect(screen.getByText("데모 데이터")).toBeTruthy();
+  });
+
+  test("the old failure is gone while it is tried again", async () => {
+    let times = 0;
+    const second = later<DemoState>();
+    await openDemo({ demo_start: () => { times += 1; if (times === 1) throw refusal("error.internal"); return second.promise; } });
+    await userEvent.click(await screen.findByRole("button", { name: "다시 시도하기" }));
+    expect((await tryDemo()).getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("데모를 열지 못했어요")).toBeNull();
   });
 
   test("a failure that will not go away offers no second try", async () => {

@@ -210,6 +210,62 @@ mod tests {
         assert!(!feed.line().is_waiting, "the next early screen needs a new task");
     }
 
+    /// The second is written out here on purpose: a test that compares with `EVERY` would not notice another value.
+    #[test]
+    fn a_burst_of_screens_arrives_once_a_second_and_keeps_one_task_waiting() {
+        const SECOND: Duration = Duration::from_millis(1000);
+        // A send is noted before the window gets it, so two of them can look a little closer than they are.
+        const JITTER: Duration = Duration::from_millis(100);
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let feed = Feed::default();
+        feed.publish("demo", at(0));
+        let noted = Arc::clone(&arrivals);
+        let window = Channel::new(move |body| {
+            noted.lock().unwrap().push((Instant::now(), body.deserialize::<HomeSnapshot>().unwrap().as_of.0));
+            Ok(())
+        });
+        feed.subscribe("demo", window).unwrap();
+
+        let start = Instant::now();
+        let mut minute = 0;
+        while start.elapsed() < SECOND * 7 / 2 {
+            minute += 1;
+            feed.publish("demo", at(minute));
+            if minute == 300 {
+                let tasks = tauri::async_runtime::handle().inner().metrics().num_alive_tasks();
+                assert!(tasks < 100, "{tasks} tasks after 300 early screens");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let last = at(minute).as_of.0;
+        let is_there = || arrivals.lock().unwrap().last().is_some_and(|(_, as_of)| *as_of == last);
+        while !is_there() && start.elapsed() < SECOND * 15 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(is_there(), "the last screen is never lost");
+        let arrivals = arrivals.lock().unwrap();
+        let gaps: Vec<_> = arrivals.windows(2).map(|two| two[1].0 - two[0].0).collect();
+        assert!(gaps.iter().all(|gap| *gap >= SECOND - JITTER), "{gaps:?}");
+        assert!((3..=5).contains(&arrivals.len()), "0, 1, 2, 3 and 4 seconds: {gaps:?}");
+    }
+
+    #[test]
+    fn a_window_that_subscribes_during_the_wait_still_gets_the_last_screen() {
+        let (feed, old, new) = (Feed::default(), Window::default(), Window::default());
+        feed.publish("demo", at(1));
+        feed.subscribe("demo", old.channel()).unwrap();
+        feed.publish("demo", at(2));
+        std::thread::sleep(EVERY / 2);
+        // This one counts as a send, so the waiting task wakes up too early and has to wait again.
+        feed.subscribe("demo", new.channel()).unwrap();
+        feed.publish("demo", at(3));
+        let until = Instant::now() + EVERY * 10;
+        while new.seen().len() < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((old.seen(), new.seen()), (times(&[1]), times(&[2, 3])));
+    }
+
     #[test]
     fn a_new_window_takes_over_and_another_service_does_not_reach_the_old_one() {
         let (mut line, old, new, start) = (Line::default(), Window::default(), Window::default(), Instant::now());
