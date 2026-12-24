@@ -587,6 +587,26 @@ test("a headline that cannot judge still counts the things to take care of", () 
   const told = headlineOf(input, [todo, { ...todo, id: "todo-2" }], few);
   assert.deepEqual([told.message.key, told.detail], ["headline.site_only", { key: "headline.few_requests_rest_todo", params: { count: { type: "count", value: 2 } } }]);
   assert.equal(headlineOf(input, [], few).detail?.key, "headline.few_requests_rest");
+  const unseen = { ...input, world: { ...input.world, series: input.world.series.filter((one) => one.target !== SITE) } };
+  assert.deepEqual(headlineOf(unseen, [todo], few).detail, { key: "headline.few_requests_todo", params: { count: { type: "count", value: 1 } } });
+  const failing = screenAt(worldOf({ from: -240, to: 60, functions: (minute) => ({ requests: minute === 5 || minute === 25 ? 1 : 0, errors: minute === 25 ? 1 : 0 }), api: traffic(2) }), 0, 30);
+  const { key, params } = headlineOf(failing.input, [todo], failing.states).detail!;
+  assert.deepEqual([key, params!["count"], params!["failed"]], ["headline.failing_few_where_todo", { type: "count", value: 1 }, { type: "count", value: 1 }]);
+});
+
+test("time the app was closed is said before time a place was not read", () => {
+  const { input, findings, states } = screenAt(steadyWorld({ functions: cut(traffic(720), 10, 26) }), 0, 40);
+  assert.equal(headlineOf(input, findings, states).detail?.key, "headline.part_unread");
+  const closed = { ...input, offGap: { sec: 3600, found: 0, unseen: 0 } };
+  assert.equal(headlineOf(closed, findings, states).detail?.key, "headline.off_gap_clear");
+});
+
+test("a place without one reading in the hour is not called quiet", () => {
+  // The collector says it can read, but no value came: not the same as no requests.
+  const { input, states, findings, state } = screenAt(steadyWorld(), 0, 30);
+  const empty = { ...input, world: { ...input.world, series: input.world.series.filter((one) => one.target !== FUNCTIONS) } };
+  assert.equal(states.find((one) => one.target === FUNCTIONS)!.summary.key, "summary.requests");
+  assert.equal(statesOf(empty, findings, state).find((one) => one.target === FUNCTIONS)!.summary.key, "summary.unavailable");
 });
 
 test("a partly read hour is not called the last hour, and is again once it was all read", () => {
@@ -610,6 +630,8 @@ test("the timeline shows when a place could not be read, once per outage", () =>
   assert.deepEqual(line!.message.params!["count"], { type: "count", value: 2 });
   // A missed reading or two is not an outage.
   assert.deepEqual(unreadTimes(screenAt(steadyWorld({ functions: cut(traffic(720), 10, 12) }), 0, 40).input), []);
+  // A log that is only late is not an outage either.
+  assert.deepEqual(unreadEntries(screenAt(steadyWorld({ api: cut(traffic(1080), 35, 400) }), 0, 40).input), []);
   // While it lasts, the line has no end.
   const now = screenAt(blocked(steadyWorld({ api: cut(traffic(1080), 30, 400) }), ["SB-4"], "timeout", 30), 0, 40);
   assert.deepEqual(unreadEntries(now.input).map((one) => [one.message.key, one.endAt]), [["event.unread_now", null]]);
@@ -701,6 +723,14 @@ test("steps are kept only for a new highest severity", () => {
 // ── Check rows of a card ──────────────────────────────────────────
 
 const rowOf = (screen: Pick<ReturnType<typeof screenAt>, "card">, target: string, itemId: string) => screen.card(target).coverage.find((one) => one.itemId === itemId)!;
+
+test("a check row is not fine while one of its rules could not read", () => {
+  const { input, state } = screenAt(steadyWorld(), 0, 30);
+  const rowWith = (entries: typeof state) => cardOf(input, entries, FUNCTIONS).coverage.find((one) => one.itemId === "AP-4")!.verdict;
+  const id = Object.keys(state).find((one) => one.startsWith("a-10.errors-up|") && one.includes(FUNCTIONS))!;
+  assert.equal(rowWith(state), "clear");
+  assert.equal(rowWith({ ...state, [id]: { ...state[id]!, verdict: "unavailable", reason: "timeout" } }), "unavailable");
+});
 
 test("a list that was never read is not called fine", () => {
   const empty = steadyWorld();
