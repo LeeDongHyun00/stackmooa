@@ -4,15 +4,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageUpdate, IngestItem } from "../../docs/stage1/contracts/ingest.ts";
-import { fact, SUPABASE, NODE } from "./lib/demo-data.ts";
+import type { Finding, TargetState } from "../../docs/stage1/contracts/screen.ts";
+import { cardOf } from "./lib/card.ts";
+import { advisor, fact, SUPABASE, NODE, VERCEL } from "./lib/demo-data.ts";
+import { visibleFindings } from "./lib/engine.ts";
+import { flowOf, headlineOf } from "./lib/home.ts";
+import { countsOf, learningDaysLeft } from "./lib/monitor.ts";
 import { lookBack } from "./lib/off-gap.ts";
-import { falselyFine } from "./lib/state-check.ts";
+import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
+import { remember, type Steps } from "./lib/steps.ts";
+import { unreadEntries, unreadTimes } from "./lib/unread.ts";
 import {
-  CLIENT, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, HOUR, play, quiet, randomTraffic, say, SITE, stamp, timeOf, traffic, worldOf,
+  CLIENT, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, HOUR, play, quiet, randomTraffic, say, SITE, stamp, timeOf, traffic, worldOf,
   type Moment, type Setup, type Traffic,
 } from "./lib/scenes.ts";
 import { timelineOf } from "./lib/timeline.ts";
-import { addItems, type World } from "./lib/world.ts";
+import { addItems, seconds, USUAL_STEP_SEC, type World } from "./lib/world.ts";
 
 const DAY = 24 * HOUR;
 const NO_NEWS = "headline.acknowledged";
@@ -451,4 +458,169 @@ test("1-5 확인하지 못했다면서 괜찮다고 하는 상태를 잡아낸�
   const unread = { ...state!, summary: { key: "summary.unavailable" } };
   assert.deepEqual(falselyFine([{ ...unread, health: "unknown", verdict: "unavailable" }, { ...unread, health: "unknown", verdict: "not_applicable" }]), []);
   assert.equal(falselyFine([{ ...unread, health: "unknown", verdict: "clear" }, { ...unread, health: "ok", verdict: "unavailable" }, { ...unread, health: "info", verdict: "unavailable" }]).length, 3);
+});
+
+// ── Time nobody was watching, and what was true at the time ─────────────
+
+/** What every place, stream and card shows at one minute, after the engine has run from `from`. */
+function screenAt(world: World, from: number, minute: number) {
+  const { moments, state } = play(world, from, minute);
+  const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) };
+  const last = moments.at(-1)!;
+  const flows = world.topology.edges.map((edge) => flowOf(input, edge));
+  return { ...last, input, state, flows, card: (target: string) => cardOf(input, state, target) };
+}
+const cut = (load: Traffic, from: number, until: number): Traffic => (minute) => (minute >= from && minute < until ? null : load(minute));
+const SUPABASE_ITEMS = ["SB-1", "SB-3", "SB-4", "SB-5", "SB-6", "SB-7", "DB-1", "DB-2", "DB-3", "DB-4", "DB-5", "DB-6", "DB-7"];
+
+test("a stream and a card show no value read before the cut", () => {
+  // The cut is 2 minutes old, so the last values are still fresh enough to be picked up.
+  const world = blocked(steadyWorld({ api: cut(traffic(1080), 58, 400) }), SUPABASE_ITEMS, "timeout", 58);
+  const { states, flows, card } = screenAt(world, 0, 60);
+  const flow = flows.find((one) => one.edge === `${FUNCTIONS}>${DATA_API}`)!;
+  assert.deepEqual([flow.perMinute, flow.errorRatio, flow.latencyMs, flow.basis], [null, null, null, "unknown"]);
+  assert.deepEqual(oldFlows(flows, states), []);
+  const { trends } = card(DATA_API);
+  assert.ok(trends.length > 0 && trends.every((one) => one.current === null));
+  assert.deepEqual(oldCardValues(card(DATA_API), design.registry), []);
+  // The site was read all the time, so its own stream keeps its value.
+  assert.ok(flows.find((one) => one.edge === `${SITE}>${FUNCTIONS}`)!.perMinute! > 0);
+});
+
+test("a card shows no value of now after a permission is lost", () => {
+  const { input, state } = screenAt(steadyWorld(), 0, 5);
+  const lost = input.world.coverage.map((row) => (row.itemId === "SB-4" ? { ...row, capability: "needs_setup" as const, reading: "unavailable" as const, reason: "missing_permission" as const } : row));
+  const card = cardOf({ ...input, world: { ...input.world, coverage: lost } }, state, DATA_API);
+  assert.equal(card.trends.find((one) => one.metric === "http.requests")!.current, null);
+  assert.deepEqual(oldCardValues(card, design.registry), []);
+  const old = { ...card, trends: card.trends.map((one) => ({ ...one, current: { type: "count" as const, value: 1 } })) };
+  assert.ok(oldCardValues(old, design.registry).length > 0, "the check itself notices an old value");
+});
+
+test("no requests is not a failure rate of zero", () => {
+  const { flows } = screenAt(steadyWorld({ functions: quiet, api: quiet }), 0, 30);
+  const flow = flows.find((one) => one.edge === `${SITE}>${FUNCTIONS}`)!;
+  assert.deepEqual([flow.perMinute, flow.errorRatio, flow.latencyMs], [0, null, null]);
+});
+
+test("a headline that cannot judge still counts the things to take care of", () => {
+  const { input, states } = screenAt(steadyWorld(), 0, 30);
+  const todo = { id: "todo", ruleId: "pc-14.no-backup", status: "open", severity: "warning", nature: "preventive", foldedAt: null, acknowledgedAt: null, unconfirmedSince: null } as unknown as Finding;
+  const detailOf = (patch: Partial<TargetState>, findings: Finding[]) =>
+    headlineOf(input, findings, states.map((one) => (one.target === DATA_API ? { ...one, ...patch } : one))).detail;
+  for (const [reason, name] of [["requests_stopped", "stopped_where"], ["warming_up", "warming_up_where"], ["no_rule", "failing_where"]] as const) {
+    const patch = { verdict: "unavailable" as const, health: "unknown" as const, reason };
+    assert.equal(detailOf(patch, [])?.key, `headline.${name}`);
+    const told = detailOf(patch, [todo])!;
+    assert.deepEqual([told.key, told.params?.count, told.params?.node?.type], [`headline.${name}_todo`, { type: "count", value: 1 }, "node"]);
+    assert.equal(detailOf(patch, [{ ...todo, foldedAt: stamp(1) }])?.key, `headline.${name}`, "a folded one is not counted");
+  }
+  const few = states.map((one) => (one.verdict === "clear" && one.target !== SITE ? { ...one, verdict: "insufficient" as const, reason: "low_traffic" as const } : one));
+  const told = headlineOf(input, [todo, { ...todo, id: "todo-2" }], few);
+  assert.deepEqual([told.message.key, told.detail], ["headline.site_only", { key: "headline.few_requests_rest_todo", params: { count: { type: "count", value: 2 } } }]);
+  assert.equal(headlineOf(input, [], few).detail?.key, "headline.few_requests_rest");
+});
+
+test("a partly read hour is not called the last hour, and is again once it was all read", () => {
+  const world = steadyWorld({ functions: cut(traffic(720), 10, 26) });
+  const { moments } = play(world, 0, 100);
+  assert.equal(lineOf(moments[5]!, FUNCTIONS).key, "summary.requests");
+  assert.deepEqual(lineOf(moments[40]!, FUNCTIONS), { key: "summary.requests_part", params: { duration: { type: "duration", value: 44 * 60 }, count: { type: "count", value: 528 } } });
+  assert.deepEqual(lineOf(moments[90]!, FUNCTIONS), { key: "summary.requests", params: { count: { type: "count", value: 720 } } });
+  assert.equal(lineOf(moments[40]!, DATA_API).key, "summary.requests", "a place read all the time keeps its whole hour");
+  const later = screenAt(world, 0, 40);
+  assert.deepEqual(headlineOf(later.input, later.findings, later.states).detail, { key: "headline.part_unread", params: { duration: { type: "duration", value: 16 * 60 } } });
+  const current = later.card(FUNCTIONS).trends.find((one) => one.metric === "http.requests")!;
+  assert.deepEqual([current.current, current.windowSec], [{ type: "count", value: 528 }, 44 * 60]);
+});
+
+test("the timeline shows when a place could not be read, once per outage", () => {
+  const hole = steadyWorld({ functions: cut(traffic(720), 10, 26), api: cut(traffic(1080), 11, 26) });
+  const { input } = screenAt(hole, 0, 40);
+  const [line, ...others] = unreadEntries(input);
+  assert.deepEqual([line!.message.key, seconds(line!.at), seconds(line!.endAt!), others.length], ["event.unread_many", timeOf(10), timeOf(26), 0]);
+  assert.deepEqual(line!.message.params!["count"], { type: "count", value: 2 });
+  // A missed reading or two is not an outage.
+  assert.deepEqual(unreadTimes(screenAt(steadyWorld({ functions: cut(traffic(720), 10, 12) }), 0, 40).input), []);
+  // While it lasts, the line has no end.
+  const now = screenAt(blocked(steadyWorld({ api: cut(traffic(1080), 30, 400) }), ["SB-4"], "timeout", 30), 0, 40);
+  assert.deepEqual(unreadEntries(now.input).map((one) => [one.message.key, one.endAt]), [["event.unread_now", null]]);
+});
+
+test("time the app was closed is told once, not again as unread", () => {
+  const off: IngestItem = { type: "event", id: "gap-1", kind: "monitor.gap", itemId: null, confidence: "confirmed", target: CLIENT, at: stamp(10), endAt: stamp(26), severity: "info", message: { key: "headline.off_gap" }, sourceId: "gap-1" };
+  const world = steadyWorld({ functions: cut(traffic(720), 10, 26), more: [off] });
+  assert.deepEqual(unreadEntries(screenAt(world, 0, 40).input), []);
+});
+
+test("a timeline entry says what was true at its time, and a rise gets its own entry", () => {
+  const world = steadyWorld({ functions: phases(720, [[-240, 0], [0, 0.04], [40, 0.5]]) });
+  const engine = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules };
+  let steps: Steps = {};
+  const { moments } = play(world, 0, 60);
+  for (const { findings } of moments) steps = remember(steps, Object.fromEntries(findings.map((finding) => [finding.id, { finding }])) as never);
+  const last = moments.at(-1)!;
+  const finding = last.findings.find((one) => one.status === "open" && steps[`${one.id}@${one.startedAt}`]!.length > 1)!;
+  const lines = timelineOf(world, [finding], timeOf(60), { steps }).filter((one) => one.findingId === finding.id).toReversed();
+  assert.deepEqual(lines.map((one) => one.severity), ["warning", "critical"]);
+  assert.equal(lines[0]!.at, finding.startedAt);
+  assert.ok(seconds(lines[1]!.at) >= timeOf(40), "the rise is told when it happened");
+  assert.equal(lines[1]!.message.key, "event.finding.worse");
+  assert.ok(visibleFindings({ ...engine, world }, {}).length === 0);
+});
+
+test("steps are kept only for a new highest severity", () => {
+  const at = (severity: "warning" | "critical", minute: number) => ({ one: { finding: { id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity, title: { key: severity }, status: "open" } } }) as never;
+  const steps = [at("warning", 0), at("critical", 5), at("warning", 9), at("critical", 12)].reduce<Steps>(remember, {});
+  assert.deepEqual(steps[`a@${stamp(0)}`]!.map((one) => [one.severity, one.at]), [["warning", stamp(0)], ["critical", stamp(5)]]);
+});
+
+// ── Check rows of a card ──────────────────────────────────────────
+
+const rowOf = (screen: Pick<ReturnType<typeof screenAt>, "card">, target: string, itemId: string) => screen.card(target).coverage.find((one) => one.itemId === itemId)!;
+
+test("a list that was never read is not called fine", () => {
+  const empty = steadyWorld();
+  const never: World = { ...empty, objects: empty.objects.filter((one) => one.set !== "advisor.findings") };
+  assert.deepEqual([rowOf(screenAt(never, 0, 5), DATA_API, "SB-3").verdict, rowOf(screenAt(never, 0, 5), DATA_API, "SB-3").verdictReason], ["unavailable", "not_checked_yet"]);
+  const read = addItems(never, [advisor([], timeOf(0))]);
+  assert.equal(rowOf(screenAt(read, 0, 5), DATA_API, "SB-3").verdict, "clear");
+});
+
+test("an item that could not be read gets no rule's answer", () => {
+  // The rules last answered while the item was still read. That answer is not one for now.
+  const { input, state } = screenAt(steadyWorld(), 0, 5);
+  const world = blocked(input.world, ["SB-4"], "timeout", 5);
+  const { reading, verdict, verdictReason } = rowOf({ card: (target: string) => cardOf({ ...input, world }, state, target) }, DATA_API, "SB-4");
+  assert.deepEqual([reading, verdict, verdictReason], ["unavailable", "unavailable", "timeout"]);
+});
+
+test("a card says the same about an item on every stone, and never contradicts its stone", () => {
+  const world = steadyWorld({ functions: phases(720, [[-240, 0], [0, 0.4]]), more: [deploy(0)] });
+  const screen = screenAt(world, -5, 20);
+  assert.ok(screen.open.includes("pc-7.deploy-regression"));
+  assert.deepEqual([VERCEL, SITE].map((target) => rowOf(screen, target, "OP-1").verdict), ["clear", "clear"]);
+  assert.equal(screen.states.find((one) => one.target === VERCEL)!.verdict, "firing");
+  assert.ok(screen.card(VERCEL).coverage.some((one) => one.verdict === "firing"));
+  assert.deepEqual(silentCards(screen.states, screen.states.map(({ target }) => screen.card(target))), []);
+});
+
+test("learning days follow the slowest metric", () => {
+  const usual = (metric: string, target: string, days: number): IngestItem =>
+    ({ type: "metric", metric, target, start: new Date((timeOf(0) - days * 86400) * 1000).toISOString().replace(".000Z", "Z"), stepSec: USUAL_STEP_SEC, quality: "measured", values: Array.from({ length: days * 48 }, () => 9) });
+  const { input } = screenAt(steadyWorld(), 0, 0);
+  const asked = input.rules.flatMap((rule) => Object.values(rule.values).flatMap((value) => {
+    const base = "usual" in value ? rule.values[value.usual] : undefined;
+    return base && "metric" in base ? rule.scope.kinds.flatMap((kind) => input.world.topology.nodes.filter((node) => node.kind === kind).map((node) => [base.metric, node.id] as const)) : [];
+  }));
+  const learnt = (daysOf: (i: number) => number) => ({ ...input, world: addItems({ ...input.world, series: [] }, [...new Map(asked.map((one) => [one.join("|"), one])).values()].map(([metric, target], i) => usual(metric, target, daysOf(i)))) });
+  assert.equal(learningDaysLeft(learnt(() => 8)), null);
+  assert.equal(learningDaysLeft(learnt((i) => (i === 0 ? 2 : 8))), 5);
+});
+
+test("needs setup, unsupported and not applicable are counted apart", () => {
+  const world = steadyWorld();
+  const [a, b, c, d] = world.coverage;
+  const coverage = [{ ...a!, capability: "needs_setup" }, { ...b!, capability: "unsupported" }, { ...c!, capability: "unsupported" }, ...[1, 2, 3].map((n) => ({ ...d!, target: `${n}`, capability: "not_applicable" }))] as World["coverage"];
+  assert.deepEqual(countsOf({ ...world, coverage }, timeOf(0)), { on: 0, unavailable: 0, needsSetup: 1, unsupported: 2, notApplicable: 3 });
 });

@@ -14,7 +14,7 @@ import { check, type Schemas } from "./lib/json-schema.ts";
 import { jsonFiles, loadDemos, loadDesign, readJson, STAGE1, type Design } from "./lib/load.ts";
 import { checkPromises } from "./lib/promises.ts";
 import { compareWithEngine } from "./lib/replay.ts";
-import { falselyFine } from "./lib/state-check.ts";
+import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
 import { checkTrace, traceRows, traceTable } from "./lib/trace.ts";
 
 /** README의 "보지 않는 것"은 앱이 보여 줄 목록과 글이 같아야 한다(10-2, C-10). */
@@ -64,6 +64,8 @@ function demoErrors(demo: DemoScenario, design: Design): string[] {
   const used = demo.steps.flatMap((step) => step.ingest.flatMap((item) => (item.type === "metric" ? [item.metric] : item.type === "fact" ? [item.fact] : item.type === "objects" ? [item.set] : [])));
   errors.push(...[...new Set(used)].filter((name) => !names.has(name)).map((name) => `${at}: 등록되지 않은 이름 ${name}`));
   errors.push(...demo.steps.flatMap((step, i) => [step.expected, ...step.expected.touched].flatMap(({ states }) => falselyFine(states)).map((error) => `${at} 단계 ${i + 1}: ${error}`)));
+  errors.push(...demo.steps.flatMap(({ expected: { flows, states, details } }, i) =>
+    [...oldFlows(flows, states), ...details.flatMap((one) => oldCardValues(one, design.registry)), ...silentCards(states, details)].map((error) => `${at} 단계 ${i + 1}: ${error}`)));
   const messages = demoMessages(demo);
   errors.push(...messages.flatMap((message) => checkMessage(message, design, at)));
   if (!errors.length) for (const locale of ["ko", "en"] as const) messages.forEach((message) => formatMessage(message, { locale, texts: design.texts[locale], nodeName: (id) => id }));

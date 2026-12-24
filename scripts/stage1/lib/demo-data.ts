@@ -13,6 +13,8 @@ const HISTORY_DAYS = 8;
 const RECENT_SEC = 3 * HOUR;
 const RECENT_STEP = 300;
 const FINE_SEC = 900;
+/** 평소에도 드물게 나는 5xx의 몫 */
+const RARE = 0.0003;
 
 export const NODE = {
   client: "client", site: "site@r1", functions: "functions@r1", api: "data_api@r2", auth: "auth@r2", storage: "storage@r2",
@@ -106,31 +108,38 @@ export class DemoData {
   span(from: number, to: number, stepSec: number, mood: Mood = {}): MetricSeries[] {
     const times = Array.from({ length: Math.round((to - from) / stepSec) }, (_, i) => from + i * stepSec);
     const perMin = (rate: number) => times.map((time) => this.#count((rate * this.#scale * this.#dayShape(time) * (mood.volume ?? 1) * stepSec) / 60));
+    /** 같은 수가 분마다 오지 않는다. 몰리는 분과 없는 분이 있다. */
+    const uneven = (rate: number) => times.map(() => (rate ? this.#count((rate * stepSec * this.#random() * 2) / 60) : 0));
     const fixed = (rate: number) => times.map(() => this.#count((rate * stepSec) / 60));
     const ratio = (base: number[], share: number) => base.map((value) => Math.min(value, this.#count(value * share)));
     const add = (...lists: number[][]) => lists[0]!.map((_, i) => lists.reduce((sum, list) => sum + list[i]!, 0));
     const gauge = (value: number, spread?: number) => times.map(() => this.#near(value, spread));
     // count는 칸의 시작, gauge는 잰 시각을 적는다. 그래서 gauge의 첫 시각이 한 칸 늦다.
-    const series = (metric: string, target: string, values: number[], kind: "count" | "gauge", dims?: Record<string, string>): MetricSeries =>
+    const series = (metric: string, target: string, values: (number | null)[], kind: "count" | "gauge", dims?: Record<string, string>): MetricSeries =>
       ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(kind === "count" ? from : from + stepSec), stepSec, values, quality: "measured" });
 
     const functions = perMin(12);
-    const [serverToApi, browserToApi] = [perMin(10), perMin(8)];
+    const [fromServer, browserToApi] = [perMin(10), perMin(8)];
+    // 함수가 불리지 않은 칸에는 함수가 보내는 요청도 없다.
+    const serverToApi = fromServer.map((value, i) => (functions[i] ? value : 0));
     // 로그인은 요청이 몰려도 그만큼 늘지 않는다.
     const auth = times.map((time) => this.#count((3 * this.#scale * this.#dayShape(time) * Math.min(mood.volume ?? 1, 1.2) * stepSec) / 60));
     const storage = perMin(4);
-    const timeouts = fixed(mood.timeoutsPerMin ?? 0);
-    const functionErrors = add(ratio(functions, mood.functionErrorRatio ?? 0.001), timeouts).map((value, i) => Math.min(value, functions[i]!));
-    const [serverErrors, browserErrors] = [ratio(serverToApi, 0.001), ratio(browserToApi, 0.001)];
+    const timeouts = uneven(mood.timeoutsPerMin ?? 0);
+    const functionErrors = add(ratio(functions, mood.functionErrorRatio ?? RARE), timeouts).map((value, i) => Math.min(value, functions[i]!));
+    const [serverErrors, browserErrors] = [ratio(serverToApi, RARE), ratio(browserToApi, RARE)];
     const zero = times.map(() => 0);
     const duplicates = fixed(mood.duplicatesPerMin ?? 0);
     const api = NODE.api;
+    const toApi = add(serverToApi, browserToApi);
+    // 요청이 없던 칸에는 잰 응답 시간도 없다.
+    const latency = gauge(mood.apiLatencyMs ?? 140, 0.15).map((value, i) => (toApi[i] ? value : null));
     return [
       series("http.requests", NODE.functions, functions, "count"), series("http.server_errors", NODE.functions, functionErrors, "count"), series("http.timeouts", NODE.functions, timeouts, "count"),
       series("http.requests", EDGE.serverToApi, serverToApi, "count"), series("http.server_errors", EDGE.serverToApi, serverErrors, "count"),
       series("http.requests", EDGE.browserToApi, browserToApi, "count"), series("http.server_errors", EDGE.browserToApi, browserErrors, "count"),
-      series("http.requests", api, add(serverToApi, browserToApi), "count"), series("http.server_errors", api, add(serverErrors, browserErrors), "count"),
-      series("http.rate_limited", api, zero, "count"), series("http.latency_ms", api, gauge(mood.apiLatencyMs ?? 140, 0.15), "gauge", { stat: "p95" }),
+      series("http.requests", api, toApi, "count"), series("http.server_errors", api, add(serverErrors, browserErrors), "count"),
+      series("http.rate_limited", api, zero, "count"), series("http.latency_ms", api, latency, "gauge", { stat: "p95" }),
       series("http.requests", EDGE.toAuth, auth, "count"), series("http.requests", NODE.auth, auth, "count"), series("http.server_errors", NODE.auth, zero, "count"),
       series("http.rate_limited", NODE.auth, zero, "count"), series("auth.login_failures", NODE.auth, ratio(auth, 0.05), "count"), series("auth.token_refreshes", NODE.auth, ratio(auth, 0.5), "count"),
       series("http.requests", EDGE.toStorage, storage, "count"), series("http.requests", NODE.storage, storage, "count"), series("http.server_errors", NODE.storage, zero, "count"),
@@ -140,7 +149,8 @@ export class DemoData {
       series("db.commits", NODE.database, perMin(30), "count"), series("db.connection_ratio", NODE.database, gauge(mood.connectionRatio ?? 0.22, 0.05), "gauge"),
       series("host.cpu_ratio", NODE.database, gauge(0.1 + 0.02 * (mood.volume ?? 1)), "gauge"), series("host.memory_free_ratio", NODE.database, gauge(0.46, 0.03), "gauge"),
       series("host.io_busy_ratio", NODE.database, gauge(0.05), "gauge"), series("db.size_bytes", NODE.database, times.map(() => 188743680), "gauge"),
-      ...[NODE.functions, NODE.api, NODE.auth, NODE.storage].map((target) => series("http.client_errors", target, zero, "count")),
+      // DB가 막은 중복 저장(23505)을 Data API는 409로 답한다.
+      ...[NODE.functions, NODE.api, NODE.auth, NODE.storage].map((target) => series("http.client_errors", target, target === api ? duplicates.map((value, i) => Math.min(value, toApi[i]!)) : zero, "count")),
       series("probe.ok", NODE.site, times.map(() => 1), "gauge"), series("probe.total_ms", NODE.site, gauge(130, 0.12), "gauge"),
     ];
   }
@@ -198,14 +208,15 @@ const DISK_BYTES = 8 * 1024 ** 3;
 const DISK_BY_DAY = [0.184, 0.185, 0.186, 0.187, 0.188, 0.189];
 const DB_BYTES = 188743680;
 const DB_GROWTH_AN_HOUR = 87382; // 하루에 2MB쯤
-/** DB가 커지는 속도(DB-6)를 말할 수 있게 하루 전까지의 크기를 둔다. */
-export function growth(at: number): MetricSeries[] {
+/** DB가 커지는 속도(DB-6)를 말할 수 있게 하루 전까지의 크기를 둔다. 거의 쓰지 않는 서비스(isIdle)는 커지지 않는다. */
+export function growth(at: number, isIdle = false): MetricSeries[] {
   const seen = at - HOUR;
   const [firstHour, hours] = [at - 26 * HOUR, 23];
+  const disk = isIdle ? DISK_BY_DAY.map(() => 0.19) : DISK_BY_DAY;
   return [
-    { type: "metric", metric: "db.size_bytes", target: NODE.database, start: iso(firstHour), stepSec: HOUR, quality: "measured", values: Array.from({ length: hours }, (_, i) => DB_BYTES - (hours - i) * DB_GROWTH_AN_HOUR) },
-    { type: "metric", metric: "disk.used_ratio", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: DISK_BY_DAY },
-    { type: "metric", metric: "disk.used_bytes", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: [...DISK_BY_DAY, 0.19].map((ratio) => Math.round(ratio * DISK_BYTES)) },
+    { type: "metric", metric: "db.size_bytes", target: NODE.database, start: iso(firstHour), stepSec: HOUR, quality: "measured", values: Array.from({ length: hours }, (_, i) => DB_BYTES - (isIdle ? 0 : (hours - i) * DB_GROWTH_AN_HOUR)) },
+    { type: "metric", metric: "disk.used_ratio", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: disk },
+    { type: "metric", metric: "disk.used_bytes", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: [...disk, 0.19].map((ratio) => Math.round(ratio * DISK_BYTES)) },
   ];
 }
 
@@ -268,7 +279,7 @@ export function baseline(registry: ItemRegistry, at: number, free: boolean): Ing
     fact("supabase.has_edge_functions", SUPABASE, false, seen), fact("db.read_only", NODE.database, false, seen), fact("dns.status", NODE.site, "ok", seen),
     fact("tls.problem", NODE.site, null, seen), fact("probe.failure", NODE.site, null, seen),
     gaugeNow("tls.days_left", NODE.site, 67, at - HOUR / 2, HOUR), gaugeNow("disk.used_ratio", NODE.database, 0.19, seen),
-    ...(free ? [fact("supabase.plan", SUPABASE, "free", seen)] : [fact("supabase.plan", SUPABASE, "pro", seen), fact("backup.mode", SUPABASE, "daily", seen), fact("backup.last_status", SUPABASE, "ok", seen), gaugeNow("backup.age_hours", SUPABASE, 9, seen)]),
+    ...(free ? [fact("supabase.plan", SUPABASE, "free", seen), fact("backup.mode", SUPABASE, "none", seen), fact("backup.last_status", SUPABASE, null, seen)] : [fact("supabase.plan", SUPABASE, "pro", seen), fact("backup.mode", SUPABASE, "daily", seen), fact("backup.last_status", SUPABASE, "ok", seen), gaugeNow("backup.age_hours", SUPABASE, 9, seen)]),
     ...[NODE.api, NODE.auth, NODE.storage, NODE.database].map((node) => ({ ...gaugeNow("service.healthy", node, 1, seen, 300), values: Array.from({ length: HOUR / 300 + 1 }, () => 1) })),
     { type: "objects", set: "advisor.health", target: SUPABASE, asOf: iso(seen), complete: true, objects: [] },
     { type: "objects", set: "exposed.files", target: NODE.site, asOf: iso(seen), complete: true, objects: [] },

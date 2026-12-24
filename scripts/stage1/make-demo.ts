@@ -37,6 +37,8 @@ interface Plan {
   startAt: string;
   free?: boolean;
   scale?: number;
+  /** 재생이 시작되기 몇 분 전에 연결됐던 배포. 뒤에 다시 연결되면 되돌리기다. */
+  deployedBefore?: { id: string; minutes: number };
   recording?: { width: number; height: number };
   scenes: Scene[];
 }
@@ -51,14 +53,12 @@ function finding(lint: string, level: InventoryObject["level"], schema: string, 
 }
 
 const DEFINER = "authenticated_security_definer_function_executable";
-const ADVISORIES: InventoryObject[] = [
-  finding("rls_disabled_in_public", "ERROR", "public", "coupons"),
-  finding("rls_disabled_in_public", "ERROR", "public", "order_memos"),
-  ...["approve_refund", "close_month", "export_orders", "merge_accounts", "recount_stock", "set_role"].map((name) => finding(DEFINER, "WARN", "public", name, "")),
-];
+const OPEN_TABLES: InventoryObject[] = ["coupons", "order_memos"].map((name) => finding("rls_disabled_in_public", "ERROR", "public", name));
+const OPEN_FUNCTIONS: InventoryObject[] = ["approve_refund", "close_month", "export_orders", "merge_accounts", "recount_stock", "set_role"].map((name) => finding(DEFINER, "WARN", "public", name, ""));
 
 const REGRESSION: Mood = { functionErrorRatio: 0.24 };
-const DUPLICATE: Mood = { timeoutsPerMin: 0.9, duplicatesPerMin: 0.8, repeatsPerMin: 0.6 };
+// 기다리다 다시 누른 만큼 요청이 늘어난다.
+const DUPLICATE: Mood = { volume: 1.2, timeoutsPerMin: 1.4, duplicatesPerMin: 0.8, repeatsPerMin: 0.6 };
 
 /** Supabase에 묻는 항목과, 인터넷이 끊기면 읽지 못하는 것 모두 */
 const FROM_SUPABASE: ItemId[] = ITEM_IDS.filter((id) => /^(DB|SB)-/.test(id) || id === "OP-4");
@@ -75,7 +75,7 @@ const PLANS: Plan[] = [
     ],
   },
   {
-    id: "deploy-regression", checkId: "PC-7", seed: 23, durationMs: 36000, startAt: AFTERNOON,
+    id: "deploy-regression", checkId: "PC-7", seed: 23, durationMs: 36000, startAt: AFTERNOON, deployedBefore: { id: "demo-101", minutes: 285 },
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
       { atMs: 6000, after: 2, extra: (from) => [deployed("demo-102", from + minutes(1))], wanted: { tone: "change", rules: [] } },
@@ -85,10 +85,10 @@ const PLANS: Plan[] = [
     ],
   },
   {
-    id: "duplicate-requests", checkId: "PC-5", seed: 37, durationMs: 34000, startAt: EVENING,
+    id: "duplicate-requests", checkId: "PC-5", seed: 46, durationMs: 34000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 4, mood: { timeoutsPerMin: 0.9 }, wanted: { tone: "change", rules: [] } },
+      { atMs: 7000, after: 4, mood: { timeoutsPerMin: 1.4 }, wanted: { tone: "change", rules: [] } },
       { atMs: 14000, after: 5, mood: DUPLICATE, wanted: { tone: "warning", rules: ["ap-4.timeouts"] } },
       { atMs: 22000, after: 6, mood: DUPLICATE, wanted: { tone: "warning", rules: ["pc-5.duplicate-requests", "ap-4.timeouts"] } },
     ],
@@ -97,8 +97,8 @@ const PLANS: Plan[] = [
     id: "open-table", checkId: "PC-10", seed: 41, durationMs: 28000, startAt: AFTERNOON,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 2, extra: (_, now) => [advisor(ADVISORIES, now)], wanted: { tone: "critical", rules: ["pc-10.open-data", "sb-3.review"] } },
-      { atMs: 17000, after: 3, wanted: { tone: "critical", rules: ["pc-10.open-data", "sb-3.review"] } },
+      { atMs: 7000, after: 2, extra: (_, now) => [advisor(OPEN_TABLES, now)], wanted: { tone: "critical", rules: ["pc-10.open-data"] } },
+      { atMs: 17000, after: 3, extra: (_, now) => [advisor([...OPEN_TABLES, ...OPEN_FUNCTIONS], now)], wanted: { tone: "critical", rules: ["pc-10.open-data", "sb-3.review"] } },
     ],
   },
   {
@@ -118,11 +118,11 @@ const PLANS: Plan[] = [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
       { atMs: 7000, after: 20, mood: { volume: 3.2, connectionRatio: 0.31 }, wanted: { tone: "change", rules: ["sb-4.traffic-up"] } },
       { atMs: 15000, after: 30, mood: { volume: 7.5, connectionRatio: 0.48 }, wanted: { tone: "warning", rules: ["sb-4.traffic-up"] } },
-      { atMs: 24000, after: 15, mood: { volume: 7.5, connectionRatio: 0.52 }, wanted: { tone: "warning", rules: ["sb-4.traffic-up"] } },
+      { atMs: 24000, after: 70, wanted: { tone: "calm", rules: [] } },
     ],
   },
   {
-    id: "few-requests", checkId: null, seed: 32, durationMs: 26000, startAt: DAWN, scale: 0.03,
+    id: "few-requests", checkId: null, seed: 98, durationMs: 26000, startAt: DAWN, scale: 0.03,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "unknown", rules: [], message: "headline.site_only" } },
       { atMs: 8000, after: 15, mood: { functionErrorRatio: 1 }, wanted: { tone: "unknown", rules: [], message: "headline.undecided" } },
@@ -153,7 +153,7 @@ const design = loadDesign();
 /** 화면을 새로 그리기 몇 초 전에 읽었다. */
 const READ_AGO_SEC = 10;
 const HOUR_SEC = 3600;
-const BY_MINUTE = ["http.requests", "http.server_errors", "http.timeouts"];
+const BY_MINUTE = ["http.requests", "http.server_errors", "http.timeouts", "db.commits"];
 /** 지나간 뒤에는 다시 읽을 수 없는 값: 사이트 접속, 헬스, 서버 지표, Vercel 함수 로그 */
 const isMomentary = ({ metric, target }: MetricSeries): boolean => /^(probe|host|service|tls)\.|^db\.(connection|pool|size)/.test(metric) || target === NODE.functions;
 const isFromSupabase = ({ target }: MetricSeries): boolean => target.includes("@r2");
@@ -172,7 +172,7 @@ const caughtUp = (items: MetricSeries[], lost: Lost | undefined): MetricSeries[]
 function firstReads(now: number, free: boolean): IngestItem[] {
   const seen = now - HOUR_SEC;
   return [
-    ...baseline(design.registry, now, free).filter((item) => item.type !== "coverage"), ...growth(now),
+    ...baseline(design.registry, now, free).filter((item) => item.type !== "coverage"), ...growth(now, free),
     advisor([], seen), fact("probe.has_health_url", NODE.site, false, seen),
   ];
 }
@@ -194,7 +194,8 @@ function ingestFor(plan: Plan): GivenStep[] {
     const all = [...series, ...connections(series), ...(i === 0 ? [] : keepsReading(at(plan.startAt), from, now))];
     const late = lost ? [] : missed;
     missed = lost ? [...missed, ...caughtUp(all, lost)] : [];
-    const first = i === 0 ? firstReads(now, free) : [];
+    const { deployedBefore: earlier } = plan;
+    const first = i === 0 ? [...firstReads(now, free), ...(earlier ? [deployed(earlier.id, now - minutes(earlier.minutes))] : [])] : [];
     const items = [...first, ...rows, ...late, ...received(all, lost, now), ...(scene.extra?.(from, now) ?? [])];
     return { atMs: scene.atMs, asOf: iso(now), caption: { key: `demo.${plan.id}.step${i + 1}` }, ingest: items };
   });

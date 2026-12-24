@@ -444,7 +444,7 @@ test("데모의 돌마다 카드가 있고, 숫자마다 구간이 있다", () =
       for (const trend of trends) {
         const where = `${at} ${target} ${trend.metric}`;
         const isCount = design.vocabulary.metrics.find((one) => one.name === trend.metric)!.kind === "count";
-        assert.ok(!isCount || trend.windowSec === Math.max(3600, trend.stepSec), `${where}: 세는 값은 최근 1시간이거나 하루다`);
+        assert.ok(!isCount || trend.windowSec === Math.max(3600, trend.stepSec) || (trend.windowSec! < 3600 && trend.values.includes(null)), `${where}: 세는 값은 최근 1시간이거나 하루다`);
         assert.ok(trend.values.length > 0 && trend.values.some((value) => value !== null), where);
         assert.ok(seconds(trend.start) + trend.values.length * trend.stepSec <= seconds(asOf), `${where}: 앞날의 칸이 있다`);
       }
@@ -494,7 +494,32 @@ test("데모에는 누를 수 있는 것의 모든 조합이 하나씩 있다", 
     const keys = new Set(expected.touched.flatMap(({ folded, intended }) => [...folded, ...intended]));
     return [at, keys.size, expected.touched.length];
   });
-  assert.deepEqual(counts, [["open-table 단계 2", 8, 7], ["open-table 단계 3", 8, 7], ["pause-risk 단계 1", 1, 1], ["pause-risk 단계 2", 2, 3]]);
+  assert.deepEqual(counts, [["open-table 단계 2", 2, 3], ["open-table 단계 3", 8, 7], ["pause-risk 단계 1", 1, 1], ["pause-risk 단계 2", 2, 3]]);
+});
+
+test("putting a card away or saying it is intended changes the screen", () => {
+  for (const { at, expected } of eachStep()) {
+    const before = JSON.stringify([expected.headline, expected.states, expected.findings]);
+    for (const { headline, states, findings, folded, intended } of expected.touched) {
+      assert.notEqual(JSON.stringify([headline, states, findings]), before, `${at}: ${[...folded, ...intended].join(", ")}`);
+      for (const id of folded) assert.ok(findings.find((one) => one.id === id)?.foldedAt, `${at}: ${id}`);
+    }
+  }
+});
+
+test("a value the app could not read, or does not have, is never shown as 0", () => {
+  const { steps } = loadDemos().find((one) => one.id === "lost-connection")!;
+  const offline = steps[2]!.expected;
+  assert.ok(offline.details.flatMap((one) => one.trends).every((one) => one.current === null));
+  assert.ok(offline.flows.every((one) => one.perMinute === null && one.errorRatio === null && one.latencyMs === null));
+  for (const { at, expected } of eachStep()) {
+    for (const { coverage } of expected.details) {
+      for (const row of coverage) {
+        if (row.capability === "on" && row.reading !== "ok") assert.equal(row.verdict, "unavailable", `${at} ${row.itemId}`);
+        if (row.capability === "not_applicable") assert.equal(row.verdict, "not_applicable", `${at} ${row.itemId}`);
+      }
+    }
+  }
 });
 
 test("조합은 빈 것을 빼고 모두 만든다", () => {

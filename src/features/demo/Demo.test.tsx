@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import texts from "../../../docs/stage1/locales/ko.json";
 import type { DemoState, DemoSummary } from "../../../docs/stage1/contracts/ipc.ts";
 import { App } from "../../App.tsx";
 import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
@@ -10,6 +11,9 @@ const first = stepOf("normal", 0);
 const STARTED: DemoState = { id: "normal", playing: true, atMs: 0, caption: first.caption };
 const SCENES: DemoSummary[] = DEMOS.map(({ id, title, summary, durationMs }) => ({ id, title, summary, durationMs }));
 const tryDemo = () => screen.findByRole("button", { name: "데모로 둘러보기" });
+/** The words of a scene belong to its file and may change. */
+const titleOf = (id: string): string => (texts as Record<string, string>)[`demo.${id}.title`] ?? id;
+const sceneOf = (id: string): RegExp => new RegExp(titleOf(id));
 const welcome = "아직 지켜보는 서비스가 없어요";
 
 async function openDemo(more: Parameters<typeof answer>[0] = {}) {
@@ -242,7 +246,7 @@ describe("answers that come late", () => {
     const slow = later<DemoState>();
     const { feed, names } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "normal" ? STARTED : slow.promise) });
     await feed.send("demo", homeOf(first));
-    await pick(/누구나 볼 수 있는 테이블이 있어요/);
+    await pick(sceneOf("open-table"));
     await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
     await act(async () => slow.resolve(stateOf("open-table")));
     expect(screen.getByText(welcome)).toBeTruthy();
@@ -255,7 +259,7 @@ describe("answers that come late", () => {
     const { feed } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "normal" ? STARTED : scene.promise), demo_control: () => press.promise });
     await feed.send("demo", homeOf(first));
     await userEvent.click(screen.getByRole("button", { name: "처음부터 보기" }));
-    await pick(/누구나 볼 수 있는 테이블이 있어요/);
+    await pick(sceneOf("open-table"));
     await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
     await act(async () => { scene.reject(refusal("error.internal")); press.reject(refusal("error.internal")); });
     expect(screen.queryByText("데모를 열지 못했어요")).toBeNull();
@@ -265,12 +269,12 @@ describe("answers that come late", () => {
     const slow = later<DemoState>();
     const { feed } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "open-table" ? slow.promise : stateOf(scenarioId)) });
     await feed.send("demo", homeOf(first));
-    await pick(/누구나 볼 수 있는 테이블이 있어요/);
-    await pick(/요청이 갑자기 몰려요/);
+    await pick(sceneOf("open-table"));
+    await pick(sceneOf("traffic-surge"));
     const bar = () => screen.getByRole("region", { name: "데모 재생" }).textContent;
-    await waitFor(() => expect(bar()).toContain("요청이 갑자기 몰려요"));
+    await waitFor(() => expect(bar()).toContain(titleOf("traffic-surge")));
     await act(async () => slow.resolve(stateOf("open-table")));
-    expect(bar()).toContain("요청이 갑자기 몰려요");
+    expect(bar()).toContain(titleOf("traffic-surge"));
   });
 });
 
@@ -285,8 +289,8 @@ describe("choosing a scene", () => {
     await feed.send("demo", homeOf(first));
     const list = await open();
     await waitFor(() => expect(list.querySelectorAll("li")).toHaveLength(DEMOS.length));
-    expect(list.querySelector("[aria-current='true']")?.textContent).toContain("평소 모습");
-    await userEvent.click(screen.getByRole("button", { name: /누구나 볼 수 있는 테이블이 있어요/ }));
+    expect(list.querySelector("[aria-current='true']")?.textContent).toContain(titleOf("normal"));
+    await userEvent.click(screen.getByRole("button", { name: sceneOf("open-table") }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(asked).toContainEqual({ name: "demo_start", args: { scenarioId: "open-table", recording: false } });
     await waitFor(() => expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain("겉으로는 아무 문제가"));
@@ -298,7 +302,7 @@ describe("choosing a scene", () => {
     const { feed, asked } = await openDemo({ demo_start: ({ scenarioId }) => ({ ...STARTED, id: scenarioId }) });
     await feed.send("demo", homeOf(first));
     await open();
-    await userEvent.click(await screen.findByRole("button", { name: /녹화용 10초/ }));
+    await userEvent.click(await screen.findByRole("button", { name: sceneOf("recording") }));
     expect(asked).toContainEqual({ name: "demo_start", args: { scenarioId: "recording", recording: true } });
     await feed.send("demo", homeOf(stepOf("recording", 1)));
     expect(screen.getByText("데모 데이터")).toBeTruthy();
@@ -308,9 +312,9 @@ describe("choosing a scene", () => {
     const { feed } = await openDemo({ demo_start: ({ scenarioId }) => { if (scenarioId !== "normal") throw refusal("error.internal"); return STARTED; } });
     await feed.send("demo", homeOf(first));
     await open();
-    await userEvent.click(await screen.findByRole("button", { name: /요청이 갑자기 몰려요/ }));
+    await userEvent.click(await screen.findByRole("button", { name: sceneOf("traffic-surge") }));
     expect(await screen.findByText("앱 안에서 문제가 생겼어요")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain("평소 모습");
+    expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain(titleOf("normal"));
   });
 
   test("a list that cannot be read says so and can be read again", async () => {

@@ -48,7 +48,7 @@ export interface Report {
 
 const REASSURING = new Set(["headline.calm", "headline.site_only", "headline.deployed"]);
 const NO_NEWS = "headline.acknowledged";
-const FAILING_LINES = new Set(["summary.failed", "summary.site_failing", "summary.health_failing"]);
+const FAILING_LINES = new Set(["summary.failed", "summary.failed_part", "summary.site_failing", "summary.health_failing"]);
 const BAD_STATUS = ["ACTIVE_UNHEALTHY", "INACTIVE", "RESTORE_FAILED"];
 const WARM_UP = 15;
 
@@ -109,7 +109,7 @@ function watchLoads(now: Now): Seen[] {
     const isFailing = isPlain(load.kind, ratio, since, hour);
     const isLineFailing = ratio >= 0.1 && line !== undefined && FAILING_LINES.has(line.summary.key);
     return [
-      ...(isFailing ? [seenAs(load.kind === "5xx" ? "server" : "client", reassures(now, target), note), seenAs("line", line?.summary.key === "summary.requests", note)] : []),
+      ...(isFailing ? [seenAs(load.kind === "5xx" ? "server" : "client", reassures(now, target), note), seenAs("line", ["summary.requests", "summary.requests_part"].includes(line?.summary.key ?? ""), note)] : []),
       ...(isLineFailing ? [seenAs("clash", reassures(now, target), note)] : []),
     ];
   });
