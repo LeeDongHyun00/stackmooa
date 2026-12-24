@@ -35,7 +35,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 하나라도 빠지면 시험이 떨어진다.
+/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 창의 이벤트를 잇는 줄만은 가짜 런타임이 이벤트를 보내지 않아 시험이 보지 못한다.
 fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
@@ -128,7 +128,7 @@ fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
 
 #[cfg(test)]
 mod tests {
-    //! Real calls through Tauri: the same state, handler, permissions and window events as in the app. Only the runtime is a stand-in.
+    //! Real calls through Tauri: the same state, handler and permissions as in the app. Only the runtime is a stand-in.
 
     use std::sync::mpsc::{Receiver, channel};
     use std::thread::{ThreadId, current};
