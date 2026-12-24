@@ -62,14 +62,16 @@ export type Nature = (typeof NATURES)[number];
  * "확인 불가"·"판단 불가"·"해당 없음"에는 반드시 이유가 붙는다.
  * no_new_data: 수집이 조용히 멈춰 새 값이 오지 않음(1-4).
  * requests_stopped: 요청이 갑자기 끊김. no_rule: 실패는 보이는데 판단할 규칙이 없음. rule_off: 사용자가 규칙을 끔.
+ * no_domain: 확인할 도메인이 없음.
  * site_blocks_probe: 로그인 벽이나 봇 차단에 막혀 사이트가 열리는지 알 수 없음(10-3).
  */
 export const STATUS_REASONS = [
   "missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error",
   "timeout", "network_down", "format_changed", "app_was_off", "pc_sleep", "retention_expired",
   "stream_gap", "log_line_limit", "no_new_data", "low_traffic", "warming_up", "no_history",
-  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_functions",
-  "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy", "not_checked_yet",
+  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain",
+  "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy",
+  "not_checked_yet",
 ] as const;
 export type StatusReason = (typeof STATUS_REASONS)[number];
 

@@ -91,7 +91,12 @@
         "requestsLong": { "metric": "http.requests", "agg": "sum", "windowSec": 10800, "minKnown": 0.1 },
         "ratioLong": { "divide": ["errorsLong", "requestsLong"] }
       },
-      "minimum": { "any": [{"value": "requestsTen", "gte": 4}, {"value": "requests", "gte": 4}, {"value": "errorsLong", "gte": 3}] },
+      "minimum": {
+        "any": [
+          {"value": "requestsTen", "gte": 10}, {"value": "requests", "gte": 10}, {"value": "requestsLong", "gte": 10},
+          { "all": [{"value": "errorsTen", "gte": 1}, {"any": [{"value": "errorsTen", "gte": 3}, {"value": "errors", "gte": 3}, {"value": "errorsLong", "gte": 3}]}] }
+        ]
+      },
       "levels": [
         {
           "severity": "warning",

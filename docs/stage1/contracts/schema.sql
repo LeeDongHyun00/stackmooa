@@ -45,19 +45,42 @@ CREATE TABLE node (
   presence      TEXT NOT NULL CHECK (presence IN ('present', 'absent', 'unknown')),
   moved_x       REAL,                       -- 사용자가 끌어 옮긴 위치(H-2a). 없으면 자동 배치
   moved_y       REAL,
+  first_seen_ms INTEGER,                    -- 처음 본 때. 한 번도 못 봤으면 비운다
+  last_seen_ms  INTEGER,
   updated_ms    INTEGER NOT NULL,
   PRIMARY KEY (service_id, id)
 ) STRICT;
 
-CREATE TABLE edge (
+CREATE TABLE edge (                         -- node와 edge는 topology_seen과 topology_read에서 만든 지금의 지도다. 옮긴 위치와 숨김만 사용자의 것이다
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
   id            TEXT NOT NULL,              -- 예: client>data_api@r2
   from_node     TEXT NOT NULL,
   to_node       TEXT NOT NULL,
   evidence      TEXT NOT NULL CHECK (evidence IN ('observed', 'assumed')),
   hidden        INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+  first_seen_ms INTEGER,                    -- 로그에서 본 길만 채운다
+  last_seen_ms  INTEGER,
   updated_ms    INTEGER NOT NULL,
   PRIMARY KEY (service_id, id)
+) STRICT;
+
+CREATE TABLE topology_seen (                -- 한 번이라도 본 곳과 부른 쪽. 지우지 않는다. 사라졌다 다시 생겨도 처음 본 때를 안다
+  service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
+  group_id      TEXT NOT NULL,
+  kind          TEXT NOT NULL,              -- 곳의 종류(NodeKind)
+  caller        TEXT NOT NULL DEFAULT '',   -- 비어 있으면 곳 자체, 아니면 그곳을 부른 쪽(Caller)
+  first_seen_ms INTEGER NOT NULL,
+  last_seen_ms  INTEGER NOT NULL,
+  PRIMARY KEY (service_id, group_id, kind, caller)
+) STRICT;
+
+CREATE TABLE topology_read (                -- 수집마다 온전히 읽은 때 둘. 이어서 두 번 없어야 사라진 것으로 본다
+  service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
+  group_id      TEXT NOT NULL,
+  collector_id  TEXT NOT NULL,
+  newest_ms     INTEGER NOT NULL,
+  before_ms     INTEGER,                    -- 그 앞에 온전히 읽은 때. 한 번뿐이면 비운다
+  PRIMARY KEY (service_id, group_id, collector_id)
 ) STRICT;
 
 -- ── 수집한 값 ─────────────────────────────────────────
@@ -75,9 +98,10 @@ CREATE TABLE metric_series (
 CREATE TABLE metric_point (                 -- 1분, 5분, 30분, 1시간 해상도를 한 표에 둔다. 30분은 평소값의 재료다. 하루 단위로만 오는 값은 86400이다
   series_id     INTEGER NOT NULL REFERENCES metric_series (id) ON DELETE CASCADE,
   step_sec      INTEGER NOT NULL CHECK (step_sec IN (60, 300, 1800, 3600, 86400)),
-  at_ms         INTEGER NOT NULL,           -- 칸의 시작
+  at_ms         INTEGER NOT NULL,           -- count는 칸의 시작, gauge는 잰 시각(칸의 끝)이다
   value         REAL NOT NULL,              -- count는 합, gauge는 평균. 모르는 칸은 행을 만들지 않는다
   peak          REAL,                       -- gauge의 최댓값. 1분 칸에서는 비운다
+  known_sec     INTEGER NOT NULL CHECK (known_sec > 0 AND known_sec <= step_sec),  -- 칸 가운데 정말 읽은 시간. 1분만 읽은 5분 칸을 다 읽은 것으로 세지 않는다
   PRIMARY KEY (series_id, step_sec, at_ms)
 ) STRICT, WITHOUT ROWID;
 
@@ -115,6 +139,15 @@ CREATE TABLE event (                        -- 배포, 상태 변화, 공백. �
   PRIMARY KEY (service_id, id)
 ) STRICT;
 CREATE INDEX event_by_time ON event (service_id, at_ms);
+
+CREATE TABLE object_set (                   -- 목록을 언제 읽었는가. 줄이 없으면 읽은 적이 없고, 줄이 있는데 inventory_object가 비었으면 읽고 찾지 못한 것이다
+  service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
+  set_name      TEXT NOT NULL,
+  target_id     TEXT NOT NULL,
+  read_ms       INTEGER NOT NULL,           -- 마지막으로 읽은 때. 일부만 읽은 것도 넣는다
+  complete_ms   INTEGER,                    -- 마지막으로 끝까지 읽은 때. 없으면 비운다
+  PRIMARY KEY (service_id, set_name, target_id)
+) STRICT;
 
 CREATE TABLE inventory_object (             -- Advisors 경고, 노출 파일
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,

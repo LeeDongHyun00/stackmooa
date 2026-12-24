@@ -112,9 +112,9 @@
 |---|---|---|
 | 0초 | 저장된 마지막 `HomeSnapshot`이 있으면 보낸다 | 마지막 화면과 "n분 전" |
 | ~0.2초 | 프로젝트 목록(Supabase 182ms, Vercel 218ms) | 시작 애니메이션 |
-| ~1초 | 프로젝트, 도메인(462ms), 배포(219ms), 헬스(750ms), `usage.api-counts`(약 850ms)를 함께 | **흐름도가 움직이기 시작한다** |
+| ~1초 | 프로젝트, 도메인(462ms), 배포(219ms), 헬스(750ms), `usage.api-counts`(약 850ms)를 함께 | **흐름도에 곳이 놓이고 곳마다 요청 수가 보인다.** 누가 불렀는지는 아직 모른다. 마지막 화면의 길은 남기되 멈춰 있다 |
 | ~3초 | 지표(704ms), 디스크, 백업, Advisors(2초) | 카드가 채워진다 |
-| 3~15초 | 로그 SQL(1.3~9초), 로그 스트림 연결 | 에러와 지연이 보인다 |
+| 3~15초 | 로그 SQL(1.3~9초), 로그 스트림 연결 | **길이 움직이기 시작한다.** 에러와 지연이 보인다. 로그를 읽지 못하면 쓰는 곳마다 사용자에게서 오는 점선을 수 없이 그린다 |
 | 1분 뒤 | 지표 두 번째 조회(누적 값의 차이) | CPU, 디스크 부하 |
 
 처음 10초 안에 오지 않은 것은 "확인하고 있어요"로 두고 흐름도를 막지 않는다. 문장(H-1)은 필수 항목이 모두 한 번 답할 때까지 `starting`이다.
@@ -125,7 +125,7 @@
 
 | 무엇 | 얼마나 거슬러 볼 수 있나 | 방법 |
 |---|---|---|
-| Supabase 로그 | Free 1일, 한 번에 최대 24시간 | 5분 칸으로 묶은 SQL 4개를 6시간씩 나눠 모두 16번 묻는다. 소급 몫(분당 4회)으로 약 4분 걸린다. 응답이 1,000행으로 차면 잘린 것으로 보고 그 구간을 반으로 나눠 다시 묻는다 |
+| Supabase 로그 | Free 1일, 한 번에 최대 24시간 | 5분 칸으로 묶은 SQL 4개를 나눠 묻는다. Edge 로그는 부른 쪽까지 나눠 행이 많아 4시간씩 6번, 나머지 셋은 6시간씩 12번, 모두 18번이다. 소급 몫(분당 4회)으로 약 5분 걸린다. 응답이 1,000행으로 차면 잘린 것으로 보고 그 구간을 반으로 나눠 다시 묻는다 |
 | 요청 수 | 7일(하루 단위) | `interval=7day` |
 | Edge Functions 통계 | 1일 | 소급할 때만 `interval=1day` |
 | 배포 | 목록 20개 | 배포 목록 |
@@ -142,7 +142,7 @@
 
 2단계부터 Rust 타입([src-tauri/src/contracts](../../src-tauri/src/contracts))이 원본이다. `ts-rs`로 TypeScript를, `schemars`로 JSON Schema를 만들고 CI에서 만들어 둔 파일과 같은지 비교한다. `contracts/`의 `.ts`와 JSON Schema는 [write-contracts.ts](../../scripts/write-contracts.ts)가 만든 파일이라 손으로 고치지 않는다. 규칙, 수집 정의, 데모 JSON은 그대로 쓴다.
 
-기준 구현([engine.ts](../../scripts/stage1/lib/engine.ts))은 버리지 않는다. Rust 엔진이 데모 7개에서 같은 답(`expected`)을 내고, [scenes.test.ts](../../scripts/stage1/scenes.test.ts), [scenes-review.test.ts](../../scripts/stage1/scenes-review.test.ts), `timing-*.test.ts`의 장면과 `random-*.test.ts`의 무작위 상황을 모두 통과하는지 보는 시험의 정답지다. 데모만으로는 틀린 엔진도 합격한다. 일부러 틀리게 고친 엔진이 장면에서 떨어지는지는 `mutants.ts`가 본다.
+기준 구현([engine.ts](../../scripts/stage1/lib/engine.ts))은 버리지 않는다. Rust 엔진이 데모 9개에서 같은 답(`expected`)을 내고, [scenes.test.ts](../../scripts/stage1/scenes.test.ts), [scenes-review.test.ts](../../scripts/stage1/scenes-review.test.ts), `timing-*.test.ts`의 장면과 `random-*.test.ts`의 무작위 상황을 모두 통과하는지 보는 시험의 정답지다. 데모만으로는 틀린 엔진도 합격한다. 일부러 틀리게 고친 엔진이 장면에서 떨어지는지는 `mutants.ts`가 본다.
 
 ## 10. 저장(SQLite)
 

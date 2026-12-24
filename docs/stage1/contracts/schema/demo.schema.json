@@ -36,6 +36,12 @@
           },
           "type": "array"
         },
+        "notes": {
+          "items": {
+            "$ref": "common.schema.json#/$defs/Message"
+          },
+          "type": "array"
+        },
         "target": {
           "$ref": "common.schema.json#/$defs/TargetId"
         },

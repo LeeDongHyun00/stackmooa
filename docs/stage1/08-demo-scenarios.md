@@ -1,15 +1,17 @@
 # 08. 데모 시나리오 데이터
 
-가상의 서비스 "데모 가게"(Vercel → Supabase)의 자료 7개다. [demo/](demo)의 JSON은 [contracts/demo.ts](contracts/demo.ts) 형식이고, 안의 자료는 실제 수집기가 내보내는 `IngestItem`과 같은 타입이다. 실제 계정에서 가져온 값은 없다.
+가상의 서비스 "데모 가게"(Vercel → Supabase)의 자료 9개다. [demo/](demo)의 JSON은 [contracts/demo.ts](contracts/demo.ts) 형식이고, 안의 자료는 실제 수집기가 내보내는 `IngestItem`과 같은 타입이다. 실제 계정에서 가져온 값은 없다.
 
 | 파일 | 보여 주는 것 | 길이 | 끝의 화면 |
 |---|---|---|---|
 | [normal.json](demo/normal.json) | 정상 흐름. 배포를 해도 조용하다 | 24초 | 괜찮아요 |
 | [deploy-regression.json](demo/deploy-regression.json) | **PC-7** 배포 뒤 함수 에러 → 되돌린 뒤 정상화 | 36초 | 위험 → 괜찮아요 |
-| [duplicate-requests.json](demo/duplicate-requests.json) | **PC-5** 시간 초과 → 다시 누름 → DB가 중복을 막음 | 34초 | 주의(의심) |
-| [open-table.json](demo/open-table.json) | **PC-10** 행 보안이 꺼진 테이블 2개와 "의도한 건가요?" | 28초 | 위험 |
-| [pause-risk.json](demo/pause-risk.json) | **PC-15** 요청이 거의 없는 무료 프로젝트 | 20초 | 괜찮아요 + 챙길 일 2개 |
-| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 에러는 늘지 않는다 | 32초 | 달라짐 → 주의 |
+| [duplicate-requests.json](demo/duplicate-requests.json) | **PC-5** 시간 초과 → 다시 누름 → DB가 중복을 막음 → 새 배포 뒤에 멈춤 | 42초 | 주의(의심) → 괜찮아요 |
+| [open-table.json](demo/open-table.json) | **PC-10** 행 보안이 꺼진 테이블 2개, 이어서 로그인한 사람이면 누구나 관리자 권한으로 실행할 수 있는 함수 6개. "의도한 건가요?"라고 묻는다 | 28초 | 위험 |
+| [pause-risk.json](demo/pause-risk.json) | **PC-15** 요청이 거의 없는 무료 프로젝트 | 20초 | 사이트는 잘 열려요 + 챙길 일 2개 |
+| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 로그인도 따라 늘고 응답도 조금 느려지지만 에러는 늘지 않는다 → 가라앉는다 | 32초 | 달라짐 → 주의 → 괜찮아요 |
+| [few-requests.json](demo/few-requests.json) | 새벽의 몇 안 되는 요청 가운데 하나가 실패한다. 괜찮다고도 위험하다고도 하지 않는다 | 26초 | 아직 판단하지 못해요 |
+| [lost-connection.json](demo/lost-connection.json) | Supabase가 답하지 않다가 인터넷까지 끊긴다 → 다시 연결되고, 나중에 채운 곳과 끝내 읽지 못한 곳을 나눠 알려 준다 | 30초 | 확인하지 못하고 있어요 → 괜찮아요 |
 | [recording.json](demo/recording.json) | 녹화용 10초, 1280×800(DM-3) | 10초 | 위험 |
 
 DM-2가 말한 시나리오가 모두 있다. "AI에게 물어보기" 미리보기는 마지막 문제의 근거로 화면이 만들므로 파일에 따로 넣지 않았다.
@@ -19,12 +21,37 @@ DM-2가 말한 시나리오가 모두 있다. "AI에게 물어보기" 미리보�
 ```
 steps[]: atMs(재생 시각), asOf(가상 시각), caption(자막)
          ingest[]   실제와 같은 형식의 자료
-         expected   규칙 엔진이 내야 할 답: 문장, 흐름, 상태, 문제
+         expected   기준 구현이 낸 답. 화면은 이것을 그대로 보여 준다
+           groups, nodes, edges, flows            흐름도의 돌과 길, 길마다의 흐름
+           monitor                                마지막 확인, 감시 범위의 개수, 평소를 배우는 날
+           headline, states, findings, timeline   아무것도 누르지 않았을 때의 화면
+           touched[]                              접거나 "의도했어요"라고 답했을 때의 화면
+           details[]                              돌을 눌렀을 때의 카드
 ```
 
 - 재생 시각과 가상 시각은 따로 간다. 36초 동안 45분이 흐른다.
-- 첫 단계에는 8일치 1시간 값이 들어 있다. "평소"(A-10)를 계산할 수 있어야 하기 때문이다.
+- 첫 단계에는 8일치 30분 값이 들어 있다. "평소"(A-10)를 계산할 수 있어야 하기 때문이다. 요청 수, 서버 오류, 시간 초과는 최근 1시간을 1분 칸으로 넣어 카드의 막대를 첫 화면부터 그린다.
+- 감시 범위(`coverage`)는 단계마다 다시 넣는다. 그래서 "마지막 확인"이 늘 그 단계의 10초 전이고, 끊긴 단계에서는 끊기기 전의 시각에 머문다.
+- 장사하는 가게이므로 Vercel은 Pro로 적는다. Hobby는 [약관](https://vercel.com/legal/terms)에서 개인적이거나 비상업적인 용도로만 쓰게 한다.
 - 문장은 번역 키로만 적혀 있어 한국어와 영어로 모두 재생된다.
+
+### 누른 결과(`touched`)
+
+누를 수 있는 단위는 셋이다. 접을 수 있는 문제 하나, 하나씩 묻는 질문의 대상 하나, 묶어서 묻는 질문의 대상 전체다. 한 단계에 셋까지만 둔다. 빈 것을 뺀 모든 조합이 들어 있어 앱은 `folded`와 `intended`를 정렬해 같은 것을 고르기만 한다. 아무것도 누르지 않은 화면은 `touched` 밖의 네 칸이다.
+
+"아니요"와 "잘 모르겠어요"는 그 대상의 답만 바꾸고 화면은 그대로라 넣지 않는다. 앞 단계에서 눌러 이어 온 화면이 그 단계에서 누른 화면과 시각 말고도 다르면 만드는 도구가 멈춘다.
+
+### 돌의 카드(`details`)
+
+흐름도의 돌과 묶음마다 하나씩 있다. 무엇을 보일지는 [registry/items.json](registry/items.json)의 `card`와 `showOn`이 정한다.
+
+- **추세(`trends`)**: 요청 수, 서버 오류, 시간 초과는 최근 1시간을 1분 칸으로, 나머지는 최근 3시간을 5분 칸으로 그린다. 인증서의 남은 날처럼 한 시간에 한 번 읽는 값은 1시간 칸, 하루에 한 번 읽는 값은 하루 칸이다. `current`가 몇 초 동안의 값인지는 `windowSec`에 있고, 한순간의 값이면 null이다. 읽지 못한 칸은 0이 아니라 null이고, 그 항목을 지금 읽지 못하면 `current`도 null이다. `values`는 `current`와 같은 단위다.
+- **문제 카드의 1분 막대**: 지금 벌어진 일 가운데 PC-7, AP-4, SB-4는 근거의 곳에 요청과 실패의 1분 칸이 60개씩 있어 막대를 그린다. PC-5는 지금 막대를 그리지 않는다. 근거인 `db.errors`, `repeat.same_posts`, `repeat.after_timeout`에 막대가 쓰는 1분 칸이 없다. 미리 챙길 일(PC-10, SB-3, PC-14, PC-15)은 요청을 세는 근거가 아니라 막대가 없다.
+- **넣지 않는 추세**: 받은 적이 없는 지표, 예·아니요인 지표, 접속 단계별 시간(`probe.phase_ms`). 마지막 것은 계약에 단계를 나눌 칸이 없다.
+- **감시 항목(`coverage`)**: 고르는 순서는 [02](02-data-format.md) 6장에 있다. `validate.ts`가 돌의 상태와 어긋나는 줄이 없는지 본다.
+- **`consoleUrl`**: 연결한 프로젝트가 없으므로 늘 null이다.
+
+`details`는 단계에 하나라 답을 눌러도 바뀌지 않는다. 모두 "의도했어요"라고 답해도 SB-3 줄의 판단은 문제 있음으로 남는다.
 
 ## 2. 만드는 법과 검사
 
@@ -34,7 +61,7 @@ cd scripts/stage1; node make-demo.ts
 
 장면마다 "이런 규칙이 열려야 한다"를 사람이 적고, 자료는 씨앗이 고정된 난수로 만들고, 답은 규칙 엔진이 낸다. 사람이 적은 기대와 엔진의 답이 다르면 파일을 쓰지 않고 멈춘다. 답을 손으로 꾸며 넣지 않으므로, 규칙의 기준값을 바꾸면 데모도 함께 틀어져 바로 드러난다.
 
-`node validate.ts`는 7개 파일의 형식, 등록된 이름, 번역 키, 단계 순서, 녹화 길이를 보고, 자료를 엔진에 다시 넣어 `expected`와 같은지 비교한다.
+`node validate.ts`는 9개 파일의 형식, 등록된 이름, 번역 키, 단계 순서, 녹화 길이를 보고, 자료를 엔진에 다시 넣어 `expected`와 같은지 비교한다.
 
 ## 3. 실제와 섞이지 않게(DM-4)
 

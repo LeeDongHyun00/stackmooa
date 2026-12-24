@@ -87,6 +87,9 @@ pub struct DemoDetail {
     pub lists: Vec<CardList>,
     pub coverage: Vec<CoverageRow>,
     pub console_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Message>>")]
+    pub notes: Vec<Message>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]

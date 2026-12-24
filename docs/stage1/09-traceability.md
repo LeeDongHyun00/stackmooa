@@ -14,22 +14,22 @@ P0 감시 항목 17개와 점검 5개가 설계 안에서 어떻게 이어지는
 <!-- items:start -->
 | 항목 | 수집(`collectors/`) | 저장(`schema.sql`) | 규칙(`rules/`) | 화면 |
 |---|---|---|---|---|
-| **IN-1** 사이트 접속 | `probe.site`<br>`probe.control`<br>`vercel.domains` | `metric_point`<br>`fact`<br>`node`<br>`edge` | `in-1.site-down`<br>`in-1.health-failing`<br>`in-1.wrong-content`<br>`in-1.slow` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **IN-1** 사이트 접속 | `probe.site`<br>`probe.control`<br>`vercel.domains` | `metric_point`<br>`fact` | `in-1.site-down`<br>`in-1.health-failing`<br>`in-1.wrong-content`<br>`in-1.slow` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **IN-2** 보안 인증서 | `probe.site` | `metric_point`<br>`fact` | `in-2.cert-expiring`<br>`in-2.cert-problem` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **IN-3** 도메인 연결 | `probe.dns`<br>`vercel.domains` | `fact`<br>`node`<br>`edge` | `in-3.dns-problem` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **AP-4** 서버 함수 에러 | `vercel.deployment_detail`<br>`vercel.runtime_logs` | `metric_point`<br>`fact`<br>`event`<br>`node`<br>`edge` | `pc-5.duplicate-requests`<br>`pc-7.deploy-regression`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`ap-4.timeouts` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **IN-3** 도메인 연결 | `probe.dns`<br>`vercel.domains` | `fact` | `in-3.dns-problem` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **AP-4** 서버 함수 에러 | `vercel.deployment_detail`<br>`vercel.runtime_logs` | `metric_point`<br>`fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-5.duplicate-requests`<br>`pc-7.deploy-regression`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`ap-4.timeouts` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **DB-5** DB 에러 | `supabase.logs.db_errors` | `metric_point` | `pc-5.duplicate-requests`<br>`db-5.connections-refused`<br>`db-5.query-timeouts`<br>`db-5.deadlocks`<br>`db-6.read-only` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **DB-6** 저장 공간 | `supabase.organization`<br>`supabase.metrics`<br>`supabase.disk`<br>`supabase.readonly` | `metric_point`<br>`fact` | `db-6.read-only`<br>`db-6.disk-filling`<br>`db-6.free-quota` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **DB-7** DB 서버 자원 | `supabase.metrics` | `metric_point` | `db-7.cpu`<br>`db-7.memory`<br>`db-7.io`<br>`db-7.connections` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **SB-1** Supabase 상태 | `supabase.projects`<br>`supabase.project`<br>`supabase.health` | `metric_point`<br>`fact`<br>`event`<br>`node`<br>`edge` | `sb-1.project-stopped`<br>`sb-1.project-unhealthy`<br>`sb-1.service-down` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 타임라인, 권한 점검 |
-| **SB-2** 무료 플랜 정지 예고 | `supabase.organization`<br>`supabase.usage_daily`<br>`supabase.metrics` | `metric_point`<br>`fact` | `pc-14.no-backup`<br>`pc-14.backup-late`<br>`pc-15.pause-risk`<br>`db-6.free-quota` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **SB-3** 보안 점검 결과 | `supabase.advisors` | `inventory_object` | `pc-10.open-data`<br>`sb-3.review`<br>`sb-3.health` | 홈의 흐름도, 의도를 묻는 카드, 홈의 문제 카드, 권한 점검 |
-| **SB-4** Data API 요청 | `supabase.logs.edge`<br>`supabase.logs.repeats`<br>`supabase.usage_recent` | `metric_point` | `pc-5.duplicate-requests`<br>`pc-7.deploy-regression`<br>`sb-5.rate-limited`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.slow`<br>`sb-4.traffic-up`<br>`sb-4.traffic-down` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **SB-5** 로그인 요청 | `supabase.logs.edge`<br>`supabase.logs.auth` | `metric_point` | `sb-5.login-failures`<br>`sb-5.rate-limited`<br>`sb-5.refresh-storm`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.traffic-up` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
-| **SB-6** Edge Functions | `supabase.logs.functions`<br>`supabase.functions`<br>`supabase.function_stats` | `metric_point`<br>`fact`<br>`event`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`sb-6.boot-errors`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.slow`<br>`sb-4.traffic-up` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **SB-1** Supabase 상태 | `supabase.projects`<br>`supabase.project`<br>`supabase.health` | `metric_point`<br>`fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `sb-1.project-stopped`<br>`sb-1.project-unhealthy`<br>`sb-1.service-down` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 타임라인, 권한 점검 |
+| **SB-2** 무료 플랜 정지 예고 | `supabase.organization`<br>`supabase.usage_daily`<br>`supabase.metrics` | `metric_point`<br>`fact`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-14.no-backup`<br>`pc-14.backup-late`<br>`pc-15.pause-risk`<br>`db-6.free-quota` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **SB-3** 보안 점검 결과 | `supabase.advisors` | `object_set`<br>`inventory_object` | `pc-10.open-data`<br>`sb-3.review`<br>`sb-3.health` | 홈의 흐름도, 의도를 묻는 카드, 홈의 문제 카드, 권한 점검 |
+| **SB-4** Data API 요청 | `supabase.logs.edge`<br>`supabase.logs.repeats`<br>`supabase.usage_recent` | `metric_point`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-5.duplicate-requests`<br>`pc-7.deploy-regression`<br>`sb-5.rate-limited`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.slow`<br>`sb-4.traffic-up`<br>`sb-4.traffic-down` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **SB-5** 로그인 요청 | `supabase.logs.edge`<br>`supabase.logs.auth` | `metric_point`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `sb-5.login-failures`<br>`sb-5.rate-limited`<br>`sb-5.refresh-storm`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.traffic-up` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **SB-6** Edge Functions | `supabase.logs.functions`<br>`supabase.functions`<br>`supabase.function_stats` | `metric_point`<br>`fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`sb-6.boot-errors`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.slow`<br>`sb-4.traffic-up` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **SB-7** Supabase 장애 소식 | `status.supabase`<br>`status.supabase_components` | `event` | `sb-7.provider-incident` | 홈의 문제 카드, 타임라인, 권한 점검 |
-| **SE-5** 밖에서 보이는 파일 | `probe.exposed_files` | `inventory_object` | `se-5.exposed-file` | 홈의 흐름도, 홈의 문제 카드, 권한 점검 |
-| **OP-1** 배포 기록 | `supabase.functions`<br>`vercel.projects`<br>`vercel.project`<br>`vercel.deployments` | `fact`<br>`event`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`op-1.deploy-failed` | 타임라인, 홈의 문제 카드, 권한 점검 |
+| **SE-5** 밖에서 보이는 파일 | `probe.exposed_files` | `object_set`<br>`inventory_object` | `se-5.exposed-file` | 홈의 흐름도, 홈의 문제 카드, 권한 점검 |
+| **OP-1** 배포 기록 | `supabase.functions`<br>`vercel.projects`<br>`vercel.project`<br>`vercel.deployments` | `fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`op-1.deploy-failed` | 타임라인, 홈의 문제 카드, 권한 점검 |
 | **OP-4** 백업 | `supabase.organization`<br>`supabase.backups` | `metric_point`<br>`fact` | `pc-14.backup-late`<br>`pc-14.backup-failed` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 <!-- items:end -->
 
@@ -40,7 +40,7 @@ P0 감시 항목 17개와 점검 5개가 설계 안에서 어떻게 이어지는
 |---|---|---|---|---|
 | **PC-5** 중복 요청 의심 | `supabase.logs.db_errors`<br>`supabase.logs.repeats`<br>`vercel.runtime_logs` | `metric_point`<br>`event`<br>`finding` | `pc-5.duplicate-requests` | 홈의 흐름도, 홈의 문제 카드, 타임라인 |
 | **PC-7** 배포 뒤 에러 | `supabase.logs.edge`<br>`supabase.usage_recent`<br>`supabase.functions`<br>`supabase.function_stats`<br>`vercel.project`<br>`vercel.runtime_logs` | `metric_point`<br>`fact`<br>`event`<br>`finding` | `pc-7.deploy-regression` | 홈의 흐름도, 홈의 문제 카드, 타임라인 |
-| **PC-10** 데이터 공개 여부 | `supabase.advisors` | `inventory_object`<br>`finding` | `pc-10.open-data` | 홈의 흐름도, 의도를 묻는 카드, 홈의 문제 카드 |
+| **PC-10** 데이터 공개 여부 | `supabase.advisors` | `object_set`<br>`inventory_object`<br>`finding` | `pc-10.open-data` | 홈의 흐름도, 의도를 묻는 카드, 홈의 문제 카드 |
 | **PC-14** 백업 점검 | `supabase.organization`<br>`supabase.backups` | `metric_point`<br>`fact`<br>`finding` | `pc-14.no-backup`<br>`pc-14.backup-late`<br>`pc-14.backup-failed` | 홈의 문제 카드, 노드를 누르면 열리는 카드 |
 | **PC-15** 일시정지 예고 | `supabase.organization`<br>`supabase.usage_daily`<br>`supabase.metrics` | `metric_point`<br>`fact`<br>`finding` | `pc-15.pause-risk` | 홈의 문제 카드, 노드를 누르면 열리는 카드 |
 <!-- checks:end -->

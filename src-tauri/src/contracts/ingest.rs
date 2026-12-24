@@ -96,7 +96,8 @@ pub struct FlowGroup {
     pub region: Option<String>,
 }
 
-/// 함수가 없는 Vercel 프로젝트는 functions 노드가 absent다. absent 노드는 그리지 않고 권한 점검에 "해당 없음"으로 남긴다.
+/// present: 있다. absent: 없거나 아직 쓰지 않는다(그리지 않는다). unknown: 권한이나 답이 없어 있는지 알 수 없다(투명한 점선으로 그린다).
+/// 무엇이 있고 없음을 정하는지는 registry/roads.json의 decidedBy에 있다. 조용한 것은 없는 것이 아니다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Presence {
@@ -113,9 +114,17 @@ pub struct FlowNode {
     pub group_id: Option<GroupId>,
     pub label: Label,
     pub presence: Presence,
+    /// 이곳을 처음 본 때. 요청이 정하는 곳은 첫 요청, 목록이 정하는 곳은 목록에서 처음 읽은 때다. 한 번도 못 봤으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_seen_at: Option<IsoTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_seen_at: Option<IsoTime>,
 }
 
-/// observed: 로그나 응답으로 본 길(실선). assumed: 구성으로 짐작한 길(점선)
+/// observed: 로그에서 봤거나, 공급자의 구조상 늘 있는 길. assumed: 길이 정말 있는지 앱이 확신하지 못한다(투명한 점선).
+/// 길이 있는지와 숫자를 아는지는 다른 일이다. 숫자를 몰라도 본 길은 observed다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeEvidence {
@@ -130,16 +139,76 @@ pub struct FlowEdge {
     pub from: NodeId,
     pub to: NodeId,
     pub evidence: EdgeEvidence,
+    /// 로그에서 이 길의 요청을 처음과 마지막으로 본 때. 구조로만 아는 길에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_seen_at: Option<IsoTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_seen_at: Option<IsoTime>,
 }
 
+/// Supabase에 누가 물었는가. 공식 도구가 x-client-info에 남기는 꼬리표로 나눈다.
+/// server_page: 서버에서 만드는 화면. unknown: 꼬리표가 없거나 모르는 프로그램. 어느 곳에서 떠나는 길인지는 registry/roads.json에 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Caller {
+    Browser,
+    Phone,
+    ServerPage,
+    EdgeFunction,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenPlace {
+    pub kind: NodeKind,
+    pub first_seen_at: IsoTime,
+    pub last_seen_at: IsoTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenCall {
+    pub caller: Caller,
+    pub to: NodeKind,
+    pub first_seen_at: IsoTime,
+    pub last_seen_at: IsoTime,
+}
+
+/// 수집기 하나가 프로젝트 하나에서 본 것. 지도 전체가 아니라 본 것만 적고, 받는 쪽이 모두 합쳐 지도를 만든다(02-data-format.md 6장).
+/// 나눠 오거나, 늦게 오거나, 두 번 오거나, 순서가 바뀌어도 같은 지도가 된다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TopologyUpdate {
     #[serde(rename = "type")]
     pub tag: TopologyTag,
-    pub groups: Vec<FlowGroup>,
-    pub nodes: Vec<FlowNode>,
-    pub edges: Vec<FlowEdge>,
+    /// 보낸 수집 정의의 ID(collectors/*.json)
+    pub collector: String,
+    /// 어느 프로젝트의 것인가. 이름과 지역은 아는 수집기만 적는다.
+    pub group: SeenGroup,
+    /// 공급자에게 물은 때
+    pub as_of: IsoTime,
+    /// true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다.
+    /// false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.
+    pub complete: bool,
+    /// 앱이 스스로 만든 요청만 있던 곳은 넣지 않는다.
+    pub places: Vec<SeenPlace>,
+    pub calls: Vec<SeenCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenGroup {
+    pub id: GroupId,
+    pub provider: Provider,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<Label>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub region: Option<String>,
 }
 
 // ── 지표 ─────────────────────────────────────────────────
@@ -194,6 +263,12 @@ pub enum EventKind {
     ProjectStatusChanged,
     #[serde(rename = "provider.incident")]
     ProviderIncident,
+    /// 앱이 이곳을 처음 봤다. 없다는 것을 확인한 뒤에 나타났을 때만 보내므로, 처음 되짚는 동안에는 나오지 않는다.
+    #[serde(rename = "place.first_seen")]
+    PlaceFirstSeen,
+    /// 공급자의 온전한 목록에 두 번 이어서 없었다.
+    #[serde(rename = "place.gone")]
+    PlaceGone,
     #[serde(rename = "monitor.gap")]
     MonitorGap,
     #[serde(rename = "stream.gap")]

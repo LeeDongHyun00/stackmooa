@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
-import type { MetricSeries, MonitorEvent, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
+import type { MetricSeries, MonitorEvent } from "../../docs/stage1/contracts/ingest.ts";
 import { withoutAppTexts } from "./lib/app-texts.ts";
 import { loadDemos, loadDesign, readJson, STAGE1 } from "./lib/load.ts";
 import { tokenCss, type Tokens } from "./lib/token-css.ts";
@@ -27,7 +27,7 @@ const PAGES: Page[] = [
   { name: "index", title: "시안 목록", css: [], js: [], demos: [] },
   { name: "design-system", title: "디자인 시스템", css: ["stage"], js: ["stage"], demos: [] },
   { name: "splash", title: "시작 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["normal"] },
-  { name: "home", title: "홈 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk", "traffic-surge", "normal", "recording"] },
+  { name: "home", title: "홈 화면", css: ["stage", "cards"], js: ["stage", "cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk", "traffic-surge", "few-requests", "lost-connection", "normal", "recording"] },
   { name: "check-cards", title: "점검 카드", css: ["cards"], js: ["cards"], demos: ["deploy-regression", "duplicate-requests", "open-table", "pause-risk"] },
 ];
 
@@ -113,7 +113,7 @@ function fiveMinutes(cells: Cell[], counted: boolean): [number, number][] {
 function trendsOf(series: MetricSeries[]): Trends {
   const shown = new Set<string>(design.registry.items.flatMap((item) => item.card));
   const metrics = design.vocabulary.metrics.filter((metric) => shown.has(metric.name) && !YES_OR_NO.has(metric.name));
-  const nodes = [...new Set(series.map((one) => one.target))].filter((id) => !id.includes(">"));
+  const nodes = [...new Set(series.map((one) => one.target))];
   return Object.fromEntries(nodes.map((target) => [target, Object.fromEntries(metrics.flatMap((metric) => {
     const counted = metric.kind === "count";
     const mine = series.filter((one) => one.target === target && one.metric === metric.name && one.stepSec <= 300 && Object.keys(one.dims ?? {}).length === 0);
@@ -124,7 +124,7 @@ function trendsOf(series: MetricSeries[]): Trends {
 
 /** 점검 카드의 막대. 1분 칸 그대로 [칸의 끝, 값]으로 넘긴다. */
 function minutesOf(series: MetricSeries[]): Record<string, Record<string, [number, number][]>> {
-  const mine = series.filter((one) => one.stepSec === 60 && !one.target.includes(">") && MINUTE_METRICS.includes(one.metric) && Object.keys(one.dims ?? {}).length === 0);
+  const mine = series.filter((one) => one.stepSec === 60 && MINUTE_METRICS.includes(one.metric) && Object.keys(one.dims ?? {}).length === 0);
   return Object.fromEntries([...Map.groupBy(mine, (one) => one.target)].map(([target, list]) => [target, Object.fromEntries(
     [...Map.groupBy(list, (one) => one.metric)].map(([metric, parts]) => [metric, [...new Map(parts.flatMap((one) => cellsOf(one, true)).map((cell): [number, number] => [cell.startMs + cell.stepMs, cell.value]))].sort(([a], [b]) => a - b)]),
   )]));
@@ -133,13 +133,14 @@ function minutesOf(series: MetricSeries[]): Record<string, Record<string, [numbe
 function slim(demo: DemoScenario): object {
   const items = demo.steps.flatMap((step) => step.ingest);
   const series = items.filter((item): item is MetricSeries => item.type === "metric");
+  const last = demo.steps.at(-1)!.expected;
   return {
     id: demo.id, title: demo.title, durationMs: demo.durationMs,
-    topology: items.find((item): item is TopologyUpdate => item.type === "topology"),
+    topology: { groups: last.groups, nodes: last.nodes, edges: last.edges },
     events: items.filter((item): item is MonitorEvent => item.type === "event"),
     trends: trendsOf(series), minutes: minutesOf(series),
     // 시안이 그리는 칸만 넣는다. 앱에만 쓰는 칸이 바뀌어도 시안은 그대로다.
-    steps: demo.steps.map(({ atMs, asOf, caption, expected: { headline, flows, states, findings } }) => ({ atMs, asOf, caption, expected: { headline, flows, states, findings } })),
+    steps: demo.steps.map(({ atMs, asOf, caption, expected: { headline, flows, states, findings, timeline } }) => ({ atMs, asOf, caption, expected: { headline, flows, states, findings, timeline } })),
   };
 }
 

@@ -66,7 +66,7 @@ jobs:
         os: [windows-latest, macos-latest]
         part:
           - { name: 형식과 문구, run: node validate.ts && node --test selftest.ts }
-          - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts }
+          - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts map.test.ts }
           - { name: 시간, run: node --test "timing-*.test.ts" }
           - { name: 무작위, run: node --test "random-*.test.ts" }
     runs-on: ${{ matrix.os }}

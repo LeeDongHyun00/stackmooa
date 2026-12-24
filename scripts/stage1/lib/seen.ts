@@ -1,7 +1,9 @@
 // 규칙과 상관없이 숫자에 보이는 그대로의 요청과 실패. 판단(engine.ts)과 화면의 글(verdict.ts, home.ts)이 함께 쓴다.
 
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
-import { readKnown, readMetric, readUntil, spanSeen, targetsOf, type World } from "./world.ts";
+import type { Caller } from "../../../docs/stage1/contracts/ingest.ts";
+import { callerGroups } from "./map.ts";
+import { readKnown, readMetric, readPart, readUntil, spanSeen, targetsOf, type World } from "./world.ts";
 
 const RECENT_SPANS_SEC = [300, 600];
 const HOUR_SEC = 3600;
@@ -12,7 +14,7 @@ const PROBE_SEC = 120;
 const CONTROL_SEC = 300;
 /** 1시간에 이만큼도 안 오는 곳은 한 시간만 봐서는 실패가 끝났는지 알 수 없다. */
 const FEW_AN_HOUR = 60;
-const LONG_SEC = 12 * HOUR_SEC;
+export const LONG_SEC = 12 * HOUR_SEC;
 /** 앞의 비율로 계속 실패했다면 이만큼은 더 봤어야 할 때까지 성공이 이어져야 끝난 것으로 본다. */
 const MISSED_TO_END = 4;
 
@@ -29,6 +31,13 @@ export function seen(input: SeenInput, target: string, windowSec: number): Seen 
   return { requests: sum("http.requests"), serverErrors: sum("http.server_errors"), clientErrors: sum("http.client_errors") };
 }
 
+/** The requests and server errors of some callers only. */
+function seenFrom(input: SeenInput, target: string, callers: Caller[], windowSec: number): { requests: number; serverErrors: number } {
+  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);
+  const sum = (metric: string) => callers.reduce((total, caller) => total + readPart(input.world, input.vocabulary, { metric, target, dims: { caller } }, end - windowSec, end), 0);
+  return { requests: sum("http.requests"), serverErrors: sum("http.server_errors") };
+}
+
 export const share = (part: number, whole: number): number => (whole > 0 ? part / whole : 0);
 
 /** 5xx가 눈에 띄는가. 연결선을 물들이는 기준이고, 노드의 글도 이것을 따른다. 요청이 많은 곳의 한두 건은 넘어간다. */
@@ -40,8 +49,14 @@ export function looksBad(requests: number, serverErrors: number): boolean {
 const badServer = ({ requests, serverErrors }: Seen): boolean => looksBad(requests, serverErrors);
 const badClient = ({ requests, clientErrors }: Seen): boolean => clientErrors >= 5 && share(clientErrors, requests) >= 0.2;
 
+/** failed: the server broke (500-599). refused: the place said no (400-499), which is an ordinary answer unless there are many. */
+export type Trouble = "failed" | "refused";
+
 /** 5xx나 4xx가 눈에 띄는가 */
-export const standsOut = (one: Seen): boolean => badServer(one) || badClient(one);
+export const troubleIn = (one: Seen): Trouble | null => (badServer(one) ? "failed" : badClient(one) ? "refused" : null);
+
+/** The server's own failures say more than refusals. */
+export const worstOf = (found: (Trouble | null)[]): Trouble | null => (found.includes("failed") ? "failed" : found.includes("refused") ? "refused" : null);
 
 /**
  * 한 시간 안의 실패가 끝났는가. 최근 10~40분과 그 앞을 나눠, 앞의 비율로 계속 실패했을 때 봤어야 할 건수(λ)보다 3√λ 넘게 적으면 끝난 것으로 본다. 하나도 없으면 2√λ로 본다.
@@ -59,12 +74,16 @@ function hasEnded(input: SeenInput, target: string, hour: Seen, countOf: (one: S
 }
 
 /** 지금 실패하고 있는가. 최근 5분이나 10분에 눈에 띄거나, 한 시간의 실패가 아직 끝나지 않았으면 그렇다. */
-export function isFailingNow(input: SeenInput, target: string): boolean {
-  if (RECENT_SPANS_SEC.some((windowSec) => standsOut(seen(input, target, windowSec)))) return true;
+export function troubleNow(input: SeenInput, target: string): Trouble | null {
   const hour = seen(input, target, HOUR_SEC);
-  return (badServer(hour) && !hasEnded(input, target, hour, (one) => one.serverErrors))
-    || (badClient(hour) && !hasEnded(input, target, hour, (one) => one.clientErrors));
+  return worstOf([
+    ...RECENT_SPANS_SEC.map((windowSec) => troubleIn(seen(input, target, windowSec))),
+    badServer(hour) && !hasEnded(input, target, hour, (one) => one.serverErrors) ? "failed" : null,
+    badClient(hour) && !hasEnded(input, target, hour, (one) => one.clientErrors) ? "refused" : null,
+  ]);
 }
+
+export const isFailingNow = (input: SeenInput, target: string): boolean => troubleNow(input, target) !== null;
 
 /**
  * 요청이 적은 곳의 5xx가 아직 이어지고 있을지 모르는가. 12시간을 거슬러, 처음 실패부터 마지막 실패까지의 비율이 눈에 띄는지 본다.
@@ -86,13 +105,14 @@ export function mayStillFail(input: SeenInput, target: string): boolean {
 /** 요청이 몇 건뿐이라도 모두 4xx인가. 한 건은 잘못 들어온 요청일 수 있어 넘어간다. */
 export const allRejected = ({ requests, clientErrors }: Seen): boolean => requests >= 2 && clientErrors === requests;
 
-/** 들어오는 연결선 가운데 눈에 띄게 실패하는 것. 노드 자체의 수에는 보이지 않을 수 있다. */
-export function failingEdge(input: SeenInput, target: string, windowSec: number): string | null {
-  const incoming = input.world.topology.edges.filter((edge) => edge.to === target);
-  return incoming.find((edge) => {
-    const { requests, serverErrors } = seen(input, edge.id, windowSec);
+/** Do the requests of one kind of caller fail? Among many good requests of the others this does not show in the place's own total. */
+export function hasFailingCaller(input: SeenInput, target: string, windowSec: number): boolean {
+  const { nodes } = input.world.topology;
+  const to = nodes.find((node) => node.id === target);
+  return to !== undefined && callerGroups(nodes, to).some((callers) => {
+    const { requests, serverErrors } = seenFrom(input, target, callers, windowSec);
     return looksBad(requests, serverErrors);
-  })?.id ?? null;
+  });
 }
 
 const probe = (input: SeenInput, metric: string, target: string, agg: "max" | "min" | "avg" | "last", windowSec: number) =>

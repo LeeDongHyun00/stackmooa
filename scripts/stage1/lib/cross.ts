@@ -15,7 +15,7 @@ import { STALE_FLOOR_SEC, STALE_STEPS } from "./world.ts";
 
 const HOST_AUTH: Record<string, string> = { supabase_api: "supabase_token", vercel_api: "vercel_token", supabase_status: "none", vercel_status: "none", own_site: "none" };
 /** 앱이 스스로 만드는 값. 공급자에게 묻지 않으므로 수집 정의가 없다. token.days_left는 connection.expires_ms로 셈한다. */
-const MADE_BY_APP = ["monitor.gap", "token.days_left"];
+const MADE_BY_APP = ["monitor.gap", "token.days_left", "place.first_seen", "place.gone"];
 /** 자리만 만들어 둔 사건(10-10). v0.2에 수집을 만들면 여기서 뺀다. */
 const RESERVED_EVENTS = ["database.schema_changed", "settings.changed"];
 const FORBIDDEN_PATHS = /secret|api-keys|\/env\b|service_role|privileged/i;
@@ -34,7 +34,7 @@ export function checkTexts({ texts: { ko, en }, registry }: Design): string[] {
     ...CAPABILITIES.map((one) => `capability.${one}`), ...READINGS.map((one) => `reading.${one}`), ...VERDICTS.map((one) => `verdict.${one}`),
     ...SEVERITIES.map((one) => `severity.${one}`), ...CONFIDENCES.map((one) => `confidence.${one}`), ...NATURES.map((one) => `nature.${one}`),
     ...HEALTHS.map((one) => `health.${one}`), ...STATUS_REASONS.map((one) => `reason.${one}`), ...ANSWERS.map((one) => `answer.${one}`),
-    ...EVENT_KINDS.map((one) => `event.${one}`), "event.finding.closed", "event.finding.resolved",
+    ...EVENT_KINDS.map((one) => `event.${one}`), "event.place.added", "event.finding.closed", "event.finding.resolved", "event.finding.worse", "event.finding.now_warning", "event.finding.now_critical",
     ...registry.blindSpots.map((one) => `blind.${one.id}`),
   ];
   const closings = Object.keys(ko).filter((key) => /^(rule|advisor)\..+\.title$/.test(key)).map((key) => key.replace(/\.title$/, ".resolved"));
@@ -148,7 +148,7 @@ function checkOneSource(rule: Rule, name: string, { def, source }: { def: ValueD
   const wrong = kindsOf(rule, "on" in def ? def.on : undefined).filter((kind) => !(entry.on as string[]).includes(kind));
   errors.push(...wrong.map((kind) => `${at}: ${source}은(는) ${kind}에 없는 값이다`));
   const dims = "metric" in def || "shareBefore" in def ? Object.keys(def.dims ?? {}) : [];
-  return errors.concat(dims.filter((dim) => !("dims" in entry && entry.dims.includes(dim))).map((dim) => `${at}: 등록되지 않은 꼬리표 ${dim}`));
+  return errors.concat(dims.filter((dim) => !vocabulary.metrics.some((one) => one.name === source && one.dims.includes(dim))).map((dim) => `${at}: 등록되지 않은 꼬리표 ${dim}`));
 }
 
 /** 이 값이 쓰는, 앞에서 정해 둔 값의 이름 */
