@@ -761,6 +761,16 @@ fn an_answer_from_anywhere_ends_the_silence() {
 }
 
 #[test]
+fn an_earlier_answer_of_a_provider_does_not_hide_a_lost_connection() {
+    let server = Server::start(|number, _| if number == 0 { reply(200, &[], b"") } else { Reply::Raw(Vec::new()) });
+    let mut setup = Setup::at(&server.url, &mute().url, &mute().url);
+    setup.next_run_ms = Some(0);
+    let projects = collector("supabase.projects");
+    setup.ask(&projects).unwrap();
+    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
+}
+
+#[test]
 fn the_internet_check_agrees_with_the_collector_file() {
     let control = collector("probe.control");
     assert_eq!(control.budget, internet::BUDGET);
