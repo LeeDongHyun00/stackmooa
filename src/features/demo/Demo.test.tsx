@@ -107,7 +107,7 @@ describe("the play bar", () => {
   };
 
   test("follows what Rust says, not what was pressed", async () => {
-    const { feed, asked } = await openDemo();
+    const { feed, asked } = await openDemo({ demo_control: () => ({ ...STARTED, playing: false }) });
     await feed.send("demo", homeOf(first));
     expect(bar().textContent).toContain("사용자의 요청이 사이트를 지나");
     await press("잠시 멈추기");
@@ -145,6 +145,23 @@ describe("the play bar", () => {
     expect(await screen.findByText("찾지 못했어요")).toBeTruthy();
     await tell("demo-state", { ...said(1), id: "open-table" });
     expect(bar().textContent).toContain("사용자의 요청이 사이트를 지나");
+  });
+
+  test("hiding the page pauses a running scene once", async () => {
+    const { feed, asked } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    const hide = async (isHidden: boolean) => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(isHidden);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    };
+    const pauses = () => asked.filter((one) => one.name === "demo_control").length;
+    await hide(false);
+    expect(pauses()).toBe(0);
+    await hide(true);
+    expect(pauses()).toBe(1);
+    await tell("demo-state", said(0, { playing: false }));
+    await hide(true);
+    expect(pauses()).toBe(1);
   });
 
   test("an event that comes after the demo ended does not open it again", async () => {
@@ -203,7 +220,8 @@ describe("choosing a scene", () => {
     await open();
     expect(await screen.findByText("앱 안에서 문제가 생겼어요")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "다시 시도하기" }));
-    expect(await screen.findByRole("button", { name: /평소 모습/ })).toBeTruthy();
+    await waitFor(() => expect(document.querySelectorAll(".scene")).toHaveLength(SCENES.length));
+    expect(document.activeElement).toBe(document.querySelector(".scene"));
     expect(screen.queryByText("앱 안에서 문제가 생겼어요")).toBeNull();
   });
 });

@@ -6,8 +6,9 @@ mod pressed;
 mod scenes;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::contracts::common::TargetId;
@@ -17,7 +18,7 @@ use crate::contracts::screen::{Answer, Finding, TargetDetail};
 use crate::demo::playing::Playing;
 use crate::home::Feed;
 use crate::texts::Speech;
-use crate::{errors, events};
+use crate::{errors, events, window};
 
 /// The scene that is open now
 #[derive(Clone, Default)]
@@ -28,6 +29,7 @@ struct Stage {
     playing: Option<Playing>,
     /// Counts every start and stop, so that a task that waited for the next step notices that it is no longer needed.
     run: u64,
+    waiting: Option<JoinHandle<()>>,
 }
 
 pub struct Started {
@@ -60,7 +62,7 @@ pub fn control<R: Runtime>(app: &AppHandle<R>, action: DemoAction) -> Result<Dem
     let now = Instant::now();
     match action {
         DemoAction::Play => playing.play(now),
-        DemoAction::Pause => playing.pause(now),
+        DemoAction::Pause => pause_at(playing, now),
         DemoAction::Restart => playing.restart(now),
     }
     stage.changed(app).ok_or_else(errors::internal)
@@ -71,9 +73,15 @@ pub fn pause<R: Runtime>(app: &AppHandle<R>) {
     let demo = app.state::<Demo>();
     let mut stage = demo.stage();
     if let Some(playing) = stage.playing.as_mut().filter(|playing| playing.is_playing()) {
-        playing.pause(Instant::now());
+        pause_at(playing, Instant::now());
         stage.changed(app);
     }
+}
+
+/// A step that is due but not shown yet comes first. Otherwise the bar would stand behind it with the words of the step before.
+fn pause_at(playing: &mut Playing, now: Instant) {
+    playing.follow(now);
+    playing.pause(now);
 }
 
 /// Ends the demo and forgets what was pressed.
@@ -81,7 +89,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
     let demo = app.state::<Demo>();
     let mut stage = demo.stage();
     stage.playing = None;
-    stage.run += 1;
+    stage.next_run();
     app.state::<Feed>().forget(DEMO_SERVICE_ID);
 }
 
@@ -141,47 +149,57 @@ impl Stage {
         self.playing.as_mut().filter(|_| service_id == DEMO_SERVICE_ID).ok_or_else(errors::not_found)
     }
 
+    /// Whoever waited for a step of the run before need not wait any longer.
+    fn next_run(&mut self) {
+        self.run += 1;
+        if let Some(waiting) = self.waiting.take() {
+            waiting.abort();
+        }
+    }
+
     /// Shows where the scene is now, and waits for its next step if it runs. The events are the only thing the window goes by, so that
     /// an answer that arrives late cannot take it back to an older state.
     fn changed<R: Runtime>(&mut self, app: &AppHandle<R>) -> Option<DemoState> {
-        self.run += 1;
+        self.next_run();
         let playing = self.playing.as_ref()?;
         let state = playing.state(Instant::now());
         publish(app, playing);
         events::send(app, &state);
         if playing.is_playing() {
-            tauri::async_runtime::spawn(play_on(app.clone(), self.run));
+            self.waiting = Some(tauri::async_runtime::spawn(play_on(app.clone(), self.run)));
         }
         Some(state)
     }
 }
 
-/// Follows one run of a scene from step to step.
+/// Follows one run of a scene from step to step. Each step is taken on the main thread, where the presses are handled too. Sent from
+/// another thread, an event could be overtaken by the one of a pause that came after it.
 async fn play_on<R: Runtime>(app: AppHandle<R>, run: u64) {
-    let demo = app.state::<Demo>().inner().clone();
-    loop {
-        let wait = {
-            let mut stage = demo.stage();
-            if stage.run != run {
-                return;
-            }
-            let Some(playing) = stage.playing.as_mut() else { return };
-            if playing.follow(Instant::now()) {
-                publish(&app, playing);
-                events::send(&app, &playing.state(Instant::now()));
-            }
-            playing.next_in(Instant::now())
-        };
-        let Some(wait) = wait else { return };
+    while let Some(wait) = window::on_main(&app, move |app| next_step(app, run)).await.flatten() {
         tokio::time::sleep(wait).await;
     }
+}
+
+/// Shows the step that is due and says how long the next one takes. None if the scene is over, paused or no longer this run.
+fn next_step<R: Runtime>(app: &AppHandle<R>, run: u64) -> Option<Duration> {
+    let demo = app.state::<Demo>();
+    let mut stage = demo.stage();
+    if stage.run != run {
+        return None;
+    }
+    let playing = stage.playing.as_mut()?;
+    let now = Instant::now();
+    if playing.follow(now) {
+        publish(app, playing);
+        events::send(app, &playing.state(now));
+    }
+    playing.next_in(now)
 }
 
 #[cfg(test)]
 pub mod tests {
     use std::path::Path;
     use std::sync::mpsc::{Receiver, channel};
-    use std::time::Duration;
 
     use serde_json::{Value, json};
     use tauri::Listener;
@@ -316,6 +334,16 @@ pub mod tests {
         assert!(events.try_recv().is_err(), "a paused scene has nothing new to say");
         assert_ne!(app.state::<Demo>().stage().run, old);
         assert!(control(app.handle(), DemoAction::Play).unwrap().playing, "it goes on when someone presses play");
+    }
+
+    #[test]
+    fn a_pause_shows_the_step_that_was_due() {
+        let scene = scenes::find("normal").unwrap();
+        let (now, second) = (Instant::now(), scene.steps[1].clone());
+        let mut playing = Playing::start(scene, now).unwrap();
+        let late = now.checked_add(Duration::from_millis(u64::from(second.at_ms) + 20)).unwrap();
+        pause_at(&mut playing, late);
+        assert_eq!((playing.state(late).caption, playing.is_playing()), (second.caption, false));
     }
 
     #[test]

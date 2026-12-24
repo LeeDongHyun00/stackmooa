@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, Url, Webview, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, Runtime, Url, Webview, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::contracts::demo::RecordingSize;
@@ -378,10 +378,12 @@ pub fn start_recording(app: &AppHandle, size: &RecordingSize) {
     let (app, size) = (app.clone(), LogicalSize::new(size.width, size.height));
     tauri::async_runtime::spawn(async move {
         for _ in 0..FIT_AT_MOST {
-            if !app.state::<Visits>().is_recording.load(Ordering::SeqCst) {
-                return;
-            }
-            match app.get_webview_window(LABEL).map(|window| fit(&window, size)) {
+            // 끝났는지 보는 것과 크기를 바꾸는 것 사이에 끝내기가 끼어들면, 녹화할 크기가 사용자의 자리로 남는다. 둘 다 메인 스레드에서 한 번에 한다.
+            let fitted = on_main(&app, move |app| {
+                let is_recording = app.state::<Visits>().is_recording.load(Ordering::SeqCst);
+                app.get_webview_window(LABEL).filter(|_| is_recording).map(|window| fit(&window, size))
+            });
+            match fitted.await.flatten() {
                 Some(Ok(false)) => tokio::time::sleep(LOOK_EVERY).await,
                 Some(Err(error)) => return log::warn!("창을 녹화할 크기로 바꾸지 못했다: {error}"),
                 Some(Ok(true)) | None => return,
@@ -408,17 +410,32 @@ fn fit(window: &tauri::WebviewWindow, size: LogicalSize<u32>) -> tauri::Result<b
 
 /// 녹화하기 전의 크기와 자리로 되돌린다. 녹화 중이 아니었으면 아무것도 하지 않는다.
 pub fn end_recording(app: &AppHandle) {
-    let visits = app.state::<Visits>();
-    if !visits.is_recording.load(Ordering::SeqCst) {
-        return;
+    let handle = app.clone();
+    let restore = move || {
+        let visits = handle.state::<Visits>();
+        if !visits.is_recording.load(Ordering::SeqCst) {
+            return;
+        }
+        let place = *visits.place();
+        if let (Some(place), Some(window)) = (place, handle.get_webview_window(LABEL))
+            && let Err(error) = place.restore(&window)
+        {
+            log::warn!("녹화하기 전의 창으로 되돌리지 못했다: {error}");
+        }
+        visits.is_recording.store(false, Ordering::SeqCst);
+    };
+    if let Err(error) = app.run_on_main_thread(restore) {
+        log::warn!("녹화를 끝내지 못했다: {error}");
     }
-    let place = *visits.place();
-    if let (Some(place), Some(window)) = (place, app.get_webview_window(LABEL))
-        && let Err(error) = place.restore(&window)
-    {
-        log::warn!("녹화하기 전의 창으로 되돌리지 못했다: {error}");
-    }
-    visits.is_recording.store(false, Ordering::SeqCst);
+}
+
+/// 메인 스레드에서 하고 그 답을 기다린다. 앱이 끝나는 중이면 답이 없다.
+pub async fn on_main<R: Runtime, T: Send + 'static>(app: &AppHandle<R>, work: impl FnOnce(&AppHandle<R>) -> T + Send + 'static) -> Option<T> {
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    let task = move || drop(sender.try_send(work(&handle)));
+    app.run_on_main_thread(task).ok()?;
+    receiver.recv().await
 }
 
 #[cfg(test)]

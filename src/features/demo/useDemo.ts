@@ -52,6 +52,14 @@ export function useDemo(): DemoControl {
       (error: unknown) => setOpened((now) => ({ ...now, problem: toAppError(error).message })),
     );
   }, []);
+  const isPlaying = opened.playhead?.state.playing ?? false;
+  // Rust sees the window being closed to the tray and, on Windows, minimized. On macOS only the page learns that it was minimized.
+  useEffect(() => {
+    if (!isPlaying) return undefined;
+    const pauseWhenHidden = () => { if (document.hidden) control("pause"); };
+    document.addEventListener("visibilitychange", pauseWhenHidden);
+    return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
+  }, [isPlaying, control]);
   const stop = useCallback(() => {
     setOpened(CLOSED);
     // Leaving must always work. A demo that Rust failed to forget is replaced by the next one.
