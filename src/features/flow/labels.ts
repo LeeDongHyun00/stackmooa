@@ -21,6 +21,8 @@ export function widthOf(text: string, fontSize: number): number {
 }
 
 export const boxAt = ([x, y]: Point, width: number, height = LABEL_HEIGHT): Box => ({ left: x - width / 2, top: y - height / 2, right: x + width / 2, bottom: y + height / 2 });
+/** 돌의 오른쪽 위에 걸친 표시의 자리. flow.css의 .flow-stone .mark와 같다. */
+export const markOn = ({ right, top }: Box): Box => ({ left: right - 19, top: top - 7, right: right + 6, bottom: top + 18 });
 const grow = ({ left, top, right, bottom }: Box, x: number, y: number): Box => ({ left: left - x, top: top - y, right: right + x, bottom: bottom + y });
 const holds = (outer: Box, inner: Box): boolean => inner.left > outer.left && inner.right < outer.right && inner.top > outer.top && inner.bottom < outer.bottom;
 
@@ -47,11 +49,11 @@ function candidates(points: readonly Point[], width: number): { at: Point; cost:
 export interface Wanted { id: string; width: number; points: readonly Point[] }
 
 /** 앞의 글자부터 차례로 놓는다. 먼저 놓은 글자도 뒤의 글자가 피한다. */
-export function placeLabels(wanted: readonly Wanted[], routes: readonly (readonly Point[])[], layout: Layout, providers: readonly (keyof Layout["zones"])[]): Map<string, Point> {
+export function placeLabels(wanted: readonly Wanted[], routes: readonly (readonly Point[])[], layout: Layout, providers: readonly (keyof Layout["zones"])[], marks: readonly Box[]): Map<string, Point> {
   const zones = providers.map((provider) => layout.zones[provider]);
   const page = { left: 0, top: 0, right: layout.width, bottom: layout.height };
   const names = zones.map(({ name: [x, y] }) => ({ left: x - 4, top: y - 2, right: x + 70, bottom: y + 22 }));
-  const taken = [...[...layout.stones.values()].map((stone) => ({ ...stone, bottom: stone.bottom + STONE_SIDE })), ...names];
+  const taken = [...[...layout.stones.values()].map((stone) => ({ ...stone, bottom: stone.bottom + STONE_SIDE })), ...marks, ...names];
   const spots = new Map<string, Point>();
   for (const { id, width, points } of wanted) {
     const roughCost = (at: Point, cost: number): number => {

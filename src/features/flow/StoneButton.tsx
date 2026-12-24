@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Mark } from "../../design/Mark.tsx";
+import { StateMark } from "../state/StateMark.tsx";
 import type { Stone } from "./map.ts";
 
 const ICONS: Record<string, string> = {
@@ -31,7 +31,7 @@ export const StoneButton = memo(function StoneButton({ stone: { id, kind, box, l
     >
       <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[kind] ?? DEFAULT_ICON} /></svg>
       <span className="flow-stone-name">{name}</span>
-      {look.mark && <Mark tone={look.mark} />}
+      {look.mark && <StateMark kind={look.mark} />}
       {look.hasTodo && <span className="flow-todo" />}
     </button>
   );

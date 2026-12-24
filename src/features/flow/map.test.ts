@@ -2,12 +2,12 @@ import { describe, expect, test } from "vitest";
 import type { TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import { speechFor, withNames } from "../../i18n/texts.ts";
 import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
-import { labelOf, lookOf, mapOf, volumeText, waysOf } from "./map.ts";
+import { placeState } from "../state/placeState.ts";
+import { mapOf, volumeText, waysOf } from "./map.ts";
 
 const speech = speechFor("ko");
 const steps = DEMOS.flatMap((demo) => demo.steps.map((step, i) => ({ name: `${demo.id} ${i + 1}`, home: homeOf(step) })));
 const calm = homeOf(stepOf("normal", 0));
-const state = (change: Partial<TargetState>): TargetState => ({ target: "a", health: "ok", verdict: "clear", reason: null, confidence: "confirmed", summary: { key: "summary.quiet" }, findingIds: [], ...change });
 
 describe("선의 색과 돌의 글 (1-3)", () => {
   test.each(steps)("$name: 빨간 선의 어느 끝도 문제 없다고 말하지 않고, 어느 한쪽은 표시를 단다", ({ home }) => {
@@ -17,27 +17,37 @@ describe("선의 색과 돌의 글 (1-3)", () => {
     expect(volumes.filter((one) => one.isFailing).every((one) => failing.some(({ edge }) => edge.id === one.edge))).toBe(true);
     const stateOf = (id: string): TargetState => home.states.find((one) => one.target === id)!;
     for (const { from, to } of failing) for (const { id } of [from, to]) expect(speech.say(stateOf(id).summary)).not.toContain("문제 없어요");
-    if (failing.length > 0) expect(failing.some(({ from, to }) => [from, to].some(({ id }) => lookOf(stateOf(id)).mark !== null))).toBe(true);
+    if (failing.length > 0) expect(failing.some(({ from, to }) => [from, to].some(({ id }) => placeState(stateOf(id)).mark !== null))).toBe(true);
   });
 
   // 돌의 글은 1시간, 선은 5분의 값이라 실패가 멎으면 선만 먼저 돌아온다.
   test.each(steps)("$name: 실패를 적은 돌에는 표시가 있다", ({ home }) => {
-    for (const one of home.states.filter(({ summary }) => summary.key === "summary.failed")) expect(lookOf(one).mark).not.toBeNull();
+    for (const one of home.states.filter(({ summary }) => summary.key === "summary.failed")) expect(placeState(one).mark).not.toBeNull();
   });
 });
 
 describe("돌의 모습", () => {
-  test("값만 적은 정보는 조용하고, 처음 보는 문장의 정보에는 표시를 단다", () => {
-    expect(lookOf(state({ health: "info", summary: { key: "summary.database" }, findingIds: ["f"] }))).toEqual({ mark: null, hasTodo: true });
-    expect(lookOf(state({ health: "info", summary: { key: "summary.later" } })).mark).toBe("info");
-    expect(lookOf(state({ health: "info", confidence: "suspected", summary: { key: "summary.requests" } })).mark).toBe("info");
+  test.each(steps)("$name: 표시와 말이 앱에 하나뿐인 기준과 같다", ({ home }) => {
+    for (const { id, look, label } of mapOf(home, 784, 598, speech).stones) {
+      const { mark, word } = placeState(home.states.find(({ target }) => target === id)!);
+      expect(look.mark).toBe(mark);
+      expect(label.startsWith(`${speech.nameOf(id)}, ${speech.t(word)}`), label).toBe(true);
+    }
   });
 
-  test("읽는 이름에는 상태가 있고, 판단하지 않은 곳은 정상이라고 하지 않는다", () => {
-    expect(labelOf(state({}), speech)).toBe("a, 정상. 최근 1시간 요청이 없어요");
-    expect(labelOf(state({ verdict: "not_applicable" }), speech)).toBe("a. 최근 1시간 요청이 없어요");
-    expect(labelOf(state({ health: "critical" }), speech)).toContain("a, 위험.");
-    expect(labelOf(state({ findingIds: ["f"] }), speech)).toContain("a, 미리 챙길 일.");
+  test("읽지 못했거나 판단하지 못한 곳은 정상이라고 하지 않는다", () => {
+    const labelsOf = (demo: string, step: number): string[] => mapOf(homeOf(stepOf(demo, step)), 784, 598, speech).stones.map(({ label }) => label);
+    expect(labelsOf("lost-connection", 2).filter((label) => label.includes("확인 불가")).length).toBeGreaterThan(4);
+    expect(labelsOf("few-requests", 0).filter((label) => label.includes("아직 판단하지 못함")).length).toBeGreaterThan(1);
+    for (const { home } of steps) for (const { id, label } of mapOf(home, 784, 598, speech).stones) if (home.states.find(({ target }) => target === id)!.verdict !== "clear") expect(label).not.toContain("정상");
+  });
+
+  test("미리 챙길 일의 점은 표시가 그 일을 말하지 않을 때만 단다", () => {
+    const [finding] = homeOf(stepOf("pause-risk", 0)).findings;
+    const lookWith = (change: Partial<TargetState>) => mapOf({ ...calm, findings: [finding!], states: calm.states.map((state) => ({ ...state, ...change, findingIds: [finding!.id] })) }, 784, 598, speech).stones[0]!.look;
+    expect(lookWith({ health: "unknown", verdict: "insufficient" })).toEqual({ mark: "undecided", hasTodo: true });
+    expect(lookWith({ health: "unknown", verdict: "unavailable", reason: "timeout" })).toEqual({ mark: "unknown", hasTodo: true });
+    expect(lookWith({ health: "warning" })).toEqual({ mark: "warning", hasTodo: false });
   });
 
   test("접어 둔 일은 점도 달지 않고 읽지도 않는다", () => {

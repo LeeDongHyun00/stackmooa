@@ -479,6 +479,9 @@ function gapSeconds(perMinute) {
   return Math.min(SLOWEST_GAP_SEC, 2.4 / Math.log2(1 + perMinute / 2.5));
 }
 
+/** 돌에 표시를 다는 상태 */
+const isLoud = (state) => state.health !== "ok" && !(state.confidence === "confirmed" && isPlain(state));
+
 class Stage {
   #frame; #canvas; #context; #routes = []; #running = false; #last = 0; #stoneLayer; #routeLayer; #colors = {}; #seed = 7; #plan; #shown = null; #size = "";
 
@@ -526,7 +529,7 @@ class Stage {
     this.#drawZones(topology.groups.filter((group) => this.#plan.zones[group.provider]));
     const flows = Object.fromEntries(expected.flows.map((flow) => [flow.edge, flow]));
     this.#setRoutes(topology.edges.filter((edge) => present.has(edge.from) && present.has(edge.to)).map((edge) => ({ edge, flow: flows[edge.id], d: pathBetween(this.#plan, kind[edge.from], kind[edge.to]) })), (id) => states[id].health !== "unknown");
-    this.#stoneLayer.replaceChildren(...nodes.map((node) => this.#stone(node, states[node.id])), ...this.#volumes(nodes));
+    this.#stoneLayer.replaceChildren(...nodes.map((node) => this.#stone(node, states[node.id])), ...this.#volumes(nodes, nodes.filter((node) => isLoud(states[node.id]))));
     if (focused) this.#stoneLayer.querySelector(`[data-node="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     const style = getComputedStyle(document.documentElement);
     this.#colors = { water: style.getPropertyValue("--water"), critical: style.getPropertyValue("--critical") };
@@ -545,8 +548,10 @@ class Stage {
   #stone(node, state) {
     const { places, sw, sh } = this.#plan;
     const [x, y] = places[node.kind];
-    const loud = state.health !== "ok" && !(state.confidence === "confirmed" && isPlain(state));
-    const label = `${nodeName(node.id)}, ${word(`health.${loud ? state.health : "ok"}`)}. ${say(state.summary)}`;
+    const loud = isLoud(state);
+    // 판단하지 않은 곳은 정상이라고 읽지 않는다.
+    const status = loud ? word(`health.${state.health}`) : state.verdict === "clear" ? word("health.ok") : null;
+    const label = `${[nodeName(node.id), status].filter(Boolean).join(", ")}. ${say(state.summary)}`;
     return h("button", { class: "stone", type: "button", "data-node": node.id, "data-health": loud ? state.health : "ok", style: `left:${x}px;top:${y}px;width:${sw}px;height:${sh}px`, "aria-label": label, onclick: () => this.onPick?.(node.id) },
       h("svg:svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, h("svg:path", { d: ICONS[node.kind] ?? DEFAULT_ICON, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round" })),
       h("b", {}, nodeName(node.id)), loud ? mark(state.health) : null, !loud && state.findingIds.some((id) => !putAway.has(id)) ? h("span", { class: "todo" }) : null);
@@ -568,12 +573,14 @@ class Stage {
     });
   }
 
-  #volumes(nodes) {
+  #volumes(nodes, marked) {
     const { places, sw, sh, zones, names, width, height } = this.#plan;
     this.#context.font = getComputedStyle(document.documentElement).getPropertyValue("--font-small").replace(/\/\S+/, " ") + getComputedStyle(document.body).fontFamily;
     const stones = nodes.map((node) => places[node.kind]).map(([x, y]) => [x - sw / 2 - 6, y - sh / 2 - 5, x + sw / 2 + 6, y + sh / 2 + STONE_SIDE + 5]);
     const titles = Object.values(names).map(([x, y]) => [x - 4, y - 2, x + 70, y + 22]);
-    const blocks = [...stones, ...titles];
+    // 돌의 오른쪽 위에 걸친 표시. stage.css의 .stone .mark와 같은 자리다.
+    const marks = marked.map((node) => places[node.kind]).map(([x, y]) => [x + sw / 2 - 19, y - sh / 2 - 7, x + sw / 2 + 6, y - sh / 2 + 18]);
+    const blocks = [...stones, ...marks, ...titles];
     return this.#routes.filter(({ edge }) => !edge.to.startsWith("database")).map((route) => {
       const { flow } = route;
       const text = flow.perMinute === null ? word("ui.unknown_volume") : word("ui.per_minute", { count: { type: "count", value: flow.perMinute } });

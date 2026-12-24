@@ -25,11 +25,16 @@
 
 .flow-stone { --flow-ring: 0 0 #0000; --flow-side: 0 6px 0 var(--stone-side); --flow-shade: 0 15px 20px var(--stone-shade); position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 10px; border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: var(--flow-side), var(--flow-ring), var(--flow-shade); font: var(--font-label) var(--font-family); white-space: nowrap; cursor: pointer; }
 .flow-stone:hover, .flow-stone[data-picked="true"] { border-color: var(--ink-soft); }
+/* 테두리가 상태의 색인 돌도 올려 둔 것과 고른 것이 보이게 이름에 밑줄을 긋는다. */
+:is(.flow-stone:hover, .flow-stone[data-picked="true"]) .flow-stone-name { text-decoration: underline; text-underline-offset: 3px; }
 .flow-stone[data-health="info"] { border-color: var(--info); }
 .flow-stone[data-health="warning"] { border-color: var(--warning); }
 .flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); border-color: var(--critical); }
 /* Safari 16.1까지는 color-mix를 모른다. */
 @supports not (color: color-mix(in srgb, red 20%, transparent)) { .flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px var(--edge-critical); } }
+/* 값은 읽었지만 판단하지 못한 돌은 속이 찬 채로 표시만 단다. 읽지 못한 돌은 속이 비고 점선이다. */
+.flow-stone[data-health="undecided"] { border-color: var(--unknown); }
+.flow-stone .state-mark-undecided path:first-child { fill: var(--surface); }
 .flow-stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; box-shadow: none; }
 /* 왼쪽 돌은 틀의 끝에서 3px 떨어져 있다. 초점의 테두리가 잘리지 않게 돌에 붙인다. */
 .flow-stone:focus-visible { outline-offset: 0; border-radius: var(--radius-stone); }
