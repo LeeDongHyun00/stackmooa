@@ -15,7 +15,10 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 dirs = "7.0.0"
+getrandom = "0.4.4"
+keyring-core = "1.1.0"
 log = { version = "0.4.35", features = ["std"] }
 # 기본 브라우저로 링크를 연다. Windows에서 cmd를 거치지 않게 ShellExecute를 쓴다.
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
@@ -25,6 +28,7 @@ rfd = { version = "0.18.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
 schemars = "1.2.3"
+secrecy = "0.10.3"
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -37,13 +41,15 @@ tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
 # local-offset: 데모의 "AI용으로 복사" 글에 이 컴퓨터의 시각을 적는다.
 time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
-tokio = { version = "1.55.0", features = ["time"] }
+tokio = { version = "1.55.0", features = ["sync", "time"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1.0"
 windows-registry = "0.6.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL"] }
