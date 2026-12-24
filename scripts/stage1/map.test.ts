@@ -69,6 +69,12 @@ test("parts, late messages, repeats and any order end in the same map", () => {
   }
 });
 
+test("two names given in the same second end in the same name, whichever comes first", () => {
+  const named = (text: string) => listed("supabase.projects", { ...supabase, label: { text } }, T, []);
+  const nameOf = (...texts: string[]) => mapFrom(texts.map(named)).groups[0]!.label;
+  assert.deepEqual(nameOf("old", "new"), nameOf("new", "old"));
+});
+
 test("one collector's message does not take away what another one found", () => {
   const map = mapFrom([...readAll(true, true, [["browser", "supabase.data_api"]]), ...projects(T + 600), usage(T + 600), logs(T + 600)]);
   for (const id of [SITE, FUNCTIONS, EDGE, API, DATABASE]) assert.equal(presence(map, id), "present", id);
@@ -341,6 +347,24 @@ test("without its own time a road takes the time of the place", () => {
   assert.equal(flow(flowsOf(withCalls(false, false, everyMinute({ ...API_CALL, caller: "browser", requests: 5 }), [time])), CLIENT, API).latencyMs, 170);
 });
 
+const gauge = (target: string, value: number, dims: Record<string, string> = { stat: "p95" }): MetricSeries =>
+  ({ type: "metric", metric: "http.latency_ms", target, dims, start: stamp(1), stepSec: 60, values: Array(60).fill(value), quality: "measured" });
+
+test("a road whose own time is not known shows none, even if the place has one", () => {
+  const world = worldOf({ from: -240, to: 60, functions: traffic(720), more: [gauge(FUNCTIONS, 300)] });
+  assert.equal(flow(flowsOf(world), SITE, FUNCTIONS).latencyMs, null);
+});
+
+test("a road nobody used has no time, even if one was read", () => {
+  const world = withCalls(false, false, [{ step: 0, ...API_CALL, caller: "browser", requests: 5 }], [gauge(API, 170)]);
+  assert.deepEqual([flow(flowsOf(world), CLIENT, API).perMinute, flow(flowsOf(world), CLIENT, API).latencyMs], [0, null]);
+});
+
+test("the time of browsers and phones together is weighted by their requests", () => {
+  const world = withCalls(false, false, everyMinute({ ...API_CALL, caller: "browser", requests: 9, p95Ms: 100 }, { ...API_CALL, caller: "phone", requests: 1, p95Ms: 600 }));
+  assert.equal(flow(flowsOf(world), CLIENT, API).latencyMs, 150);
+});
+
 test("failures of one kind of caller are not lost among the others", () => {
   // One of five requests from browsers fails. Among all requests that is one in a hundred.
   const of = (metric: string, value: (minute: number) => number, caller?: Caller) => count(metric, API, -240, Array.from({ length: 300 }, (_, i) => value(i - 240)), caller && { caller });
@@ -393,6 +417,14 @@ test("a failure of the server is told before refusals", () => {
   const last = play(world, 0, 10).moments.at(-1)!;
   const { summary } = last.states.find((state) => state.target === STORAGE)!;
   assert.deepEqual([summary.key, summary.params?.["failed"]?.value], ["summary.failed", 180]);
+});
+
+test("failures earlier in the hour are told before the refusals of the last minutes", () => {
+  const load = (minute: number) => ({ requests: 10, errors: minute >= 0 && minute < 30 ? 5 : 0, clientErrors: minute >= 50 ? 5 : 0 });
+  const base = worldOf(healthy);
+  const world = addItems({ ...base, series: base.series.filter((one) => one.target !== STORAGE) }, http(STORAGE, -240, 60, load));
+  const last = play(world, 59, 60).moments.at(-1)!;
+  assert.equal(last.states.find((state) => state.target === STORAGE)!.summary.key, "summary.failed");
 });
 
 // ── 11. Realtime ────────────────────────────────────────────────────
@@ -454,6 +486,18 @@ test("a check near the edge of a minute is found in the minute next to it", () =
   assert.deepEqual(placesOf(counted(1, T + 59)), [], "the next one");
   assert.deepEqual(placesOf(counted(0, T + 61)), [], "the one before");
   assert.deepEqual(placesOf(counted(5, T + 59)), ["supabase.auth", "supabase.auth"], "but not any other");
+});
+
+test("a check takes nothing out of the other minutes", () => {
+  const rows = [0, 3, 8].map((step): GatewayRow => ({ step, place: "supabase.auth", caller: "unknown", requests: 2 }));
+  const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows, healthChecks: [T + 30], complete: true });
+  assert.deepEqual(valuesOf(items, "http.requests", AUTH), [1, 0, 0, 2, 0, 0, 0, 0, 2, 0]);
+});
+
+test("the counts of the last minutes are not a whole look-back", () => {
+  const complete = (collector: "supabase.usage_recent" | "supabase.usage_daily") =>
+    (fromUsage(collector, { group: supabase, asOf: T + 600, span: FEW, rows: {}, healthChecks: [], complete: true })[0] as TopologyUpdate).complete;
+  assert.deepEqual([complete("supabase.usage_recent"), complete("supabase.usage_daily")], [false, true]);
 });
 
 test("in the usage totals a check adds one login and one Data API request, and nothing goes below zero", () => {
