@@ -142,7 +142,7 @@
 
 2단계부터 Rust 타입([src-tauri/src/contracts](../../src-tauri/src/contracts))이 원본이다. `ts-rs`로 TypeScript를, `schemars`로 JSON Schema를 만들고 CI에서 만들어 둔 파일과 같은지 비교한다. `contracts/`의 `.ts`와 JSON Schema는 [write-contracts.ts](../../scripts/write-contracts.ts)가 만든 파일이라 손으로 고치지 않는다. 규칙, 수집 정의, 데모 JSON은 그대로 쓴다.
 
-기준 구현([engine.ts](../../scripts/stage1/lib/engine.ts))은 버리지 않는다. Rust 엔진이 데모 7개에서 같은 답(`expected`)을 내고, [scenes.test.ts](../../scripts/stage1/scenes.test.ts), [scenes-review.test.ts](../../scripts/stage1/scenes-review.test.ts), `timing-*.test.ts`의 장면과 `random-*.test.ts`의 무작위 상황을 모두 통과하는지 보는 시험의 정답지다. 데모만으로는 틀린 엔진도 합격한다. 일부러 틀리게 고친 엔진이 장면에서 떨어지는지는 `mutants.ts`가 본다.
+기준 구현([engine.ts](../../scripts/stage1/lib/engine.ts))은 버리지 않는다. Rust 엔진이 데모 9개에서 같은 답(`expected`)을 내고, [scenes.test.ts](../../scripts/stage1/scenes.test.ts), [scenes-review.test.ts](../../scripts/stage1/scenes-review.test.ts), `timing-*.test.ts`의 장면과 `random-*.test.ts`의 무작위 상황을 모두 통과하는지 보는 시험의 정답지다. 데모만으로는 틀린 엔진도 합격한다. 일부러 틀리게 고친 엔진이 장면에서 떨어지는지는 `mutants.ts`가 본다.
 
 ## 10. 저장(SQLite)
 

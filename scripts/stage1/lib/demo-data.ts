@@ -157,6 +157,58 @@ export class DemoData {
   }
 }
 
+const FIVE = 5;
+/**
+ * 5분 칸으로 받은 요청 수를 from부터 1분 칸으로 나눈다. 다섯 칸의 합은 그대로라 규칙이 보는 구간의 합도 그대로다.
+ * 첫 화면부터 한 시간의 1분 막대를 그리려고 쓴다.
+ */
+export function byMinute(series: MetricSeries[], names: string[], from: number): MetricSeries[] {
+  return series.flatMap((one) => {
+    const kept = Math.round((from - seconds(one.start)) / one.stepSec);
+    if (!names.includes(one.metric) || one.stepSec !== RECENT_STEP || kept < 0 || kept >= one.values.length) return [one];
+    const split = one.values.slice(kept).flatMap((value, i) => {
+      if (value === null) return Array.from({ length: FIVE }, () => null);
+      // 나머지를 첫 칸에 몰지 않고 칸마다 자리를 옮겨 가며 놓는다.
+      return Array.from({ length: FIVE }, (_, minute) => Math.floor(value / FIVE) + ((minute * 2 + i) % FIVE < value % FIVE ? 1 : 0));
+    });
+    return [{ ...one, values: one.values.slice(0, kept) }, { ...one, start: iso(from), stepSec: 60, values: split }].filter((part) => part.values.length > 0);
+  });
+}
+
+const MOST_CONNECTIONS = 60;
+/** 연결 사용률과 짝이 되는 값. 카드에만 쓴다(DB-7). */
+export function connections(series: MetricSeries[]): MetricSeries[] {
+  return series.filter((one) => one.metric === "db.connection_ratio").flatMap((one) => [
+    { ...one, metric: "db.connections", values: one.values.map((value) => (value === null ? null : Math.round(value * MOST_CONNECTIONS))) },
+    { ...one, metric: "db.pool_waiting", values: one.values.map(() => 0) },
+  ]);
+}
+
+const HEALTH_STEP = 300;
+/** 첫 단계 뒤에도 이어서 읽는 값: Supabase 서비스 상태(5분마다)와 인증서의 남은 날(1시간마다, 첫 값은 시작 30분 전) */
+export function keepsReading(startAt: number, from: number, now: number): MetricSeries[] {
+  const checks = Math.max(1, Math.floor((now - from) / HEALTH_STEP));
+  const healthy = [NODE.api, NODE.auth, NODE.storage, NODE.database].map((node): MetricSeries =>
+    ({ type: "metric", metric: "service.healthy", target: node, start: iso(now - (checks - 1) * HEALTH_STEP), stepSec: HEALTH_STEP, quality: "measured", values: Array.from({ length: checks }, () => 1) }));
+  const hourly = Array.from({ length: Math.ceil((now - startAt) / HOUR) + 1 }, (_, i) => startAt - HOUR / 2 + i * HOUR).filter((time) => time > from && time <= now);
+  return [...healthy, ...hourly.map((time) => gaugeNow("tls.days_left", NODE.site, 67, time, HOUR))];
+}
+
+const DISK_BYTES = 8 * 1024 ** 3;
+const DISK_BY_DAY = [0.184, 0.185, 0.186, 0.187, 0.188, 0.189];
+const DB_BYTES = 188743680;
+const DB_GROWTH_AN_HOUR = 87382; // 하루에 2MB쯤
+/** DB가 커지는 속도(DB-6)를 말할 수 있게 하루 전까지의 크기를 둔다. */
+export function growth(at: number): MetricSeries[] {
+  const seen = at - HOUR;
+  const [firstHour, hours] = [at - 26 * HOUR, 23];
+  return [
+    { type: "metric", metric: "db.size_bytes", target: NODE.database, start: iso(firstHour), stepSec: HOUR, quality: "measured", values: Array.from({ length: hours }, (_, i) => DB_BYTES - (hours - i) * DB_GROWTH_AN_HOUR) },
+    { type: "metric", metric: "disk.used_ratio", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: DISK_BY_DAY },
+    { type: "metric", metric: "disk.used_bytes", target: NODE.database, start: iso(seen - DISK_BY_DAY.length * DAY), stepSec: DAY, quality: "measured", values: [...DISK_BY_DAY, 0.19].map((ratio) => Math.round(ratio * DISK_BYTES)) },
+  ];
+}
+
 // ── 값 하나짜리 자료 ──────────────────────────────────────────
 
 export function gaugeNow(metric: string, target: string, value: number, at: number, stepSec = DAY): MetricSeries {
@@ -199,6 +251,11 @@ export function coverage(registry: ItemRegistry, at: number, free: boolean): Cov
       lastSuccessAt: reason ? null : iso(at), lastAttemptAt: iso(at), staleAfter: null,
     };
   });
+}
+
+/** 읽지 못한 항목. 마지막으로 성공한 때는 그대로 둔다. */
+export function unread(rows: CoverageUpdate[], itemIds: ItemId[], reason: "timeout" | "network_down", lastSuccess: number): CoverageUpdate[] {
+  return rows.map((row) => (itemIds.includes(row.itemId) && row.capability === "on" ? { ...row, reading: "unavailable", reason, lastSuccessAt: iso(lastSuccess) } : row));
 }
 
 /** 시작할 때 한 번 오는 자료 */

@@ -4,13 +4,14 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckId } from "../../docs/stage1/contracts/common.ts";
-import type { DemoScenario, DemoStep } from "../../docs/stage1/contracts/demo.ts";
-import type { IngestItem, InventoryObject } from "../../docs/stage1/contracts/ingest.ts";
+import { ITEM_IDS, type CheckId, type ItemId } from "../../docs/stage1/contracts/common.ts";
+import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
+import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
 import type { Headline } from "../../docs/stage1/contracts/screen.ts";
-import { advisor, at, baseline, daily, DemoData, deployed, iso, minutes, SUPABASE, type Mood } from "./lib/demo-data.ts";
+import { advisor, at, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Mood } from "./lib/demo-data.ts";
 import { loadDesign, STAGE1 } from "./lib/load.ts";
-import { replay, type Expected } from "./lib/replay.ts";
+import { replay, type Expected, type GivenStep } from "./lib/replay.ts";
+import { carriedDifferences } from "./lib/touched.ts";
 
 interface Scene {
   /** 재생 시각(ms) */
@@ -20,8 +21,13 @@ interface Scene {
   mood?: Mood;
   /** 이 장면에서 새로 들어오는 자료. from은 앞 장면의 시각, now는 이 장면의 시각이다. */
   extra?: (from: number, now: number) => IngestItem[];
-  wanted: { tone: Headline["tone"]; rules: string[] };
+  /** 이 장면까지 읽지 못한 것. 다시 읽으면 로그는 밀린 것까지 받고, 그때그때 재는 값은 빈 채로 남는다. */
+  lost?: Lost;
+  /** message는 첫 문장이 이 장면의 목적일 때만 적는다. */
+  wanted: { tone: Headline["tone"]; rules: string[]; message?: string };
 }
+
+interface Lost { items: ItemId[]; reason: "timeout" | "network_down" }
 
 interface Plan {
   id: string;
@@ -36,6 +42,7 @@ interface Plan {
 }
 
 const AFTERNOON = "2026-12-15T06:00:00Z"; // 한국 시각 오후 3시
+const DAWN = "2026-12-14T19:00:00Z"; // 한국 시각 새벽 4시. 요청이 가장 뜸하다
 const EVENING = "2026-12-16T10:00:00Z";
 
 function finding(lint: string, level: InventoryObject["level"], schema: string, name: string, args: string | null = null): InventoryObject {
@@ -52,6 +59,11 @@ const ADVISORIES: InventoryObject[] = [
 
 const REGRESSION: Mood = { functionErrorRatio: 0.24 };
 const DUPLICATE: Mood = { timeoutsPerMin: 0.9, duplicatesPerMin: 0.8, repeatsPerMin: 0.6 };
+
+/** Supabase에 묻는 항목과, 인터넷이 끊기면 읽지 못하는 것 모두 */
+const FROM_SUPABASE: ItemId[] = ITEM_IDS.filter((id) => /^(DB|SB)-/.test(id) || id === "OP-4");
+const SLOW_ANSWERS: Lost = { items: FROM_SUPABASE, reason: "timeout" };
+const NO_INTERNET: Lost = { items: [...ITEM_IDS], reason: "network_down" };
 
 const PLANS: Plan[] = [
   {
@@ -110,6 +122,23 @@ const PLANS: Plan[] = [
     ],
   },
   {
+    id: "few-requests", checkId: null, seed: 32, durationMs: 26000, startAt: DAWN, scale: 0.03,
+    scenes: [
+      { atMs: 0, after: 0, wanted: { tone: "unknown", rules: [], message: "headline.site_only" } },
+      { atMs: 8000, after: 15, mood: { functionErrorRatio: 1 }, wanted: { tone: "unknown", rules: [], message: "headline.undecided" } },
+      { atMs: 17000, after: 10, wanted: { tone: "unknown", rules: [], message: "headline.undecided" } },
+    ],
+  },
+  {
+    id: "lost-connection", checkId: null, seed: 83, durationMs: 30000, startAt: EVENING,
+    scenes: [
+      { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
+      { atMs: 7000, after: 5, lost: SLOW_ANSWERS, wanted: { tone: "unknown", rules: [], message: "headline.unknown" } },
+      { atMs: 15000, after: 11, lost: NO_INTERNET, wanted: { tone: "unknown", rules: [], message: "headline.offline" } },
+      { atMs: 23000, after: 12, wanted: { tone: "calm", rules: [] } },
+    ],
+  },
+  {
     id: "recording", checkId: "PC-7", seed: 23, durationMs: 10000, startAt: AFTERNOON, recording: { width: 1280, height: 800 },
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
@@ -121,14 +150,53 @@ const PLANS: Plan[] = [
 
 const design = loadDesign();
 
-function ingestFor(plan: Plan): Omit<DemoStep, "expected">[] {
+/** 화면을 새로 그리기 몇 초 전에 읽었다. */
+const READ_AGO_SEC = 10;
+const HOUR_SEC = 3600;
+const BY_MINUTE = ["http.requests", "http.server_errors", "http.timeouts"];
+/** 지나간 뒤에는 다시 읽을 수 없는 값: 사이트 접속, 헬스, 서버 지표, Vercel 함수 로그 */
+const isMomentary = ({ metric, target }: MetricSeries): boolean => /^(probe|host|service|tls)\.|^db\.(connection|pool|size)/.test(metric) || target === NODE.functions;
+const isFromSupabase = ({ target }: MetricSeries): boolean => target.includes("@r2");
+
+/** 못 읽은 동안의 자료를 뺀다. 인터넷이 끊겼으면 아무것도 오지 않고, 그 사실만 남는다. */
+function received(items: MetricSeries[], lost: Lost | undefined, now: number): IngestItem[] {
+  if (!lost) return items;
+  if (lost.reason === "network_down") return [gaugeNow("probe.control_ok", NODE.client, 0, now, 60)];
+  return items.filter((one) => !isFromSupabase(one));
+}
+
+/** 밀린 로그. 못 읽은 동안의 것 가운데 다시 읽을 수 있는 것만 온다. */
+const caughtUp = (items: MetricSeries[], lost: Lost | undefined): MetricSeries[] => (lost ? items.filter((one) => !isMomentary(one) && (lost.reason === "network_down" || isFromSupabase(one))) : []);
+
+/** 처음 한 번 읽어 둔 것. 감시 범위는 단계마다 다시 넣으므로 뺀다. */
+function firstReads(now: number, free: boolean): IngestItem[] {
+  const seen = now - HOUR_SEC;
+  return [
+    ...baseline(design.registry, now, free).filter((item) => item.type !== "coverage"), ...growth(now),
+    advisor([], seen), fact("probe.has_health_url", NODE.site, false, seen),
+  ];
+}
+
+function ingestFor(plan: Plan): GivenStep[] {
   const data = new DemoData(plan.seed, plan.scale);
+  const free = plan.free ?? false;
   let now = at(plan.startAt);
+  let lastRead: Partial<Record<ItemId, number>> = {};
+  let missed: MetricSeries[] = [];
   return plan.scenes.map((scene, i) => {
     const from = now;
     now += minutes(scene.after);
-    const items = i === 0 ? [...baseline(design.registry, now, plan.free ?? false), ...data.history(now)] : data.span(from, now, 60, scene.mood);
-    return { atMs: scene.atMs, asOf: iso(now), caption: { key: `demo.${plan.id}.step${i + 1}` }, ingest: [...items, ...(scene.extra?.(from, now) ?? [])] };
+    const read = now - READ_AGO_SEC;
+    const { lost } = scene;
+    const rows = coverage(design.registry, read, free).flatMap((row) => (lost ? unread([row], lost.items, lost.reason, lastRead[row.itemId] ?? read) : [row]));
+    lastRead = Object.fromEntries(ITEM_IDS.map((id) => [id, lost?.items.includes(id) ? lastRead[id] : read])) as typeof lastRead;
+    const series = i === 0 ? byMinute(data.history(now), BY_MINUTE, now - HOUR_SEC) : data.span(from, now, 60, scene.mood);
+    const all = [...series, ...connections(series), ...(i === 0 ? [] : keepsReading(at(plan.startAt), from, now))];
+    const late = lost ? [] : missed;
+    missed = lost ? [...missed, ...caughtUp(all, lost)] : [];
+    const first = i === 0 ? firstReads(now, free) : [];
+    const items = [...first, ...rows, ...late, ...received(all, lost, now), ...(scene.extra?.(from, now) ?? [])];
+    return { atMs: scene.atMs, asOf: iso(now), caption: { key: `demo.${plan.id}.step${i + 1}` }, ingest: items };
   });
 }
 
@@ -136,8 +204,9 @@ function mismatch(plan: Plan, answers: Expected[]): string[] {
   return plan.scenes.flatMap(({ wanted }, i) => {
     const { headline, findings } = answers[i]!;
     const rules = findings.filter((one) => one.status === "open").map((one) => one.ruleId);
-    const same = headline.tone === wanted.tone && rules.join() === wanted.rules.join();
-    return same ? [] : [`${plan.id} 장면 ${i + 1}: ${wanted.tone} [${wanted.rules}]을 기대했는데 ${headline.tone} [${rules}]`];
+    const { tone, message = headline.message.key } = wanted;
+    const same = headline.tone === tone && headline.message.key === message && rules.join() === wanted.rules.join();
+    return same ? [] : [`${plan.id} 장면 ${i + 1}: ${tone} ${message} [${wanted.rules}]을 기대했는데 ${headline.tone} ${headline.message.key} ${headline.detail?.key ?? ""} [${rules}]`];
   });
 }
 
@@ -159,7 +228,7 @@ const problems: string[] = [];
 for (const plan of PLANS) {
   const steps = ingestFor(plan);
   const answers = replay(steps, design);
-  const wrong = mismatch(plan, answers);
+  const wrong = [...mismatch(plan, answers), ...carriedDifferences(steps, design).map((one) => `${plan.id} ${one}`)];
   problems.push(...wrong);
   if (wrong.length) continue;
   const { id, checkId, seed, durationMs, startAt, recording } = plan;
