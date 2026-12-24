@@ -23,7 +23,7 @@ const PLAIN: ReadonlySet<string> = new Set(["client", "database", "few", "group"
 export function placeState({ health, verdict, reason, summary }: Pick<TargetState, "health" | "verdict" | "reason" | "summary">): PlaceState {
   if (health === "critical" || health === "warning") return { mark: health, word: `health.${health}` };
   if (summary.key === "summary.unavailable") return { mark: "unknown", word: "health.unknown" };
-  if (verdict === "insufficient" || verdict === "learning" || (verdict === "unavailable" && UNDECIDED.has(reason))) return { mark: "undecided", word: "health.undecided" };
+  if (verdict === "insufficient" || verdict === "learning" || (verdict === "unavailable" && UNDECIDED.has(reason))) return { mark: "undecided", word: "card.undecided" };
   if (verdict === "unavailable" || health === "unknown") return { mark: "unknown", word: "health.unknown" };
   if (!PLAIN.has(summary.key)) return { mark: "info", word: "health.info" };
   if (verdict === "clear") return { mark: null, word: "health.ok" };
