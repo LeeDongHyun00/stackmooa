@@ -14,18 +14,25 @@
 .headline[data-size="sentence"] { font: var(--font-sentence) var(--font-family); }
 .headline-detail { margin-top: 12px; max-width: 34em; }
 
-.stage-frame { position: relative; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.stage-frame { position: relative; min-width: 0; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.stage-frame[data-scrolls] { overflow-x: auto; overflow-y: hidden; }
 .stage { position: relative; }
 .stage canvas, .stage svg.routes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .zone { position: absolute; border-radius: var(--radius-zone); background: var(--zone); }
 .zone-name { position: absolute; font: var(--font-label) var(--font-family); white-space: nowrap; }
+/* 정상인 물길은 배경처럼 물러나고 문제가 난 길과 돌이 먼저 보이게 옅게 둔다. */
+.beds { opacity: .34; }
+.beds path { fill: none; }
+.beds circle { stroke: none; }
+.beds .rim { fill: var(--bed-rim); stroke: var(--bed-rim); }
+.beds .bed { fill: var(--bed); stroke: var(--bed); }
 .route { fill: none; stroke: var(--route); stroke-width: 2; }
 .route.assumed { stroke-dasharray: 3 7; stroke-linecap: round; }
 .route.bad { stroke: var(--critical); stroke-width: 2.5; }
 .volume { position: absolute; transform: translate(-50%, -50%); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
 .volume.bad { color: var(--critical); font-weight: 700; }
 
-.stone { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; width: 140px; height: 56px; padding: 0 10px; transform: translate(-50%, -50%); border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); font: var(--font-label) var(--font-family); white-space: nowrap; }
+.stone { --ring: 0 0 #0000; position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; width: 140px; height: 56px; padding: 0 10px; transform: translate(-50%, -50%); border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: 0 6px 0 var(--stone-side), var(--ring), 0 15px 20px var(--stone-shade); font: var(--font-label) var(--font-family); white-space: nowrap; }
 button.stone:hover { border-color: var(--ink-soft); }
 .stone svg.icon { flex: none; width: 21px; height: 21px; color: var(--ink-soft); }
 .stone b { font-weight: inherit; }
@@ -35,8 +42,8 @@ button.stone:hover { border-color: var(--ink-soft); }
 .stage[data-compact] .zone { border-radius: 26px; }
 .stone[data-health="info"] { border-color: var(--info); }
 .stone[data-health="warning"] { border-color: var(--warning); }
-.stone[data-health="critical"] { border-color: var(--critical); box-shadow: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
-.stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; }
+.stone[data-health="critical"] { border-color: var(--critical); --ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
+.stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; box-shadow: none; }
 .stone .todo { position: absolute; right: 13px; bottom: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 
 .legend { display: grid; gap: 8px; }

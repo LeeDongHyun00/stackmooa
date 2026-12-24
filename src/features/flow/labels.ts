@@ -1,14 +1,15 @@
 // 요청 수 글자의 자리. 제 물길 가까이에서 어느 물길, 돌, 영역의 테두리와도 닿지 않는 곳을 고른다.
 
-import { type Box, type Layout, overlaps, type Point, SAMPLES } from "./layout.ts";
+import { BED, type Box, type Layout, overlaps, type Point, SAMPLES, STONE_SIDE } from "./layout.ts";
 
 export const LABEL_HEIGHT = 16;
-const AWAY = 14;
-const CLEAR = 7;
-/** 겹쳤을 때 물리는 값. 큰 것부터 피한다. */
-const COST = { outside: 500, blocked: 300, tight: 40, torn: 40, near: 25, offMiddle: 16 };
+/** 물길의 가운데에서 글자의 상자까지. 바닥의 테두리 밖으로 3px 더 떨어진다. */
+export const CLEAR = BED.rim / 2 + 3;
+const AWAY = LABEL_HEIGHT / 2 + CLEAR;
+/** 겹쳤을 때 물리는 값. 큰 것부터 피한다. near는 가장 커도 CLEAR × 25 = 362.5라 blocked보다 작다. */
+const COST = { outside: 800, blocked: 500, tight: 40, torn: 40, near: 25, offMiddle: 16 };
 /** 글자가 놓일 수 있는, 물길 위의 자리 */
-const ALONG = Array.from({ length: 15 }, (_, i) => 0.15 + i * 0.05);
+const ALONG = Array.from({ length: 29 }, (_, i) => 0.15 + i * 0.025);
 
 /** Wanted Sans의 굵은 글자(700)에서 잰 폭. 글자 크기를 1로 센다. */
 const WIDTHS: readonly [RegExp, number][] = [[/\s/, 0.25], [/[.,()]/, 0.38], [/\d/, 0.67], [/[mwMW]/, 0.9], [/[\u1100-\uffff]/, 0.87]];
@@ -26,15 +27,19 @@ const holds = (outer: Box, inner: Box): boolean => inner.left > outer.left && in
 /** 상자에서 가장 가까운 물길까지의 거리 */
 export function clearance({ left, top, right, bottom }: Box, routes: readonly (readonly Point[])[]): number {
   let least = Infinity;
-  for (const points of routes) for (const [x, y] of points) least = Math.min(least, Math.hypot(Math.max(0, left - x, x - right), Math.max(0, top - y, y - bottom)));
-  return least;
+  for (const points of routes) for (const [x, y] of points) {
+    const across = Math.max(0, left - x, x - right);
+    const down = Math.max(0, top - y, y - bottom);
+    least = Math.min(least, across * across + down * down);
+  }
+  return Math.sqrt(least);
 }
 
 function candidates(points: readonly Point[], width: number): { at: Point; cost: number }[] {
   return ALONG.flatMap((along) => {
     const [x, y] = points[Math.round(along * SAMPLES)]!;
-    const rows = [0, 9, 18].flatMap((more): [number, number, number][] => [[x, y - AWAY - more, more / 4], [x, y + AWAY + more, 3 + more / 4]]);
-    const sides: [number, number, number][] = [[x + width / 2 + 11, y, 3], [x - width / 2 - 11, y, 3]];
+    const rows = [0, 6, 12, 18, 26].flatMap((more): [number, number, number][] => [[x, y - AWAY - more, more / 4], [x, y + AWAY + more, 3 + more / 4]]);
+    const sides = [0, 8].flatMap((more): [number, number, number][] => [[x + width / 2 + CLEAR + 1 + more, y, 3 + more / 4], [x - width / 2 - CLEAR - 1 - more, y, 3 + more / 4]]);
     return [...rows, ...sides].map(([cx, cy, cost]) => ({ at: [cx, cy] as const, cost: cost + Math.abs(along - 0.5) * COST.offMiddle }));
   });
 }
@@ -46,16 +51,22 @@ export function placeLabels(wanted: readonly Wanted[], routes: readonly (readonl
   const zones = providers.map((provider) => layout.zones[provider]);
   const page = { left: 0, top: 0, right: layout.width, bottom: layout.height };
   const names = zones.map(({ name: [x, y] }) => ({ left: x - 4, top: y - 2, right: x + 70, bottom: y + 22 }));
-  const taken = [...layout.stones.values(), ...names];
+  const taken = [...[...layout.stones.values()].map((stone) => ({ ...stone, bottom: stone.bottom + STONE_SIDE })), ...names];
   const spots = new Map<string, Point>();
   for (const { id, width, points } of wanted) {
-    const costOf = (at: Point, cost: number): number => {
+    const roughCost = (at: Point, cost: number): number => {
       const box = boxAt(at, width);
       const torn = zones.filter((zone) => overlaps(box, grow(zone.box, 7, 5)) && !holds(grow(zone.box, -4, -2), box)).length;
       return cost + (holds(page, box) ? 0 : COST.outside) + taken.filter((one) => overlaps(box, one)).length * COST.blocked + taken.filter((one) => overlaps(box, grow(one, 6, 5))).length * COST.tight
-        + torn * COST.torn + Math.max(0, CLEAR - clearance(box, routes)) * COST.near;
+        + torn * COST.torn;
     };
-    const best = candidates(points, width).map(({ at, cost }) => ({ at, cost: costOf(at, cost) })).reduce((a, b) => (b.cost < a.cost ? b : a));
+    // 물길까지의 거리는 재는 데 오래 걸린다. 싼 값이 이미 가장 나은 자리를 넘으면 재지 않는다.
+    let best: { at: Point; cost: number } = { at: points[SAMPLES / 2]!, cost: Infinity };
+    for (const { at, cost } of candidates(points, width).map((one) => ({ at: one.at, cost: roughCost(one.at, one.cost) })).sort((a, b) => a.cost - b.cost)) {
+      if (cost >= best.cost) break;
+      const whole = cost + Math.max(0, CLEAR - clearance(boxAt(at, width), routes)) * COST.near;
+      if (whole < best.cost) best = { at, cost: whole };
+    }
     spots.set(id, best.at);
     taken.push(boxAt(best.at, width));
   }

@@ -6,7 +6,7 @@ import type { Speech } from "../../i18n/texts.ts";
 import { placeLabels, widthOf } from "./labels.ts";
 import { type Box, curveBetween, drawn, type Layout, pathOf, placeStones, type Point, sample } from "./layout.ts";
 
-export interface Route { id: string; d: string; points: Point[]; length: number; flow: EdgeFlow; isAssumed: boolean; isProbed: boolean }
+export interface Route { id: string; d: string; points: Point[]; length: number; /** 바닥을 돌 밑으로 둥글게 밀어 넣을 끝. 속이 비치는 돌의 끝은 뺀다. */ caps: Point[]; flow: EdgeFlow; isAssumed: boolean; isProbed: boolean }
 export interface Volume { edge: string; text: string; at: Point; isFailing: boolean }
 export interface Stone { id: string; kind: string; box: Box; look: StoneLook; label: string }
 export interface Zone { id: string; box: Box; name: Point }
@@ -65,9 +65,14 @@ export function mapOf(snapshot: HomeSnapshot, width: number, height: number, spe
   // 자리를 모르는 공급자의 묶음은 그리지 않는다.
   const zones = groups.filter(({ provider }) => provider in layout.zones).map(({ id, provider }) => ({ id, provider, ...layout.zones[provider] }));
   const ways = waysOf(snapshot);
+  const lookFor = (id: string): StoneLook => {
+    const state = stateOf.get(id);
+    return state ? lookOf(state) : { mark: "unknown", hasTodo: false };
+  };
+  const isSolid = (id: string): boolean => lookFor(id).mark !== "unknown";
   const routes = ways.flatMap(({ edge, from, to, flow }): Route[] => {
     const curve = curveBetween(layout, from.id, to.id);
-    return curve ? [{ id: edge.id, d: pathOf(curve), ...sample(curve), flow, isAssumed: edge.evidence === "assumed", isProbed: from.kind === "client" && to.kind === "vercel.site" }] : [];
+    return curve ? [{ id: edge.id, d: pathOf(curve), ...sample(curve), caps: [...(isSolid(from.id) ? [curve[0]] : []), ...(isSolid(to.id) ? [curve[3]] : [])], flow, isAssumed: edge.evidence === "assumed", isProbed: from.kind === "client" && to.kind === "vercel.site" }] : [];
   });
   // 데이터베이스로 모이는 길은 좁아서 글자를 두지 않는다. 표에는 있다.
   const crowded = new Set(ways.filter(({ to }) => to.kind === "supabase.database").map(({ edge }) => edge.id));
@@ -77,9 +82,8 @@ export function mapOf(snapshot: HomeSnapshot, width: number, height: number, spe
     layout, zones, routes,
     stones: drawn(nodes).map(({ id, kind }) => {
       const state = stateOf.get(id);
-      const look: StoneLook = state ? lookOf(state) : { mark: "unknown", hasTodo: false };
       const label = state ? labelOf(state, speech) : `${speech.nameOf(id)}, ${speech.t("health.unknown")}`;
-      return { id, kind, box: layout.stones.get(id)!, look, label };
+      return { id, kind, box: layout.stones.get(id)!, look: lookFor(id), label };
     }),
     volumes: spoken.map(({ id, text, flow }) => ({ edge: id, text, at: spots.get(id)!, isFailing: flow.failing })),
   };

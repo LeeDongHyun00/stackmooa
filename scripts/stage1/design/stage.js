@@ -77,7 +77,12 @@ const ICONS = {
 const SAMPLES = 120;
 const SLOWEST_GAP_SEC = 4;
 const MIN_ERROR_SHARE = 0.12;
-const LABEL = { height: 16, away: 14, clear: 7 };
+/** 물길 바닥의 폭. 테두리(rim)가 바닥(bed)의 양옆으로 조금 나온다. */
+const BED = { rim: 23, bed: 20 };
+/** 돌의 옆면 높이. stage.css의 box-shadow와 같다. */
+const STONE_SIDE = 6;
+/** 글자는 바닥의 테두리 밖으로 3px 더 떨어진다. */
+const LABEL = { height: 16, away: 8 + BED.rim / 2 + 3, clear: BED.rim / 2 + 3 };
 
 /** 물길에서 상자까지의 가장 가까운 거리 */
 function clearance([x, y], halfWidth, routes) {
@@ -92,19 +97,26 @@ function clearance([x, y], halfWidth, routes) {
 function labelSpot(route, textWidth, routes, blocks, edges, bounds) {
   const half = textWidth / 2;
   const hits = (x, y, [left, top, right, bottom]) => x + half > left && x - half < right && y + 8 > top && y - 8 < bottom;
-  const options = Array.from({ length: 15 }, (_, i) => 0.15 + i * 0.05).flatMap((at) => {
+  const options = Array.from({ length: 29 }, (_, i) => 0.15 + i * 0.025).flatMap((at) => {
     const [x, y] = route.points[Math.round(at * SAMPLES)];
-    const rows = [0, 9, 18].flatMap((more) => [[x, y - LABEL.away - more, more / 4], [x, y + LABEL.away + more, 3 + more / 4]]);
-    return [...rows, [x + half + 11, y, 3], [x - half - 11, y, 3]].map(([cx, cy, cost]) => ({ x: cx, y: cy, cost: cost + Math.abs(at - 0.5) * 16 }));
+    const rows = [0, 6, 12, 18, 26].flatMap((more) => [[x, y - LABEL.away - more, more / 4], [x, y + LABEL.away + more, 3 + more / 4]]);
+    const sides = [0, 8].flatMap((more) => [[x + half + LABEL.clear + 1 + more, y, 3 + more / 4], [x - half - LABEL.clear - 1 - more, y, 3 + more / 4]]);
+    return [...rows, ...sides].map(([cx, cy, cost]) => ({ x: cx, y: cy, cost: cost + Math.abs(at - 0.5) * 16 }));
   });
   const scored = options.map((one) => {
     const outside = one.x - half < 0 || one.x + half > bounds.width || one.y < 8 || one.y > bounds.height - 8;
-    const near = clearance([one.x, one.y], half, routes);
     const blocked = blocks.filter((block) => hits(one.x, one.y, block)).length;
     const torn = edges.filter(([left, top, width, height]) => hits(one.x, one.y, [left - 7, top - 5, left + width + 7, top + height + 5]) && !(one.x - half > left + 4 && one.x + half < left + width - 4 && one.y - 8 > top + 2 && one.y + 8 < top + height - 2)).length;
-    return { ...one, cost: one.cost + (outside ? 500 : 0) + blocked * 300 + torn * 40 + Math.max(0, LABEL.clear - near) * 25 };
-  });
-  return scored.reduce((best, one) => (one.cost < best.cost ? one : best));
+    return { ...one, cost: one.cost + (outside ? 800 : 0) + blocked * 500 + torn * 40 };
+  }).sort((a, b) => a.cost - b.cost);
+  // 물길까지의 거리는 재는 데 오래 걸린다. 싼 값이 이미 가장 나은 자리를 넘으면 재지 않는다.
+  let best = { cost: Infinity };
+  for (const one of scored) {
+    if (one.cost >= best.cost) break;
+    const cost = one.cost + Math.max(0, LABEL.clear - clearance([one.x, one.y], half, routes)) * 25;
+    if (cost < best.cost) best = { ...one, cost };
+  }
+  return best;
 }
 
 /** 요청 수를 점 사이의 시간으로 바꾼다. 로그 눈금이라 급증해도 화면이 넘치지 않는다. */
@@ -140,6 +152,8 @@ class Stage {
     this.#size = `${this.#frame.clientWidth}x${this.#frame.clientHeight}`;
     Object.assign(this.element.style, { width: `${width}px`, height: `${height}px` });
     this.element.toggleAttribute("data-compact", compact);
+    // 다 보일 때는 자르지 않는다. 돌의 그림자가 틀 밖으로 조금 번진다.
+    this.#frame.toggleAttribute("data-scrolls", width > this.#frame.clientWidth || height > this.#frame.clientHeight);
     this.#canvas.width = Math.round(width * devicePixelRatio);
     this.#canvas.height = Math.round(height * devicePixelRatio);
     this.#context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
@@ -157,7 +171,7 @@ class Stage {
     const states = Object.fromEntries(expected.states.map((state) => [state.target, state]));
     this.#drawZones(topology.groups.filter((group) => this.#plan.zones[group.provider]));
     const flows = Object.fromEntries(expected.flows.map((flow) => [flow.edge, flow]));
-    this.#setRoutes(topology.edges.filter((edge) => present.has(edge.from) && present.has(edge.to)).map((edge) => ({ edge, flow: flows[edge.id], d: pathBetween(this.#plan, kind[edge.from], kind[edge.to]) })));
+    this.#setRoutes(topology.edges.filter((edge) => present.has(edge.from) && present.has(edge.to)).map((edge) => ({ edge, flow: flows[edge.id], d: pathBetween(this.#plan, kind[edge.from], kind[edge.to]) })), (id) => states[id].health !== "unknown");
     this.#stoneLayer.replaceChildren(...nodes.map((node) => this.#stone(node, states[node.id])), ...this.#volumes(nodes));
     if (focused) this.#stoneLayer.querySelector(`[data-node="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     const style = getComputedStyle(document.documentElement);
@@ -184,10 +198,14 @@ class Stage {
       h("b", {}, nodeName(node.id)), loud ? mark(state.health) : null, !loud && state.findingIds.length ? h("span", { class: "todo" }) : null);
   }
 
-  #setRoutes(routes) {
+  #setRoutes(routes, isSolid) {
     const before = Object.fromEntries(this.#routes.map((route) => [route.edge.id, route]));
     const paths = routes.map(({ edge, flow, d }) => h("svg:path", { d, class: ["route", edge.evidence === "assumed" && "assumed", flow.failing && "bad"].filter(Boolean).join(" ") }));
-    this.#routeLayer.replaceChildren(...paths);
+    // 바닥은 돌 밑으로 둥글게 밀어 넣는다. 속이 비치는 돌의 끝은 뺀다.
+    const caps = paths.flatMap((path, i) => [[routes[i].edge.from, 0], [routes[i].edge.to, path.getTotalLength()]].filter(([id]) => isSolid(id)).map(([, at]) => path.getPointAtLength(at)));
+    // 바닥은 한 묶음으로 옅게 한다. 하나씩 옅게 하면 겹친 곳이 진해진다.
+    const beds = Object.entries(BED).map(([part, wide]) => h("svg:g", { class: part, "stroke-width": wide }, routes.map(({ d }) => h("svg:path", { d })), caps.map(({ x, y }) => h("svg:circle", { cx: x, cy: y, r: wide / 2 }))));
+    this.#routeLayer.replaceChildren(h("svg:g", { class: "beds" }, beds), ...paths);
     this.#routes = routes.map((route, i) => {
       const length = paths[i].getTotalLength();
       const points = Array.from({ length: SAMPLES + 1 }, (_, n) => { const { x, y } = paths[i].getPointAtLength((length * n) / SAMPLES); return [x, y]; });
@@ -199,7 +217,7 @@ class Stage {
   #volumes(nodes) {
     const { places, sw, sh, zones, names, width, height } = this.#plan;
     this.#context.font = getComputedStyle(document.documentElement).getPropertyValue("--font-small").replace(/\/\S+/, " ") + getComputedStyle(document.body).fontFamily;
-    const stones = nodes.map((node) => places[node.kind]).map(([x, y]) => [x - sw / 2 - 6, y - sh / 2 - 5, x + sw / 2 + 6, y + sh / 2 + 5]);
+    const stones = nodes.map((node) => places[node.kind]).map(([x, y]) => [x - sw / 2 - 6, y - sh / 2 - 5, x + sw / 2 + 6, y + sh / 2 + STONE_SIDE + 5]);
     const titles = Object.values(names).map(([x, y]) => [x - 4, y - 2, x + 70, y + 22]);
     const blocks = [...stones, ...titles];
     return this.#routes.filter(({ edge }) => !edge.to.startsWith("database")).map((route) => {

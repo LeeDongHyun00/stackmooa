@@ -9,7 +9,10 @@ export function useSize(frame: RefObject<HTMLElement | null>): Size {
     const element = frame.current;
     if (!element) return undefined;
     const measure = (): void => {
-      const { clientWidth: width, clientHeight: height } = element;
+      // 그림자가 번질 여백(padding)은 그림의 자리가 아니다.
+      const { paddingLeft, paddingBottom } = getComputedStyle(element);
+      const width = Math.max(0, element.clientWidth - (parseFloat(paddingLeft) || 0));
+      const height = Math.max(0, element.clientHeight - (parseFloat(paddingBottom) || 0));
       setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
     };
     measure();

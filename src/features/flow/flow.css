@@ -1,16 +1,21 @@
-/* 흐름도. 자리는 layout.ts와 labels.ts가 정하고 여기서는 모양만 정한다.
-   돌의 두께와 물길의 바닥은 아직 고르지 않았다. 고르면 토큰에 --stone-depth(box-shadow), --route-bed(색), --route-bed-width를 더하기만 하면 된다. */
+/* 흐름도. 자리는 layout.ts와 labels.ts가 정하고 여기서는 모양만 정한다. */
 .flow-map { --flow-drop: var(--water); --flow-drop-failed: var(--critical); position: relative; display: flex; flex-direction: column; height: 100%; container-type: inline-size; }
-.flow-frame { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+/* 왼쪽과 아래의 여백은 돌의 그림자가 잘리지 않게 둔 것이다. */
+.flow-frame { flex: 1; min-width: 0; min-height: 0; margin: 0 0 -16px -16px; padding: 0 0 16px 16px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
 .flow-map:focus-visible { outline-offset: -3px; }
-.flow-stage { position: relative; overflow: hidden; }
+.flow-stage { position: relative; }
 .flow-routes, .flow-water { position: absolute; inset: 0; pointer-events: none; }
 .flow-water { width: 100%; height: 100%; }
 
 .flow-zone { position: absolute; border-radius: var(--radius-zone); background: var(--zone); }
 .flow-zone-name { position: absolute; font: var(--font-label) var(--font-family); white-space: nowrap; }
 
-.flow-bed { fill: none; stroke: var(--route-bed, transparent); stroke-width: var(--route-bed-width, 0); }
+/* 정상인 물길은 배경처럼 물러나고 문제가 난 길과 돌이 먼저 보이게 옅게 둔다. 멈춘 그림이라 점이 움직여도 다시 그리지 않는다. */
+.flow-beds { opacity: .34; }
+.flow-beds path { fill: none; }
+.flow-beds circle { stroke: none; }
+.flow-rim { fill: var(--bed-rim); stroke: var(--bed-rim); }
+.flow-bed { fill: var(--bed); stroke: var(--bed); }
 .flow-route { fill: none; stroke: var(--route); stroke-width: 2; }
 /* 점선은 짐작한 연결에만 쓴다. */
 .flow-route[data-assumed="true"] { stroke-dasharray: 3 7; stroke-linecap: round; }
@@ -18,14 +23,14 @@
 .flow-volume { position: absolute; transform: translate(-50%, -50%); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
 .flow-volume[data-failing="true"] { color: var(--critical); font-weight: 700; }
 
-.flow-stone { --flow-ring: 0 0 #0000; position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 10px; border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: var(--flow-ring), var(--stone-depth, 0 0 #0000); font: var(--font-label) var(--font-family); white-space: nowrap; cursor: pointer; }
+.flow-stone { --flow-ring: 0 0 #0000; --flow-side: 0 6px 0 var(--stone-side); --flow-shade: 0 15px 20px var(--stone-shade); position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 10px; border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: var(--flow-side), var(--flow-ring), var(--flow-shade); font: var(--font-label) var(--font-family); white-space: nowrap; cursor: pointer; }
 .flow-stone:hover, .flow-stone[data-picked="true"] { border-color: var(--ink-soft); }
 .flow-stone[data-health="info"] { border-color: var(--info); }
 .flow-stone[data-health="warning"] { border-color: var(--warning); }
 .flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); border-color: var(--critical); }
 /* Safari 16.1까지는 color-mix를 모른다. */
 @supports not (color: color-mix(in srgb, red 20%, transparent)) { .flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px var(--edge-critical); } }
-.flow-stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; }
+.flow-stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; box-shadow: none; }
 /* 왼쪽 돌은 틀의 끝에서 3px 떨어져 있다. 초점의 테두리가 잘리지 않게 돌에 붙인다. */
 .flow-stone:focus-visible { outline-offset: 0; border-radius: var(--radius-stone); }
 .flow-stone .mark { position: absolute; right: -8px; top: -9px; width: 25px; height: 25px; }
@@ -64,6 +69,8 @@
 @media (forced-colors: active) {
   .flow-map { --flow-drop: CanvasText; --flow-drop-failed: Highlight; }
   .flow-zone { border: 1px solid CanvasText; }
+  /* 바닥의 테두리가 길로 읽히지 않게 지운다. */
+  .flow-beds { display: none; }
   .flow-route { stroke: CanvasText; }
   .flow-route[data-failing="true"] { stroke: Highlight; stroke-width: 4; }
   .flow-todo { forced-color-adjust: none; background: ButtonText; }

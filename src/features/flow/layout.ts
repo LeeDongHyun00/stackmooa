@@ -106,6 +106,11 @@ export function curveBetween({ stones, kinds }: Layout, from: string, to: string
 
 export const pathOf = ([a, b, c, d]: Curve): string => `M${a.join(" ")} C ${b.join(" ")}, ${c.join(" ")}, ${d.join(" ")}`;
 
+/** 물길 바닥의 폭. 테두리(rim)가 바닥(bed)의 양옆으로 조금 나온다. */
+export const BED = { rim: 23, bed: 20 } as const;
+/** 돌의 옆면 높이. flow.css의 box-shadow와 같다. */
+export const STONE_SIDE = 6;
+
 /** 물길 하나에서 뽑는 점의 수. 흐르는 점은 이 자리들 사이를 지난다. */
 export const SAMPLES = 120;
 const FINE = 480;
