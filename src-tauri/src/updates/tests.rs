@@ -75,20 +75,30 @@ fn says_the_network_is_down_only_when_nothing_answers() {
     assert_eq!((error.code, error.message.key.as_str()), (ErrorCode::NetworkDown, "error.update_server_unreachable"));
 }
 
-/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류
+/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류. 시계는 시험이 돌린다. 진짜 시간을 재면 바쁜 PC에서는 앞부분이 오기 전에 시간이 다 될 수 있다.
 fn stalled(sent: &'static str) -> AppError {
+    const LIMIT: Duration = Duration::from_secs(60);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         std::io::Write::write_all(&mut stream, sent.as_bytes()).unwrap();
-        std::thread::sleep(Duration::from_secs(5));
+        // 받는 쪽이 끊을 때까지 이어 둔다. 끊는 모양은 시험의 결과와 상관없다.
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
     });
     let ask = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_millis(300)).build()?;
-        client.get(address).send().await?.bytes().await
+        let request = reqwest::Client::builder().timeout(LIMIT).build()?.get(address);
+        if sent.is_empty() {
+            // 멈춘 시계는 기다릴 일만 남으면 다음 시각으로 건너뛴다.
+            tokio::time::pause();
+        }
+        let answer = request.send().await?;
+        tokio::time::pause();
+        tokio::time::advance(LIMIT).await;
+        answer.bytes().await
     };
-    AppError::from(tauri_plugin_updater::Error::Reqwest(block(ask).unwrap_err()))
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    AppError::from(tauri_plugin_updater::Error::Reqwest(runtime.block_on(ask).unwrap_err()))
 }
 
 #[test]
