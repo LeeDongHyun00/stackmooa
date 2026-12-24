@@ -175,7 +175,7 @@ fn the_app_registers_exactly_the_commands_it_may_be_asked_for() {
 
 /// 데모에서는 밖으로 보내지 않는다(DM-4). 없는 명령은 부를 수 없다.
 #[test]
-fn nothing_that_sends_data_out_is_registered_yet() {
+fn the_alert_test_and_the_ai_question_are_not_registered_yet() {
     for name in ["alert_channel_test", "ai_ask"] {
         assert!(commands(&ts_rs::Config::default()).iter().any(|one| one.name == name), "계약에서 이름이 바뀌었다: {name}");
         assert!(!COMMAND_NAMES.contains(&name) && !APP.contains(name), "{name}");

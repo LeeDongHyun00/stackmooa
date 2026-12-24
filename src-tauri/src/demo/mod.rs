@@ -103,10 +103,11 @@ pub mod tests {
     #[test]
     fn an_unknown_scene_is_not_found_and_leaves_the_screen_alone() {
         let feed = Feed::default();
+        start(&feed, "normal").unwrap();
         for id in ["", "nothing", "../normal", "NORMAL"] {
             assert_eq!(start(&feed, id).unwrap_err().code, ErrorCode::NotFound, "{id}");
+            assert!(feed.subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))), "{id}");
         }
-        assert!(!feed.subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))));
     }
 
     #[test]
