@@ -161,7 +161,7 @@ class Stage {
     this.#stoneLayer.replaceChildren(...nodes.map((node) => this.#stone(node, states[node.id])), ...this.#volumes(nodes));
     if (focused) this.#stoneLayer.querySelector(`[data-node="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     const style = getComputedStyle(document.documentElement);
-    this.#colors = { water: style.getPropertyValue("--water"), critical: style.getPropertyValue("--critical") };
+    this.#colors = { water: style.getPropertyValue("--water"), critical: style.getPropertyValue("--critical"), quiet: style.getPropertyValue("--ink-soft") };
     if (isStill()) { this.stop(); this.#drawStill(); } else this.start();
   }
 
@@ -236,7 +236,7 @@ class Stage {
   #advance(route, passed) {
     route.wait -= passed;
     if (route.gap && route.wait <= 0) {
-      const share = route.flow.failing ? Math.max(MIN_ERROR_SHARE, route.flow.errorRatio) : 0;
+      const share = route.flow.failing ? Math.max(MIN_ERROR_SHARE, route.flow.errorRatio) : (route.flow.errorRatio ?? 0);
       route.drops.push({ at: 0, failed: this.#random() < share });
       route.wait = route.gap * (0.6 + this.#random() * 0.8);
     }
@@ -248,11 +248,13 @@ class Stage {
     const [x, y] = route.points[Math.round(at * SAMPLES)];
     const context = this.#context;
     context.globalAlpha = Math.min(1, at * 8, (1 - at) * 8);
+    // 몇 건 안 되거나 드문 실패는 속이 빈 마름모로 조용히 그린다.
+    const isQuiet = failed && !route.flow.failing;
     context.fillStyle = failed ? this.#colors.critical : this.#colors.water;
     context.beginPath();
     if (failed) { context.moveTo(x, y - 7); context.lineTo(x + 7, y); context.lineTo(x, y + 7); context.lineTo(x - 7, y); context.closePath(); }
     else context.arc(x, y, 4.2, 0, Math.PI * 2);
-    context.fill();
+    if (isQuiet) { context.strokeStyle = this.#colors.quiet; context.lineWidth = 2; context.stroke(); } else context.fill();
     context.globalAlpha = 1;
   }
 
@@ -275,7 +277,7 @@ class Stage {
     for (const route of this.#routes) {
       if (!route.gap) continue;
       const amount = Math.max(1, Math.min(9, Math.round(2.4 / route.gap)));
-      const failed = route.flow.failing ? Math.max(1, Math.round(amount * route.flow.errorRatio)) : 0;
+      const failed = route.flow.errorRatio ? Math.max(1, Math.round(amount * route.flow.errorRatio)) : 0;
       for (let i = 0; i < amount; i += 1) this.#drop(route, { at: (i + 0.8) / (amount + 0.6), failed: i < failed });
     }
   }
@@ -289,6 +291,7 @@ function legend() {
   return h("ul", { class: "legend" },
     item(sample(dot(5), dot(14), dot(23)), "ui.legend_volume"), item(sample(h("svg:path", { d: "M3 6h12", stroke: "var(--water)", "stroke-width": 1.8, "stroke-linecap": "round" }), dot(21)), "ui.legend_speed"),
     item(sample(h("svg:path", { d: "M17 0 23 6 17 12 11 6Z", fill: "var(--critical)" })), "ui.legend_error"),
+    item(sample(h("svg:path", { d: "M17 1.5 21.5 6 17 10.5 12.5 6Z", fill: "none", stroke: "var(--ink-soft)", "stroke-width": 1.8 })), "ui.legend_few_errors"),
     item(sample(h("svg:circle", { cx: 17, cy: 6, r: 4.6, fill: "none", stroke: "var(--water)", "stroke-width": 1.8 })), "ui.legend_probe"),
     item(sample(h("svg:path", { d: "M2 6h30", stroke: "var(--ink-soft)", "stroke-width": 2, "stroke-dasharray": "2 6", "stroke-linecap": "round" })), "ui.legend_assumed"));
 }

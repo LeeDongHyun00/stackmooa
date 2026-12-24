@@ -15,6 +15,8 @@ const RECENT_STEP = 300;
 const FINE_SEC = 900;
 /** 평소에도 드물게 나는 5xx의 몫 */
 const RARE = 0.0003;
+/** 요청이 늘 때 로그인은 늘어난 몫의 이만큼만 따라 는다. */
+const SIGN_INS_FOLLOW = 0.15;
 
 export const NODE = {
   client: "client", site: "site@r1", functions: "functions@r1", api: "data_api@r2", auth: "auth@r2", storage: "storage@r2",
@@ -31,19 +33,32 @@ export function iso(time: number): IsoTime {
   return new Date(time * 1000).toISOString().replace(".000Z", "Z");
 }
 
+/** 한 값이거나, 단계가 시작되고 몇 분 뒤에 얼마인지. 점 사이는 고르게 이어진다. */
+export type Level = number | [minute: number, value: number][];
+
+function levelAt(level: Level | undefined, usual: number, minute: number): number {
+  if (level === undefined) return usual;
+  if (typeof level === "number") return level;
+  const next = level.findIndex(([at]) => at > minute);
+  if (next < 0) return level.at(-1)![1];
+  if (next === 0) return level[0]![1];
+  const [[from, before], [to, after]] = [level[next - 1]!, level[next]!];
+  return before + ((after - before) * (minute - from)) / (to - from);
+}
+
 /** 이 단계 동안 서비스가 어떤 상태인지. 적지 않은 것은 평소와 같다. */
 export interface Mood {
   /** 평소의 몇 배로 요청이 오는가 */
-  volume?: number;
+  volume?: Level;
   functionErrorRatio?: number;
   /** 분당 504 응답 수 */
-  timeoutsPerMin?: number;
+  timeoutsPerMin?: Level;
   /** 분당 DB가 막은 중복 저장 수 */
-  duplicatesPerMin?: number;
+  duplicatesPerMin?: Level;
   /** 분당 몇 초 안에 반복된 저장 요청 수 */
-  repeatsPerMin?: number;
-  apiLatencyMs?: number;
-  connectionRatio?: number;
+  repeatsPerMin?: Level;
+  apiLatencyMs?: Level;
+  connectionRatio?: Level;
 }
 
 export function topology(): TopologyUpdate {
@@ -107,33 +122,35 @@ export class DemoData {
   /** [from, to) 구간의 지표를 stepSec 간격으로 만든다. */
   span(from: number, to: number, stepSec: number, mood: Mood = {}): MetricSeries[] {
     const times = Array.from({ length: Math.round((to - from) / stepSec) }, (_, i) => from + i * stepSec);
-    const perMin = (rate: number) => times.map((time) => this.#count((rate * this.#scale * this.#dayShape(time) * (mood.volume ?? 1) * stepSec) / 60));
+    const along = (level: Level | undefined, usual: number) => times.map((time) => levelAt(level, usual, (time - from) / 60));
+    const volume = along(mood.volume, 1);
+    const perMin = (rate: number) => times.map((time, i) => this.#count((rate * this.#scale * this.#dayShape(time) * volume[i]! * stepSec) / 60));
     /** 같은 수가 분마다 오지 않는다. 몰리는 분과 없는 분이 있다. */
-    const uneven = (rate: number) => times.map(() => (rate ? this.#count((rate * stepSec * this.#random() * 2) / 60) : 0));
-    const fixed = (rate: number) => times.map(() => this.#count((rate * stepSec) / 60));
+    const uneven = (rates: number[]) => rates.map((rate) => (rate ? this.#count((rate * stepSec * this.#random() * 2) / 60) : 0));
+    const fixed = (rates: number[]) => rates.map((rate) => this.#count((rate * stepSec) / 60));
     const ratio = (base: number[], share: number) => base.map((value) => Math.min(value, this.#count(value * share)));
     const add = (...lists: number[][]) => lists[0]!.map((_, i) => lists.reduce((sum, list) => sum + list[i]!, 0));
-    const gauge = (value: number, spread?: number) => times.map(() => this.#near(value, spread));
+    const gauge = (value: number | number[], spread?: number) => times.map((_, i) => this.#near(typeof value === "number" ? value : value[i]!, spread));
     // count는 칸의 시작, gauge는 잰 시각을 적는다. 그래서 gauge의 첫 시각이 한 칸 늦다.
     const series = (metric: string, target: string, values: (number | null)[], kind: "count" | "gauge", dims?: Record<string, string>): MetricSeries =>
       ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(kind === "count" ? from : from + stepSec), stepSec, values, quality: "measured" });
 
     const functions = perMin(12);
     const [fromServer, browserToApi] = [perMin(10), perMin(8)];
-    // 함수가 불리지 않은 칸에는 함수가 보내는 요청도 없다.
-    const serverToApi = fromServer.map((value, i) => (functions[i] ? value : 0));
-    // 로그인은 요청이 몰려도 그만큼 늘지 않는다.
-    const auth = times.map((time) => this.#count((3 * this.#scale * this.#dayShape(time) * Math.min(mood.volume ?? 1, 1.2) * stepSec) / 60));
+    // 함수가 불리지 않은 칸에는 함수가 보내는 요청도 없고, 실패한 함수는 DB까지 가지 못한다.
+    const serverToApi = fromServer.map((value, i) => (functions[i] ? Math.round(value * (1 - (mood.functionErrorRatio ?? 0))) : 0));
+    // 로그인은 요청이 몰리면 따라 늘지만 그만큼은 아니다. 이미 로그인한 사람이 더 많이 누른다.
+    const auth = times.map((time, i) => this.#count((3 * this.#scale * this.#dayShape(time) * (1 + (volume[i]! - 1) * SIGN_INS_FOLLOW) * stepSec) / 60));
     const storage = perMin(4);
-    const timeouts = uneven(mood.timeoutsPerMin ?? 0);
+    const timeouts = uneven(along(mood.timeoutsPerMin, 0));
     const functionErrors = add(ratio(functions, mood.functionErrorRatio ?? RARE), timeouts).map((value, i) => Math.min(value, functions[i]!));
     const [serverErrors, browserErrors] = [ratio(serverToApi, RARE), ratio(browserToApi, RARE)];
     const zero = times.map(() => 0);
-    const duplicates = fixed(mood.duplicatesPerMin ?? 0);
+    const duplicates = fixed(along(mood.duplicatesPerMin, 0));
     const api = NODE.api;
     const toApi = add(serverToApi, browserToApi);
     // 요청이 없던 칸에는 잰 응답 시간도 없다.
-    const latency = gauge(mood.apiLatencyMs ?? 140, 0.15).map((value, i) => (toApi[i] ? value : null));
+    const latency = gauge(along(mood.apiLatencyMs, 140), 0.15).map((value, i) => (toApi[i] ? value : null));
     return [
       series("http.requests", NODE.functions, functions, "count"), series("http.server_errors", NODE.functions, functionErrors, "count"), series("http.timeouts", NODE.functions, timeouts, "count"),
       series("http.requests", EDGE.serverToApi, serverToApi, "count"), series("http.server_errors", EDGE.serverToApi, serverErrors, "count"),
@@ -143,11 +160,11 @@ export class DemoData {
       series("http.requests", EDGE.toAuth, auth, "count"), series("http.requests", NODE.auth, auth, "count"), series("http.server_errors", NODE.auth, zero, "count"),
       series("http.rate_limited", NODE.auth, zero, "count"), series("auth.login_failures", NODE.auth, ratio(auth, 0.05), "count"), series("auth.token_refreshes", NODE.auth, ratio(auth, 0.5), "count"),
       series("http.requests", EDGE.toStorage, storage, "count"), series("http.requests", NODE.storage, storage, "count"), series("http.server_errors", NODE.storage, zero, "count"),
-      series("repeat.after_timeout", NODE.functions, fixed((mood.timeoutsPerMin ?? 0) * 0.7), "count"), series("repeat.same_posts", api, fixed(mood.repeatsPerMin ?? 0), "count"),
+      series("repeat.after_timeout", NODE.functions, fixed(along(mood.timeoutsPerMin, 0).map((rate) => rate * 0.7)), "count"), series("repeat.same_posts", api, fixed(along(mood.repeatsPerMin, 0)), "count"),
       series("db.errors", NODE.database, duplicates, "count"),
       ...(mood.duplicatesPerMin ? [series("db.errors", NODE.database, duplicates, "count", { sqlstate: "23505", constraint: "orders_request_key" })] : []),
-      series("db.commits", NODE.database, perMin(30), "count"), series("db.connection_ratio", NODE.database, gauge(mood.connectionRatio ?? 0.22, 0.05), "gauge"),
-      series("host.cpu_ratio", NODE.database, gauge(0.1 + 0.02 * (mood.volume ?? 1)), "gauge"), series("host.memory_free_ratio", NODE.database, gauge(0.46, 0.03), "gauge"),
+      series("db.commits", NODE.database, perMin(30), "count"), series("db.connection_ratio", NODE.database, gauge(along(mood.connectionRatio, 0.22), 0.05), "gauge"),
+      series("host.cpu_ratio", NODE.database, gauge(volume.map((times) => 0.025 + Math.min(1, this.#scale) * (0.075 + 0.02 * times))), "gauge"), series("host.memory_free_ratio", NODE.database, gauge(0.46, 0.03), "gauge"),
       series("host.io_busy_ratio", NODE.database, gauge(0.05), "gauge"), series("db.size_bytes", NODE.database, times.map(() => 188743680), "gauge"),
       // DB가 막은 중복 저장(23505)을 Data API는 409로 답한다.
       ...[NODE.functions, NODE.api, NODE.auth, NODE.storage].map((target) => series("http.client_errors", target, target === api ? duplicates.map((value, i) => Math.min(value, toApi[i]!)) : zero, "count")),
@@ -275,7 +292,7 @@ export function baseline(registry: ItemRegistry, at: number, free: boolean): Ing
   return [
     topology(),
     ...coverage(registry, at, free),
-    fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", seen), fact("vercel.plan", VERCEL, "hobby", seen), fact("vercel.has_functions", VERCEL, true, seen),
+    fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", seen), fact("vercel.plan", VERCEL, "pro", seen), fact("vercel.has_functions", VERCEL, true, seen),
     fact("supabase.has_edge_functions", SUPABASE, false, seen), fact("db.read_only", NODE.database, false, seen), fact("dns.status", NODE.site, "ok", seen),
     fact("tls.problem", NODE.site, null, seen), fact("probe.failure", NODE.site, null, seen),
     gaugeNow("tls.days_left", NODE.site, 67, at - HOUR / 2, HOUR), gaugeNow("disk.used_ratio", NODE.database, 0.19, seen),

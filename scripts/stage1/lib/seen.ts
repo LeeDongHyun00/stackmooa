@@ -12,7 +12,7 @@ const PROBE_SEC = 120;
 const CONTROL_SEC = 300;
 /** 1시간에 이만큼도 안 오는 곳은 한 시간만 봐서는 실패가 끝났는지 알 수 없다. */
 const FEW_AN_HOUR = 60;
-const LONG_SEC = 12 * HOUR_SEC;
+export const LONG_SEC = 12 * HOUR_SEC;
 /** 앞의 비율로 계속 실패했다면 이만큼은 더 봤어야 할 때까지 성공이 이어져야 끝난 것으로 본다. */
 const MISSED_TO_END = 4;
 

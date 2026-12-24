@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageUpdate, IngestItem } from "../../docs/stage1/contracts/ingest.ts";
-import type { Finding, TargetState } from "../../docs/stage1/contracts/screen.ts";
+import type { EdgeFlow, Finding, TargetState } from "../../docs/stage1/contracts/screen.ts";
 import { cardOf } from "./lib/card.ts";
 import { advisor, fact, SUPABASE, NODE, VERCEL } from "./lib/demo-data.ts";
 import { visibleFindings } from "./lib/engine.ts";
@@ -12,8 +12,8 @@ import { flowOf, headlineOf } from "./lib/home.ts";
 import { countsOf, learningDaysLeft } from "./lib/monitor.ts";
 import { lookBack } from "./lib/off-gap.ts";
 import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
-import { remember, type Steps } from "./lib/steps.ts";
-import { unreadEntries, unreadTimes } from "./lib/unread.ts";
+import { atItsWorst, remember, type Steps } from "./lib/steps.ts";
+import { rememberUnread, unreadEntries, unreadTimes, type Unread } from "./lib/unread.ts";
 import {
   CLIENT, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, HOUR, play, quiet, randomTraffic, say, SITE, stamp, timeOf, traffic, worldOf,
   type Moment, type Setup, type Traffic,
@@ -467,7 +467,7 @@ function screenAt(world: World, from: number, minute: number) {
   const { moments, state } = play(world, from, minute);
   const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) };
   const last = moments.at(-1)!;
-  const flows = world.topology.edges.map((edge) => flowOf(input, edge));
+  const flows = world.topology.edges.map((edge) => flowOf(input, edge, last.states));
   return { ...last, input, state, flows, card: (target: string) => cardOf(input, state, target) };
 }
 const cut = (load: Traffic, from: number, until: number): Traffic => (minute) => (minute >= from && minute < until ? null : load(minute));
@@ -501,6 +501,69 @@ test("no requests is not a failure rate of zero", () => {
   const { flows } = screenAt(steadyWorld({ functions: quiet, api: quiet }), 0, 30);
   const flow = flows.find((one) => one.edge === `${SITE}>${FUNCTIONS}`)!;
   assert.deepEqual([flow.perMinute, flow.errorRatio, flow.latencyMs], [0, null, null]);
+});
+
+/** Requests every minute, and a failure at each of the given minutes. */
+const failingAt = (perHour: number, minutes: number[]): Traffic => (minute) => ({ ...traffic(perHour)(minute)!, errors: minutes.includes(minute) ? 1 : 0 });
+const streamTo = ({ flows }: { flows: EdgeFlow[] }) => flows.find((one) => one.edge === `${SITE}>${FUNCTIONS}`)!;
+
+test("a stream is painted for three failures or a firing place, not for one or two", () => {
+  const paint = (minutes: number[]) => streamTo(screenAt(steadyWorld({ functions: failingAt(60, minutes) }), 0, 30));
+  for (const minutes of [[28], [27, 28]]) {
+    const flow = paint(minutes);
+    assert.ok(flow.errorRatio! >= 0.2, "the failures stay in the ratio");
+    assert.equal(flow.failing, false);
+  }
+  assert.equal(paint([26, 27, 28]).failing, true);
+  const { input, states } = screenAt(steadyWorld({ functions: failingAt(60, [28]) }), 0, 30);
+  const edge = input.world.topology.edges.find((one) => one.id === `${SITE}>${FUNCTIONS}`)!;
+  const firing = (target: string) => states.map((one) => (one.target === target ? { ...one, verdict: "firing" as const } : one));
+  assert.equal(flowOf(input, edge, firing(FUNCTIONS)).failing, true);
+  assert.equal(flowOf(input, edge, firing(DATA_API)).failing, false, "another place's problem does not paint this stream");
+});
+
+test("one or two failures are given as a number, not called no problem", () => {
+  const lineWith = (minutes: number[]) => lineOf(play(steadyWorld({ functions: failingAt(720, minutes) }), 0, 30).moments.at(-1)!, FUNCTIONS);
+  assert.deepEqual(lineWith([10]), { key: "summary.requests_failed", params: { count: { type: "count", value: 720 }, failed: { type: "count", value: 1 } } });
+  assert.equal(lineWith([]).key, "summary.requests");
+  // A failure seen only on the stream that comes in is told too.
+  const onEdge = [count("http.requests", `${SITE}>${FUNCTIONS}`, -240, Array(280).fill(12)), count("http.server_errors", `${SITE}>${FUNCTIONS}`, -240, Array.from({ length: 280 }, (_, i) => (i === 250 ? 1 : 0)))];
+  assert.equal(lineOf(play(steadyWorld({ more: onEdge }), 0, 30).moments.at(-1)!, FUNCTIONS).params!["failed"]?.type, "count");
+});
+
+test("the headline says how many of the few requests failed", () => {
+  for (const minutes of [[25], [5, 25]]) {
+    const { input, findings, states } = screenAt(worldOf({ from: -240, to: 60, functions: (minute) => ({ requests: minute % 30 === 25 || minute === 5 ? 1 : 0, errors: minutes.includes(minute) ? 1 : 0 }), api: traffic(2) }), 0, 30);
+    const { detail } = headlineOf(input, findings, states);
+    assert.deepEqual([detail?.key, detail?.params?.failed], ["headline.failing_few_where", { type: "count", value: minutes.length }]);
+  }
+});
+
+test("ten requests are needed to call a place fine, and three failures to call it failing", () => {
+  const verdictOf = (requests: number, errors: number) => {
+    const load: Traffic = (minute) => ({ requests: minute > 30 - requests && minute <= 30 ? 1 : 0, errors: minute > 30 - errors && minute <= 30 ? 1 : 0 });
+    return play(worldOf({ from: -240, to: 60, functions: load }), 0, 31).moments.at(-1)!.states.find((one) => one.target === FUNCTIONS)!.verdict;
+  };
+  assert.equal(verdictOf(9, 0), "insufficient");
+  assert.equal(verdictOf(10, 0), "clear");
+  assert.equal(verdictOf(4, 4), "firing", "fewer than ten requests still raise an alarm");
+});
+
+test("a group looks like the worst problem inside it", () => {
+  const { states } = screenAt(steadyWorld({ functions: phases(720, [[-240, 0], [0, 0.5]]) }), 0, 60);
+  const of = (target: string) => { const { verdict, health, summary } = states.find((one) => one.target === target)!; return { verdict, health, summary }; };
+  assert.equal(of(VERCEL).verdict, "firing");
+  assert.notEqual(of(VERCEL).health, "ok");
+  assert.deepEqual(of(VERCEL), of(FUNCTIONS));
+});
+
+test("something to take care of does not hide a problem inside the group", () => {
+  const more = [fact("supabase.plan", SUPABASE, "free", timeOf(-200)), fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", timeOf(-200))];
+  const { states, findings } = screenAt(steadyWorld({ api: phases(1080, [[-240, 0], [0, 0.5]]), more }), 0, 60);
+  const group = states.find((one) => one.target === SUPABASE)!;
+  const part = states.find((one) => one.target === DATA_API)!;
+  assert.ok(findings.length > 0 && part.verdict === "firing");
+  assert.deepEqual([group.health, group.summary], [part.health, part.summary]);
 });
 
 test("a headline that cannot judge still counts the things to take care of", () => {
@@ -547,6 +610,45 @@ test("the timeline shows when a place could not be read, once per outage", () =>
   assert.deepEqual(unreadEntries(now.input).map((one) => [one.message.key, one.endAt]), [["event.unread_now", null]]);
 });
 
+test("the timeline tells what was filled in later from what never was", () => {
+  // Both places stop at minute 20. At minute 36 they can be read again, and the logs of some of them are read back.
+  const during = steadyWorld({ functions: cut(traffic(720), 20, 400), api: cut(traffic(1080), 20, 400) });
+  const outages = rememberUnread([], screenAt(blocked(during, ["SB-4", "AP-4"], "timeout", 20), 0, 35).input);
+  assert.deepEqual(outages.map((one) => [one.target, one.to]).toSorted(), [[DATA_API, null], [FUNCTIONS, null]].toSorted());
+  const linesAfter = (setup: Partial<Setup>, known: Unread[] = outages) => {
+    const [back, later] = [37, 40].map((minute) => screenAt(steadyWorld(setup), 0, minute).input);
+    return unreadEntries(later!, rememberUnread(rememberUnread(known, back!), later!)).map((one) => one.message);
+  };
+  const [some, ...others] = linesAfter({ api: cut(traffic(1080), 20, 36) });
+  assert.deepEqual([some!.key, some!.params!["filled"], some!.params!["node"], others.length], ["event.unread_rest_filled", { type: "count", value: 1 }, { type: "node", value: DATA_API }, 0]);
+  // While the other place still cannot be read, the filled one gets a line of its own.
+  const open = screenAt(blocked(steadyWorld({ api: cut(traffic(1080), 20, 400) }), ["SB-4"], "timeout", 20), 0, 40).input;
+  assert.deepEqual(unreadEntries(open, rememberUnread(outages, open)).map((one) => one.message.key).toSorted(), ["event.unread_filled", "event.unread_now"]);
+  assert.deepEqual(linesAfter({}).map((one) => one.key), ["event.unread_filled_many"], "the line that was shown does not vanish");
+  assert.deepEqual(linesAfter({}, outages.slice(0, 1)).map((one) => one.key), ["event.unread_filled"]);
+  assert.deepEqual(linesAfter({}, []), []);
+});
+
+test("nothing is called filled in before it was read, and one place is counted once", () => {
+  const api = cut(traffic(1080), 20, 400);
+  const at = (minute: number, isBlocked: boolean) => {
+    const world = steadyWorld({ api });
+    return screenAt(isBlocked ? blocked(world, ["SB-4"], "timeout", 20) : world, 0, minute).input;
+  };
+  const known = rememberUnread([], at(30, true));
+  // It answers again, but no value has come yet.
+  const answered = { ...at(32, false), world: { ...at(32, true).world, coverage: at(10, false).world.coverage.map((row) => ({ ...row, lastSuccessAt: stamp(32) })) } };
+  const waiting = rememberUnread(known, answered);
+  assert.deepEqual(unreadEntries(answered, waiting).map((one) => [one.message.key, seconds(one.at)]), [["event.unread", timeOf(20)]]);
+  const again = rememberUnread(rememberUnread(waiting, at(34, true)), at(35, true));
+  assert.deepEqual(again.map((one) => [one.target, one.from, one.to]), [[DATA_API, timeOf(20), null]], "a second try is the same outage");
+  const full = screenAt(steadyWorld(), 0, 60).input;
+  const after = rememberUnread(again, full);
+  assert.deepEqual(unreadEntries(full, after).map((one) => one.message.key), ["event.unread_filled"]);
+  const gone = { ...full, world: { ...full.world, topology: { ...full.world.topology, nodes: full.world.topology.nodes.map((one) => (one.id === DATA_API ? { ...one, presence: "absent" as const } : one)) } } };
+  assert.deepEqual(unreadEntries(gone, after), [], "a place that left the map is not mentioned");
+});
+
 test("time the app was closed is told once, not again as unread", () => {
   const off: IngestItem = { type: "event", id: "gap-1", kind: "monitor.gap", itemId: null, confidence: "confirmed", target: CLIENT, at: stamp(10), endAt: stamp(26), severity: "info", message: { key: "headline.off_gap" }, sourceId: "gap-1" };
   const world = steadyWorld({ functions: cut(traffic(720), 10, 26), more: [off] });
@@ -565,8 +667,24 @@ test("a timeline entry says what was true at its time, and a rise gets its own e
   assert.deepEqual(lines.map((one) => one.severity), ["warning", "critical"]);
   assert.equal(lines[0]!.at, finding.startedAt);
   assert.ok(seconds(lines[1]!.at) >= timeOf(40), "the rise is told when it happened");
-  assert.equal(lines[1]!.message.key, "event.finding.worse");
+  assert.equal(lines[1]!.message.key, "event.finding.now_critical", "the same title says which level it rose to");
   assert.ok(visibleFindings({ ...engine, world }, {}).length === 0);
+});
+
+test("a rise with a new title shows the new title", () => {
+  const finding = { id: "a", ruleId: "r", status: "open", severity: "critical", peakSeverity: "critical", startedAt: stamp(0), updatedAt: stamp(5), targets: [DATA_API], title: { key: "two" } } as unknown as Finding;
+  const steps: Steps = { [`a@${stamp(0)}`]: [{ at: stamp(0), severity: "warning", title: { key: "one" } }, { at: stamp(5), severity: "critical", title: { key: "two" } }] };
+  assert.ok(timelineOf(steadyWorld(), [finding], timeOf(10), { steps }).some((one) => one.message.key === "event.finding.worse"));
+});
+
+test("a finished problem is remembered by its highest number", () => {
+  const at = (minute: number, times: number, status = "open") => ({ id: "a", startedAt: stamp(0), updatedAt: stamp(minute), severity: "warning", title: { key: "up", params: { times: { type: "times", value: times } } }, status }) as unknown as Finding;
+  const steps = [at(0, 5), at(5, 7.5), at(9, 3)].reduce<Steps>((all, finding) => remember(all, { one: { finding } } as never), {});
+  const timesOf = (finding: Finding) => atItsWorst(finding, steps).title.params!["times"];
+  assert.deepEqual(timesOf(at(12, 1.6, "resolved")), { type: "times", value: 7.5 });
+  const opened = [at(0, 7.5), at(5, 3)].reduce<Steps>((all, finding) => remember(all, { one: { finding } } as never), {});
+  assert.deepEqual(atItsWorst(at(12, 1.6, "resolved"), opened).title.params!["times"], { type: "times", value: 7.5 }, "also when it opened at its peak");
+  assert.deepEqual(timesOf(at(9, 3)), { type: "times", value: 3 }, "an open one says what is true now");
 });
 
 test("steps are kept only for a new highest severity", () => {
@@ -616,6 +734,10 @@ test("learning days follow the slowest metric", () => {
   const learnt = (daysOf: (i: number) => number) => ({ ...input, world: addItems({ ...input.world, series: [] }, [...new Map(asked.map((one) => [one.join("|"), one])).values()].map(([metric, target], i) => usual(metric, target, daysOf(i)))) });
   assert.equal(learningDaysLeft(learnt(() => 8)), null);
   assert.equal(learningDaysLeft(learnt((i) => (i === 0 ? 2 : 8))), 5);
+  // Quiet places have no response time for most of the day. Their days are counted by the requests, zero included.
+  const known = learnt(() => 8);
+  const quietPlace = { ...known, world: { ...known.world, series: known.world.series.filter((one) => one.metric !== "http.latency_ms") } };
+  assert.equal(learningDaysLeft(quietPlace), null);
 });
 
 test("needs setup, unsupported and not applicable are counted apart", () => {

@@ -8,7 +8,7 @@ import { ITEM_IDS, type CheckId, type ItemId } from "../../docs/stage1/contracts
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
 import type { Headline } from "../../docs/stage1/contracts/screen.ts";
-import { advisor, at, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Mood } from "./lib/demo-data.ts";
+import { advisor, at, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Level, type Mood } from "./lib/demo-data.ts";
 import { loadDesign, STAGE1 } from "./lib/load.ts";
 import { replay, type Expected, type GivenStep } from "./lib/replay.ts";
 import { carriedDifferences } from "./lib/touched.ts";
@@ -59,6 +59,10 @@ const OPEN_FUNCTIONS: InventoryObject[] = ["approve_refund", "close_month", "exp
 const REGRESSION: Mood = { functionErrorRatio: 0.24 };
 // 기다리다 다시 누른 만큼 요청이 늘어난다.
 const DUPLICATE: Mood = { volume: 1.2, timeoutsPerMin: 1.4, duplicatesPerMin: 0.8, repeatsPerMin: 0.6 };
+/** 다음 단계에서 새 배포가 연결되면 시간 초과와 중복이 멈춘다. */
+const FIXED_AFTER = 3;
+const until = (level: number, minute: number, after = 0): Level => [[0, level], [minute, level], [minute + 1, after]];
+const FIXED_BY_DEPLOY: Mood = { volume: until(1.2, FIXED_AFTER, 1), timeoutsPerMin: until(1.4, FIXED_AFTER), duplicatesPerMin: until(0.8, FIXED_AFTER), repeatsPerMin: until(0.6, FIXED_AFTER) };
 
 /** Supabase에 묻는 항목과, 인터넷이 끊기면 읽지 못하는 것 모두 */
 const FROM_SUPABASE: ItemId[] = ITEM_IDS.filter((id) => /^(DB|SB)-/.test(id) || id === "OP-4");
@@ -85,12 +89,13 @@ const PLANS: Plan[] = [
     ],
   },
   {
-    id: "duplicate-requests", checkId: "PC-5", seed: 46, durationMs: 34000, startAt: EVENING,
+    id: "duplicate-requests", checkId: "PC-5", seed: 46, durationMs: 42000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
       { atMs: 7000, after: 4, mood: { timeoutsPerMin: 1.4 }, wanted: { tone: "change", rules: [] } },
       { atMs: 14000, after: 5, mood: DUPLICATE, wanted: { tone: "warning", rules: ["ap-4.timeouts"] } },
       { atMs: 22000, after: 6, mood: DUPLICATE, wanted: { tone: "warning", rules: ["pc-5.duplicate-requests", "ap-4.timeouts"] } },
+      { atMs: 32000, after: 55, mood: FIXED_BY_DEPLOY, extra: (from) => [deployed("demo-103", from + minutes(FIXED_AFTER))], wanted: { tone: "calm", rules: [] } },
     ],
   },
   {
@@ -116,13 +121,13 @@ const PLANS: Plan[] = [
     id: "traffic-surge", checkId: null, seed: 67, durationMs: 32000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 20, mood: { volume: 3.2, connectionRatio: 0.31 }, wanted: { tone: "change", rules: ["sb-4.traffic-up"] } },
-      { atMs: 15000, after: 30, mood: { volume: 7.5, connectionRatio: 0.48 }, wanted: { tone: "warning", rules: ["sb-4.traffic-up"] } },
-      { atMs: 24000, after: 70, wanted: { tone: "calm", rules: [] } },
+      { atMs: 7000, after: 20, mood: { volume: [[0, 1], [8, 3], [20, 4.2]], apiLatencyMs: [[0, 140], [20, 260]], connectionRatio: [[0, 0.22], [20, 0.33]] }, wanted: { tone: "change", rules: ["sb-4.traffic-up"] } },
+      { atMs: 15000, after: 30, mood: { volume: [[0, 4.2], [18, 7.6], [30, 8.2]], apiLatencyMs: [[0, 260], [30, 620]], connectionRatio: [[0, 0.33], [30, 0.51]] }, wanted: { tone: "warning", rules: ["sb-4.traffic-up"] } },
+      { atMs: 24000, after: 90, mood: { volume: [[0, 8.2], [22, 1.2], [40, 1]], apiLatencyMs: [[0, 620], [25, 170], [45, 140]], connectionRatio: [[0, 0.51], [25, 0.23], [45, 0.22]] }, wanted: { tone: "calm", rules: [] } },
     ],
   },
   {
-    id: "few-requests", checkId: null, seed: 98, durationMs: 26000, startAt: DAWN, scale: 0.03,
+    id: "few-requests", checkId: null, seed: 98, durationMs: 26000, startAt: DAWN, scale: 0.015,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "unknown", rules: [], message: "headline.site_only" } },
       { atMs: 8000, after: 15, mood: { functionErrorRatio: 1 }, wanted: { tone: "unknown", rules: [], message: "headline.undecided" } },

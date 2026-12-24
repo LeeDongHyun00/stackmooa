@@ -24,11 +24,11 @@ export function countsOf(world: World, now: number): CoverageCounts {
   };
 }
 
-/** 규칙이 평소와 견주는 지표와 대상 */
+/** 규칙이 평소와 견주는 지표와 대상. 응답 시간은 요청이 온 때만 있어서, 지켜본 날은 요청 수로 센다. 그러지 않으면 요청이 드문 곳은 영영 배우는 중이다. */
 function comparedWithUsual({ rules, world }: MonitorInput): { metric: string; target: string }[] {
   return rules.flatMap((rule) => Object.values(rule.values).flatMap((value) => {
     const base = "usual" in value ? rule.values[value.usual] : undefined;
-    return base && "metric" in base ? rule.scope.kinds.flatMap((kind) => targetsOf(world, kind)).map((target) => ({ metric: base.metric, target })) : [];
+    return base && "metric" in base ? rule.scope.kinds.flatMap((kind) => targetsOf(world, kind)).map((target) => ({ metric: base.metric === "http.latency_ms" ? "http.requests" : base.metric, target })) : [];
   }));
 }
 

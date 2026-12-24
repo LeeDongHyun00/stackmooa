@@ -7,7 +7,7 @@ import type { Aggregation } from "../../../docs/stage1/contracts/rules.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { EdgeFlow, Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import { SEVERITY_RANK, type EngineInput, type EngineState } from "./engine.ts";
-import { failingEdge, isFailingNow, isOffline, looksBad, mayStillFail, probeTrouble, seen, type Seen } from "./seen.ts";
+import { failingEdge, isFailingNow, isOffline, LONG_SEC, looksBad, mayStillFail, probeTrouble, seen, type Seen } from "./seen.ts";
 import { lastHour, partlyUnread } from "./unread.ts";
 import { isFailing, judgeTarget, unreadable, type Judged } from "./verdict.ts";
 import { expireCoverage, nearest, readEvents, readMetric, readUsual, targetsOf } from "./world.ts";
@@ -59,7 +59,11 @@ function isReadable(input: HomeInput, place: string): boolean {
   return !kind || unreadable(input, place, kind) === null;
 }
 
-export function flowOf(given: HomeInput, edge: FlowEdge): EdgeFlow {
+/** 선을 실패로 칠하는 데 드는 실패의 수. 한두 건은 실패율에만 남긴다. */
+const FAILURES_TO_PAINT = 3;
+
+/** states: 노드의 판단. 값을 준 곳에 벌어진 문제가 있으면 한두 건의 실패로도 선을 칠한다. */
+export function flowOf(given: HomeInput, edge: FlowEdge, states: TargetState[]): EdgeFlow {
   const input = { ...given, world: expireCoverage(given.world, given.now) };
   const own = metric(input, "http.requests", edge.id, "sum", FLOW_WINDOW_SEC);
   const found = own === null ? borrowed(input, edge) : { target: edge.id, basis: "measured" as const };
@@ -67,6 +71,8 @@ export function flowOf(given: HomeInput, edge: FlowEdge): EdgeFlow {
   const requests = source && metric(input, "http.requests", source.target, "sum", FLOW_WINDOW_SEC);
   if (!source || requests === null) return { edge: edge.id, perMinute: null, errorRatio: null, latencyMs: null, windowSec: FLOW_WINDOW_SEC, failing: false, slow: false, basis: "unknown" };
   const errors = metric(input, "http.server_errors", source.target, "sum", FLOW_WINDOW_SEC);
+  const place = source.target === edge.id ? edge.to : source.target;
+  const isFiring = states.some((state) => state.target === place && state.verdict === "firing");
   // 요청이 없으면 실패율도 응답 시간도 잴 것이 없다. "0%"나 앞서 잰 시간을 적으면 괜찮다는 말이 된다.
   const latency = requests > 0 && isReadable(input, edge.to) ? metric(input, "http.latency_ms", edge.to, "avg", FLOW_WINDOW_SEC) : null;
   return {
@@ -75,7 +81,7 @@ export function flowOf(given: HomeInput, edge: FlowEdge): EdgeFlow {
     errorRatio: errors === null || requests === 0 ? null : Math.round((errors / requests) * 1000) / 1000,
     latencyMs: latency === null ? null : Math.round(latency),
     windowSec: FLOW_WINDOW_SEC,
-    failing: errors !== null && looksBad(requests, errors),
+    failing: errors !== null && looksBad(requests, errors) && (errors >= FAILURES_TO_PAINT || isFiring),
     slow: isSlow(input, edge.to, latency),
     basis: source.basis,
   };
@@ -120,7 +126,12 @@ function requestSummary(input: HomeInput, target: string, judged: Judged): Messa
   }
   if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
   if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
-  return ofLastHour(input, target, counted(judged.verdict === "clear" && requests >= FEW_REQUESTS ? "summary.requests" : "summary.few", requests));
+  if (judged.verdict !== "clear" || requests < FEW_REQUESTS) return ofLastHour(input, target, counted("summary.few", requests));
+  // 판단은 괜찮아도 실패가 한두 건 있으면 "문제 없어요" 대신 그 수를 적는다.
+  const incoming = input.world.topology.edges.filter((edge) => edge.to === target).map((edge) => seen(input, edge.id, HOUR).serverErrors);
+  const failed = Math.max(serverErrors, ...incoming);
+  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
+  return ofLastHour(input, target, counted("summary.requests", requests));
 }
 
 function databaseSummary(input: HomeInput, target: string, judged: Judged): Message {
@@ -158,6 +169,15 @@ function groupVerdict(own: Judged, parts: TargetState[]): Judged {
   return worst ? { verdict: worst.verdict, reason: worst.reason } : { verdict: "insufficient", reason: "low_traffic" };
 }
 
+/** 안의 것에 벌어진 문제가 있어 묶음도 그렇다고 판단했으면 상태와 글도 그것을 따른다. */
+function likeWorst(group: TargetState, parts: TargetState[]): TargetState {
+  const rank = ({ health }: TargetState) => ["info", "warning", "critical"].indexOf(health);
+  const worst = parts.filter((part) => part.verdict === "firing").toSorted((a, b) => rank(b) - rank(a))[0];
+  // 묶음에 미리 챙길 일만 걸려 있어도 안의 장애를 가리지 않는다. 묶음 자체의 문제가 더 급하면 그대로 둔다.
+  const isWorse = worst !== undefined && (group.summary.key === "summary.group" || rank(worst) > rank(group));
+  return isWorse ? { ...group, health: worst.health, summary: worst.summary, confidence: worst.confidence } : group;
+}
+
 export function statesOf(given: HomeInput, findings: Finding[], state: EngineState): TargetState[] {
   const input = { ...given, world: expireCoverage(given.world, given.now) };
   const { groups, nodes } = input.world.topology;
@@ -187,7 +207,8 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
   });
   const tops = groups.map((group) => {
     const inside = parts.filter((part) => shown.some((node) => node.id === part.target && node.groupId === group.id));
-    return stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), inside), counted("summary.group", inside.length));
+    const own = stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), inside), counted("summary.group", inside.length));
+    return own.verdict === "firing" ? likeWorst(own, inside) : own;
   });
   return [...tops, ...parts];
 }
@@ -222,10 +243,19 @@ function isSiteOpen(input: HomeInput): boolean {
 const fewOf = (input: HomeInput, states: TargetState[]): TargetState[] =>
   states.filter((state) => state.verdict === "insufficient" && input.world.topology.nodes.some((one) => one.id === state.target));
 
+/** 요청이 적은 곳에서 본 실패를 몇 건인지 수로 말한다. windowSec: 그 말을 하게 된 구간. 노드에 없으면 들어오는 연결선의 수를 쓴다. */
+function failingFew(input: HomeInput, target: string, windowSec: number): Headline {
+  const places = [target, failingEdge(input, target, FLOW_WINDOW_SEC)].flatMap((place) => (place ? [seen(input, place, windowSec)] : []));
+  // 4xx는 잘못 들어온 요청 한 건일 수 있어 서버의 실패가 없을 때만 센다.
+  const failed = places.map((one) => one.serverErrors).find((count) => count > 0) ?? places.map((one) => one.clientErrors).find((count) => count > 0) ?? 0;
+  if (failed === 0) return unsureHeadline("headline.undecided", { key: "headline.few_requests" });
+  return unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: { ...node(target), failed: { type: "count", value: failed } } });
+}
+
 /** 요청이 적어 판단하지 못하는데 그 적은 요청이 실패하고 있다 */
 function fewFailingHeadline(input: HomeInput, states: TargetState[]): Headline | null {
   const failing = fewOf(input, states).find((state) => isFailing(input, state.target));
-  return failing ? unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: node(failing.target) }) : null;
+  return failing ? failingFew(input, failing.target, HOUR) : null;
 }
 
 /** 요청이 적어 판단한 곳이 하나도 없다. 보이는 실패나 열린 문제가 없을 때만 부른다. */
@@ -284,7 +314,7 @@ function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[
   const failing = others.find((state) => isFailingNow(input, state.target) || failingEdge(input, state.target, FLOW_WINDOW_SEC) !== null);
   if (failing) return { tone: "change", message: { key: "headline.some_failing", params: node(failing.target) }, detail: later, link: null };
   const unsure = others.find((state) => mayStillFail(input, state.target));
-  return unsure ? unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: node(unsure.target) }) : null;
+  return unsure ? failingFew(input, unsure.target, LONG_SEC) : null;
 }
 
 /** 로그인 벽에 막혀 첫 화면을 못 볼 뿐이고 다른 값은 읽고 있는가 */

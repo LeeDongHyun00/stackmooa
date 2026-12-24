@@ -207,7 +207,7 @@ test("1-3 켜기 전부터 조금씩 실패하는 동안 노드는 실패라는�
   for (const [perHour, ratio] of [[30, 0.2], [20, 0.15], [60, 0.13], [720, 0.03]] as const) {
     const load = randomTraffic(perHour * 31 + ratio * 1000, perHour, 0, 12 * HOUR + 1, () => ratio);
     const { moments } = play(worldOf({ from: 0, to: 12 * HOUR + 1, functions: load }), 1, 12 * HOUR);
-    const clash = moments.filter((one) => one.tone === "calm" && /실패/.test(one.functions)).length;
+    const clash = moments.filter((one) => one.tone === "calm" && /실패했어요/.test(one.functions)).length;
     assert.ok(clash <= 36, `시간당 ${perHour}건 ${ratio * 100}%: ${clash}분`);
   }
 });

@@ -34,7 +34,7 @@ export function checkTexts({ texts: { ko, en }, registry }: Design): string[] {
     ...CAPABILITIES.map((one) => `capability.${one}`), ...READINGS.map((one) => `reading.${one}`), ...VERDICTS.map((one) => `verdict.${one}`),
     ...SEVERITIES.map((one) => `severity.${one}`), ...CONFIDENCES.map((one) => `confidence.${one}`), ...NATURES.map((one) => `nature.${one}`),
     ...HEALTHS.map((one) => `health.${one}`), ...STATUS_REASONS.map((one) => `reason.${one}`), ...ANSWERS.map((one) => `answer.${one}`),
-    ...EVENT_KINDS.map((one) => `event.${one}`), "event.finding.closed", "event.finding.resolved", "event.finding.worse",
+    ...EVENT_KINDS.map((one) => `event.${one}`), "event.finding.closed", "event.finding.resolved", "event.finding.worse", "event.finding.now_warning", "event.finding.now_critical",
     ...registry.blindSpots.map((one) => `blind.${one.id}`),
   ];
   const closings = Object.keys(ko).filter((key) => /^(rule|advisor)\..+\.title$/.test(key)).map((key) => key.replace(/\.title$/, ".resolved"));
