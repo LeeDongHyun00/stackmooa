@@ -269,6 +269,7 @@
   "health.critical": "위험",
   "health.info": "정보",
   "health.ok": "정상",
+  "health.undecided": "아직 판단하지 못함",
   "health.unknown": "확인 불가",
   "health.warning": "주의",
   "item.A-11": "서비스 회사 장애",

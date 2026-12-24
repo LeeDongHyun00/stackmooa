@@ -337,6 +337,7 @@
   "health.critical": "Critical",
   "health.info": "Info",
   "health.ok": "OK",
+  "health.undecided": "Can't tell yet",
   "health.unknown": "Can't check",
   "health.warning": "Warning",
   "item.A-11": "Provider incidents",

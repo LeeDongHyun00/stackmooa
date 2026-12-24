@@ -1,12 +1,12 @@
 import type { Finding, HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
 import { call } from "../../ipc/client.ts";
+import { StateMark } from "../state/StateMark.tsx";
 import { Evidence } from "./Evidence.tsx";
 import { canFold, isOfficial, keyOf, refOf } from "./findings.ts";
 import { MinuteBars } from "./MinuteBars.tsx";
 import { Problem } from "./Problem.tsx";
 import { Question } from "./Question.tsx";
-import { StateMark } from "./StateMark.tsx";
 import { type Command, useCommand } from "./useCommand.ts";
 
 const DAY_SEC = 86_400;

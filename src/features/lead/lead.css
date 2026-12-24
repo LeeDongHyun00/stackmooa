@@ -20,8 +20,6 @@
 .lead-sentence { padding: 14px 0 18px; }
 .lead-sentence > .mark { display: block; width: 32px; height: 32px; margin-bottom: 10px; }
 .lead-sentence[data-calm="false"] .headline { font: var(--font-sentence) var(--font-family); }
-.lead-mark-undecided { color: var(--unknown); }
-.lead-mark-starting, .lead-mark-closed { color: var(--ink-soft); }
 
 /* 위험도는 배경으로 먼저 보인다. 표시와 글이 같은 말을 한 번 더 한다. */
 .lead-card, .lead-folded, .lead-resolved { min-width: 0; border: 1px solid var(--edge-unknown); background: var(--card-unknown); --severity: var(--unknown); }

@@ -3,11 +3,12 @@ import type { FindingRef } from "../../../docs/stage1/contracts/ipc.ts";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
 import { AiPreviewDialog } from "../ai/AiPreviewDialog.tsx";
+import { StateMark } from "../state/StateMark.tsx";
 import { FindingCard, FoldedCard, type HelpKind, ResolvedCard } from "./FindingCard.tsx";
 import { keyOf, refOf, sortFindings } from "./findings.ts";
+import { kindOf, meaningOf } from "./headline.ts";
 import { Parts } from "./Parts.tsx";
 import { Shelf } from "./Shelf.tsx";
-import { kindOf, StateMark } from "./StateMark.tsx";
 import { useOpenCard } from "./useOpenCard.ts";
 import "./lead.css";
 
@@ -21,12 +22,18 @@ export interface LeadProps {
 /** 카드들이 스스로 말하는 덧붙임. 카드가 문장을 겸할 때는 되풀이하지 않는다. */
 const COUNTS = new Set(["headline.more", "headline.todo"]);
 
-/** 문장이 바뀔 때만 화면 읽기 프로그램에 알린다. 처음 연 화면과 언어를 바꾼 것은 알릴 일이 아니다. */
-function Announce({ text }: { text: string }) {
-  const { locale } = useSpeech();
-  const [seen, setSeen] = useState({ text, locale, said: "" });
-  if (seen.text !== text) setSeen({ text, locale, said: seen.locale === locale ? text : "" });
-  return <output className="lead-hidden">{seen.said}</output>;
+/**
+ * 문장의 뜻이 바뀔 때만 덧붙임까지 화면 읽기 프로그램에 알린다. 처음 연 화면, 언어, 숫자만 바뀐 것은 알릴 일이 아니다.
+ * 그때는 앞에 알린 글을 비운다. 두면 옛 숫자나 다른 언어의 글이 화면 밖에 남는다.
+ */
+function Announce({ headline }: { headline: HomeSnapshot["headline"] }) {
+  const { say } = useSpeech();
+  const text = [headline.message, ...(headline.detail ? [headline.detail] : [])].map(say).join(". ");
+  const meaning = meaningOf(headline);
+  const [seen, setSeen] = useState({ text, meaning, said: "" });
+  if (seen.text !== text || seen.meaning !== meaning) setSeen({ text, meaning, said: seen.meaning === meaning ? "" : text });
+  // 글이 같아도 위험도가 바뀌면 다시 알리도록 새로 그린다.
+  return <output className="lead-hidden"><span key={seen.meaning}>{seen.said}</span></output>;
 }
 
 /** 카드가 문장을 겸하지 않을 때의 한 문장(H-1) */
@@ -56,7 +63,7 @@ export function Lead({ serviceId, snapshot, onPick }: LeadProps) {
   const note = detail ?? (headline.tone === "calm" && findings.length === 0 ? t("ui.nothing_to_do") : null);
   return (
     <div className="lead-stack" {...cards.frame}>
-      <Announce text={say(headline.message)} />
+      <Announce headline={headline} />
       {!isInCard && <Sentence headline={headline} note={note} />}
       {open.map((finding) => {
         const key = keyOf(finding);

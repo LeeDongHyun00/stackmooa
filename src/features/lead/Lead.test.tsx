@@ -75,6 +75,73 @@ describe("한 문장", () => {
     const said = status.firstChild;
     rerender(page({ ...REGRESSION, asOf: "2026-12-15T06:59:00Z" }));
     expect(status.firstChild).toBe(said);
+    expect(status.textContent).toBe("방금 배포한 뒤부터 에러가 늘었어요");
+  });
+
+  test.each([
+    ["headline.site_only", "headline.few_requests_rest", "unknown", "사이트는 잘 열려요. 요청이 적어서 나머지도 괜찮은지는 아직 몰라요"],
+    ["headline.calm", "headline.off_gap", "calm", "지금은 괜찮아요. 앱이 꺼져 있던 1시간 가운데 일부는 확인하지 못했어요"],
+  ] as const)("%s에 붙은 %s까지 함께 알린다", (key, detail, tone, text) => {
+    const { rerender } = render(page(REGRESSION));
+    const params = { duration: { type: "duration" as const, value: 3600 } };
+    rerender(page({ ...CALM, headline: { tone, message: { key }, detail: { key: detail, params }, link: null } }));
+    expect(screen.getByRole("status").textContent).toBe(text);
+  });
+
+  describe("알릴 만큼 뜻이 바뀌었는가", () => {
+    const surge = (times: number, change: Partial<HomeSnapshot["headline"]> = {}, target = "functions@r1"): HomeSnapshot => ({
+      ...CALM,
+      headline: {
+        tone: "warning", link: null, detail: { key: "headline.more", params: { count: { type: "count", value: Math.round(times) } } },
+        message: { key: "rule.sb-4.traffic-up.title", params: { node: { type: "node", value: target }, times: { type: "times", value: times } } }, ...change,
+      },
+    });
+    const said = (): string | null => screen.getByRole("status").textContent;
+
+    test("숫자만 바뀐 것은 알리지 않고, 옛 숫자를 남기지도 않는다", () => {
+      const { rerender } = render(page(CALM));
+      rerender(page(surge(2.5)));
+      expect(said()).toContain("2.5배");
+      rerender(page(surge(7.6)));
+      expect(said()).toBe("");
+    });
+
+    test.each([
+      ["곳", surge(2.5, {}, "data_api@r2")],
+      ["덧붙임", surge(2.5, { detail: { key: "headline.off_gap", params: { duration: { type: "duration", value: 3600 } } } })],
+      ["덧붙임이 사라진 것", surge(2.5, { detail: null })],
+      ["위험도", surge(2.5, { tone: "critical" })],
+    ])("%s이 바뀌면 한 번 알린다", (_, next) => {
+      const { rerender } = render(page(CALM));
+      rerender(page(surge(2.5)));
+      const before = screen.getByRole("status").firstChild;
+      rerender(page(next));
+      const after = screen.getByRole("status").firstChild;
+      expect(said()).toContain("2.5배");
+      expect(after).not.toBe(before);
+      rerender(page({ ...next, asOf: "2026-12-15T06:59:00Z" }));
+      expect(screen.getByRole("status").firstChild).toBe(after);
+    });
+
+    test("덧붙임에만 적힌 곳이 바뀌어도 알린다", () => {
+      const unread = (target: string): HomeSnapshot =>
+        ({ ...CALM, headline: { tone: "unknown", link: null, message: { key: "headline.unknown" }, detail: { key: "headline.unknown_where", params: { node: { type: "node", value: target } } } } });
+      const { rerender } = render(page(CALM));
+      rerender(page(unread("functions@r1")));
+      expect(said()).toContain("서버 함수의 값을 읽지 못했어요");
+      rerender(page(unread("data_api@r2")));
+      expect(said()).toContain("Data API의 값을 읽지 못했어요");
+    });
+
+    test("언어를 바꾼 것은 알리지 않고, 다른 언어의 글을 남기지도 않는다", () => {
+      const { rerender } = render(page(CALM));
+      rerender(page(CALM, undefined, "en"));
+      expect(said()).toBe("");
+      rerender(page(REGRESSION, undefined, "en"));
+      expect(said()).not.toBe("");
+      rerender(page(REGRESSION));
+      expect(said()).toBe("");
+    });
   });
 });
 
@@ -127,6 +194,7 @@ describe("문제 카드", () => {
     render(page({ ...old, headline: { tone: "unknown", message: { key: "headline.unconfirmed" }, detail: old.findings[0]!.title, link: REGRESSION.headline.link } }));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("전에 있던 문제가 남아 있는지 확인하고 있어요");
     const shown = card(/방금 배포한 뒤부터/);
+    expect(within(shown).getByText("아직 이런지 다시 확인하고 있어요")).toBeTruthy();
     expect(shown.dataset["tone"]).toBe("unknown");
     expect(shown.textContent).not.toContain("지금");
     expect(shown.textContent).toContain("마지막으로 봤을 때");
@@ -318,6 +386,24 @@ describe("접어 두기", () => {
   });
 });
 
+describe("접어 두기가 거절될 때", () => {
+  beforeEach(() => { answer({ finding_fold: () => { throw refusal("error.storage_full"); } }); });
+
+  test("접지 못하면 까닭을 말한다", async () => {
+    render(page(PAUSE));
+    await userEvent.click(screen.getAllByRole("button", { expanded: false })[0]!);
+    await userEvent.click(button("접어 두기"));
+    expect((await screen.findByRole("alert")).textContent).toContain("디스크가 가득 차서");
+  });
+
+  test("다시 꺼내지 못하면 까닭을 말한다", async () => {
+    render(page(withFinding(PAUSE, 0, { foldedAt: PAUSE.asOf })));
+    await userEvent.click(screen.getByText("접어 둔 일 1개"));
+    await userEvent.click(button("다시 꺼내기"));
+    expect((await screen.findByRole("alert")).textContent).toContain("디스크가 가득 차서");
+  });
+});
+
 describe("공식 문서와 곳별 상태", () => {
   test("공식 문서는 명령으로 열고, 열지 못하면 말한다", async () => {
     const asked = answer({ link_open: () => { throw refusal("error.invalid_input"); } });
@@ -341,15 +427,18 @@ describe("공식 문서와 곳별 상태", () => {
   test.each([
     [{ health: "ok", verdict: "clear" }, "정상", null],
     [{ health: "info", verdict: "clear", summary: { key: "summary.site_failing" } }, "정보", "mark-info"],
-    [{ health: "unknown", verdict: "insufficient", reason: "low_traffic" }, "판단 불가", "undecided"],
+    [{ health: "unknown", verdict: "insufficient", reason: "low_traffic" }, "아직 판단하지 못함", "undecided"],
     [{ health: "unknown", verdict: "unavailable", reason: "timeout" }, "확인 불가", "mark-unknown"],
     [{ health: "info", verdict: "unavailable", reason: "timeout" }, "확인 불가", "mark-unknown"],
-    [{ health: "ok", verdict: "insufficient", reason: "low_traffic" }, "판단 불가", "undecided"],
-  ] as [Partial<TargetState>, string, string | null][])("%o인 곳은 %s이라고 말한다", (change, word, mark) => {
+    [{ health: "ok", verdict: "insufficient", reason: "low_traffic" }, "아직 판단하지 못함", "undecided"],
+    [{ health: "unknown", verdict: "unavailable", reason: "warming_up", summary: { key: "summary.warming_up" } }, "아직 판단하지 못함", "undecided"],
+    [{ health: "ok", verdict: "clear", summary: { key: "summary.unavailable" } }, "확인 불가", "mark-unknown"],
+    [{ health: "ok", verdict: "not_applicable", reason: "no_rule" }, "아직 판단할 줄 모르는 것이에요", null],
+  ] as [Partial<TargetState>, string, string | null][])("%o인 곳은 %s이라고 읽는다", (change, word, mark) => {
     const states = CALM.states.map((one) => (one.target.startsWith("database") ? { ...one, ...change } : one));
     const { container } = render(page({ ...CALM, states }));
     const row = [...container.querySelectorAll(".lead-parts li")].find((one) => one.textContent?.includes("데이터베이스"))!;
-    expect(row.textContent).toContain(word);
+    expect(row.querySelector(".lead-hidden")?.textContent).toBe(`${word}. `);
     expect(row.querySelector("svg")?.getAttribute("class") ?? null).toEqual(mark && expect.stringContaining(mark));
   });
 });
