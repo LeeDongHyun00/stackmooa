@@ -222,6 +222,12 @@ mod tests {
             assert!(answer.is_ok(), "{command}: {answer:?}");
             assert_eq!(thread, current().id(), "{command} ran somewhere else and has no fixed order");
         }
+        // Nothing plays any more, so these refuse. Where they ran is what counts.
+        let press = json!({ "serviceId": "demo", "findingId": "a", "openedAt": "2026-01-01T00:00:00Z", "folded": true, "subjectKeys": ["a"], "answer": null });
+        for command in ["finding_fold", "intent_answer"] {
+            let (answer, thread) = send(&window, command, press.clone()).recv().unwrap();
+            assert_eq!((code(&answer), thread), ("not_found", current().id()), "{command}");
+        }
     }
 
     #[test]
@@ -254,6 +260,7 @@ mod tests {
         assert_eq!(subscribe(&window), Ok(Value::Null), "only its end counts");
         window::on_event(&window.as_ref().window(), &WindowEvent::Destroyed);
         assert_eq!(code(&subscribe(&window)), "not_found");
+        assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found", "the scene does not play on");
         assert_eq!(start(&window).unwrap()["id"], "normal", "a new window can open it again");
     }
 }

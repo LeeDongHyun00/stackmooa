@@ -63,7 +63,11 @@ export function useDemo(): DemoControl {
     ending.current = call("demo_stop", {}).catch(() => undefined);
   }, []);
   // Rust started the demo, but the window cannot listen to it. It must not run on for nobody.
-  useEffect(() => { if (error) tellRustToStop(); }, [error, tellRustToStop]);
+  useEffect(() => {
+    if (!error) return;
+    setAsked({ ...CLOSED, problem: error });
+    tellRustToStop();
+  }, [error, tellRustToStop]);
 
   const ask = useCallback(async (scenarioId: string) => {
     count.current += 1;
@@ -103,6 +107,8 @@ export function useDemo(): DemoControl {
     if (!isPlaying) return undefined;
     const pauseWhenHidden = () => { if (document.hidden) control("pause"); };
     document.addEventListener("visibilitychange", pauseWhenHidden);
+    // It may have been hidden while the scene was starting.
+    pauseWhenHidden();
     return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
   }, [isPlaying, control]);
   const stop = useCallback(() => {

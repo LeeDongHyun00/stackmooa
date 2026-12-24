@@ -90,6 +90,11 @@ describe("opening the demo from the first screen", () => {
   test("a demo that the window cannot listen to does not run on for nobody", async () => {
     const { names } = await openDemo({ home_subscribe: () => { throw refusal("error.internal"); } });
     await waitFor(() => expect(names().filter((name) => name === "demo_stop")).toHaveLength(1));
+    // Nothing plays any more, so hiding the window has nothing to pause and the reason stays.
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(names()).not.toContain("demo_control");
+    expect(screen.getByRole("button", { name: "다시 시도하기" })).toBeTruthy();
   });
 });
 
@@ -199,6 +204,12 @@ describe("the play bar", () => {
     await tell("demo-state", said(0, { playing: false }));
     await hide(true);
     expect(pauses()).toBe(1);
+  });
+
+  test("a page that was hidden while the demo opened does not play on unseen", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const { asked } = await openDemo();
+    await waitFor(() => expect(asked).toContainEqual({ name: "demo_control", args: { action: "pause" } }));
   });
 
   test("an event that comes after the demo ended does not open it again", async () => {
