@@ -1,15 +1,15 @@
 # 08. 데모 시나리오 데이터
 
-가상의 서비스 "데모 가게"(Vercel → Supabase)의 자료 9개다. [demo/](demo)의 JSON은 [contracts/demo.ts](contracts/demo.ts) 형식이고, 안의 자료는 실제 수집기가 내보내는 `IngestItem`과 같은 타입이다. 실제 계정에서 가져온 값은 없다.
+가상의 서비스(Vercel → Supabase)의 자료 9개다. 서비스는 "데모 가게"이고, 조용한 프로젝트를 보여 주는 `pause-risk`만 개인이 만든 "여행 기록장"이다. [demo/](demo)의 JSON은 [contracts/demo.ts](contracts/demo.ts) 형식이고, 안의 자료는 실제 수집기가 내보내는 `IngestItem`과 같은 타입이다. 실제 계정에서 가져온 값은 없다.
 
 | 파일 | 보여 주는 것 | 길이 | 끝의 화면 |
 |---|---|---|---|
 | [normal.json](demo/normal.json) | 정상 흐름. 배포를 해도 조용하다 | 24초 | 괜찮아요 |
 | [deploy-regression.json](demo/deploy-regression.json) | **PC-7** 배포 뒤 함수 에러 → 되돌린 뒤 정상화 | 36초 | 위험 → 괜찮아요 |
-| [duplicate-requests.json](demo/duplicate-requests.json) | **PC-5** 시간 초과 → 다시 누름 → DB가 중복을 막음 → 새 배포 뒤에 멈춤 | 42초 | 주의(의심) → 괜찮아요 |
+| [duplicate-requests.json](demo/duplicate-requests.json) | **PC-5** 시간 초과 → 다시 누름 → DB가 중복을 막음 → 새 배포 뒤에 잦아듦 | 42초 | 주의(의심) → 괜찮아요 |
 | [open-table.json](demo/open-table.json) | **PC-10** 행 보안이 꺼진 테이블 2개, 이어서 로그인한 사람이면 누구나 관리자 권한으로 실행할 수 있는 함수 6개. "의도한 건가요?"라고 묻는다 | 28초 | 위험 |
 | [pause-risk.json](demo/pause-risk.json) | **PC-15** 요청이 거의 없는 무료 프로젝트 | 20초 | 사이트는 잘 열려요 + 챙길 일 2개 |
-| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 로그인도 따라 늘고 응답도 조금 느려지지만 에러는 늘지 않는다 → 가라앉는다 | 32초 | 달라짐 → 주의 → 괜찮아요 |
+| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 로그인, CPU, 접속도 따라 늘지만 제 기준은 넘지 않는다. 응답이 느려져 그림과 카드와 첫 문장이 함께 말한다. 에러는 늘지 않는다 → 가라앉는다 | 32초 | 달라짐 → 주의 → 괜찮아요 |
 | [few-requests.json](demo/few-requests.json) | 새벽의 몇 안 되는 요청 가운데 하나가 실패한다. 괜찮다고도 위험하다고도 하지 않는다 | 26초 | 아직 판단하지 못해요 |
 | [lost-connection.json](demo/lost-connection.json) | Supabase가 답하지 않다가 인터넷까지 끊긴다 → 다시 연결되고, 나중에 채운 곳과 끝내 읽지 못한 곳을 나눠 알려 준다 | 30초 | 확인하지 못하고 있어요 → 괜찮아요 |
 | [recording.json](demo/recording.json) | 녹화용 10초, 1280×800(DM-3) | 10초 | 위험 |
@@ -32,7 +32,7 @@ steps[]: atMs(재생 시각), asOf(가상 시각), caption(자막)
 - 재생 시각과 가상 시각은 따로 간다. 36초 동안 45분이 흐른다.
 - 첫 단계에는 8일치 30분 값이 들어 있다. "평소"(A-10)를 계산할 수 있어야 하기 때문이다. 요청 수, 서버 오류, 시간 초과는 최근 1시간을 1분 칸으로 넣어 카드의 막대를 첫 화면부터 그린다.
 - 감시 범위(`coverage`)는 단계마다 다시 넣는다. 그래서 "마지막 확인"이 늘 그 단계의 10초 전이고, 끊긴 단계에서는 끊기기 전의 시각에 머문다.
-- 장사하는 가게이므로 Vercel은 Pro로 적는다. Hobby는 [약관](https://vercel.com/legal/terms)에서 개인적이거나 비상업적인 용도로만 쓰게 한다.
+- 장사하는 가게이므로 Vercel은 Pro로 적는다. `pause-risk`의 "여행 기록장"은 개인 프로젝트라 Hobby다. 이름은 시나리오의 `service`에 있고, 없으면 데모 가게다. Hobby는 [약관](https://vercel.com/legal/terms)에서 개인적이거나 비상업적인 용도로만 쓰게 한다.
 - 문장은 번역 키로만 적혀 있어 한국어와 영어로 모두 재생된다.
 
 ### 누른 결과(`touched`)

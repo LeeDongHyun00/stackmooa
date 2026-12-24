@@ -176,7 +176,10 @@
       "values": {
         "requests": { "metric": "http.requests", "agg": "sum", "windowSec": 1800 },
         "usualRequests": { "usual": "requests" },
-        "times": { "divide": ["requests", "usualRequests"] }
+        "times": { "divide": ["requests", "usualRequests"] },
+        "latency": { "metric": "http.latency_ms", "agg": "avg", "windowSec": 600 },
+        "usualLatency": { "usual": "latency" },
+        "errors": { "metric": "http.server_errors", "agg": "sum", "windowSec": 1800 }
       },
       "levels": [
         { "severity": "warning", "when": {"all": [{"value": "requests", "gte": 300}, {"value": "times", "gte": 5}]}, "forSec": 0 },
@@ -193,7 +196,13 @@
           "label": { "key": "evidence.requests" },
           "value": { "type": "count", "value": "$requests" },
           "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "count", "value": "$usualRequests"} }
-        }
+        },
+        {
+          "label": { "key": "evidence.latency" },
+          "value": { "type": "ms", "value": "$latency" },
+          "compare": { "label": {"key": "evidence.usual"}, "value": {"type": "ms", "value": "$usualLatency"} }
+        },
+        { "label": { "key": "evidence.errors" }, "value": { "type": "count", "value": "$errors" } }
       ],
       "highlight": [{"kind": "client"}, "self"],
       "docs": [

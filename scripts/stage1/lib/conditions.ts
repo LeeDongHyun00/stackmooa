@@ -131,9 +131,32 @@ function readBefore(context: RuleContext, def: Extract<ValueDef, { shareBefore: 
   return target ? readShareBefore(context.world, context.vocabulary, { part, whole, target, dims, beforeSec, atLeast, withinSec, now: context.now }) : undefined;
 }
 
+/** 값 하나를 읽는 데 쓰는 앞의 값 */
+export function usedBy(def: ValueDef): string[] {
+  if ("divide" in def) return def.divide;
+  if ("multiply" in def) return [def.multiply[0]];
+  if ("usual" in def) return [def.usual];
+  if ("least" in def) return def.least;
+  return "metric" in def && def.split ? [def.split.at] : [];
+}
+
+function namesIn(condition: Condition): string[] {
+  if ("all" in condition) return condition.all.flatMap(namesIn);
+  if ("any" in condition) return condition.any.flatMap(namesIn);
+  return "not" in condition ? namesIn(condition.not) : [condition.value];
+}
+
+/** Values the rule judges by. The rest is only evidence: not knowing it, or its usual, must not change the verdict. */
+function judgedBy({ values, appliesWhen, minimum, holdWhen, recoveredWhen, levels, learningLevels = [] }: Rule): Set<string> {
+  const conditions = [appliesWhen, minimum, holdWhen, recoveredWhen, ...[...levels, ...learningLevels].map((level) => level.when)].filter((one) => one !== undefined);
+  const withSources = (name: string): string[] => [name, ...(values[name] ? usedBy(values[name]).flatMap(withSources) : [])];
+  return new Set(conditions.flatMap(namesIn).flatMap(withSources));
+}
+
 /** 값을 모르는 까닭 하나. 자료는 오고 있는데 구간을 다 채우지 못했으면 "모으는 중"이다. */
 export function whyUnknown(context: RuleContext): StatusReason {
-  const defs = Object.values(context.rule.values).filter((def): def is MetricDef => "metric" in def);
+  const judged = judgedBy(context.rule);
+  const defs = Object.entries(context.rule.values).flatMap(([name, def]) => ("metric" in def && judged.has(name) ? [def] : []));
   const reasons = defs.map((def) => {
     const target = targetFor(context, def.on);
     return target ? whyNoMetric(context.world, context.vocabulary, { metric: def.metric, target, dims: def.dims }, context.now) : "not_checked_yet";
@@ -163,6 +186,7 @@ function least(a: Value, b: Value): Value {
 /** values를 적힌 순서대로 읽는다. 뒤의 값은 앞의 값을 쓸 수 있다. */
 export function readValues(context: RuleContext): { values: Values; learning: boolean } {
   const values: Values = {};
+  const judged = judgedBy(context.rule);
   let learning = false;
   for (const [name, def] of Object.entries(context.rule.values)) {
     if ("divide" in def) values[name] = arithmetic(values[def.divide[0]], values[def.divide[1]], (a, b) => (b === 0 ? null : a / b));
@@ -173,7 +197,7 @@ export function readValues(context: RuleContext): { values: Values; learning: bo
     else if ("objects" in def) values[name] = objectsOf(context, def)?.length;
     else if ("usual" in def) {
       const usual = readUsualValue(context, def);
-      learning ||= usual === "learning";
+      learning ||= usual === "learning" && judged.has(name);
       values[name] = usual === "learning" ? undefined : usual;
     } else values[name] = readSource(context, def, values);
   }

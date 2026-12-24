@@ -1,12 +1,12 @@
 // 홈 화면에 보일 것(한 문장, 흐름, 노드 상태)을 만드는 기준 구현. 뜻은 docs/stage1/02-data-format.md 6장에 있다.
 
-import type { Message } from "../../../docs/stage1/contracts/common.ts";
+import type { Message, Severity } from "../../../docs/stage1/contracts/common.ts";
 import type { FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Aggregation } from "../../../docs/stage1/contracts/rules.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
-import { SEVERITY_RANK, type EngineInput, type EngineState } from "./engine.ts";
+import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./engine.ts";
 import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, partlyUnread } from "./unread.ts";
@@ -37,8 +37,16 @@ function metric(input: HomeInput, name: string, target: string, agg: Aggregation
 // ── 노드와 묶음 ─────────────────────────────────────────────
 
 /** 미리 챙길 일(주의)은 노드를 물들이지 않는다. 홈은 "지금 괜찮은가"에 답하기 때문이다. */
+const levelOf = ({ nature, severity }: Finding): Severity => (nature === "preventive" && severity === "warning" ? "info" : severity);
+
+/** The most serious one. Of two that are as serious: the one about self, then one about a place inside it, and last one that only touches them. */
+function worstOf(findings: Finding[], self: string, inside: string[] = []): Finding | undefined {
+  const closeness = (finding: Finding) => (targetOf(finding) === self ? 2 : Number(inside.includes(targetOf(finding))));
+  return findings.toSorted((a, b) => SEVERITY_RANK[levelOf(b)] - SEVERITY_RANK[levelOf(a)] || closeness(b) - closeness(a))[0];
+}
+
 function healthOf(findings: Finding[], isUnsure: boolean, hasFailures: boolean): Health {
-  const levels = findings.map((finding) => (finding.nature === "preventive" && finding.severity === "warning" ? "info" : finding.severity));
+  const levels = findings.map(levelOf);
   const worst = levels.toSorted((a, b) => SEVERITY_RANK[b] - SEVERITY_RANK[a])[0];
   if (worst === "critical" || worst === "warning") return worst;
   return isUnsure ? "unknown" : (worst ?? (hasFailures ? "info" : "ok"));
@@ -74,7 +82,7 @@ function requestSummary(input: HomeInput, target: string, judged: Judged): Messa
   if (judged.reason === "requests_stopped") return { key: "summary.stopped" };
   if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
   const hour = seen(input, target, HOUR);
-  const { requests, serverErrors: failed } = hour;
+  const { requests, serverErrors: failed, clientErrors, failedSignIns } = hour;
   const trouble = troubleOf(input, target);
   if (trouble) return ofLastHour(input, target, troubleSummary(trouble, hour));
   const first = judged.verdict === "clear" ? null : firstRequest(input, target);
@@ -84,6 +92,9 @@ function requestSummary(input: HomeInput, target: string, judged: Judged): Messa
   if (judged.verdict !== "clear" || requests < FEW_REQUESTS) return ofLastHour(input, target, counted("summary.few", requests));
   // 판단은 괜찮아도 실패가 한두 건 있으면 "문제 없어요" 대신 그 수를 적는다.
   if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
+  // Refused requests are ordinary answers, but the card counts them. "No problems" beside that number would contradict it.
+  if (clientErrors > 0) return ofLastHour(input, target, { key: "summary.refused", params: { count: { type: "count", value: requests }, refused: { type: "count", value: clientErrors } } });
+  if (failedSignIns > 0) return ofLastHour(input, target, { key: "summary.sign_ins_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failedSignIns } } });
   return ofLastHour(input, target, counted("summary.requests", requests));
 }
 
@@ -121,17 +132,23 @@ const isAlarm = ({ nature, severity }: Finding): boolean => nature === "incident
 /** 묶음(프로젝트)은 제 항목을 읽지 못하면 그 까닭을, 아니면 안에 있는 것 가운데 가장 못 미더운 판단을 따른다. */
 function groupVerdict(own: Judged, parts: TargetState[]): Judged {
   if (own.verdict === "unavailable") return own;
-  const worst = parts.find((part) => part.verdict === "firing") ?? parts.find((part) => part.verdict === "unavailable") ?? parts.find((part) => part.verdict === "clear");
+  const worst = parts.find((part) => part.verdict === "firing") ?? parts.find((part) => part.verdict === "unavailable")
+    ?? parts.find((part) => part.verdict === "insufficient") ?? parts.find((part) => part.verdict === "clear");
   return worst ? { verdict: worst.verdict, reason: worst.reason } : { verdict: "insufficient", reason: "low_traffic" };
 }
 
-/** 안의 것에 벌어진 문제가 있어 묶음도 그렇다고 판단했으면 상태와 글도 그것을 따른다. */
-function likeWorst(group: TargetState, parts: TargetState[]): TargetState {
-  const rank = ({ health }: TargetState) => ["info", "warning", "critical"].indexOf(health);
-  const worst = parts.filter((part) => part.verdict === "firing").toSorted((a, b) => rank(b) - rank(a))[0];
-  // 묶음에 미리 챙길 일만 걸려 있어도 안의 장애를 가리지 않는다. 묶음 자체의 문제가 더 급하면 그대로 둔다.
-  const isWorse = worst !== undefined && (group.summary.key === "summary.group" || rank(worst) > rank(group));
-  return isWorse ? { ...group, health: worst.health, summary: worst.summary, confidence: worst.confidence } : group;
+/**
+ * A group says the most serious thing that is open on it or inside it: a problem, a security finding or something to take care of in time.
+ * findings: the open ones on the group or a place inside it. A folded one is put away by the user and stays out, as everywhere else.
+ */
+function likeWorst(group: TargetState, findings: Finding[], inside: string[]): TargetState {
+  const isCalmText = group.summary.key === "summary.group";
+  const worst = worstOf(findings.filter((one) => one.unconfirmedSince === null), group.target, inside);
+  if (!worst) return isCalmText && findings.length ? { ...group, health: "unknown", summary: { key: "summary.unconfirmed" } } : group;
+  const health = levelOf(worst);
+  // Something to take care of in time does not hide that the group can't be read.
+  if (health === "info" && !isCalmText && saysUnread(group.summary)) return group;
+  return { ...group, health: health === "info" && group.verdict === "unavailable" ? "unknown" : health, summary: worst.title, confidence: worst.confidence };
 }
 
 export function statesOf(given: HomeInput, findings: Finding[], state: EngineState): TargetState[] {
@@ -140,7 +157,7 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
   const shown = nodes.filter((node) => node.presence !== "absent");
   const stateFor = (target: string, judged: Judged, calm: Message): TargetState => {
     const mine = findings.filter((finding) => finding.status === "open" && finding.targets.includes(target));
-    const loud = mine.find((finding) => isAlarm(finding) && finding.unconfirmedSince === null);
+    const loud = worstOf(mine.filter((finding) => isAlarm(finding) && finding.unconfirmedSince === null), target);
     const old = mine.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
     const isFiring = mine.some((finding) => finding.nature === "incident" && finding.unconfirmedSince === null);
     const final: Judged = isFiring ? { verdict: "firing", reason: null }
@@ -166,7 +183,8 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
     // Nobody watches a place that may not exist. It is not counted and does not make the project unsure.
     const known = inside.filter((part) => !isUnknownPlace(input, part.target));
     const own = stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), known), counted("summary.group", known.length));
-    return own.verdict === "firing" ? likeWorst(own, inside) : own;
+    const places = inside.map((part) => part.target);
+    return likeWorst(own, findings.filter((one) => one.status === "open" && one.foldedAt === null && one.targets.some((target) => target === group.id || places.includes(target))), places);
   });
   return [...tops, ...parts];
 }

@@ -598,6 +598,16 @@ test("카드나 누른 화면을 손으로 고치면 엔진의 답과 다르다�
   assert.deepEqual(compareWithEngine(demo, design).map((one) => one.split(": ")[1]!.split("가")[0]), ["details", "touched"]);
 });
 
+test("the rush makes the map, the card and the headline say the same: slower answers, with nothing else over its limit", () => {
+  const { steps } = loadDemos().find((one) => one.id === "traffic-surge")!;
+  const slowRoads = steps.map(({ expected }) => expected.flows.filter((one) => one.slow).map((one) => one.edge.split(">")[1]!));
+  assert.deepEqual(slowRoads.map((ends) => [...new Set(ends)]), [[], [], [NODE.api], []]);
+  const { headline, findings } = steps[2]!.expected;
+  assert.equal(headline.message.key, "rule.sb-4.slow.title");
+  assert.deepEqual(findings.filter((one) => one.status === "open").map((one) => one.ruleId), ["sb-4.slow", "sb-4.traffic-up"]);
+  assert.deepEqual(findings.find((one) => one.ruleId === "sb-4.traffic-up")!.evidence.map((one) => one.label.key), ["evidence.requests", "evidence.latency", "evidence.errors"]);
+});
+
 /** 문제 카드의 1분 막대가 읽는 것: 근거의 곳에 요청과 실패의 1분 칸이 함께 있어야 한다. 이보다 짧으면 막대를 그리지 않는다. */
 const LEAST_BARS = 8;
 
@@ -615,5 +625,5 @@ test("지금 벌어진 일의 근거에는 막대를 그릴 1분 칸이 있다",
     assert.ok(ready.length > 0, `${at} ${ruleId}: 막대를 그릴 자료가 없다`);
     return ruleId;
   }));
-  assert.deepEqual([...new Set(drawn)].toSorted(), ["ap-4.timeouts", "pc-5.duplicate-requests", "pc-7.deploy-regression", "sb-4.traffic-up"]);
+  assert.deepEqual([...new Set(drawn)].toSorted(), ["ap-4.timeouts", "pc-5.duplicate-requests", "pc-7.deploy-regression", "sb-4.slow", "sb-4.traffic-up"]);
 });

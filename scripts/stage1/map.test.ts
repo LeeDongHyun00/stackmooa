@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { Message } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { Caller, FlowEdge, IngestItem, MetricSeries, NodeKind, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
-import type { EdgeFlow } from "../../docs/stage1/contracts/screen.ts";
+import type { EdgeFlow, TargetState } from "../../docs/stage1/contracts/screen.ts";
 import { baseline, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { flowOf } from "./lib/flow.ts";
 import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow, type HealthCheck } from "./lib/from-provider.ts";
@@ -137,9 +137,9 @@ test("a list decides about functions and Edge Functions, and one log line proves
 
 // ── 3. Deployed but never called ────────────────────────────────────
 
-const flowsOf = (world: World, minute = 60): EdgeFlow[] => {
+const flowsOf = (world: World, minute = 60, states: TargetState[] = []): EdgeFlow[] => {
   const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world, now: timeOf(minute) };
-  return world.topology.edges.map((edge) => flowOf(input, edge, []));
+  return world.topology.edges.map((edge) => flowOf(input, edge, states));
 };
 const flow = (flows: EdgeFlow[], from: string, to: string): EdgeFlow => flows.find((one) => one.edge === `${from}>${to}`)!;
 
@@ -377,10 +377,13 @@ test("a road is not called slow because of another caller", () => {
   const cells = 9 * 48;
   const past = (metric: string, value: number, dims?: Record<string, string>): MetricSeries => ({ type: "metric", metric, target: API, ...(dims ? { dims } : {}), start: at(T - cells * 1800), stepSec: 1800, values: Array(cells).fill(value), quality: "measured" });
   const world = withCalls(true, false, everyMinute({ ...API_CALL, caller: "browser", requests: 10, p95Ms: 100 }, { ...API_CALL, caller: "server_page", requests: 10, p95Ms: 1900 }), [past("http.latency_ms", 140, { stat: "p95" })]);
-  const users = flow(flowsOf(world), CLIENT, API);
+  const told: TargetState[] = [{ target: API, health: "warning", verdict: "firing", reason: null, confidence: "confirmed", summary: { key: "rule.sb-4.slow.title" }, findingIds: [`sb-4.slow|${API}`] }];
+  const users = flow(flowsOf(world, 60, told), CLIENT, API);
   assert.deepEqual([users.latencyMs, users.slow], [100, false]);
   const learned = addItems(world, [past("http.latency_ms", 150, { stat: "p95", caller: "server_page" })]);
-  assert.deepEqual([flow(flowsOf(learned), FUNCTIONS, API).slow, flow(flowsOf(learned), CLIENT, API).slow], [true, false], "each road by its own usual");
+  const slowRoads = (states: TargetState[]) => [FUNCTIONS, CLIENT].map((from) => flow(flowsOf(learned, 60, states), from, API).slow);
+  assert.deepEqual(slowRoads(told), [true, false], "each road by its own usual");
+  assert.deepEqual(slowRoads([]), [false, false], "no problem says so");
 });
 
 test("failures of one kind of caller are not lost among the others", () => {

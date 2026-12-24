@@ -27,6 +27,10 @@ pub struct DemoScenario {
     pub id: String,
     pub title: Message,
     pub summary: Message,
+    /// 이 장면의 서비스 이름. 없으면 데모 가게(`demo.service`)다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service: Option<Message>,
     /// 보여 주려는 점검. 점검이 아닌 시나리오(정상, 트래픽 급증)는 null
     pub check_id: Option<CheckId>,
     /// 값을 만들 때 쓴 난수 씨앗. 같은 씨앗이면 같은 장면이 나온다(DM-3).

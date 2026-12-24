@@ -429,7 +429,7 @@ export function tick(given: EngineInput, state: EngineState, now: number): Engin
   });
 }
 
-const targetOf = (finding: Finding): string => finding.id.split("|")[1]!;
+export const targetOf = (finding: Finding): string => finding.id.split("|")[1]!;
 
 /** 규칙의 covers로 이어진 두 문제인가. 시간이 겹치는지는 따로 본다. */
 function isLinked(input: EngineInput, cover: Finding, finding: Finding): boolean {

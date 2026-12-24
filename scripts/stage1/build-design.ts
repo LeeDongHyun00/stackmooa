@@ -135,7 +135,7 @@ function slim(demo: DemoScenario): object {
   const series = items.filter((item): item is MetricSeries => item.type === "metric");
   const last = demo.steps.at(-1)!.expected;
   return {
-    id: demo.id, title: demo.title, durationMs: demo.durationMs,
+    id: demo.id, title: demo.title, ...(demo.service ? { service: demo.service } : {}), durationMs: demo.durationMs,
     topology: { groups: last.groups, nodes: last.nodes, edges: last.edges },
     events: items.filter((item): item is MonitorEvent => item.type === "event"),
     trends: trendsOf(series), minutes: minutesOf(series),
