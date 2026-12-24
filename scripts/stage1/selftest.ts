@@ -396,7 +396,17 @@ test("모든 문장이 두 언어로 만들어진다", () => {
 
 test("앱에만 있는 문구는 시안에 넣지 않는다", () => {
   const app = { "card.a": "가", "flow.a": "가", "node_card.a": "가", "play.a": "가", "preview.a": "가", "today.a": "가" };
-  assert.deepEqual(withoutAppTexts({ ...design.texts.ko, ...app }), design.texts.ko);
+  const shared = { "node.client": "가", "node_hint.client": "가", "demo.normal.name": "가", "ui.timeline": "가" };
+  assert.deepEqual(withoutAppTexts({ ...app, ...shared }), shared);
+});
+
+test("시안이 쓰는 문구는 빠지지 않는다", () => {
+  // 앱의 문구는 문구 파일에 계속 늘어난다. 그래서 개수나 전체가 아니라, 빠진 것이 모두 앱의 것인지 본다.
+  for (const texts of [design.texts.ko, design.texts.en]) {
+    const left = withoutAppTexts(texts);
+    const gone = Object.keys(texts).filter((key) => !(key in left));
+    assert.deepEqual(gone.filter((key) => !/^(card|flow|node_card|play|preview|today)\./.test(key)), []);
+  }
 });
 
 test("데모의 모든 단계에 흐름도의 돌과 길, 오늘 있었던 일이 있다", () => {
