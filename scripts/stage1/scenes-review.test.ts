@@ -8,7 +8,7 @@ import type { EdgeFlow, Finding, TargetState } from "../../docs/stage1/contracts
 import { cardOf } from "./lib/card.ts";
 import { advisor, fact, SUPABASE, NODE, VERCEL } from "./lib/demo-data.ts";
 import { visibleFindings } from "./lib/engine.ts";
-import { flowOf, headlineOf } from "./lib/home.ts";
+import { flowOf, headlineOf, statesOf } from "./lib/home.ts";
 import { countsOf, learningDaysLeft } from "./lib/monitor.ts";
 import { lookBack } from "./lib/off-gap.ts";
 import { falselyFine, oldCardValues, oldFlows, silentCards } from "./lib/state-check.ts";
@@ -558,12 +558,17 @@ test("a group looks like the worst problem inside it", () => {
 });
 
 test("something to take care of does not hide a problem inside the group", () => {
-  const more = [fact("supabase.plan", SUPABASE, "free", timeOf(-200)), fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", timeOf(-200))];
-  const { states, findings } = screenAt(steadyWorld({ api: phases(1080, [[-240, 0], [0, 0.5]]), more }), 0, 60);
-  const group = states.find((one) => one.target === SUPABASE)!;
-  const part = states.find((one) => one.target === DATA_API)!;
-  assert.ok(findings.length > 0 && part.verdict === "firing");
-  assert.deepEqual([group.health, group.summary], [part.health, part.summary]);
+  const { input, state, findings } = screenAt(steadyWorld({ api: phases(1080, [[-240, 0], [0, 0.5]]) }), 0, 60);
+  const inside = findings.find((one) => one.targets.includes(DATA_API))!;
+  const onGroup = (patch: Partial<Finding>) => {
+    const states = statesOf(input, [...findings, { ...inside, id: "own", targets: [SUPABASE], title: { key: "own" }, ...patch }], state);
+    return [SUPABASE, DATA_API].map((target) => { const { verdict, health, summary } = states.find((one) => one.target === target)!; return { verdict, health, summary }; });
+  };
+  const [group, part] = onGroup({ nature: "preventive", severity: "warning" });
+  assert.equal(part!.verdict, "firing");
+  assert.deepEqual(group, part);
+  const [own] = onGroup({ severity: "critical" });
+  assert.deepEqual([own!.health, own!.summary.key], ["critical", "own"], "an incident of its own that is as bad stays in front");
 });
 
 test("a headline that cannot judge still counts the things to take care of", () => {
