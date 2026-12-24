@@ -3,6 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::Notify;
+
 use crate::budget::{Gate, Moment, Owner, Place, STATUS_PAGES, Share};
 
 use super::address::{Address, Bases, Host};
@@ -23,6 +25,8 @@ pub struct Internet {
     bases: Arc<Bases>,
     asking: tokio::sync::Mutex<()>,
     known: Mutex<Known>,
+    /// A request to one of the pages is over.
+    landed: Notify,
 }
 
 #[derive(Default)]
@@ -32,11 +36,37 @@ struct Known {
     silent: [Option<Moment>; 2],
     /// How many answers came, from any host
     answers: u64,
+    /// Requests of the collectors to each page that are still out
+    on_way: [usize; 2],
+}
+
+/// Ends with the request, also when nobody waits for it any more.
+pub struct OnWay<'a> {
+    internet: &'a Internet,
+    page: Option<usize>,
+}
+
+impl Drop for OnWay<'_> {
+    fn drop(&mut self) {
+        if let Some(page) = self.page {
+            self.internet.known().on_way[page] -= 1;
+            self.internet.landed.notify_waiters();
+        }
+    }
 }
 
 impl Internet {
     pub fn new(http: Http, gate: Arc<Gate>, bases: Arc<Bases>) -> Self {
-        Self { http, gate, bases, asking: tokio::sync::Mutex::default(), known: Mutex::default() }
+        Self { http, gate, bases, asking: tokio::sync::Mutex::default(), known: Mutex::default(), landed: Notify::new() }
+    }
+
+    /// Every request says that it goes out. The look then doesn't spend its only place on a page that is being asked.
+    pub fn sets_out(&self, host: Host) -> OnWay<'_> {
+        let page = PAGES.iter().position(|page| *page == host);
+        if let Some(page) = page {
+            self.known().on_way[page] += 1;
+        }
+        OnWay { internet: self, page }
     }
 
     /// Every request tells whether an answer came.
@@ -65,17 +95,33 @@ impl Internet {
     pub async fn works(&self, answers: u64) -> Option<bool> {
         // Whoever comes while somebody asks waits for the same result.
         let _asking = self.asking.lock().await;
-        for (number, host) in PAGES.into_iter().enumerate() {
+        let on_way = self.known().on_way;
+        let mut pages = [0, 1];
+        pages.sort_by_key(|page| on_way[*page] > 0);
+        for page in pages {
+            self.landing(page).await;
             if let Some(works) = self.recently(answers) {
                 return Some(works);
             }
-            let silent = self.known().silent[number];
+            let silent = self.known().silent[page];
             if !self.is_younger(silent, COUNTS_FOR_MS) {
-                self.ask(host).await;
+                self.ask(PAGES[page]).await;
             }
         }
         // A page that couldn't be asked again was silent a moment ago, and nobody has answered since.
         self.recently(answers).or_else(|| self.both_silent(AT_MOST_MS).then_some(false))
+    }
+
+    /// Waits until no collector asks this page any more. Each request has its own limit in time.
+    async fn landing(&self, page: usize) {
+        loop {
+            // Listening starts before looking, so an end in between isn't missed.
+            let landed = self.landed.notified();
+            if self.known().on_way[page] == 0 {
+                return;
+            }
+            landed.await;
+        }
     }
 
     fn recently(&self, answers: u64) -> Option<bool> {

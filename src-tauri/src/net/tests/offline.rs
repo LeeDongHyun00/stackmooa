@@ -48,13 +48,15 @@ fn a_timeout_stays_a_timeout_when_the_internet_works() {
 }
 
 #[test]
-fn any_answer_proves_that_the_internet_works() {
-    // The first try gets an answer, the others don't. Nobody has to ask the status pages.
-    let server = Server::start(|number, _| if number == 0 { reply(500, &[], b"") } else { Reply::Raw(Vec::new()) });
-    let page = Server::answering(200, "");
-    let failed = Setup::at(&server.url, &page.url, &page.url).fail(&collector("supabase.projects"));
-    assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, None, 3));
-    assert_eq!(page.count(), 0);
+fn an_answer_to_the_last_try_proves_that_the_internet_works() {
+    // The number of the only answer, and how often the page is asked. An earlier one may be a minute old.
+    for (answered, asked) in [(2, 0), (0, 1)] {
+        let server = Server::start(move |number, _| if number == answered { reply(500, &[], b"") } else { Reply::Raw(Vec::new()) });
+        let page = Server::answering(200, "");
+        let failed = Setup::at(&server.url, &page.url, &page.url).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.tries), (StatusReason::ProviderError, 3));
+        assert_eq!(page.count(), asked, "{answered}");
+    }
 }
 
 #[test]
@@ -104,19 +106,72 @@ fn a_lost_connection_is_never_the_providers_fault_whoever_asks_first() {
 }
 
 #[test]
-fn a_lost_connection_is_noticed_while_the_collectors_of_the_pages_stand_in_line() {
-    // Everything starts at once, the way a schedule may do it.
-    let setup = Arc::new(offline());
-    let ids = ["status.supabase", "status.supabase_components", "status.vercel", "supabase.projects", "supabase.health", "vercel.projects"];
-    let runs: Vec<_> = ids
-        .map(|id| (id, Arc::clone(&setup)))
-        .into_iter()
-        .map(|(id, setup)| std::thread::spawn(move || (id, if id.starts_with("status.") { fail_page(&setup, id) } else { setup.fail(&collector(id)) })))
-        .collect();
-    for run in runs {
-        let (id, failed) = run.join().unwrap();
-        assert_eq!(failed.reason, StatusReason::NetworkDown, "{id}");
+fn a_page_that_is_being_asked_is_waited_for_and_not_asked_again() {
+    // Nobody answers, and the requests hang instead of failing at once.
+    let hanging = || {
+        let (hang_up, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let server = Server::start(move |_, _| {
+            let _ = wait.lock().unwrap().recv();
+            Reply::Raw(Vec::new())
+        });
+        (server, hang_up)
+    };
+    let until = |server: &Server| {
+        while server.count() == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for id in ["status.supabase", "status.vercel"] {
+        let (provider, (supabase, end_supabase), (vercel, end_vercel)) = (mute(), hanging(), hanging());
+        let mut setup = Setup::at(&provider.url, &supabase.url, &vercel.url);
+        setup.next_run_ms = Some(0);
+        let setup = &setup;
+        std::thread::scope(|threads| {
+            let page = threads.spawn(move || fail_page(setup, id).reason);
+            let (its_own, end_its_own, other, end_other) =
+                if id == "status.supabase" { (&supabase, end_supabase, &vercel, end_vercel) } else { (&vercel, end_vercel, &supabase, end_supabase) };
+            until(its_own);
+            let run = threads.spawn(move || setup.fail(&collector("supabase.projects")).reason);
+            until(other);
+            drop(end_other);
+            // The run now knows one page and waits for the other. Too early here only makes the test easier.
+            std::thread::sleep(Duration::from_millis(50));
+            drop(end_its_own);
+            assert_eq!(run.join().unwrap(), StatusReason::NetworkDown, "{id}");
+            assert_eq!(page.join().unwrap(), StatusReason::NetworkDown, "{id}");
+        });
+        assert_eq!((supabase.count(), vercel.count()), (1, 1), "{id}");
     }
+}
+
+#[test]
+fn a_dropped_request_to_a_page_holds_nobody_up() {
+    let page = Server::start(|_, _| {
+        std::thread::sleep(Duration::from_secs(2));
+        Reply::Raw(Vec::new())
+    });
+    let mute = mute();
+    let mut setup = Setup::at(&mute.url, &page.url, &mute.url);
+    setup.next_run_ms = Some(0);
+    let status = collector("status.supabase");
+    let call = setup.call(&status);
+    block_on(async {
+        assert!(tokio::time::timeout(Duration::from_millis(100), setup.net.status_pages.get(&call)).await.is_err());
+    });
+    // One place of the minute is gone with it, so nobody can know.
+    assert_eq!(setup.fail(&collector("supabase.projects")).reason, StatusReason::ProviderError);
+}
+
+#[test]
+fn an_answer_to_an_earlier_try_does_not_hide_a_lost_connection() {
+    let first_only = || Server::start(|number, _| if number == 0 { reply(503, &[("retry-after", "60")], b"") } else { Reply::Raw(Vec::new()) });
+    let (provider, mute) = (first_only(), mute());
+    let failed = Setup::at(&provider.url, &mute.url, &mute.url).fail(&collector("supabase.projects"));
+    assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 3));
+    let page = first_only();
+    let failed = fail_page(&Setup::at(&mute.url, &page.url, &mute.url), "status.supabase");
+    assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 2));
 }
 
 #[test]

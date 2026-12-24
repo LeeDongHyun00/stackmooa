@@ -97,17 +97,17 @@ impl Runner {
     pub async fn run(&self, call: &Call<'_>, host: Host, place: &Place, bearer: Option<&Bearer>) -> Result<Answer, Failure> {
         let address = Address::of(&self.bases, host, call.collector, call.values, call.share, call.span)?;
         let mut pass = self.gate.pass(place, call.share, None).await.map_err(Refusal::from)?;
-        let (mut answered, mut tries) = (false, 1);
+        let mut tries = 1;
         loop {
             let answers = self.internet.answers();
             let miss = match self.ask(call, place, &address, bearer, pass).await {
                 Ok(answer) => return Ok(answer),
                 Err(miss) => miss,
             };
-            answered |= miss.status.is_some();
             let Some(next) = self.next_try(call, place, &miss, tries).await else {
                 let reason = miss.reason;
-                let works = answered || self.internet.works(answers).await != Some(false);
+                // An answer to an earlier try can be old by now. One to this try is among the new ones.
+                let works = self.internet.works(answers).await != Some(false);
                 let failed = settle(miss, works, tries);
                 if tries > 1 || failed.reason != reason {
                     log::warn!("{}: {:?} after {tries} tries", call.collector.id, failed.reason);
@@ -122,6 +122,7 @@ impl Runner {
     async fn ask(&self, call: &Call<'_>, place: &Place, address: &Address, bearer: Option<&Bearer>, pass: Pass) -> Result<Answer, Miss> {
         let collector = call.collector;
         let time = Duration::from_secs(u64::from(collector.timeout_sec));
+        let on_way = self.internet.sets_out(address.host());
         let replied = self.http.get(address, bearer, time, |status| meaning::wants_body(collector, status)).await;
         let heard = match &replied {
             Ok(reply) => Some(&reply.heard),
@@ -131,6 +132,7 @@ impl Runner {
             self.gate.heard(place, pass, heard);
         }
         self.internet.learn(address.host(), heard.is_some());
+        drop(on_way);
         let wait_ms = heard.and_then(|heard| heard.retry_after_ms(self.gate.clock().now().wall_ms)).unwrap_or(0);
         let result = judge(collector, replied, bearer.is_some()).map_err(|miss| Miss { wait_ms, ..miss });
         if let Err(miss) = &result {
