@@ -1,0 +1,138 @@
+/* 한 문장과 문제 카드. 시안(scripts/stage1/design/cards.css, home.css)을 옮겼다. */
+/* 본문의 위 여백은 첫 화면의 것이다. 카드는 흐름도와 위를 맞춘다. */
+.lead-stack { display: flex; flex-direction: column; gap: var(--space-2); margin-top: -14px; }
+/* 덧붙는 알림이 없으면 기둥을 바닥까지 채운다. */
+.lead-stack:has(+ .notices:empty) { min-height: calc(100% + 14px); }
+.lead-stack > * { flex: none; }
+.lead-stack :where(ul, dl, dd, h3, figure) { margin: 0; padding: 0; }
+.lead-stack :where(ul) { list-style: none; }
+.lead-stack code { --feature: var(--feature-code); font: var(--font-code) var(--font-family); }
+.lead-stack :is(.lead-folded, .lead-parts, .lead-answers) button, .lead-text-button, .lead-collapse { border: 0; background: none; text-align: inherit; cursor: pointer; }
+.lead-stack button[aria-disabled="true"] { cursor: default; }
+.lead-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.lead-text-button { flex: none; min-height: 28px; padding: 0; color: inherit; font: var(--font-small) var(--font-family); text-decoration: underline; text-underline-offset: 3px; }
+.lead-text-button:hover { text-decoration-thickness: 2px; }
+.lead-problem { margin-top: 10px; font: var(--font-label) var(--font-family); color: var(--critical); }
+.lead-note { margin-top: 10px; color: var(--ink-soft); font: var(--font-small) var(--font-family); }
+.lead-note .lead-text-button { color: var(--ink); }
+.lead-note + .lead-note { margin-top: 2px; }
+
+.lead-sentence { padding: 14px 0 18px; }
+.lead-sentence > .mark { display: block; width: 32px; height: 32px; margin-bottom: 10px; }
+.lead-sentence[data-calm="false"] .headline { font: var(--font-sentence) var(--font-family); }
+.lead-mark-undecided { color: var(--unknown); }
+.lead-mark-starting, .lead-mark-closed { color: var(--ink-soft); }
+
+/* 위험도는 배경으로 먼저 보인다. 표시와 글이 같은 말을 한 번 더 한다. */
+.lead-card, .lead-folded, .lead-resolved { min-width: 0; border: 1px solid var(--edge-unknown); background: var(--card-unknown); --severity: var(--unknown); }
+.lead-stack [data-tone="critical"] { --severity: var(--critical); background: var(--card-critical); border-color: var(--edge-critical); }
+.lead-stack [data-tone="warning"] { --severity: var(--warning); background: var(--card-warning); border-color: var(--edge-warning); }
+.lead-stack [data-tone="info"] { --severity: var(--info); background: var(--card-info); border-color: var(--edge-info); }
+.lead-stack [data-tone="ok"] { background: var(--card-ok); border-color: var(--edge-ok); }
+
+.lead-card { padding: var(--layout-lead-pad); border-radius: var(--radius-card); }
+.lead-card:focus-visible { border-radius: var(--radius-card); }
+.lead-top { display: flex; align-items: center; gap: 8px; font: var(--font-label) var(--font-family); }
+.lead-top .soft { font-weight: 400; }
+.lead-controls { display: flex; align-items: center; gap: 10px; margin: -6px 0 -6px auto; }
+.lead-collapse { display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; padding: 0; border-radius: var(--radius-control); }
+.lead-collapse:hover, .lead-stack .lead-folded button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.lead-chevron { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lead-suspected { border-bottom: 2px dotted var(--ink-soft); }
+.lead-card :is(h1, h2) { margin-top: 10px; text-wrap: balance; }
+.lead-card .headline { font: var(--font-card-headline) var(--font-family); }
+.lead-impact { margin-top: 10px; text-wrap: pretty; }
+.lead-help { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 20px; }
+.lead-help .main { flex: 1 1 auto; }
+.lead-help .lead-docs { padding-inline: 6px; border-color: transparent; background: none; color: var(--brand); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.lead-help .lead-docs:hover { text-decoration-thickness: 2px; }
+
+.lead-folded { border-radius: var(--radius-card-folded); }
+.lead-folded :is(h1, h2) { font: inherit; }
+.lead-stack .lead-folded button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 7px 14px; border-radius: calc(var(--radius-card-folded) - 1px); font: var(--font-label) var(--font-family); }
+.lead-folded button > span:not(.lead-suspected) { flex: 1; }
+.lead-folded .lead-suspected { color: var(--ink-soft); font: var(--font-small) var(--font-family); }
+.lead-folded .lead-chevron { flex: none; color: var(--ink-soft); }
+
+.lead-resolved { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding: 12px 14px; border-radius: var(--radius-card-folded); }
+.lead-resolved h2 { font: var(--font-label) var(--font-family); }
+.lead-resolved p { grid-column: 2; }
+
+/* 근거 */
+.lead-proof, .lead-question { margin-top: 18px; min-width: 0; }
+.lead-over { color: var(--ink-soft); font: var(--font-small) var(--font-family); white-space: nowrap; }
+.lead-versus { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: end; }
+.lead-versus > p > .small { display: block; }
+.lead-figure { --feature: var(--feature-display); display: block; margin-top: 4px; font: var(--font-figure) var(--font-family); letter-spacing: -.035em; white-space: nowrap; }
+.lead-versus dl { display: grid; gap: 7px; font: var(--font-small) var(--font-family); }
+.lead-versus dd { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.lead-track { flex: 1 1 100%; height: 8px; margin: 3px 0; border-radius: 2px 4px 4px 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.lead-track i { display: block; min-width: 3px; height: 100%; border-radius: inherit; background: var(--ink-soft); }
+.lead-track[data-now="true"] i { background: var(--severity); }
+.lead-rest { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; }
+.lead-rest > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
+.lead-rest dt { color: var(--ink-soft); }
+.lead-rest dd > b { margin-right: 6px; }
+.lead-rest[data-alone="true"] { gap: 10px 32px; margin-top: 0; }
+.lead-rest[data-alone="true"] > div { display: block; }
+.lead-rest[data-alone="true"] dt { font: var(--font-small) var(--font-family); }
+.lead-rest[data-alone="true"] dd > b { --feature: var(--feature-display); font: var(--font-number) var(--font-family); letter-spacing: var(--tracking-number); }
+
+.lead-minutes figcaption { display: flex; justify-content: space-between; margin: 16px 0 6px; }
+.lead-legend::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; background: var(--severity); }
+.lead-minutes svg { display: block; width: 100%; height: 72px; }
+.lead-bar-all { fill: var(--ink); fill-opacity: .4; }
+.lead-bar-fail { fill: var(--severity); }
+.lead-minutes line { stroke: var(--ink); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.lead-axis { position: relative; display: flex; justify-content: space-between; margin-top: 3px; }
+.lead-axis b { position: absolute; transform: translateX(-50%); color: var(--ink); font-weight: 600; }
+
+/* 질문 */
+.lead-question h3 { margin-bottom: 10px; font: 700 17px/1.4 var(--font-family); }
+.lead-subjects > li + li { margin-top: 12px; }
+.lead-subjects code { display: block; margin-bottom: 5px; }
+.lead-answers { display: flex; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); }
+.lead-stack .lead-answers button { flex: 1 1 auto; min-height: 40px; padding: 6px 10px; text-align: center; }
+.lead-stack .lead-answers button + button { border-left: 1px solid var(--line); }
+.lead-answers button:first-child { border-radius: 9px 0 0 9px; }
+.lead-answers button:last-child { border-radius: 0 9px 9px 0; }
+.lead-stack .lead-answers button:hover { background: var(--sheet); }
+.lead-stack .lead-answers button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.lead-answers button:focus-visible { position: relative; z-index: 1; }
+.lead-list { margin-top: 10px; }
+.lead-list li { padding: 3px 0; color: var(--ink-soft); }
+.lead-stack summary { min-height: 28px; line-height: 28px; font: var(--font-small) var(--font-family); cursor: pointer; }
+.lead-undo li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+
+/* 접어 둔 일 */
+.lead-shelf { padding-inline: 14px; color: var(--ink-soft); }
+.lead-shelf > ul > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 4px 0; color: var(--ink); font: var(--font-small) var(--font-family); }
+.lead-shelf .lead-note { flex: 1 1 100%; margin-top: 0; }
+
+/* 곳별 지금 상태 */
+.lead-parts { display: flex; flex: 1 1 auto; flex-direction: column; border-bottom: 1px solid var(--edge); }
+.lead-folded + .lead-parts { margin-top: 8px; }
+.lead-parts li { display: flex; flex: 1 1 auto; max-height: 96px; border-top: 1px solid var(--edge); }
+.lead-stack .lead-parts button { display: flex; flex: 1; flex-direction: column; justify-content: center; min-height: 46px; padding: 3px 0; line-height: 1.4; }
+.lead-parts button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.lead-parts .mark { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
+
+@media (max-width: 1099px) {
+  .lead-stack { gap: 6px; }
+  .lead-sentence { padding: 8px 0 12px; }
+  .lead-proof, .lead-question, .lead-help { margin-top: 12px; }
+  .lead-stack .lead-folded button { min-height: 46px; padding: 5px 12px; }
+  .lead-help { gap: 6px; }
+  .lead-help .button { padding-inline: 8px; }
+  .lead-stack .lead-parts button { min-height: 40px; padding: 0; line-height: 1.3; }
+}
+
+/* Windows의 고대비에서는 배경색이 지워진다. 막대와 고른 답을 시스템 색으로 그린다. */
+@media (forced-colors: active) {
+  .lead-track { border: 1px solid CanvasText; }
+  .lead-track i, .lead-legend::before { forced-color-adjust: none; background: CanvasText; }
+  .lead-track[data-now="true"] i, .lead-legend::before { background: Highlight; }
+  .lead-bar-all { fill: CanvasText; }
+  .lead-bar-fail { fill: Highlight; fill-opacity: 1; }
+  .lead-stack .lead-answers button[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
