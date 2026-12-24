@@ -129,9 +129,9 @@ pub fn named(text: &str, counts: &mut Counts) -> String {
     let text = replace(&BARE, &text, counts, |found| if is_nothing(&found[2]) { None } else { mask_second(found) });
     let text = replace(&PGPASS, &text, counts, mask_second);
     let text = replace(&OPTION, &text, counts, |found| {
-        // `-p 5432` is a port.
-        let is_number = found[2].bytes().all(|byte| byte.is_ascii_digit()) && !is_for_passwords(&found[1]);
-        if is_number || is_ordinary(&found[2]) { None } else { mask_second(found) }
+        // `-p "8080:80"` is a port.
+        let is_port = found[1].trim_matches([' ', '"', '\'', '`']) == "-p" && found[2].bytes().all(|byte| byte.is_ascii_digit() || byte == b':');
+        if is_port || is_ordinary(&found[2]) { None } else { mask_second(found) }
     });
     let text = replace(&SAID, &text, counts, |found| looks_made_up(&found[2]).then(|| mask_second(found)).flatten());
     let text = replace(&ONE_TIME, &text, counts, mask_second);

@@ -28,8 +28,6 @@ static PORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]{1,5}(?:[^0-9A-Z
 static WITH_LOGIN: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?i)^(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|valkeys?|amqps?|smtps?|s?ftps?|mqtts?|nats|clickhouse|mssql|sqlserver)(?:\+\w+)?$")
 });
-/// The user of Supabase's pooler, which has a dot like a host
-static POOLER_USER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\w+\.(?:[a-z0-9]{20}|\[프로젝트\])$"));
 
 const ADDRESS: &str = r#"[a-zA-Z][a-zA-Z0-9+.-]*:(?:\\*/){2}[^\s"'<>`?#]*"#;
 /// `#jwt_session_error` is a place in a document.
@@ -122,7 +120,7 @@ fn is_port(scheme: &str, name: &str, rest: &str) -> bool {
     if !PORT.is_match(rest) {
         return false;
     }
-    let is_host = name.contains('.') && !POOLER_USER.is_match(name) || name == "localhost";
+    let is_host = name.contains('.') || name == "localhost";
     rest.contains(' ') || is_host && !WITH_LOGIN.is_match(scheme)
 }
 

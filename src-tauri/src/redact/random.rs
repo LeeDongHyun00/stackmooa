@@ -54,8 +54,7 @@ fn base64_in(word: &str) -> Option<Range<usize>> {
         start = place.end + 1;
         place
     });
-    let is_random = |part: &str| !is_name(part) || is_crumbly(&words(part));
-    let random: Vec<_> = parts.filter(|place| is_random(&word[place.clone()])).collect();
+    let random: Vec<_> = parts.filter(|place| !is_name(&word[place.clone()])).collect();
     let letters: usize = random.iter().map(ExactSizeIterator::len).sum();
     let place = random.first()?.start..random.last()?.end;
     (random.len() > 1 && letters >= RANDOM_LETTERS && place.len() >= LONG_RUN).then_some(place)
@@ -152,7 +151,14 @@ mod tests {
         for name in names.split_whitespace() {
             assert!(is_name(name), "{name}");
         }
-        for key in ["0a1B2c3D4e5F6g7H8i9J0k1L", "9f86d081884c7d659a2f", "aBcDeFgHiJkLmNoPqRsTuVwX", "x7kq2mvbwrtzphsdgfnl", "MZXW6YTBOI2DCMRTGQ3A"] {
+        for key in [
+            "0a1B2c3D4e5F6g7H8i9J0k1L",
+            "9f86d081884c7d659a2f",
+            "aBcDeFgHiJkLmNoPqRsTuVwX",
+            "x7kq2mvbwrtzphsdgfnl",
+            "MZXW6YTBOI2DCMRTGQ3A",
+            "Hous7Gard8Wind9Tabl1",
+        ] {
             assert!(!is_name(key), "{key}");
         }
     }

@@ -601,6 +601,7 @@ fn an_ip_shows_neither_before_a_path_nor_in_a_name() {
         ("fetch http://203.0.113.77/2024-12-24.csv failed".into(), "fetch http://203.0.113.0/24/2024-12-24.csv failed"),
         ("GET 203.0.113.77/1234567 404".into(), "GET 203.0.113.0/24/[id] 404"),
         ("GET 203.0.113.77/12/orders 404".into(), "GET 203.0.113.0/24/12/orders 404"),
+        ("PostgreSQL 203.0.113.77 refused".into(), "PostgreSQL 203.0.113.0/24 refused"),
         ("connect to postgres 203.0.113.77 failed".into(), "connect to postgres 203.0.113.0/24 failed"),
         ("at 203-0-113-77.isp.example.net".into(), "at 203.0.113.0/24.isp.example.net"),
     ]);
@@ -635,6 +636,8 @@ fn names_and_error_words_stay() {
         "static/chunks/4bd1b696-9a2f3c4d5e6f7a8b.js",
         "https://next-auth.js.org/errors#jwt_session_error",
         "psql -h db -p 5432 -U postgres",
+        "docker run -p \"8080:80\" app",
+        "/_next/static/chunks/app/page-9a2f3c4d5e6f7a8b9c0d1e2f.js",
         "Bearer realm=\"api\", error=\"invalid_token\"",
     ]);
 }
@@ -667,6 +670,7 @@ fn masks_secrets_behind_less_usual_names() {
             "INSERT INTO users (email, password) VALUES ([토큰]) failed",
         ),
         ("curl -u kim:hunter http://db".into(), "curl -u kim:[토큰] http://db"),
+        ("curl -u kim:12345 --token 482913".into(), "curl -u kim:[토큰] --token [토큰]"),
         ("supabase link -p 'Harbor^Mist*62'".into(), "supabase link -p '[토큰]'"),
         (r"PGPASSWORD=quartz\&Moss31 pg_restore".into(), "PGPASSWORD=[토큰] pg_restore"),
         ("line 3: db.example.com:5432:postgres:app:Pine;Cone~4410".into(), "line 3: db.example.com:5432:postgres:app:[토큰]"),
