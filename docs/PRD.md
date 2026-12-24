@@ -452,7 +452,7 @@ Supabase·Vercel·AWS와 직접 운영하는 서버의 상태를 한 화면에 �
 | 앱 프레임워크 | Tauri (확정) | 한 코드로 Windows·macOS를 함께 빌드한다(v0.1). macOS는 Apple Silicon·Intel 유니버설 빌드. Linux는 이후 |
 | 화면 언어 | TypeScript (확정) | 화면 코드는 모두 TypeScript로 쓴다. 자바스크립트 파일(`.js`·`.jsx`)은 받지 않고, strict 모드로 타입 검사를 통과해야 병합한다. Rust와 주고받는 명령·데이터도 타입으로 정의한다 |
 | 화면 프레임워크 | React (확정) | TypeScript 지원이 좋고, 흐름도·애니메이션 라이브러리와 기여자가 가장 많다 |
-| 흐름도·애니메이션 | React Flow(xyflow, MIT) + Canvas 애니메이션 | 1단계에서 정했다. 흐르는 점은 캔버스 한 장에 그린다([비교](stage1/04-flow-library.md)) |
+| 흐름도·애니메이션 | 버튼·SVG로 직접 그리기 + Canvas 애니메이션 | 2026-12-24에 바꿨다. React Flow는 보안 설정(`freezePrototype`)과 부딪쳐 쓰지 않는다. 끌어서 고치기가 들어오는 v0.2에 다시 고른다. 흐르는 점은 캔버스 한 장에 그린다([비교](stage1/04-flow-library.md)) |
 | 백엔드 | Rust | 수집, 알림 판단, 저장, MCP 서버 |
 | 수집 방식 | 에이전트 없이 SSH 조회 명령·공식 API·DB 조회 | 서버에 설치할 것이 없고 조회만 한다(Vercel 토큰의 예외는 7장) |
 | 로컬 저장소 | SQLite | Postgres와 호환되는 구조 |

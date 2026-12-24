@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { CoverageUpdate, IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import { fact, SUPABASE, NODE } from "./lib/demo-data.ts";
 import { lookBack } from "./lib/off-gap.ts";
+import { falselyFine } from "./lib/state-check.ts";
 import {
   CLIENT, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, HOUR, play, quiet, randomTraffic, say, SITE, stamp, timeOf, traffic, worldOf,
   type Moment, type Setup, type Traffic,
@@ -417,4 +418,37 @@ test("8-2 배포 문제보다 앞섰던 에러가 나중에 멈춘 프로젝트�
   const expired = play(steadyWorld({ more, isUp: (minute) => minute < 30 }), 0, 60).moments;
   assert.ok(expired.filter((one) => one.minute >= 32).every((one) => one.open.includes("in-2.cert-problem") && !one.open.includes("in-1.site-down")));
   assert.equal(told(expired.filter((one) => one.minute >= 30)).length, 1);
+});
+
+// ── 확인하지 못한 곳 ──────────────────────────────────────────
+
+const stateOf = (moment: Moment, target: string) => {
+  const { health, verdict, reason, summary } = moment.states.find((one) => one.target === target)!;
+  return [summary.key, health, verdict, reason];
+};
+
+test("1-5 인터넷이 끊기면 사이트를 정상이라고 하지 않고, 돌아오면 다시 정상이라고 한다", () => {
+  const more = [count("probe.control_ok", CLIENT, 11, Array.from({ length: 20 }, () => 0))];
+  const { moments } = play(steadyWorld({ more }), 0, 60);
+  const at = (minute: number) => moments[minute]!;
+  assert.deepEqual(stateOf(at(5), SITE).slice(1), ["ok", "clear", null]);
+  assert.deepEqual(stateOf(at(20), SITE), ["summary.unavailable", "unknown", "unavailable", "network_down"]);
+  assert.deepEqual([at(20).headlineKey, at(20).tone], ["headline.offline", "unknown"]);
+  assert.deepEqual([stateOf(at(60), SITE).slice(1), at(60).headlineKey], [["ok", "clear", null], "headline.calm"]);
+});
+
+test("1-5 DB의 값을 읽지 못하면 DB를 정상이라고 하지 않는다", () => {
+  const connections: IngestItem = { type: "metric", metric: "db.connection_ratio", target: DATABASE, start: stamp(-240), stepSec: 60, quality: "measured", values: Array.from({ length: 260 }, () => 0.2) };
+  const { moments } = play(steadyWorld({ more: [connections] }), 0, 60);
+  assert.deepEqual(stateOf(moments[10]!, DATABASE), ["summary.database", "ok", "not_applicable", "no_rule"]);
+  // 19분까지 읽고 끊겼다. 10분이 지나면 옛 값으로 본다.
+  assert.deepEqual(stateOf(moments[40]!, DATABASE), ["summary.unavailable", "unknown", "not_applicable", "no_rule"]);
+  assert.ok(moments.every((one) => one.headlineKey === "headline.calm"), "첫 문장은 이 고침으로 바뀌지 않는다");
+});
+
+test("1-5 확인하지 못했다면서 괜찮다고 하는 상태를 잡아낸다", () => {
+  const [state] = play(steadyWorld(), 0, 0).moments[0]!.states;
+  const unread = { ...state!, summary: { key: "summary.unavailable" } };
+  assert.deepEqual(falselyFine([{ ...unread, health: "unknown", verdict: "unavailable" }, { ...unread, health: "unknown", verdict: "not_applicable" }]), []);
+  assert.equal(falselyFine([{ ...unread, health: "unknown", verdict: "clear" }, { ...unread, health: "ok", verdict: "unavailable" }, { ...unread, health: "info", verdict: "unavailable" }]).length, 3);
 });

@@ -90,6 +90,8 @@ const MUTANTS: Mutant[] = [
   { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const blind = states.filter((state) => state.verdict === \"unavailable\");", to: "const blind = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!));" },
   { name: "답한 문제가 짚은 곳을 모두 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];", to: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];\n    if (finding.id) return finding.targets;" },
   { name: "두 배가 될 수 있는 실패율은 두 배만 본다", file: "scripts/stage1/lib/engine.ts", from: "return measure <= 1 && measure > before", to: "return before > 0.5 && measure <= 1 && measure > before" },
+  { name: "인터넷이 끊긴 동안의 사이트를 이상 없음이라고 한다", file: `${LIB}home.ts`, from: '(judged.verdict === "clear" && saysUnread(calm) ?', to: '(judged.verdict === "clear" && !judged && saysUnread(calm) ?' },
+  { name: "값을 읽지 못한 DB를 정상이라고 한다", file: `${LIB}home.ts`, from: "isUnsure(final) || saysUnread(summary)", to: "isUnsure(final)" },
   { name: "정상화를 기다리다 한 번 못 읽으면 알리지 않는다", file: "scripts/stage1/lib/notify.ts", from: "state[id]?.finding?.acknowledgedAt ? {", to: "state[id]?.finding?.acknowledgedAt || (state[id]?.finding?.status === \"resolved\" && state[id]?.verdict === \"unavailable\") ? {" },
 ];
 

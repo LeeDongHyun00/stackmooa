@@ -1,24 +1,34 @@
-// 노드 카드(H-3)의 글자 상태와 목록(10-8, 3-5). 무엇을 보일지는 registry/items.json의 card가 정한다.
+// 노드 카드(H-3)의 추세, 글자 상태와 목록(10-8, 3-5). 무엇을 보일지는 registry/items.json의 card가 정한다.
 
 import type { Message, MessageParam } from "../../../docs/stage1/contracts/common.ts";
+import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { InventoryObject } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
-import type { CardFact, CardList } from "../../../docs/stage1/contracts/screen.ts";
+import type { CardFact, CardList, Trend } from "../../../docs/stage1/contracts/screen.ts";
+import type { EngineState } from "./engine.ts";
 import type { Texts } from "./format.ts";
+import { coverageRows, type MonitorInput } from "./monitor.ts";
+import { trendOf } from "./trend.ts";
 import { nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
 
 export interface CardInput { world: World; vocabulary: Vocabulary; registry: ItemRegistry; texts: Texts; now: number }
 
 const LEVELS = { ERROR: 3, WARN: 2, INFO: 1 } as const;
 
-function namesFor({ world, registry }: CardInput, target: string): string[] {
-  const kind = world.topology.nodes.find((node) => node.id === target)?.kind
+function kindOf(world: World, target: string): string {
+  return world.topology.nodes.find((node) => node.id === target)?.kind
     ?? `group.${world.topology.groups.find((group) => group.id === target)?.provider}`;
+}
+
+function namesFor({ world, registry }: CardInput, target: string): string[] {
+  const kind = kindOf(world, target);
   return registry.items.filter((item) => (item.showOn as string[]).includes(kind)).flatMap((item) => item.card);
 }
 
-function sourceOf(input: CardInput, on: Vocabulary["facts"][number]["on"], target: string): string | undefined {
-  return nearest(input.world, target, on.flatMap((kind) => targetsOf(input.world, kind)))[0];
+/** 이 값을 가진 곳. 돌 자신이 가질 수 있는 값이면 자신이고, 아니면 가장 가까운 곳이다. */
+function sourceOf(input: CardInput, on: Vocabulary["metrics"][number]["on"], target: string): string | undefined {
+  const places = on.flatMap((kind) => (kind === "edge" ? [] : targetsOf(input.world, kind)));
+  return places.includes(target) ? target : nearest(input.world, target, places)[0];
 }
 
 /** 공급자의 값을 아는 낱말이면 번역하고, 모르는 값은 그대로 보여 준다. */
@@ -59,4 +69,22 @@ export function cardLists(input: CardInput, target: string): CardList[] {
     });
     return [{ set: name, label, groups: groups.toSorted((a, b) => LEVELS[b.level] - LEVELS[a.level] || a.groupKey.localeCompare(b.groupKey)), at: found.asOf }];
   });
+}
+
+export function cardTrends(input: CardInput, target: string): Trend[] {
+  return [...new Set(namesFor(input, target))].flatMap((name) => {
+    const entry = input.vocabulary.metrics.find((one) => one.name === name);
+    const source = entry && sourceOf(input, entry.on, target);
+    return (source && trendOf(input, name, source)) || [];
+  });
+}
+
+/** 돌을 눌렀을 때의 카드. 대시보드 주소는 사용자의 프로젝트를 연결해야 알 수 있어 데모에서는 없다. */
+export function cardOf(input: CardInput & MonitorInput, state: EngineState, target: string): DemoDetail {
+  const { groups, nodes } = input.world.topology;
+  const { label } = [...groups, ...nodes].find((one) => one.id === target)!;
+  return {
+    target, label, trends: cardTrends(input, target), facts: cardFacts(input, target), lists: cardLists(input, target),
+    coverage: coverageRows(input, state, target, kindOf(input.world, target)), consoleUrl: null,
+  };
 }
