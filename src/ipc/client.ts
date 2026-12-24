@@ -1,6 +1,6 @@
 // 앱의 명령을 부르고 이벤트를 듣는 하나뿐인 자리. 창을 다루는 것은 window.ts가 한다. 이름과 모양은 계약(docs/stage1/contracts/ipc.ts)이 정한다.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ERROR_CODES, type AppError, type AppEvents, type Call } from "../../docs/stage1/contracts/ipc.ts";
 
@@ -33,3 +33,6 @@ export function listenTo<Name extends keyof AppEvents>(name: Name, work: (payloa
     registered.then((stop) => stop(), () => undefined);
   };
 }
+
+/** 명령의 인자로 넘기면 Rust가 여기로 계속 보낸다. */
+export const channelTo = <Value>(work: (value: Value) => void): Channel<Value> => new Channel(work);

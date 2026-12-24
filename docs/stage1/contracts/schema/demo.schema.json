@@ -1,9 +1,78 @@
 {
   "$comment": "src-tauri/src/contracts/demo.rs에서 만든 파일. 직접 고치지 않는다.",
   "$defs": {
+    "DemoDetail": {
+      "additionalProperties": false,
+      "description": "TargetDetail에서 state와 findings를 뺀 것. 둘은 지금 고른 화면에서 가져온다.",
+      "properties": {
+        "consoleUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coverage": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/CoverageRow"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/CardFact"
+          },
+          "type": "array"
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/Label"
+        },
+        "lists": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/CardList"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/TargetId"
+        },
+        "trends": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/Trend"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "target",
+        "label",
+        "trends",
+        "facts",
+        "lists",
+        "coverage",
+        "consoleUrl"
+      ],
+      "type": "object"
+    },
     "DemoExpected": {
       "additionalProperties": false,
       "properties": {
+        "details": {
+          "description": "돌을 눌렀을 때의 카드",
+          "items": {
+            "$ref": "#/$defs/DemoDetail"
+          },
+          "type": "array"
+        },
+        "edges": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowEdge"
+          },
+          "type": "array"
+        },
         "findings": {
           "items": {
             "$ref": "screen.schema.json#/$defs/Finding"
@@ -16,8 +85,24 @@
           },
           "type": "array"
         },
+        "groups": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowGroup"
+          },
+          "type": "array"
+        },
         "headline": {
-          "$ref": "screen.schema.json#/$defs/Headline"
+          "$ref": "screen.schema.json#/$defs/Headline",
+          "description": "여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다."
+        },
+        "monitor": {
+          "$ref": "screen.schema.json#/$defs/MonitorStatus"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/FlowNode"
+          },
+          "type": "array"
         },
         "states": {
           "description": "바뀐 것만이 아니라 이 시점의 전체",
@@ -25,13 +110,33 @@
             "$ref": "screen.schema.json#/$defs/TargetState"
           },
           "type": "array"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/TimelineEntry"
+          },
+          "type": "array"
+        },
+        "touched": {
+          "description": "접거나 \"의도했어요\"라고 답했을 때의 화면. 누를 것이 없으면 빈 목록",
+          "items": {
+            "$ref": "#/$defs/DemoTouched"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "headline",
+        "groups",
+        "nodes",
+        "edges",
         "flows",
+        "monitor",
+        "headline",
         "states",
-        "findings"
+        "findings",
+        "timeline",
+        "touched",
+        "details"
       ],
       "type": "object"
     },
@@ -133,6 +238,56 @@
         "caption",
         "ingest",
         "expected"
+      ],
+      "type": "object"
+    },
+    "DemoTouched": {
+      "additionalProperties": false,
+      "description": "이만큼 눌렀을 때의 화면. 누를 수 있는 것의 모든 조합이 하나씩 있다.",
+      "properties": {
+        "findings": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "folded": {
+          "description": "접은 문제의 ID. 정렬해 적는다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "headline": {
+          "$ref": "screen.schema.json#/$defs/Headline"
+        },
+        "intended": {
+          "description": "\"의도했어요\"라고 답한 대상의 키. 정렬해 적는다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "states": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/TargetState"
+          },
+          "type": "array"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "screen.schema.json#/$defs/TimelineEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folded",
+        "intended",
+        "headline",
+        "states",
+        "findings",
+        "timeline"
       ],
       "type": "object"
     },

@@ -130,7 +130,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-16T09:46:00Z","stepSec":60,"values":[139.272,129.656,137.096,135.202,134.039,137.065,130.148,130.549,141.363,143.22,136.219,116.624,126.967,124.321,127.966],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12.6,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":12.6,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -142,6 +167,8 @@
         {"edge":"auth@r2>database@r2","perMinute":2.8,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-16T10:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -153,7 +180,10 @@
         {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":248}}},"findingIds":[]},
         {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
       ],
-      "findings": []
+      "findings": [],
+      "timeline": [],
+      "touched": [],
+      "details": []
       }
     },
     {
@@ -198,7 +228,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-16T10:01:00Z","stepSec":60,"values":[114.899,130.082,134.511,126.333],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"change","message":{"key":"headline.some_failing","params":{"node":{"type":"node","value":"functions@r1"}}},"detail":null,"link":null},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12,"errorRatio":0.067,"latencyMs":null,"windowSec":300,"failing":true,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0.067,"latencyMs":null,"windowSec":300,"failing":true,"slow":true,"basis":"measured"},
@@ -210,6 +265,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":3.8,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-16T10:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"change","message":{"key":"headline.some_failing","params":{"node":{"type":"node","value":"functions@r1"}}},"detail":null,"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -221,7 +278,10 @@
         {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":242}}},"findingIds":[]},
         {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.228}}},"findingIds":[]}
       ],
-      "findings": []
+      "findings": [],
+      "timeline": [],
+      "touched": [],
+      "details": []
       }
     },
     {
@@ -267,7 +327,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-16T10:05:00Z","stepSec":60,"values":[125.9,123.442,133.192,137.411,135.206],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"warning","message":{"key":"rule.ap-4.timeouts.title"},"detail":null,"link":{"kind":"finding","id":"ap-4.timeouts|functions@r1","openedAt":"2026-12-16T10:05:00Z"}},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":11.8,"errorRatio":0.085,"latencyMs":null,"windowSec":300,"failing":true,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":11.8,"errorRatio":0.085,"latencyMs":null,"windowSec":300,"failing":true,"slow":true,"basis":"measured"},
@@ -279,6 +364,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-16T10:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"warning","message":{"key":"rule.ap-4.timeouts.title"},"detail":null,"link":{"kind":"finding","id":"ap-4.timeouts|functions@r1","openedAt":"2026-12-16T10:05:00Z"}},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"firing","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -292,7 +379,12 @@
       ],
       "findings": [
         {"id":"ap-4.timeouts|functions@r1","ruleId":"ap-4.timeouts","source":"AP-4","nature":"incident","severity":"warning","peakSeverity":"warning","confidence":"confirmed","status":"open","targets":["functions@r1"],"title":{"key":"rule.ap-4.timeouts.title"},"recovery":null,"impact":{"key":"rule.ap-4.timeouts.impact"},"evidence":[{"label":{"key":"evidence.timeouts"},"value":{"type":"count","value":9},"windowSec":600,"metric":"http.timeouts","target":"functions@r1"}],"docs":[{"labelKey":"doc.vercel_timeout","url":"https://vercel.com/docs/errors/function_invocation_timeout"}],"question":null,"relatedEventIds":[],"startedAt":"2026-12-16T10:05:00Z","updatedAt":"2026-12-16T10:09:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
-      ]
+      ],
+      "timeline": [
+        {"endAt":null,"target":"functions@r1","severity":"warning","findingId":"ap-4.timeouts|functions@r1","openedAt":"2026-12-16T10:05:00Z","id":"opened:ap-4.timeouts|functions@r1@2026-12-16T10:05:00Z","kind":"finding.opened","at":"2026-12-16T10:05:00Z","message":{"key":"rule.ap-4.timeouts.title"}}
+      ],
+      "touched": [],
+      "details": []
       }
     },
     {
@@ -338,7 +430,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-16T10:10:00Z","stepSec":60,"values":[124.285,142.651,145.199,118.007,115.174,144.451],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"warning","message":{"key":"rule.pc-5.duplicate-requests.title"},"detail":{"key":"headline.more","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-5.duplicate-requests|database@r2","openedAt":"2026-12-16T10:11:00Z"}},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":11.6,"errorRatio":0.086,"latencyMs":null,"windowSec":300,"failing":true,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":11.6,"errorRatio":0.086,"latencyMs":null,"windowSec":300,"failing":true,"slow":true,"basis":"measured"},
@@ -350,6 +467,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-16T10:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"warning","message":{"key":"rule.pc-5.duplicate-requests.title"},"detail":{"key":"headline.more","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-5.duplicate-requests|database@r2","openedAt":"2026-12-16T10:11:00Z"}},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"firing","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"firing","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -364,7 +483,13 @@
       "findings": [
         {"id":"pc-5.duplicate-requests|database@r2","ruleId":"pc-5.duplicate-requests","source":"PC-5","nature":"incident","severity":"warning","peakSeverity":"warning","confidence":"suspected","status":"open","targets":["functions@r1","data_api@r2","database@r2"],"title":{"key":"rule.pc-5.duplicate-requests.title"},"recovery":null,"impact":{"key":"rule.pc-5.duplicate-requests.impact"},"evidence":[{"label":{"key":"evidence.duplicates"},"value":{"type":"count","value":7},"windowSec":600,"compare":{"label":{"key":"evidence.previous_ten"},"value":{"type":"count","value":0},"windowSec":600},"metric":"db.errors","target":"database@r2"},{"label":{"key":"evidence.repeats"},"value":{"type":"count","value":6},"windowSec":600,"metric":"repeat.same_posts","target":"data_api@r2"},{"label":{"key":"evidence.retries"},"value":{"type":"count","value":9},"windowSec":600,"metric":"repeat.after_timeout","target":"functions@r1"}],"docs":[{"labelKey":"doc.pg_codes","url":"https://www.postgresql.org/docs/current/errcodes-appendix.html"},{"labelKey":"doc.vercel_timeout","url":"https://vercel.com/docs/errors/function_invocation_timeout"}],"question":null,"relatedEventIds":[],"startedAt":"2026-12-16T10:11:00Z","updatedAt":"2026-12-16T10:15:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0},
         {"id":"ap-4.timeouts|functions@r1","ruleId":"ap-4.timeouts","source":"AP-4","nature":"incident","severity":"warning","peakSeverity":"warning","confidence":"confirmed","status":"open","targets":["functions@r1"],"title":{"key":"rule.ap-4.timeouts.title"},"recovery":null,"impact":{"key":"rule.ap-4.timeouts.impact"},"evidence":[{"label":{"key":"evidence.timeouts"},"value":{"type":"count","value":10},"windowSec":600,"metric":"http.timeouts","target":"functions@r1"}],"docs":[{"labelKey":"doc.vercel_timeout","url":"https://vercel.com/docs/errors/function_invocation_timeout"}],"question":null,"relatedEventIds":[],"startedAt":"2026-12-16T10:05:00Z","updatedAt":"2026-12-16T10:15:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
-      ]
+      ],
+      "timeline": [
+        {"endAt":null,"target":"functions@r1","severity":"warning","findingId":"pc-5.duplicate-requests|database@r2","openedAt":"2026-12-16T10:11:00Z","id":"opened:pc-5.duplicate-requests|database@r2@2026-12-16T10:11:00Z","kind":"finding.opened","at":"2026-12-16T10:11:00Z","message":{"key":"rule.pc-5.duplicate-requests.title"}},
+        {"endAt":null,"target":"functions@r1","severity":"warning","findingId":"ap-4.timeouts|functions@r1","openedAt":"2026-12-16T10:05:00Z","id":"opened:ap-4.timeouts|functions@r1@2026-12-16T10:05:00Z","kind":"finding.opened","at":"2026-12-16T10:05:00Z","message":{"key":"rule.ap-4.timeouts.title"}}
+      ],
+      "touched": [],
+      "details": []
       }
     }
   ]

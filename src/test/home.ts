@@ -1,0 +1,28 @@
+// 데모 파일의 한 단계를 Rust가 보낼 화면으로 바꾼다. 시험과 미리보기(src/preview)가 쓴다.
+
+import type { DemoScenario, DemoStep } from "../../docs/stage1/contracts/demo.ts";
+import type { HomeSnapshot, TargetDetail } from "../../docs/stage1/contracts/screen.ts";
+
+const files = import.meta.glob<DemoScenario>("../../docs/stage1/demo/*.json", { eager: true, import: "default" });
+
+export const DEMOS: DemoScenario[] = Object.values(files);
+
+export function stepOf(demoId: string, index: number): DemoStep {
+  const step = DEMOS.find((demo) => demo.id === demoId)?.steps[index];
+  if (!step) throw new Error(`데모에 없는 단계: ${demoId} ${index}`);
+  return step;
+}
+
+/** 아무것도 누르지 않았을 때의 화면 */
+export function homeOf({ asOf, expected }: DemoStep): HomeSnapshot {
+  const { touched: _touched, details: _details, ...shown } = expected;
+  return { schemaVersion: 1, mode: "demo", asOf, ...shown };
+}
+
+/** 데모에 아직 자료가 없는 돌은 undefined */
+export function detailOf({ expected }: DemoStep, target: string): TargetDetail | undefined {
+  const detail = expected.details.find((one) => one.target === target);
+  const state = expected.states.find((one) => one.target === target);
+  if (!detail || !state) return undefined;
+  return { ...detail, state, findings: expected.findings.filter((one) => state.findingIds.includes(one.id)) };
+}

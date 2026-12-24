@@ -146,10 +146,11 @@ function print(scenario: DemoScenario): string {
   const { steps, ...head } = scenario;
   const line = (value: unknown) => JSON.stringify(value);
   const list = (items: unknown[]) => (items.length ? `[\n${items.map((item) => `        ${line(item)}`).join(",\n")}\n      ]` : "[]");
+  // 칸의 이름을 여기에 적지 않는다. 적으면 계약에 칸을 더했을 때 파일에서 조용히 빠진다.
+  const answer = (expected: Expected) => Object.entries(expected).map(([name, value]) => `      ${line(name)}: ${Array.isArray(value) ? list(value) : line(value)}`).join(",\n");
   const body = steps.map(({ ingest, expected, ...step }) => [
     "    {", ...Object.entries(step).map(([name, value]) => `      ${line(name)}: ${line(value)},`), `      "ingest": ${list(ingest)},`,
-    `      "expected": {`, `      "headline": ${line(expected.headline)},`, `      "flows": ${list(expected.flows)},`, `      "states": ${list(expected.states)},`,
-    `      "findings": ${list(expected.findings)}`, "      }", "    }",
+    `      "expected": {`, answer(expected), "      }", "    }",
   ].join("\n"));
   return `{\n${Object.entries(head).map(([name, value]) => `  ${line(name)}: ${line(value)},`).join("\n")}\n  "steps": [\n${body.join(",\n")}\n  ]\n}\n`;
 }

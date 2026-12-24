@@ -130,7 +130,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-15T05:46:00Z","stepSec":60,"values":[139.234,119.786,133.826,133.901,117.423,116.053,137.575,121.199,137.129,144.505,140.993,133.275,129.365,128.858,132.614],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":12.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -142,6 +167,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-15T06:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -153,7 +180,10 @@
         {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":246}}},"findingIds":[]},
         {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.212}}},"findingIds":[]}
       ],
-      "findings": []
+      "findings": [],
+      "timeline": [],
+      "touched": [],
+      "details": []
       }
     },
     {
@@ -199,7 +229,32 @@
         {"type":"objects","set":"advisor.security","target":"supabase@r2","asOf":"2026-12-15T06:02:00Z","complete":true,"objects":[{"key":"rls_disabled_in_public:public.coupons","groupKey":"rls_disabled_in_public","level":"ERROR","label":"public.coupons","attrs":{"schema":"public","name":"coupons"}},{"key":"rls_disabled_in_public:public.order_memos","groupKey":"rls_disabled_in_public","level":"ERROR","label":"public.order_memos","attrs":{"schema":"public","name":"order_memos"}},{"key":"authenticated_security_definer_function_executable:public.approve_refund()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.approve_refund()","attrs":{"schema":"public","name":"approve_refund","arguments":""}},{"key":"authenticated_security_definer_function_executable:public.close_month()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.close_month()","attrs":{"schema":"public","name":"close_month","arguments":""}},{"key":"authenticated_security_definer_function_executable:public.export_orders()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.export_orders()","attrs":{"schema":"public","name":"export_orders","arguments":""}},{"key":"authenticated_security_definer_function_executable:public.merge_accounts()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.merge_accounts()","attrs":{"schema":"public","name":"merge_accounts","arguments":""}},{"key":"authenticated_security_definer_function_executable:public.recount_stock()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.recount_stock()","attrs":{"schema":"public","name":"recount_stock","arguments":""}},{"key":"authenticated_security_definer_function_executable:public.set_role()","groupKey":"authenticated_security_definer_function_executable","level":"WARN","label":"public.set_role()","attrs":{"schema":"public","name":"set_role","arguments":""}}]}
       ],
       "expected": {
-      "headline": {"tone":"critical","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"detail":{"key":"headline.todo","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z"}},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":12.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -211,6 +266,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-15T06:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"critical","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"detail":{"key":"headline.todo","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z"}},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -225,7 +282,13 @@
       "findings": [
         {"id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","ruleId":"pc-10.open-data","source":"PC-10","nature":"preventive","severity":"critical","peakSeverity":"critical","confidence":"confirmed","status":"open","targets":["data_api@r2","database@r2"],"title":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"recovery":null,"impact":{"key":"advisor.rls_disabled_in_public.impact","params":{"count":{"type":"count","value":2}}},"evidence":[{"label":{"key":"evidence.objects"},"value":{"type":"count","value":2},"windowSec":null},{"label":{"key":"evidence.level"},"value":{"type":"term","value":"ERROR"},"windowSec":null}],"docs":[{"labelKey":"doc.sb_rls","url":"https://supabase.com/docs/guides/database/postgres/row-level-security"},{"labelKey":"doc.sb_advisors","url":"https://supabase.com/docs/guides/observability/advisors"}],"question":{"mode":"each","prompt":{"key":"question.public"},"subjects":[{"key":"rls_disabled_in_public:public.coupons","label":"public.coupons","answer":null,"answeredAt":null},{"key":"rls_disabled_in_public:public.order_memos","label":"public.order_memos","answer":null,"answeredAt":null}]},"relatedEventIds":[],"startedAt":"2026-12-15T06:02:00Z","updatedAt":"2026-12-15T06:02:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0},
         {"id":"sb-3.review|supabase@r2|authenticated_security_definer_function_executable","ruleId":"sb-3.review","source":"SB-3","nature":"preventive","severity":"warning","peakSeverity":"warning","confidence":"confirmed","status":"open","targets":["data_api@r2"],"title":{"key":"advisor.authenticated_security_definer_function_executable.title","params":{"count":{"type":"count","value":6}}},"recovery":null,"impact":{"key":"advisor.authenticated_security_definer_function_executable.impact","params":{"count":{"type":"count","value":6}}},"evidence":[{"label":{"key":"evidence.objects"},"value":{"type":"count","value":6},"windowSec":null},{"label":{"key":"evidence.level"},"value":{"type":"term","value":"WARN"},"windowSec":null}],"docs":[{"labelKey":"doc.sb_advisors","url":"https://supabase.com/docs/guides/observability/advisors"}],"question":{"mode":"group","prompt":{"key":"question.intended"},"subjects":[{"key":"authenticated_security_definer_function_executable:public.approve_refund()","label":"public.approve_refund()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.close_month()","label":"public.close_month()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.export_orders()","label":"public.export_orders()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.merge_accounts()","label":"public.merge_accounts()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.recount_stock()","label":"public.recount_stock()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.set_role()","label":"public.set_role()","answer":null,"answeredAt":null}]},"relatedEventIds":[],"startedAt":"2026-12-15T06:02:00Z","updatedAt":"2026-12-15T06:02:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
-      ]
+      ],
+      "timeline": [
+        {"endAt":null,"target":"data_api@r2","severity":"critical","findingId":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z","id":"opened:pc-10.open-data|supabase@r2|rls_disabled_in_public@2026-12-15T06:02:00Z","kind":"finding.opened","at":"2026-12-15T06:02:00Z","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}}},
+        {"endAt":null,"target":"data_api@r2","severity":"warning","findingId":"sb-3.review|supabase@r2|authenticated_security_definer_function_executable","openedAt":"2026-12-15T06:02:00Z","id":"opened:sb-3.review|supabase@r2|authenticated_security_definer_function_executable@2026-12-15T06:02:00Z","kind":"finding.opened","at":"2026-12-15T06:02:00Z","message":{"key":"advisor.authenticated_security_definer_function_executable.title","params":{"count":{"type":"count","value":6}}}}
+      ],
+      "touched": [],
+      "details": []
       }
     },
     {
@@ -270,7 +333,32 @@
         {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-15T06:03:00Z","stepSec":60,"values":[116.58,138.095,134.591],"quality":"measured"}
       ],
       "expected": {
-      "headline": {"tone":"critical","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"detail":{"key":"headline.todo","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z"}},
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},
+        {"id":"supabase@r2","provider":"supabase","label":{"key":"node.group.supabase"},"region":"ap-northeast-2"}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present"},
+        {"id":"data_api@r2","kind":"supabase.data_api","groupId":"supabase@r2","label":{"key":"node.supabase.data_api"},"presence":"present"},
+        {"id":"auth@r2","kind":"supabase.auth","groupId":"supabase@r2","label":{"key":"node.supabase.auth"},"presence":"present"},
+        {"id":"storage@r2","kind":"supabase.storage","groupId":"supabase@r2","label":{"key":"node.supabase.storage"},"presence":"present"},
+        {"id":"realtime@r2","kind":"supabase.realtime","groupId":"supabase@r2","label":{"key":"node.supabase.realtime"},"presence":"absent"},
+        {"id":"edge_functions@r2","kind":"supabase.edge_functions","groupId":"supabase@r2","label":{"key":"node.supabase.edge_functions"},"presence":"absent"},
+        {"id":"database@r2","kind":"supabase.database","groupId":"supabase@r2","label":{"key":"node.supabase.database"},"presence":"present"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"},
+        {"id":"functions@r1>data_api@r2","from":"functions@r1","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>data_api@r2","from":"client","to":"data_api@r2","evidence":"observed"},
+        {"id":"client>auth@r2","from":"client","to":"auth@r2","evidence":"observed"},
+        {"id":"client>storage@r2","from":"client","to":"storage@r2","evidence":"observed"},
+        {"id":"data_api@r2>database@r2","from":"data_api@r2","to":"database@r2","evidence":"observed"},
+        {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"},
+        {"id":"storage@r2>database@r2","from":"storage@r2","to":"database@r2","evidence":"assumed"}
+      ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -282,6 +370,8 @@
         {"edge":"auth@r2>database@r2","perMinute":2.8,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
+      "monitor": {"lastCheckedAt":"2026-12-15T06:00:00Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":0,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"critical","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"detail":{"key":"headline.todo","params":{"count":{"type":"count","value":1}}},"link":{"kind":"finding","id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z"}},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":4}}},"findingIds":[]},
@@ -296,7 +386,13 @@
       "findings": [
         {"id":"pc-10.open-data|supabase@r2|rls_disabled_in_public","ruleId":"pc-10.open-data","source":"PC-10","nature":"preventive","severity":"critical","peakSeverity":"critical","confidence":"confirmed","status":"open","targets":["data_api@r2","database@r2"],"title":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}},"recovery":null,"impact":{"key":"advisor.rls_disabled_in_public.impact","params":{"count":{"type":"count","value":2}}},"evidence":[{"label":{"key":"evidence.objects"},"value":{"type":"count","value":2},"windowSec":null},{"label":{"key":"evidence.level"},"value":{"type":"term","value":"ERROR"},"windowSec":null}],"docs":[{"labelKey":"doc.sb_rls","url":"https://supabase.com/docs/guides/database/postgres/row-level-security"},{"labelKey":"doc.sb_advisors","url":"https://supabase.com/docs/guides/observability/advisors"}],"question":{"mode":"each","prompt":{"key":"question.public"},"subjects":[{"key":"rls_disabled_in_public:public.coupons","label":"public.coupons","answer":null,"answeredAt":null},{"key":"rls_disabled_in_public:public.order_memos","label":"public.order_memos","answer":null,"answeredAt":null}]},"relatedEventIds":[],"startedAt":"2026-12-15T06:02:00Z","updatedAt":"2026-12-15T06:05:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0},
         {"id":"sb-3.review|supabase@r2|authenticated_security_definer_function_executable","ruleId":"sb-3.review","source":"SB-3","nature":"preventive","severity":"warning","peakSeverity":"warning","confidence":"confirmed","status":"open","targets":["data_api@r2"],"title":{"key":"advisor.authenticated_security_definer_function_executable.title","params":{"count":{"type":"count","value":6}}},"recovery":null,"impact":{"key":"advisor.authenticated_security_definer_function_executable.impact","params":{"count":{"type":"count","value":6}}},"evidence":[{"label":{"key":"evidence.objects"},"value":{"type":"count","value":6},"windowSec":null},{"label":{"key":"evidence.level"},"value":{"type":"term","value":"WARN"},"windowSec":null}],"docs":[{"labelKey":"doc.sb_advisors","url":"https://supabase.com/docs/guides/observability/advisors"}],"question":{"mode":"group","prompt":{"key":"question.intended"},"subjects":[{"key":"authenticated_security_definer_function_executable:public.approve_refund()","label":"public.approve_refund()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.close_month()","label":"public.close_month()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.export_orders()","label":"public.export_orders()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.merge_accounts()","label":"public.merge_accounts()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.recount_stock()","label":"public.recount_stock()","answer":null,"answeredAt":null},{"key":"authenticated_security_definer_function_executable:public.set_role()","label":"public.set_role()","answer":null,"answeredAt":null}]},"relatedEventIds":[],"startedAt":"2026-12-15T06:02:00Z","updatedAt":"2026-12-15T06:05:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
-      ]
+      ],
+      "timeline": [
+        {"endAt":null,"target":"data_api@r2","severity":"critical","findingId":"pc-10.open-data|supabase@r2|rls_disabled_in_public","openedAt":"2026-12-15T06:02:00Z","id":"opened:pc-10.open-data|supabase@r2|rls_disabled_in_public@2026-12-15T06:02:00Z","kind":"finding.opened","at":"2026-12-15T06:02:00Z","message":{"key":"advisor.rls_disabled_in_public.title","params":{"count":{"type":"count","value":2}}}},
+        {"endAt":null,"target":"data_api@r2","severity":"warning","findingId":"sb-3.review|supabase@r2|authenticated_security_definer_function_executable","openedAt":"2026-12-15T06:02:00Z","id":"opened:sb-3.review|supabase@r2|authenticated_security_definer_function_executable@2026-12-15T06:02:00Z","kind":"finding.opened","at":"2026-12-15T06:02:00Z","message":{"key":"advisor.authenticated_security_definer_function_executable.title","params":{"count":{"type":"count","value":6}}}}
+      ],
+      "touched": [],
+      "details": []
       }
     }
   ]

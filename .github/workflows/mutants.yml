@@ -1,0 +1,40 @@
+# 규칙 엔진을 일부러 틀리게 고쳐도 시험이 알아채는지 본다. 30분쯤 걸려 엔진이나 자료가 바뀐 PR에서만 돈다.
+# paths는 워크플로 전체에 걸리므로 ci.yml과 파일을 나눴다.
+name: 일부러 틀리게
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # 뒤에 적은 것이 이긴다. 문구와 시안만 바뀐 PR에서는 돌지 않는다.
+    paths:
+      - "scripts/stage1/**"
+      - "docs/stage1/**"
+      - "!docs/stage1/locales/**"
+      - "!docs/stage1/design/**"
+      - ".github/workflows/mutants.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    name: 일부러 틀리게 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run: { working-directory: scripts/stage1, shell: bash }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: node mutants.ts

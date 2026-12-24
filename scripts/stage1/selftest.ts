@@ -13,8 +13,10 @@ import { fold, tick, visibleFindings, type EngineState } from "./lib/engine.ts";
 import { formatMessage, formatParam } from "./lib/format.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
 import { checkPromises, sceneNames } from "./lib/promises.ts";
+import { withoutAppTexts } from "./lib/app-texts.ts";
+import { demoMessages } from "./lib/demo-messages.ts";
 import { check, type Schemas } from "./lib/json-schema.ts";
-import { jsonFiles, loadDesign, readJson, type Design } from "./lib/load.ts";
+import { jsonFiles, loadDemos, loadDesign, readJson, type Design } from "./lib/load.ts";
 import { addItems, EMPTY, readMetric, readObjects, readUsual, seconds, type World } from "./lib/world.ts";
 
 const design = loadDesign();
@@ -390,4 +392,39 @@ test("모든 문장이 두 언어로 만들어진다", () => {
   for (const locale of ["ko", "en"] as const) {
     assert.match(formatMessage(message, { locale, texts: design.texts[locale], nodeName: (id) => id }), /2/);
   }
+});
+
+test("앱에만 있는 문구는 시안에 넣지 않는다", () => {
+  const app = { "card.a": "가", "flow.a": "가", "node_card.a": "가", "play.a": "가", "preview.a": "가", "today.a": "가" };
+  const shared = { "node.client": "가", "node_hint.client": "가", "demo.normal.name": "가", "ui.timeline": "가" };
+  assert.deepEqual(withoutAppTexts({ ...app, ...shared }), shared);
+});
+
+test("시안이 쓰는 문구는 빠지지 않는다", () => {
+  // 앱의 문구는 문구 파일에 계속 늘어난다. 그래서 개수나 전체가 아니라, 빠진 것이 모두 앱의 것인지 본다.
+  for (const texts of [design.texts.ko, design.texts.en]) {
+    const left = withoutAppTexts(texts);
+    const gone = Object.keys(texts).filter((key) => !(key in left));
+    assert.deepEqual(gone.filter((key) => !/^(card|flow|node_card|play|preview|today)\./.test(key)), []);
+  }
+});
+
+test("데모의 모든 단계에 흐름도의 돌과 길, 오늘 있었던 일이 있다", () => {
+  for (const { id, steps } of loadDemos()) {
+    for (const { asOf, expected } of steps) {
+      const known = [...expected.groups, ...expected.nodes].map((one) => one.id);
+      assert.deepEqual(expected.states.filter((state) => !known.includes(state.target)), [], id);
+      assert.deepEqual(expected.flows.map((flow) => flow.edge), expected.edges.map((edge) => edge.id), id);
+      assert.ok(expected.edges.length > 0 && expected.edges.every((edge) => known.includes(edge.from) && known.includes(edge.to)), id);
+      assert.ok(expected.timeline.every((entry) => seconds(entry.at) <= seconds(asOf)), id);
+      assert.deepEqual(expected.findings.filter((one) => !expected.timeline.some((entry) => entry.findingId === one.id)), [], id);
+      assert.ok(expected.monitor.lastCheckedAt !== null && seconds(expected.monitor.lastCheckedAt) <= seconds(asOf), id);
+    }
+  }
+});
+
+test("데모의 문장 검사가 돌의 이름과 오늘 있었던 일까지 본다", () => {
+  const demo = loadDemos().find((one) => one.id === "deploy-regression")!;
+  const keys = demoMessages(demo).map((message) => message.key);
+  for (const key of ["node.supabase.database", "node.group.vercel", "event.deployment.live"]) assert.ok(keys.includes(key), key);
 });

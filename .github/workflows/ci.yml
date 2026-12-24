@@ -69,9 +69,7 @@ jobs:
           - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts }
           - { name: 시간, run: node --test "timing-*.test.ts" }
           - { name: 무작위, run: node --test "random-*.test.ts" }
-          - { name: 일부러 틀리게, run: node mutants.ts }
     runs-on: ${{ matrix.os }}
-    # "일부러 틀리게"는 CPU 4개에서 30분쯤 걸렸다.
     timeout-minutes: 90
     defaults:
       run: { working-directory: scripts/stage1, shell: bash }
