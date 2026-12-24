@@ -89,7 +89,7 @@ fn two_callers_at_once_both_get_what_they_asked_for() {
             std::thread::spawn(move || {
                 for round in 0..ROUNDS {
                     let value = format!("{caller}-{round}");
-                    // Both calls are in line before the first is done. Reading what was just written is what fails without the worker.
+                    // Both calls are in line before the first is done. The fake store checks the order itself.
                     let name = test.save(&value);
                     let (reading, removing) = (test.vault.read(&name), test.vault.remove(&name));
                     assert_eq!(shown(&wait(reading).unwrap()), value);
@@ -118,7 +118,8 @@ fn windows_keeps_the_entry_on_this_computer() {
 }
 
 /// Every test vault has a thread of its own, so these change entries at the same moment, as other programs do.
-/// Without `Sure` Windows loses some of them.
+/// Without `Sure` Windows loses about one in fifty, so this fails only now and then without it.
+/// The tests with a store that forgets are the ones that prove it.
 #[test]
 fn no_change_is_lost_while_others_change_their_entries() {
     const OTHERS: usize = 4;

@@ -203,6 +203,8 @@ fn fail(told: &mut String, foreign: &str) {
     tell_error(told, SecretError::Internal("no random numbers"));
 }
 
+/// Nothing in this module writes to the database: only the name is handed out, and this is the row it goes into.
+/// Whoever writes the real row searches the database again.
 fn write_the_row(path: &Path, name: &str) {
     drop(Store::open(path).unwrap());
     let database = rusqlite::Connection::open(path).unwrap();

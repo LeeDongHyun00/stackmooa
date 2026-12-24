@@ -18,7 +18,7 @@ fn takes_away_what_was_copied_along() {
     let pasted = [
         format!("  {token}\r\n"),
         format!("\"{token}\""),
-        format!("'{token}',").trim_end_matches(',').to_owned(),
+        format!("'{token}'"),
         format!("“{token}”"),
         format!("\u{feff}{token}\u{200b}"),
         format!("Bearer {token}"),

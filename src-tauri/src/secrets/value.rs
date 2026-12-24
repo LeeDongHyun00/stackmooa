@@ -3,6 +3,7 @@ use std::fmt;
 use base64::Engine;
 use base64::alphabet::URL_SAFE;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
@@ -84,8 +85,19 @@ fn is_wrapping(letter: char) -> bool {
 fn is_service_role(value: &str) -> bool {
     let config = GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent).with_decode_allow_trailing_bits(true);
     let engine = GeneralPurpose::new(&URL_SAFE, config);
-    value.replace('+', "-").replace('/', "_").split('.').any(|part| {
-        let claims = engine.decode(part).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    // As long as the value from the start, so that growing leaves no copy behind.
+    let mut url_safe = Zeroizing::new(String::with_capacity(value.len()));
+    url_safe.extend(value.chars().map(to_url_safe));
+    url_safe.split('.').any(|part| {
+        let claims = engine.decode(part).ok().map(Zeroizing::new).and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         claims.is_some_and(|claims| claims.get("role").and_then(Value::as_str) == Some(SERVICE_ROLE))
     })
+}
+
+fn to_url_safe(letter: char) -> char {
+    match letter {
+        '+' => '-',
+        '/' => '_',
+        letter => letter,
+    }
 }
