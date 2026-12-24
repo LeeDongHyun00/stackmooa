@@ -8,6 +8,7 @@ use crate::contracts::ipc::{AiPreview, AppError, FindingRef};
 use crate::state::AppState;
 use crate::{demo, errors};
 
+/// In characters, so that a Korean question may be as long as an English one
 const LONGEST_QUESTION: usize = 4000;
 
 /// The demo has made-up data and no logs, so there is nothing to mask yet. Real services need the masking of 05-security.md first.
@@ -21,7 +22,7 @@ pub async fn ai_preview<R: Runtime>(
     question: Option<String>,
     log_sample_ids: Vec<u32>,
 ) -> Result<AiPreview, AppError> {
-    if question.as_ref().is_some_and(|text| text.len() > LONGEST_QUESTION) {
+    if question.as_ref().is_some_and(|text| text.chars().count() > LONGEST_QUESTION) {
         return Err(errors::invalid_input());
     }
     let (finding, speech) = demo::finding(&app, &FindingRef { service_id, finding_id, opened_at }, state.settings_or_default().locale)?;

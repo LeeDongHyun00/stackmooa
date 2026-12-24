@@ -1,12 +1,23 @@
 /* The home screen keeps its own layout and only gets a little shorter. */
 .demo { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
+/* Otherwise its least height would cover the top of the bar in the smallest window. */
+.demo > .frame { min-height: 0; }
 
 .play-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); min-height: 64px; padding: var(--space-2) var(--layout-pad); border-top: 1px solid var(--line); background: var(--surface); }
+/* Takes no room while it is empty, but stays in the page so that a screen reader hears what comes into it. */
+.play-note { grid-column: 1 / -1; display: grid; gap: var(--space-2); }
+.play-note:empty, .play-time output:empty { position: absolute; }
+.play-refused { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+/* A scene usually starts at once. The words come only if it takes longer. */
+.play-wait { animation: play-wait 1ms 400ms both; }
+.play-wait:empty { animation: none; }
+@keyframes play-wait { from { opacity: 0; } }
 .play-buttons { display: flex; gap: var(--space-2); }
 .play-caption { font: var(--font-label) var(--font-family); text-wrap: balance; }
 .play-time { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .play-time progress { width: 160px; height: 8px; accent-color: var(--brand); }
 
+.scene-lists { display: grid; gap: var(--space-4); }
 .scenes { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .scene { display: grid; gap: var(--space-1); width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
 .scene:hover { border-color: var(--ink); }

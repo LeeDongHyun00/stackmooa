@@ -21,7 +21,7 @@ interface ReadyProps {
 
 /** Picks the screen once the settings are read, and keeps what every screen shares: the settings drawer and what the app says about itself. */
 export function Ready({ start, control, focusMain }: ReadyProps) {
-  const { t, say } = useSpeech();
+  const { t } = useSpeech();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const stillOpen = useStillOpen(start.stillOpenNotice);
   const updates = useUpdates();
@@ -34,13 +34,13 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   useRescueFocus(stillOpen.isShown, focusMain);
   useRescueFocus(updates.ready !== null, focusMain);
   // The button that opened the demo, and the one that ended it, are gone with their screen.
-  useRescueFocus(demo.snapshot === null, focusMain);
-  useRescueFocus(demo.snapshot !== null, focusMain);
+  useRescueFocus(demo.shown === null, focusMain);
+  useRescueFocus(demo.shown !== null, focusMain);
 
   const tools = <Button onPress={() => setIsSettingsOpen(true)}>{t("action.settings")}</Button>;
   const notices = (
     <>
-      {demo.snapshot && demo.problem && <Notice tone="unknown" title={say(demo.problem.message)} />}
+      {demo.isLate && <Notice tone="unknown" title={t("ui.old_picture")}><p>{t("ui.old_picture_body")}</p></Notice>}
       {stillOpen.isShown && (
         <Notice tone="info" title={t("notice.still_open.title")} actions={<Button onPress={stillOpen.dismiss}>{t("action.got_it")}</Button>}>
           <p>{t("notice.still_open.body")}</p>
@@ -51,8 +51,8 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   );
   return (
     <>
-      {demo.snapshot && demo.playhead
-        ? <DemoHome snapshot={demo.snapshot} playhead={demo.playhead} demo={demo} tools={tools} notices={notices} />
+      {demo.shown
+        ? <DemoHome shown={demo.shown} demo={demo} tools={tools} notices={notices} />
         : <Welcome version={start.version} tools={tools} notices={notices} demo={demo} />}
       {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} />}
     </>

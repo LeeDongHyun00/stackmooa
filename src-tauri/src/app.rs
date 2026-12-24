@@ -139,7 +139,7 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
     use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder};
     use tauri::webview::InvokeRequest;
-    use tauri::{App, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+    use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
     use tauri::Manager;
 
@@ -215,9 +215,16 @@ mod tests {
         let state = start(&window).unwrap();
         assert_eq!((&state["id"], &state["atMs"]), (&json!("normal"), &json!(0)));
         assert_eq!(subscribe(&window), Ok(Value::Null));
-        assert_eq!(pictures.try_recv().unwrap(), (7, json!(first_screen())), "the first picture arrives at the channel of the window");
+        assert_eq!(
+            pictures.try_recv().unwrap(),
+            (7, json!({ "picture": state["picture"], "snapshot": first_screen() })),
+            "the first picture arrives at the channel of the window"
+        );
+        let (sender, states) = std::sync::mpsc::channel();
+        window.listen("demo-state", move |event| drop(sender.send(serde_json::from_str::<Value>(event.payload()).unwrap())));
         assert_eq!(subscribe(&window), Ok(Value::Null), "a window that missed a picture asks again");
-        assert_eq!(pictures.try_recv().unwrap().1, json!(first_screen()));
+        assert_eq!(states.try_recv().unwrap()["picture"], state["picture"], "the state may have got lost instead");
+        assert_eq!(pictures.try_recv().unwrap().1["snapshot"], json!(first_screen()));
         assert_eq!(call(&window, "demo_stop", json!({})), Ok(Value::Null));
         assert_eq!(code(&subscribe(&window)), "not_found", "nothing is left after the end");
         assert!(call(&window, "demo_list", json!({})).unwrap().as_array().is_some_and(|list| !list.is_empty()));
@@ -263,6 +270,9 @@ mod tests {
         assert_eq!(code(&no_question), "invalid_input");
         let preview = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap();
         assert!(preview["text"].as_str().is_some_and(|text| !text.is_empty()));
+        let asked = |question: String| call(&window, "ai_preview", with(json!({ "question": question, "logSampleIds": [] })));
+        assert!(asked("왜".repeat(4000)).is_ok(), "the limit counts characters, not bytes");
+        assert_eq!(code(&asked("왜".repeat(4001))), "invalid_input");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
     }
 

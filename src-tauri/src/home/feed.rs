@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use tauri::ipc::Channel;
 
-use crate::contracts::ipc::AppError;
+use crate::contracts::ipc::{AppError, HomeUpdate};
 use crate::contracts::screen::HomeSnapshot;
 use crate::errors;
 
@@ -21,32 +21,58 @@ struct Line {
     sent_at: Option<Instant>,
     /// A task is already waiting to send what comes too early.
     is_waiting: bool,
+    /// The number of the last screen. It goes on when the service changes, so that a larger number is always the newer screen.
+    count: u32,
 }
 
 struct Screen {
     service_id: String,
-    last: HomeSnapshot,
-    window: Option<Channel<HomeSnapshot>>,
+    last: HomeUpdate,
+    window: Option<Channel<HomeUpdate>>,
     is_sent: bool,
 }
 
 impl Feed {
-    /// The only way in for a new screen. Screens that come faster than once a second are skipped, except the last one.
-    pub fn publish(&self, service_id: &str, snapshot: HomeSnapshot) {
+    /// A screen that changed by itself, and the number it got. Screens that come faster than once a second are skipped, except the last one.
+    /// One that looks like the last one is not sent again and keeps its number.
+    pub fn publish(&self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
         let mut line = self.line();
-        line.keep(service_id, snapshot);
+        if let Some(same) = line.screen.as_ref().filter(|screen| screen.service_id == service_id && screen.last.snapshot == snapshot) {
+            return same.last.picture;
+        }
+        let picture = line.keep(service_id, snapshot);
         if line.is_waiting {
-            return;
+            return picture;
         }
         if let Some(wait) = line.send_if_due(Instant::now()) {
             line.is_waiting = true;
             drop(line);
             tauri::async_runtime::spawn(self.clone().send_later(wait));
         }
+        picture
+    }
+
+    /// A screen that a person asked for by a press. It is new even if it looks the same, and it does not wait for the second.
+    pub fn publish_now(&self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
+        let mut line = self.line();
+        let picture = line.keep(service_id, snapshot);
+        drop(line);
+        self.send_waiting();
+        picture
+    }
+
+    /// Somebody pressed, so a screen that waits for its second goes out now.
+    pub fn send_waiting(&self) {
+        let mut line = self.line();
+        let now = Instant::now();
+        if line.send_if_due(now).is_some() {
+            line.sent_at = None;
+            line.send_if_due(now);
+        }
     }
 
     /// Sends the last screen at once. Fails if there is no screen of this service or the screen could not be sent.
-    pub fn subscribe(&self, service_id: &str, window: Channel<HomeSnapshot>) -> Result<(), AppError> {
+    pub fn subscribe(&self, service_id: &str, window: Channel<HomeUpdate>) -> Result<(), AppError> {
         self.line().subscribe(service_id, window, Instant::now())
     }
 
@@ -79,12 +105,15 @@ impl Feed {
 }
 
 impl Line {
-    fn keep(&mut self, service_id: &str, last: HomeSnapshot) {
+    fn keep(&mut self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
+        self.count += 1;
         let window = self.screen.take().filter(|screen| screen.service_id == service_id).and_then(|screen| screen.window);
+        let last = HomeUpdate { picture: self.count, snapshot };
         self.screen = Some(Screen { service_id: service_id.to_owned(), last, window, is_sent: false });
+        self.count
     }
 
-    fn subscribe(&mut self, service_id: &str, window: Channel<HomeSnapshot>, now: Instant) -> Result<(), AppError> {
+    fn subscribe(&mut self, service_id: &str, window: Channel<HomeUpdate>, now: Instant) -> Result<(), AppError> {
         let Some(screen) = self.screen.as_mut().filter(|screen| screen.service_id == service_id) else { return Err(errors::not_found()) };
         screen.window = Some(window);
         screen.send();
@@ -124,6 +153,7 @@ mod tests {
     use tauri::ipc::{Channel, InvokeResponseBody};
 
     use super::{EVERY, Feed, Line};
+    use crate::contracts::ipc::HomeUpdate;
     use crate::contracts::screen::HomeSnapshot;
     use crate::demo::tests::first_screen;
 
@@ -132,12 +162,12 @@ mod tests {
     struct Window(Arc<Mutex<Vec<String>>>);
 
     impl Window {
-        fn channel(&self) -> Channel<HomeSnapshot> {
+        fn channel(&self) -> Channel<HomeUpdate> {
             let seen = Arc::clone(&self.0);
             Channel::new(move |body| {
                 let InvokeResponseBody::Json(json) = body else { panic!("not JSON") };
-                let screen: HomeSnapshot = serde_json::from_str(&json).unwrap();
-                seen.lock().unwrap().push(screen.as_of.0);
+                let update: HomeUpdate = serde_json::from_str(&json).unwrap();
+                seen.lock().unwrap().push(update.snapshot.as_of.0);
                 Ok(())
             })
         }
@@ -221,7 +251,7 @@ mod tests {
         feed.publish("demo", at(0));
         let noted = Arc::clone(&arrivals);
         let window = Channel::new(move |body| {
-            noted.lock().unwrap().push((Instant::now(), body.deserialize::<HomeSnapshot>().unwrap().as_of.0));
+            noted.lock().unwrap().push((Instant::now(), body.deserialize::<HomeUpdate>().unwrap().snapshot.as_of.0));
             Ok(())
         });
         feed.subscribe("demo", window).unwrap();
@@ -264,6 +294,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!((old.seen(), new.seen()), (times(&[1]), times(&[2, 3])));
+    }
+
+    /// What a person pressed must not look dead for a second, however many screens came just before it.
+    #[test]
+    fn a_press_does_not_wait_for_the_second() {
+        let (feed, window) = (Feed::default(), Window::default());
+        feed.publish("demo", at(1));
+        feed.subscribe("demo", window.channel()).unwrap();
+        feed.publish("demo", at(2));
+        assert_eq!(window.seen(), times(&[1]), "this one waits");
+        feed.publish_now("demo", at(3));
+        feed.publish_now("demo", at(4));
+        assert_eq!(window.seen(), times(&[1, 3, 4]));
+        std::thread::sleep(EVERY + EVERY / 4);
+        assert_eq!(window.seen(), times(&[1, 3, 4]), "the older screen that waited does not come after it");
+    }
+
+    #[test]
+    fn a_larger_number_is_always_a_newer_screen() {
+        let feed = Feed::default();
+        let first = feed.publish("demo", at(1));
+        assert_eq!(feed.publish("demo", at(1)), first, "it looks the same");
+        let pressed = feed.publish_now("demo", at(1));
+        let other = feed.publish("other", at(1));
+        feed.forget("other");
+        let again = feed.publish("demo", at(1));
+        assert!(first < pressed && pressed < other && other < again, "{first} {pressed} {other} {again}");
     }
 
     #[test]

@@ -12,15 +12,10 @@ pub async fn demo_list() -> Result<Vec<DemoSummary>, AppError> {
     demo::list()
 }
 
-/// `recording` gives the window the size the scene asks for. A scene that asks for none leaves the window alone.
+/// `recording` gives the window the size the scene asks for. A scene that asks for none leaves the window alone, and so does a screen without room for it.
 #[tauri::command]
 pub fn demo_start<R: Runtime>(app: AppHandle<R>, scenario_id: String, recording: bool) -> Result<DemoState, AppError> {
-    let started = demo::start(&app, &scenario_id)?;
-    match started.recording.filter(|_| recording) {
-        Some(size) => window::start_recording(&app, &size),
-        None => window::end_recording(&app),
-    }
-    Ok(started.state)
+    demo::start(&app, &scenario_id, recording)
 }
 
 #[tauri::command]

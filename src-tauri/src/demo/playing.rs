@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::contracts::demo::{DemoScenario, DemoStep};
+use crate::contracts::demo::{DemoScenario, DemoStep, RecordingSize};
 use crate::contracts::ipc::{AppError, DemoState};
 use crate::demo::pressed::Pressed;
 use crate::errors;
@@ -16,6 +16,11 @@ pub struct Playing {
     /// Runs since then. `None` while it is paused.
     since: Option<Instant>,
     pub pressed: Pressed,
+    /// The numbers of the run and of the picture that the window has to show together with the state
+    pub run: u32,
+    pub picture: u32,
+    /// The size for the recording that the screen has no room for
+    pub too_small_for: Option<RecordingSize>,
 }
 
 impl Playing {
@@ -25,7 +30,7 @@ impl Playing {
             log::error!("the demo {} has no steps", scene.id);
             return Err(errors::internal());
         };
-        Ok(Self { scene, step, at: Duration::ZERO, since: Some(now), pressed: Pressed::default() })
+        Ok(Self { scene, step, at: Duration::ZERO, since: Some(now), pressed: Pressed::default(), run: 0, picture: 0, too_small_for: None })
     }
 
     pub fn step(&self) -> &DemoStep {
@@ -34,20 +39,32 @@ impl Playing {
 
     pub fn state(&self, now: Instant) -> DemoState {
         let at_ms = u32::try_from(self.position(now).as_millis()).unwrap_or(u32::MAX);
-        DemoState { id: self.scene.id.clone(), playing: self.since.is_some(), at_ms, caption: self.step.caption.clone() }
+        DemoState {
+            run: self.run,
+            picture: self.picture,
+            id: self.scene.id.clone(),
+            title: self.scene.title.clone(),
+            duration_ms: self.scene.duration_ms,
+            playing: self.since.is_some(),
+            at_ms,
+            caption: self.step.caption.clone(),
+            too_small_for: self.too_small_for.clone(),
+        }
     }
 
     pub fn is_playing(&self) -> bool {
         self.since.is_some()
     }
 
-    /// At the end there is nothing left to play, so it starts over. What was pressed goes too.
-    pub fn play(&mut self, now: Instant) {
-        if self.position(now) >= self.end() {
+    /// At the end there is nothing left to play, so it starts over. What was pressed goes too. True if it started over.
+    pub fn play(&mut self, now: Instant) -> bool {
+        let is_over = self.position(now) >= self.end();
+        if is_over {
             self.restart(now);
         } else if self.since.is_none() {
             self.since = Some(now);
         }
+        is_over
     }
 
     pub fn pause(&mut self, now: Instant) {
@@ -154,7 +171,8 @@ mod tests {
 
     #[test]
     fn play_at_the_end_and_restart_begin_again() {
-        for again in [Playing::play, Playing::restart] {
+        let play = |playing: &mut Playing, now| assert!(playing.play(now), "it says that it started over");
+        for again in [play, Playing::restart] {
             let start = Instant::now();
             let mut playing = playing("normal", start);
             let end = start + MS * 1_000_000;
