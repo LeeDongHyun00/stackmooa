@@ -1,5 +1,6 @@
 mod app;
 mod autostart;
+pub mod budget;
 mod commands;
 pub mod contracts;
 mod dialog;

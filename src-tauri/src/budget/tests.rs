@@ -1,0 +1,525 @@
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+use tauri::async_runtime::block_on;
+
+use crate::contracts::registry::ResetHeader;
+
+use super::rest::rest_ms;
+use super::testing::{FakeClock, START_MS};
+use super::*;
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+
+fn at(mono_ms: i64) -> Moment {
+    Moment { wall_ms: START_MS + mono_ms, mono_ms }
+}
+
+fn place(budget: &str) -> Place {
+    Place { budget: budget.to_owned(), owner: Owner::Connection("c1".to_owned()) }
+}
+
+fn logs() -> Place {
+    place("supabase.logs")
+}
+
+fn limits() -> Limits {
+    Limits::new(Table::built_in().unwrap())
+}
+
+/// Asks once without standing in line any longer.
+fn goes(limits: &mut Limits, place: &Place, share: Share, now_ms: i64) -> bool {
+    let ticket = limits.join(place, share).unwrap();
+    let went = limits.ask(&ticket, now_ms) == Answer::Go;
+    limits.leave(&ticket);
+    went
+}
+
+fn count(limits: &mut Limits, place: &Place, share: Share, now_ms: i64) -> usize {
+    (0..200).take_while(|_| goes(limits, place, share, now_ms)).count()
+}
+
+fn refuse(limits: &mut Limits, place: &Place, now_ms: i64) {
+    limits.answered(place, 429, now_ms, None, None, at(now_ms));
+}
+
+// ── The table ─────────────────────────────────────────────
+
+fn table(change: impl Fn(&mut serde_json::Value)) -> Result<Table, TableError> {
+    let mut file = json!({ "schemaVersion": 1, "note": "", "budgets": [
+        { "name": "a", "limitPerMin": 10, "capPerMin": 8, "resetHeader": "none", "scope": "", "evidence": "measured",
+          "shares": { "pulse": 1, "detail": 2, "backfill": 4, "demand": 1 } }] });
+    change(&mut file);
+    Table::parse(&file.to_string())
+}
+
+#[test]
+fn a_table_with_a_mistake_is_refused() {
+    assert!(table(|_| ()).is_ok());
+    assert!(matches!(table(|file| file["budgets"][0]["capPerMin"] = json!(0)), Err(TableError::BadCap(_))));
+    assert!(matches!(table(|file| file["budgets"][0]["capPerMin"] = json!(11)), Err(TableError::BadCap(_))));
+    assert!(matches!(table(|file| file["budgets"][0]["shares"]["demand"] = json!(2)), Err(TableError::BadShares(_))));
+    assert!(matches!(table(|file| file["budgets"][0]["shares"] = json!({ "pulse": 1 })), Err(TableError::BadShares(_))));
+    let twice = table(|file| {
+        let first = file["budgets"][0].clone();
+        file["budgets"].as_array_mut().unwrap().push(first);
+    });
+    assert!(matches!(twice, Err(TableError::Twice(_))));
+    assert!(matches!(Table::parse("{"), Err(TableError::Unreadable(_))));
+}
+
+#[test]
+fn an_unknown_budget_is_refused() {
+    assert_eq!(limits().join(&place("nobody"), Share::Detail), Err(UnknownBudget("nobody".to_owned())));
+}
+
+// ── Counting ──────────────────────────────────────────────
+
+#[test]
+fn the_cap_holds_in_every_sixty_seconds_and_not_only_per_clock_minute() {
+    let mut limits = limits();
+    let usage = place("supabase.usage");
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 30_000), 4);
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 89_999), 0);
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 90_000), 4, "exactly 60 seconds later is allowed");
+}
+
+#[test]
+fn says_when_the_next_request_fits() {
+    let mut limits = limits();
+    let metrics = place("supabase.metrics");
+    assert!(goes(&mut limits, &metrics, Share::Detail, 0));
+    assert!(goes(&mut limits, &metrics, Share::Detail, 10_000));
+    let ticket = limits.join(&metrics, Share::Detail).unwrap();
+    assert_eq!(limits.ask(&ticket, 20_000), Answer::Wait { until_ms: 60_000 });
+    assert_eq!(limits.ask(&ticket, 60_000), Answer::Go);
+    assert_eq!(limits.ask(&ticket, 200_000), Answer::Wait { until_ms: i64::MAX }, "a ticket counts for one request");
+}
+
+#[test]
+fn budgets_and_owners_are_counted_apart() {
+    let mut limits = limits();
+    let project = |project: &str| Place {
+        budget: "supabase.metrics".to_owned(),
+        owner: Owner::Project { connection: "c1".to_owned(), project: project.to_owned() },
+    };
+    assert_eq!(count(&mut limits, &project("p1"), Share::Detail, 0), 2);
+    assert_eq!(count(&mut limits, &project("p2"), Share::Detail, 0), 2);
+    assert_eq!(count(&mut limits, &place("supabase.metrics"), Share::Detail, 0), 2);
+    assert_eq!(count(&mut limits, &place("supabase.usage"), Share::Detail, 0), 4);
+}
+
+// ── Shares ────────────────────────────────────────────────
+
+#[test]
+fn every_share_ends_where_it_should() {
+    let alone = |share: Share| count(&mut limits(), &logs(), share, 0);
+    assert_eq!(alone(Share::Pulse), 5, "its own and those of the backfill");
+    assert_eq!(alone(Share::Detail), 6, "its own and those of the backfill");
+    assert_eq!(alone(Share::Backfill), 4);
+    assert_eq!(alone(Share::Demand), 1);
+}
+
+#[test]
+fn a_full_backfill_leaves_the_others_their_own_share() {
+    let mut limits = limits();
+    assert_eq!(count(&mut limits, &logs(), Share::Backfill, 0), 4);
+    assert_eq!(count(&mut limits, &logs(), Share::Pulse, 0), 1);
+    assert_eq!(count(&mut limits, &logs(), Share::Detail, 0), 2);
+    assert_eq!(count(&mut limits, &logs(), Share::Demand, 0), 1);
+}
+
+#[test]
+fn borrowed_requests_count_as_the_backfills() {
+    let mut limits = limits();
+    assert_eq!(count(&mut limits, &logs(), Share::Pulse, 0), 5);
+    assert_eq!(count(&mut limits, &logs(), Share::Backfill, 0), 0);
+    assert_eq!(count(&mut limits, &logs(), Share::Detail, 0), 2);
+}
+
+#[test]
+fn a_waiting_pulse_gets_the_next_free_place_of_the_backfill() {
+    let mut limits = limits();
+    assert_eq!(count(&mut limits, &logs(), Share::Backfill, 0), 4);
+    assert!(goes(&mut limits, &logs(), Share::Pulse, 30_000));
+    assert_eq!(count(&mut limits, &logs(), Share::Detail, 30_000), 2);
+    let backfill = limits.join(&logs(), Share::Backfill).unwrap();
+    let detail = limits.join(&logs(), Share::Detail).unwrap();
+    let pulse = limits.join(&logs(), Share::Pulse).unwrap();
+    assert_eq!(limits.ask(&pulse, 40_000), Answer::Wait { until_ms: 60_000 });
+    assert!(matches!(limits.ask(&backfill, 60_000), Answer::Wait { .. }));
+    assert!(matches!(limits.ask(&detail, 60_000), Answer::Wait { .. }));
+    assert_eq!(limits.ask(&pulse, 60_000), Answer::Go);
+    assert!(matches!(limits.ask(&backfill, 60_000), Answer::Wait { .. }));
+    assert_eq!(limits.ask(&detail, 60_000), Answer::Go);
+    assert_eq!(limits.ask(&backfill, 60_000), Answer::Go);
+}
+
+#[test]
+fn without_shares_the_backfill_lets_ordinary_requests_go_first() {
+    let mut limits = limits();
+    let usage = place("supabase.usage");
+    let backfill = limits.join(&usage, Share::Backfill).unwrap();
+    let ordinary = limits.join(&usage, Share::Detail).unwrap();
+    assert!(matches!(limits.ask(&backfill, 0), Answer::Wait { .. }));
+    assert_eq!(limits.ask(&ordinary, 0), Answer::Go);
+    assert_eq!(limits.ask(&backfill, 0), Answer::Go);
+}
+
+#[test]
+fn without_shares_the_backfill_leaves_half_for_requests_that_come_later() {
+    let mut limits = limits();
+    let usage = place("supabase.usage");
+    assert_eq!(count(&mut limits, &usage, Share::Backfill, 0), 2);
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 1), 2);
+}
+
+#[test]
+fn whoever_came_first_goes_first_and_leaving_makes_room() {
+    let mut limits = limits();
+    for place in [place("supabase.usage"), logs()] {
+        let first = limits.join(&place, Share::Detail).unwrap();
+        let second = limits.join(&place, Share::Detail).unwrap();
+        assert!(matches!(limits.ask(&second, 0), Answer::Wait { .. }));
+        limits.leave(&first);
+        assert_eq!(limits.ask(&second, 0), Answer::Go);
+    }
+}
+
+// ── Being told to slow down ───────────────────────────────
+
+#[test]
+fn reads_both_reset_formats_and_retry_after_first() {
+    let unix = |seconds: i64| (START_MS / 1000 + seconds).to_string();
+    let rest = |after: Option<&str>, reset: Option<&str>, kind| rest_ms(after, reset, kind, START_MS);
+    assert_eq!(rest(None, Some("37"), ResetHeader::SecondsLeft), 37_000);
+    assert_eq!(rest(None, Some(&unix(37)), ResetHeader::UnixSeconds), 37_000);
+    assert_eq!(rest(Some("5"), Some("37"), ResetHeader::SecondsLeft), 5_000);
+    assert_eq!(rest(Some("Thu, 24 Dec 2026 00:00:20 GMT"), Some("37"), ResetHeader::SecondsLeft), 20_000);
+    assert_eq!(rest(Some("soon"), Some("37"), ResetHeader::SecondsLeft), 37_000);
+}
+
+#[test]
+fn rests_a_minute_when_the_time_is_useless_and_never_more_than_an_hour() {
+    let long_ago = (START_MS / 1000 - 5).to_string();
+    let rest = |after: Option<&str>, reset: Option<&str>, kind| rest_ms(after, reset, kind, START_MS);
+    for (after, reset, kind) in [
+        (None, None, ResetHeader::SecondsLeft),
+        (None, None, ResetHeader::UnixSeconds),
+        (None, Some("0"), ResetHeader::SecondsLeft),
+        (None, Some("-3"), ResetHeader::SecondsLeft),
+        (None, Some(""), ResetHeader::SecondsLeft),
+        (None, Some("a minute"), ResetHeader::UnixSeconds),
+        (None, Some(long_ago.as_str()), ResetHeader::UnixSeconds),
+        (Some("Wed, 23 Dec 2026 00:00:00 GMT"), None, ResetHeader::SecondsLeft),
+        (None, Some("37"), ResetHeader::None),
+    ] {
+        assert_eq!(rest(after, reset, kind), MINUTE, "{after:?} {reset:?} {kind:?}");
+    }
+    for (after, reset, kind) in [
+        (Some("86400"), None, ResetHeader::SecondsLeft),
+        (Some("99999999999999999999999999"), None, ResetHeader::SecondsLeft),
+        (None, Some("9223372036854775807"), ResetHeader::UnixSeconds),
+        (None, Some("4000000000"), ResetHeader::UnixSeconds),
+    ] {
+        assert_eq!(rest(after, reset, kind), HOUR, "{after:?} {reset:?} {kind:?}");
+    }
+}
+
+#[test]
+fn each_budget_reads_the_reset_header_of_its_provider() {
+    let mut limits = limits();
+    let vercel = place("vercel.default");
+    let unix = (START_MS / 1000 + 20).to_string();
+    limits.answered(&vercel, 429, 0, None, Some(&unix), at(0));
+    limits.answered(&logs(), 429, 0, None, Some("20"), at(0));
+    assert_eq!((limits.rest_left_ms(&vercel, 0), limits.rest_left_ms(&logs(), 0)), (20_000, 20_000));
+}
+
+#[test]
+fn a_refusal_rests_the_whole_budget_and_no_other() {
+    let mut limits = limits();
+    limits.answered(&logs(), 429, 0, Some("90"), None, at(0));
+    for share in Share::ALL {
+        assert!(!goes(&mut limits, &logs(), share, 89_999), "{share:?}");
+    }
+    assert_eq!(limits.rest_left_ms(&logs(), 30_000), 60_000);
+    assert!(goes(&mut limits, &logs(), Share::Pulse, 90_000));
+    assert!(goes(&mut limits, &place("supabase.default"), Share::Detail, 0));
+}
+
+#[test]
+fn a_shorter_rest_does_not_end_a_longer_one() {
+    let mut limits = limits();
+    limits.answered(&logs(), 429, 0, Some("300"), None, at(0));
+    limits.answered(&logs(), 429, 0, Some("1"), None, at(10));
+    assert_eq!(limits.rest_left_ms(&logs(), 10), 300_000 - 10);
+}
+
+#[test]
+fn the_interval_doubles_up_to_eight_times_and_comes_back_step_by_step() {
+    let mut limits = limits();
+    assert_eq!(limits.pace(&logs(), 0), Pace::Times(1));
+    let paces: Vec<Pace> = (0..5)
+        .map(|round| {
+            refuse(&mut limits, &logs(), round * 10 * MINUTE);
+            limits.pace(&logs(), round * 10 * MINUTE)
+        })
+        .collect();
+    assert_eq!(paces, [1, 2, 4, 8, 8].map(Pace::Times));
+    let last = 40 * MINUTE;
+    let later = |ms: i64| limits.pace(&logs(), last + ms);
+    assert_eq!([HOUR - 1, HOUR, 2 * HOUR, 3 * HOUR, 99 * HOUR].map(later), [8, 4, 2, 1, 1].map(Pace::Times));
+}
+
+#[test]
+fn a_refusal_long_after_the_last_one_doubles_nothing() {
+    let mut limits = limits();
+    refuse(&mut limits, &logs(), 0);
+    refuse(&mut limits, &logs(), 10 * MINUTE + 1);
+    assert_eq!(limits.pace(&logs(), 10 * MINUTE + 1), Pace::Times(1));
+}
+
+#[test]
+fn requests_refused_together_are_one_refusal() {
+    let mut limits = limits();
+    let default = place("supabase.default");
+    for sent in 0..5 {
+        limits.answered(&default, 429, sent, None, None, at(100 + sent));
+    }
+    assert_eq!(limits.pace(&default, 200), Pace::Times(1));
+}
+
+#[test]
+fn a_402_from_the_logs_means_hourly_until_another_answer_comes() {
+    let mut limits = limits();
+    limits.answered(&logs(), 402, 0, None, None, at(0));
+    assert_eq!(limits.pace(&logs(), 9 * HOUR), Pace::Hourly);
+    limits.answered(&logs(), 200, 0, None, None, at(HOUR));
+    assert_eq!(limits.pace(&logs(), HOUR), Pace::Times(1));
+    limits.answered(&place("supabase.default"), 402, 0, None, None, at(0));
+    assert_eq!(limits.pace(&place("supabase.default"), 0), Pace::Times(1));
+}
+
+// ── Restart, sleep, moved clocks ──────────────────────────
+
+fn restart(limits: &Limits, saved_at: Moment, now: Moment) -> Limits {
+    let text = serde_json::to_string(&limits.snapshot(saved_at)).unwrap();
+    Limits::restore(Table::built_in().unwrap(), &serde_json::from_str(&text).unwrap(), now)
+}
+
+#[test]
+fn restarting_again_and_again_never_gives_more_than_the_cap() {
+    let usage = place("supabase.usage");
+    let mut limits = limits();
+    let mut sent = Vec::new();
+    for second in 0..300 {
+        // Every run starts its monotonic clock at zero.
+        let now = Moment { wall_ms: START_MS + second * 1000, mono_ms: 0 };
+        sent.extend((0..count(&mut limits, &usage, Share::Detail, 0)).map(|_| now.wall_ms));
+        limits = restart(&limits, now, Moment { wall_ms: now.wall_ms + 1000, mono_ms: 0 });
+    }
+    for start in &sent {
+        assert!(sent.iter().filter(|at| (*start..start + MINUTE).contains(at)).count() <= 4);
+    }
+    assert_eq!(sent.len(), 4 * 5, "and it doesn't stop asking either");
+}
+
+#[test]
+fn a_restart_keeps_rests_and_slowdowns() {
+    let mut limits = limits();
+    refuse(&mut limits, &logs(), 0);
+    limits.answered(&logs(), 429, MINUTE, Some("600"), None, at(MINUTE));
+    limits.answered(&place("supabase.default"), 429, 0, None, None, at(0));
+    let later = Moment { wall_ms: START_MS + 5 * MINUTE, mono_ms: 7 };
+    let back = restart(&limits, at(MINUTE), later);
+    assert_eq!(back.rest_left_ms(&logs(), 7), 6 * MINUTE);
+    assert_eq!(back.pace(&logs(), 7), Pace::Times(2));
+    assert_eq!(back.pace(&logs(), 7 + 56 * MINUTE), Pace::Times(1), "an hour after the refusal, not after the start");
+    assert_eq!(back.rest_left_ms(&place("supabase.default"), 7), 0);
+
+    let mut hourly = Limits::new(Table::built_in().unwrap());
+    hourly.answered(&logs(), 402, 0, None, None, at(0));
+    assert_eq!(restart(&hourly, at(0), at(HOUR)).pace(&logs(), HOUR), Pace::Hourly);
+}
+
+#[test]
+fn a_refusal_before_a_restart_still_counts_towards_the_second() {
+    let mut limits = limits();
+    refuse(&mut limits, &logs(), 0);
+    let mut back = restart(&limits, at(0), at(9 * MINUTE));
+    refuse(&mut back, &logs(), 9 * MINUTE);
+    assert_eq!(back.pace(&logs(), 9 * MINUTE), Pace::Times(2));
+}
+
+#[test]
+fn saved_times_in_the_future_count_as_now() {
+    let mut limits = limits();
+    let usage = place("supabase.usage");
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 0), 4);
+    limits.answered(&logs(), 429, 0, Some("3600"), None, at(0));
+    // The clock was set back by a year while the app was off.
+    let now = Moment { wall_ms: START_MS - 365 * 24 * HOUR, mono_ms: 0 };
+    let mut back = restart(&limits, at(0), now);
+    assert_eq!(count(&mut back, &usage, Share::Detail, MINUTE - 1), 0);
+    assert_eq!(count(&mut back, &usage, Share::Detail, MINUTE), 4);
+    assert_eq!(back.rest_left_ms(&logs(), 0), HOUR, "never longer than the longest rest");
+}
+
+#[test]
+fn a_snapshot_with_absurd_values_is_survived() {
+    let bucket = |budget: &str, ms: i64| BucketSnapshot {
+        place: place(budget),
+        sent: vec![SavedRequest { at_ms: ms, share: Share::Pulse }; 50],
+        rest_until_ms: Some(ms),
+        slowdown: Some(SavedSlowdown { steps: 255, last_refusal_ms: ms }),
+        hourly: false,
+    };
+    for ms in [i64::MIN, -1, i64::MAX] {
+        let snapshot = Snapshot { buckets: vec![bucket("supabase.logs", ms), bucket("gone.budget", ms)] };
+        let mut limits = Limits::restore(Table::built_in().unwrap(), &snapshot, at(0));
+        assert!(limits.rest_left_ms(&logs(), 0) <= HOUR);
+        assert_eq!(limits.pace(&place("gone.budget"), 0), Pace::Times(1), "a budget this version doesn't know is left out");
+        assert!(goes(&mut limits, &logs(), Share::Pulse, HOUR));
+    }
+}
+
+#[test]
+fn moving_the_wall_clock_changes_nothing_while_the_app_runs() {
+    let mut limits = limits();
+    let usage = place("supabase.usage");
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 0), 4);
+    limits.answered(&logs(), 429, 0, Some("120"), None, at(0));
+    for moved in [-24 * HOUR, 24 * HOUR] {
+        let now = Moment { wall_ms: START_MS + 1000 + moved, mono_ms: 1000 };
+        let saved = limits.snapshot(now);
+        let requests = saved.buckets.iter().find(|bucket| bucket.place == usage).unwrap();
+        assert!(requests.sent.iter().all(|request| request.at_ms == now.wall_ms - 1000), "the ages stay right");
+        assert_eq!(limits.rest_left_ms(&logs(), now.mono_ms), 119_000);
+        // A restart with the moved clock gives nothing away.
+        let mut back = Limits::restore(Table::built_in().unwrap(), &saved, now);
+        assert_eq!(count(&mut back, &usage, Share::Detail, 1000), 0);
+    }
+}
+
+#[test]
+fn after_a_long_sleep_everything_is_free_again_but_no_more_than_the_cap() {
+    let usage = place("supabase.usage");
+    let used_up = || {
+        let mut limits = limits();
+        assert_eq!(count(&mut limits, &usage, Share::Detail, 0), 4);
+        limits.answered(&usage, 429, 0, Some("60"), None, at(0));
+        limits
+    };
+    // Windows: the monotonic clock went on during the sleep.
+    assert_eq!(count(&mut used_up(), &usage, Share::Detail, 8 * HOUR), 4);
+    // macOS: it stood still, so the wait goes on where it stopped.
+    let mut limits = used_up();
+    assert_eq!(count(&mut limits, &usage, Share::Detail, 1), 0);
+    assert_eq!(count(&mut limits, &usage, Share::Detail, MINUTE), 4);
+}
+
+// ── The gate ──────────────────────────────────────────────
+
+type Kept = Arc<Mutex<Vec<Snapshot>>>;
+
+fn gate() -> (Arc<Gate>, Arc<FakeClock>, Kept) {
+    let (clock, kept) = (Arc::new(FakeClock::new()), Kept::default());
+    let keep = Arc::clone(&kept);
+    let gate = Gate::new(limits(), clock.clone(), Box::new(move |snapshot| keep.lock().unwrap().push(snapshot.clone())));
+    (Arc::new(gate), clock, kept)
+}
+
+fn heard(status: u16) -> Heard {
+    Heard { status, ..Heard::default() }
+}
+
+#[test]
+fn the_gate_hands_out_a_snapshot_with_the_request_before_it_goes() {
+    let (gate, _, kept) = gate();
+    block_on(gate.pass(&logs(), Share::Pulse, None)).unwrap();
+    let kept = kept.lock().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].buckets[0].sent, [SavedRequest { at_ms: START_MS, share: Share::Pulse }]);
+}
+
+#[test]
+fn the_gate_hands_out_a_snapshot_when_a_rest_begins_and_not_for_every_answer() {
+    let (gate, _, kept) = gate();
+    let pass = block_on(gate.pass(&logs(), Share::Pulse, None)).unwrap();
+    gate.heard(&logs(), pass, &heard(200));
+    assert_eq!(kept.lock().unwrap().len(), 1);
+    gate.heard(&logs(), pass, &heard(429));
+    assert_eq!(kept.lock().unwrap()[1].buckets[0].rest_until_ms, Some(START_MS + MINUTE));
+}
+
+#[test]
+fn the_gate_waits_until_there_is_room() {
+    let (gate, clock, _) = gate();
+    let metrics = place("supabase.metrics");
+    block_on(async {
+        for _ in 0..3 {
+            gate.pass(&metrics, Share::Detail, None).await.unwrap();
+        }
+    });
+    assert_eq!(clock.now().mono_ms, MINUTE);
+}
+
+#[test]
+fn the_gate_gives_up_at_once_when_it_cannot_be_in_time() {
+    let (gate, clock, _) = gate();
+    let metrics = place("supabase.metrics");
+    block_on(async {
+        gate.pass(&metrics, Share::Detail, None).await.unwrap();
+        gate.pass(&metrics, Share::Detail, None).await.unwrap();
+        assert_eq!(gate.pass(&metrics, Share::Detail, Some(MINUTE)).await, Err(NoPass::TooLate));
+        assert_eq!(gate.try_pass(&metrics, Share::Detail), Err(NoPass::TooLate));
+        assert_eq!(clock.slept(), Vec::<i64>::new());
+        assert!(gate.pass(&metrics, Share::Detail, Some(MINUTE + 1)).await.is_ok());
+        assert_eq!(gate.pass(&metrics, Share::Detail, Some(MINUTE)).await, Err(NoPass::TooLate), "the time is over already");
+    });
+}
+
+#[test]
+fn whoever_gives_up_waiting_does_not_block_the_others() {
+    // Real time: the third waits for a minute and is dropped, the last must not wait for it.
+    let gate = Gate::new(limits(), Arc::new(SystemClock::new()), Box::new(|_| ()));
+    let usage = place("supabase.usage");
+    block_on(async {
+        for _ in 0..3 {
+            gate.pass(&usage, Share::Detail, None).await.unwrap();
+        }
+        let refused = gate.pass(&usage, Share::Detail, None).await.unwrap();
+        gate.heard(&usage, refused, &heard(429));
+        let given_up = tokio::time::timeout(std::time::Duration::from_millis(20), gate.pass(&usage, Share::Detail, None)).await;
+        assert!(given_up.is_err());
+    });
+    let later = gate.clock().now().mono_ms + MINUTE;
+    let mut limits = gate.into_limits();
+    assert!(goes(&mut limits, &usage, Share::Detail, later));
+}
+
+#[test]
+fn many_at_once_through_the_gate_keep_the_cap() {
+    let (gate, _, kept) = gate();
+    let usage = place("supabase.usage");
+    let passes: Vec<i64> = block_on(async {
+        let ask = |_| {
+            let (gate, usage) = (Arc::clone(&gate), usage.clone());
+            tauri::async_runtime::spawn(async move { gate.pass(&usage, Share::Detail, None).await.unwrap().at.mono_ms })
+        };
+        let tasks: Vec<_> = (0..20).map(ask).collect();
+        let mut passes = Vec::new();
+        for task in tasks {
+            passes.push(task.await.unwrap());
+        }
+        passes
+    });
+    for start in &passes {
+        assert!(passes.iter().filter(|at| (*start..start + MINUTE).contains(at)).count() <= 4);
+    }
+    // Snapshots arrive in order, so the last one kept is the truth.
+    let newest = kept.lock().unwrap().iter().map(|snapshot| snapshot.buckets[0].sent.last().unwrap().at_ms).collect::<Vec<_>>();
+    assert!(newest.is_sorted());
+}
