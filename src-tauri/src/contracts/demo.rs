@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::SchemaVersion;
-use super::common::{CheckId, IsoTime, Message};
-use super::ingest::IngestItem;
-use super::screen::{EdgeFlow, Finding, Headline, TargetState};
+use super::common::{CheckId, IsoTime, Label, Message, TargetId};
+use super::ingest::{FlowEdge, FlowGroup, FlowNode, IngestItem};
+use super::screen::{CardFact, CardList, CoverageRow, EdgeFlow, Finding, Headline, MonitorStatus, TargetState, TimelineEntry, Trend};
+
+/// 데모의 서비스. 명령의 serviceId에 이것을 넣는다.
+pub const DEMO_SERVICE_ID: &str = "demo";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -40,13 +43,50 @@ pub struct DemoScenario {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DemoExpected {
-    pub headline: Headline,
+    pub groups: Vec<FlowGroup>,
+    pub nodes: Vec<FlowNode>,
+    pub edges: Vec<FlowEdge>,
     pub flows: Vec<EdgeFlow>,
+    pub monitor: MonitorStatus,
+    /// 여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다.
+    pub headline: Headline,
     /// 바뀐 것만이 아니라 이 시점의 전체
     pub states: Vec<TargetState>,
     pub findings: Vec<Finding>,
+    pub timeline: Vec<TimelineEntry>,
+    /// 접거나 "의도했어요"라고 답했을 때의 화면. 누를 것이 없으면 빈 목록
+    pub touched: Vec<DemoTouched>,
+    /// 돌을 눌렀을 때의 카드
+    pub details: Vec<DemoDetail>,
+}
+
+/// 이만큼 눌렀을 때의 화면. 누를 수 있는 것의 모든 조합이 하나씩 있다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DemoTouched {
+    /// 접은 문제의 ID. 정렬해 적는다.
+    pub folded: Vec<String>,
+    /// "의도했어요"라고 답한 대상의 키. 정렬해 적는다.
+    pub intended: Vec<String>,
+    pub headline: Headline,
+    pub states: Vec<TargetState>,
+    pub findings: Vec<Finding>,
+    pub timeline: Vec<TimelineEntry>,
+}
+
+/// TargetDetail에서 state와 findings를 뺀 것. 둘은 지금 고른 화면에서 가져온다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DemoDetail {
+    pub target: TargetId,
+    pub label: Label,
+    pub trends: Vec<Trend>,
+    pub facts: Vec<CardFact>,
+    pub lists: Vec<CardList>,
+    pub coverage: Vec<CoverageRow>,
+    pub console_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]

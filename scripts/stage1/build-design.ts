@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { MetricSeries, MonitorEvent, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
+import { withoutAppTexts } from "./lib/app-texts.ts";
 import { loadDemos, loadDesign, readJson, STAGE1 } from "./lib/load.ts";
 import { tokenCss, type Tokens } from "./lib/token-css.ts";
 
@@ -137,14 +138,16 @@ function slim(demo: DemoScenario): object {
     topology: items.find((item): item is TopologyUpdate => item.type === "topology"),
     events: items.filter((item): item is MonitorEvent => item.type === "event"),
     trends: trendsOf(series), minutes: minutesOf(series),
-    steps: demo.steps.map(({ atMs, asOf, caption, expected }) => ({ atMs, asOf, caption, expected })),
+    // 시안이 그리는 칸만 넣는다. 앱에만 쓰는 칸이 바뀌어도 시안은 그대로다.
+    steps: demo.steps.map(({ atMs, asOf, caption, expected: { headline, flows, states, findings } }) => ({ atMs, asOf, caption, expected: { headline, flows, states, findings } })),
   };
 }
 
 function pageHtml(page: Page, demos: DemoScenario[], format: string): string {
   const css = ["base", ...page.css, page.name].map((name) => source(`${name}.css`)).join("\n");
   const js = ["logo", "common", ...page.js, page.name].map((name) => source(`${name}.js`)).join("\n");
-  const data = { texts: design.texts, tokens, demos: page.demos.map((id) => slim(demos.find((demo) => demo.id === id)!)) };
+  const texts = { ko: withoutAppTexts(design.texts.ko), en: withoutAppTexts(design.texts.en) };
+  const data = { texts, tokens, demos: page.demos.map((id) => slim(demos.find((demo) => demo.id === id)!)) };
   return `<!doctype html>
 <!-- scripts/stage1/build-design.ts가 만든 파일이다. 직접 고치지 않는다. -->
 <html lang="ko">

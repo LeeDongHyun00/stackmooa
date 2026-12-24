@@ -1,9 +1,12 @@
 // StackMooa 공통 데이터 형식 v1 · 데모 시나리오(demo/*.json). expected는 규칙 엔진이 내야 할 답이다.
 // src-tauri/src/contracts/demo.rs에서 만든 파일. 직접 고치지 않는다. 다시 만들기: npm run contracts
 
-import type { IsoTime, CheckId, Message } from "./common.ts";
-import type { IngestItem } from "./ingest.ts";
-import type { Finding, EdgeFlow, TargetState, Headline } from "./screen.ts";
+import type { IsoTime, CheckId, TargetId, Message, Label } from "./common.ts";
+import type { IngestItem, FlowGroup, FlowNode, FlowEdge } from "./ingest.ts";
+import type { Finding, EdgeFlow, TargetState, Headline, TimelineEntry, MonitorStatus, Trend, CoverageRow, CardFact, CardList } from "./screen.ts";
+
+/** 데모의 서비스. 명령의 serviceId에 이것을 넣는다. */
+export const DEMO_SERVICE_ID = "demo";
 
 export type RecordingSize = { width: number; height: number };
 
@@ -25,12 +28,45 @@ export interface DemoScenario {
   steps: DemoStep[];
 }
 
-export interface DemoExpected {
+/** 이만큼 눌렀을 때의 화면. 누를 수 있는 것의 모든 조합이 하나씩 있다. */
+export interface DemoTouched {
+  /** 접은 문제의 ID. 정렬해 적는다. */
+  folded: string[];
+  /** "의도했어요"라고 답한 대상의 키. 정렬해 적는다. */
+  intended: string[];
   headline: Headline;
+  states: TargetState[];
+  findings: Finding[];
+  timeline: TimelineEntry[];
+}
+
+/** TargetDetail에서 state와 findings를 뺀 것. 둘은 지금 고른 화면에서 가져온다. */
+export interface DemoDetail {
+  target: TargetId;
+  label: Label;
+  trends: Trend[];
+  facts: CardFact[];
+  lists: CardList[];
+  coverage: CoverageRow[];
+  consoleUrl: string | null;
+}
+
+export interface DemoExpected {
+  groups: FlowGroup[];
+  nodes: FlowNode[];
+  edges: FlowEdge[];
   flows: EdgeFlow[];
+  monitor: MonitorStatus;
+  /** 여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다. */
+  headline: Headline;
   /** 바뀐 것만이 아니라 이 시점의 전체 */
   states: TargetState[];
   findings: Finding[];
+  timeline: TimelineEntry[];
+  /** 접거나 "의도했어요"라고 답했을 때의 화면. 누를 것이 없으면 빈 목록 */
+  touched: DemoTouched[];
+  /** 돌을 눌렀을 때의 카드 */
+  details: DemoDetail[];
 }
 
 export interface DemoStep {

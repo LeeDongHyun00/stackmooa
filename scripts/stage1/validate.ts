@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { CHECK_IDS, ITEM_IDS } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import { checkCollectors, checkCommands, checkMessage, checkRegistry, checkRules, checkTexts } from "./lib/cross.ts";
+import { demoMessages } from "./lib/demo-messages.ts";
 import { formatMessage } from "./lib/format.ts";
 import { check, type Schemas } from "./lib/json-schema.ts";
 import { jsonFiles, loadDemos, loadDesign, readJson, STAGE1, type Design } from "./lib/load.ts";
@@ -61,9 +62,7 @@ function demoErrors(demo: DemoScenario, design: Design): string[] {
   const names = new Set([...design.vocabulary.metrics, ...design.vocabulary.facts, ...design.vocabulary.objectSets].map((entry) => entry.name));
   const used = demo.steps.flatMap((step) => step.ingest.flatMap((item) => (item.type === "metric" ? [item.metric] : item.type === "fact" ? [item.fact] : item.type === "objects" ? [item.set] : [])));
   errors.push(...[...new Set(used)].filter((name) => !names.has(name)).map((name) => `${at}: 등록되지 않은 이름 ${name}`));
-  const messages = [demo.title, demo.summary, ...demo.steps.flatMap(({ caption, expected: { headline, states, findings } }) => [
-    caption, headline.message, ...(headline.detail ? [headline.detail] : []), ...states.map((state) => state.summary), ...findings.flatMap((finding) => [finding.title, finding.impact, ...finding.evidence.map((one) => one.label)]),
-  ])];
+  const messages = demoMessages(demo);
   errors.push(...messages.flatMap((message) => checkMessage(message, design, at)));
   if (!errors.length) for (const locale of ["ko", "en"] as const) messages.forEach((message) => formatMessage(message, { locale, texts: design.texts[locale], nodeName: (id) => id }));
   return errors.concat(compareWithEngine(demo, design));

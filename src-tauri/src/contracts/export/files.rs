@@ -99,7 +99,7 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
         Module {
             file: "demo",
             about: "데모 시나리오(demo/*.json). expected는 규칙 엔진이 내야 할 답이다.",
-            types: types!(cfg, demo: RecordingSize, DemoScenario, DemoExpected, DemoStep),
+            types: types!(cfg, demo: RecordingSize, DemoScenario, DemoTouched, DemoDetail, DemoExpected, DemoStep),
         },
     ]
 }
@@ -199,9 +199,13 @@ export interface AppEvents {{
 
 fn typescript_file(module: &Module, extra: &str, all: &[&Module]) -> Generated {
     let types: String = module.types.iter().map(|item| format!("\n{}", declaration(&item.decl, item.docs.as_deref(), item.list))).collect();
-    let version = if module.file == "common" { "\nexport const SCHEMA_VERSION = 1;\n" } else { "" };
+    let constants = match module.file {
+        "common" => "\nexport const SCHEMA_VERSION = 1;\n".to_owned(),
+        "demo" => format!("\n/** 데모의 서비스. 명령의 serviceId에 이것을 넣는다. */\nexport const DEMO_SERVICE_ID = \"{}\";\n", demo::DEMO_SERVICE_ID),
+        _ => String::new(),
+    };
     let body = format!("{types}{extra}");
-    Generated { path: format!("{}.ts", module.file), text: format!("{}{}{version}{body}", header(module), imports(module, &body, all)) }
+    Generated { path: format!("{}.ts", module.file), text: format!("{}{}{constants}{body}", header(module), imports(module, &body, all)) }
 }
 
 fn schema_files(modules: &[Module]) -> Vec<Generated> {
