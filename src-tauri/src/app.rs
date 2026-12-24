@@ -277,9 +277,11 @@ mod tests {
         assert_eq!(code(&asked("왜".repeat(4001))), "invalid_input");
         let with_logs = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [1] })));
         assert_eq!(code(&with_logs), "not_found", "the demo has no logs");
-        call(&window, "settings_set", json!({ "change": { "locale": "en" } })).unwrap();
-        let in_english = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap();
-        assert_ne!(in_english["text"], preview["text"], "it is written in the language of the window");
+        let [in_korean, in_english] = ["ko", "en"].map(|locale| {
+            call(&window, "settings_set", json!({ "change": { "locale": locale } })).unwrap();
+            call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap()["text"].clone()
+        });
+        assert_ne!(in_korean, in_english, "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
     }
 
