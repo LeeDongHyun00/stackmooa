@@ -11,6 +11,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::contracts::demo::RecordingSize;
 use crate::contracts::ipc::{StillOpen, Theme};
+use crate::home::Feed;
 use crate::place::{Change, Place};
 use crate::state::AppState;
 use crate::texts::text;
@@ -95,7 +96,7 @@ fn is_dev_page(url: &Url) -> bool {
 }
 
 /// 창을 앞으로 가져온다. 없으면 만든다. 이벤트 안에서 창을 만들면 Windows에서 멈출 수 있어 따로 돌린다.
-pub fn show(app: &AppHandle) {
+pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let visits = app.state::<Visits>();
     // 두 번째로 켠 앱의 신호는 준비가 끝나기 전에도 온다. 먼저 적고 나서 봐야 show_if_asked와 엇갈려도 놓치지 않는다.
     visits.asked_early.store(true, Ordering::SeqCst);
@@ -114,13 +115,13 @@ pub fn show(app: &AppHandle) {
 }
 
 /// 준비가 끝난 뒤에 부른다.
-pub fn show_if_asked(app: &AppHandle) {
+pub fn show_if_asked<R: Runtime>(app: &AppHandle<R>) {
     if app.state::<Visits>().asked_early.load(Ordering::SeqCst) {
         show(app);
     }
 }
 
-fn open(app: &AppHandle) -> tauri::Result<()> {
+fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let visits = app.state::<Visits>();
     let _one_at_a_time = visits.opening.lock().unwrap_or_else(PoisonError::into_inner);
     let window = match app.get_webview_window(LABEL) {
@@ -140,7 +141,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
-fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::WebviewWindow<R>> {
     let theme = native_theme(app.state::<AppState>().settings_or_default().theme);
     let was_created = &app.state::<Visits>().was_created;
     let page = if was_created.load(Ordering::Relaxed) { PAGE_AGAIN } else { PAGE };
@@ -173,7 +174,7 @@ fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
 }
 
 /// 웹뷰가 그리기 전에 잠깐 보이는 바탕을 화면과 같은 색으로 둔다. 그러지 않으면 어두운 화면을 다시 열 때 하얗게 번쩍인다.
-pub fn color_behind(app: &AppHandle, theme: tauri::Theme) {
+pub fn color_behind<R: Runtime>(app: &AppHandle<R>, theme: tauri::Theme) {
     let color = if theme == tauri::Theme::Dark { SHEET_DARK } else { SHEET_LIGHT };
     let window = app.get_webview_window(LABEL);
     // WebviewWindow의 것은 창과 웹뷰의 바탕을 함께 바꾼다.
@@ -183,7 +184,7 @@ pub fn color_behind(app: &AppHandle, theme: tauri::Theme) {
 }
 
 /// 작업 영역이 최소 크기보다도 작으면 최소 크기를 거기에 맞춘다.
-fn least_size(app: &AppHandle) -> (f64, f64) {
+fn least_size<R: Runtime>(app: &AppHandle<R>) -> (f64, f64) {
     let Ok(Some(monitor)) = app.primary_monitor() else { return MIN_SIZE };
     let room = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
     fit_least((room.width, room.height))
@@ -193,7 +194,7 @@ fn fit_least(room: (f64, f64)) -> (f64, f64) {
     (MIN_SIZE.0.min(room.0 - EDGE.0), MIN_SIZE.1.min(room.1 - EDGE.1))
 }
 
-pub fn on_event(window: &Window, event: &WindowEvent) {
+pub fn on_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -204,12 +205,19 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             remember_place(window, Change::Resized);
         }
         WindowEvent::Moved(_) => remember_place(window, Change::Moved),
+        WindowEvent::Destroyed => forget_screens(window.app_handle()),
         WindowEvent::ThemeChanged(theme) => color_behind(window.app_handle(), *theme),
         _ => {}
     }
 }
 
-fn remember_place(window: &Window, change: Change) {
+/// 없어진 창으로는 화면을 보내지 않는다. 보내도 실패했다고 알려 주지 않는다. 다시 열면 첫 화면이므로 데모도 끝난다.
+fn forget_screens<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<Feed>().unsubscribe();
+    demo::stop(app);
+}
+
+fn remember_place<R: Runtime>(window: &Window<R>, change: Change) {
     if window.state::<Visits>().is_recording.load(Ordering::SeqCst) {
         return;
     }
@@ -220,7 +228,7 @@ fn remember_place(window: &Window, change: Change) {
     *place = Some(Place::after(*place, now, change));
 }
 
-fn close(window: &Window) {
+fn close<R: Runtime>(window: &Window<R>) {
     if window.state::<Visits>().leaving.load(Ordering::Relaxed) {
         return;
     }
@@ -232,7 +240,7 @@ fn close(window: &Window) {
     }
 }
 
-fn hide(window: &Window) {
+fn hide<R: Runtime>(window: &Window<R>) {
     if let Err(error) = window.hide() {
         log::warn!("창을 숨기지 못했다: {error}");
         return;
@@ -245,7 +253,7 @@ fn hide(window: &Window) {
 }
 
 /// 최소화하고 되돌릴 때 크기 이벤트가 온다. 숨긴 창을 깨우는 것은 open이 한다.
-fn rest_while_minimized(window: &Window) {
+fn rest_while_minimized<R: Runtime>(window: &Window<R>) {
     let is_minimized = window.is_minimized().unwrap_or(false);
     if is_minimized {
         demo::pause(window.app_handle());
@@ -256,14 +264,14 @@ fn rest_while_minimized(window: &Window) {
 }
 
 /// Windows의 웹뷰는 창을 숨기거나 최소화해도 모르고 계속 그린다. 보이지 않는다고 알려야 멈춘다. macOS의 웹뷰는 스스로 안다.
-fn set_resting(app: &AppHandle, is_resting: bool) {
+fn set_resting<R: Runtime>(app: &AppHandle<R>, is_resting: bool) {
     let told = &app.state::<Visits>().is_resting;
     if !cfg!(windows) || told.load(Ordering::Relaxed) == is_resting {
         return;
     }
     let Some(window) = app.get_webview_window(LABEL) else { return };
     told.store(is_resting, Ordering::Relaxed);
-    let webview: &Webview = window.as_ref();
+    let webview: &Webview<R> = window.as_ref();
     let done = if is_resting { webview.hide() } else { webview.show().and_then(|()| refocus(&window)) };
     if let Err(error) = done {
         log::warn!("웹뷰를 멈추거나 깨우지 못했다: {error}");
@@ -271,12 +279,12 @@ fn set_resting(app: &AppHandle, is_resting: bool) {
 }
 
 /// 숨은 웹뷰는 초점을 받지 못한다. 창이 먼저 초점을 받았으면 넘겨준다.
-fn refocus(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    if window.is_focused()? { AsRef::<Webview>::as_ref(window).set_focus() } else { Ok(()) }
+fn refocus<R: Runtime>(window: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
+    if window.is_focused()? { AsRef::<Webview<R>>::as_ref(window).set_focus() } else { Ok(()) }
 }
 
 /// is_fullscreen은 풀기 시작하자마자 거짓이 되어 믿을 수 없다. 창의 크기가 바뀌고 멈출 때까지 기다린다.
-fn leave_fullscreen_then_hide(window: &Window) {
+fn leave_fullscreen_then_hide<R: Runtime>(window: &Window<R>) {
     let full = window.inner_size().unwrap_or_default();
     if let Err(error) = window.set_fullscreen(false) {
         log::warn!("전체 화면을 풀지 못했다: {error}");
@@ -309,7 +317,7 @@ fn has_left_fullscreen(full: PhysicalSize<u32>, sizes: &[PhysicalSize<u32>]) -> 
 }
 
 /// 처음 닫을 때 한 번만 알린다. 창에도 알려 두어 다시 열었을 때 창 안에서 한 번 더 말한다.
-fn tell_still_open(app: &AppHandle) {
+fn tell_still_open<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let is_first = state.store().and_then(|store| still_open::first_close(&store)).unwrap_or_else(|error| {
         log::warn!("창을 처음 닫았는지 적지 못했다: {error}");
@@ -332,7 +340,7 @@ fn tell_still_open(app: &AppHandle) {
 
 /// 켜지자마자 닫으면 화면이 듣기 전이라 처음 보낸 알림을 놓친다. 다시 열 때 아직 확인하지 않았으면 또 보낸다.
 /// 새로 만드는 창은 app_start의 답으로 안다.
-fn remind_still_open(app: &AppHandle) {
+fn remind_still_open<R: Runtime>(app: &AppHandle<R>) {
     let is_waiting = app.state::<AppState>().store().and_then(|store| still_open::is_waiting(&store)).unwrap_or_else(|error| {
         log::warn!("닫아도 켜져 있다고 말했는지 읽지 못했다: {error}");
         false
@@ -342,7 +350,7 @@ fn remind_still_open(app: &AppHandle) {
     }
 }
 
-fn drop_later(app: &AppHandle) {
+fn drop_later<R: Runtime>(app: &AppHandle<R>) {
     let visit = app.state::<Visits>().count.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -352,7 +360,7 @@ fn drop_later(app: &AppHandle) {
 }
 
 /// 없애기는 부른 뒤에 일어난다. 그사이 트레이에서 열면 사라질 창을 보이게 되므로, 다 없어질 때까지 열기를 기다리게 한다.
-fn drop_hidden(app: &AppHandle, visit: u64) {
+fn drop_hidden<R: Runtime>(app: &AppHandle<R>, visit: u64) {
     let visits = app.state::<Visits>();
     let _one_at_a_time = visits.opening.lock().unwrap_or_else(PoisonError::into_inner);
     if visits.count.load(Ordering::Relaxed) != visit {
@@ -367,13 +375,12 @@ fn drop_hidden(app: &AppHandle, visit: u64) {
     while app.get_webview_window(LABEL).is_some() && Instant::now() < until {
         std::thread::sleep(LOOK_EVERY);
     }
-    // 다시 열면 첫 화면이다. 열기는 이 함수가 끝날 때까지 기다린다.
-    demo::stop(app);
+    // 다음 창은 녹화할 크기로 열리지 않는다. 열기는 이 함수가 끝날 때까지 기다린다.
     end_recording(app);
 }
 
 /// 창을 녹화할 크기로 맞춘다. 최대화나 전체 화면은 푼다. macOS에서는 푸는 데 시간이 걸려, 크기가 맞을 때까지 되풀이한다.
-pub fn start_recording(app: &AppHandle, size: &RecordingSize) {
+pub fn start_recording<R: Runtime>(app: &AppHandle<R>, size: &RecordingSize) {
     app.state::<Visits>().is_recording.store(true, Ordering::SeqCst);
     let (app, size) = (app.clone(), LogicalSize::new(size.width, size.height));
     tauri::async_runtime::spawn(async move {
@@ -394,7 +401,7 @@ pub fn start_recording(app: &AppHandle, size: &RecordingSize) {
 }
 
 /// 이미 맞으면 참
-fn fit(window: &tauri::WebviewWindow, size: LogicalSize<u32>) -> tauri::Result<bool> {
+fn fit<R: Runtime>(window: &tauri::WebviewWindow<R>, size: LogicalSize<u32>) -> tauri::Result<bool> {
     if window.is_fullscreen()? {
         window.set_fullscreen(false)?;
     } else if window.is_maximized()? {
@@ -409,7 +416,7 @@ fn fit(window: &tauri::WebviewWindow, size: LogicalSize<u32>) -> tauri::Result<b
 }
 
 /// 녹화하기 전의 크기와 자리로 되돌린다. 녹화 중이 아니었으면 아무것도 하지 않는다.
-pub fn end_recording(app: &AppHandle) {
+pub fn end_recording<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     let restore = move || {
         let visits = handle.state::<Visits>();

@@ -40,33 +40,56 @@ describe("opening the demo from the first screen", () => {
     expect(document.body.textContent).not.toContain("앱의 뼈대");
   });
 
-  test("pressing twice while it starts asks Rust once", async () => {
+  test("the first screen stays, busy and with the keyboard on its button, until the first picture is here", async () => {
     const started = later<DemoState>();
-    const { names } = await openDemo({ demo_start: () => started.promise });
+    const { feed, names } = await openDemo({ demo_start: () => started.promise });
     const button = await tryDemo();
-    expect(button.getAttribute("aria-busy")).toBe("true");
-    await userEvent.click(button);
-    expect(names().filter((name) => name === "demo_start")).toHaveLength(1);
+    const staysOpening = async () => {
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      expect(document.activeElement).toBe(button);
+      expect(screen.getByRole("status").textContent).toBe("데모를 여는 중이에요");
+      expect(screen.getByText(welcome)).toBeTruthy();
+      await userEvent.click(button);
+      expect(names().filter((name) => name === "demo_start")).toHaveLength(1);
+    };
+    await staysOpening();
     await act(async () => started.resolve(STARTED));
     await waitFor(() => expect(names()).toContain("home_subscribe"));
-  });
-
-  test("a demo that does not start says why and can be tried again", async () => {
-    let times = 0;
-    const { feed } = await openDemo({ demo_start: () => { times += 1; if (times === 1) throw refusal("error.internal"); return STARTED; } });
-    expect(await screen.findByText("앱 안에서 문제가 생겼어요")).toBeTruthy();
-    expect(screen.getByText(welcome)).toBeTruthy();
-    await userEvent.click(await tryDemo());
+    await staysOpening();
     await feed.send("demo", homeOf(first));
-    expect(screen.queryByText("앱 안에서 문제가 생겼어요")).toBeNull();
+    expect(screen.queryByText(welcome)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 
-  test("a home screen that cannot be read says why, never that things are fine, and has a way out", async () => {
-    await openDemo({ home_subscribe: () => { throw refusal("error.not_found", { code: "not_found" }); } });
-    expect((await screen.findByRole("heading", { level: 1, name: "찾지 못했어요" })).closest(".frame")?.getAttribute("data-tone")).toBe("unknown");
-    expect(document.activeElement).toBe(screen.getByRole("main"));
-    await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
-    expect(screen.getByText(welcome)).toBeTruthy();
+  test.each(["demo_start", "home_subscribe"] as const)("when %s fails the first screen says so, with the reason, and it can be tried again", async (failing) => {
+    let times = 0;
+    const rust = homeFeed();
+    const good = { demo_start: () => STARTED, ...rust.answers };
+    const failOnce = (args: never) => { times += 1; if (times === 1) throw refusal("error.internal"); return (good[failing] as (args: never) => unknown)(args); };
+    await openDemo({ ...rust.answers, [failing]: failOnce });
+    const title = await screen.findByRole("heading", { name: "데모를 열지 못했어요" });
+    expect(title.closest(".notice")?.textContent).toContain("앱 안에서 문제가 생겼어요");
+    expect(title.closest("[aria-live='polite']")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: welcome })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도하기" }));
+    expect(document.activeElement).toBe(await tryDemo());
+    expect(screen.queryByText("데모를 열지 못했어요")).toBeNull();
+    await rust.send("demo", homeOf(first));
+    expect(screen.getByText("데모 데이터")).toBeTruthy();
+  });
+
+  test("a failure that will not go away offers no second try", async () => {
+    await openDemo({ home_subscribe: () => { throw refusal("error.not_found", { code: "not_found", retryable: false }); } });
+    expect(await screen.findByText("데모를 열지 못했어요")).toBeTruthy();
+    expect(screen.getByText("찾지 못했어요")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "다시 시도하기" })).toBeNull();
+    expect((await tryDemo()).getAttribute("aria-busy")).toBe("false");
+  });
+
+  test("a demo that the window cannot listen to does not run on for nobody", async () => {
+    const { names } = await openDemo({ home_subscribe: () => { throw refusal("error.internal"); } });
+    await waitFor(() => expect(names().filter((name) => name === "demo_stop")).toHaveLength(1));
   });
 });
 
@@ -79,6 +102,20 @@ describe("inside the demo", () => {
     expect(screen.queryByText("데모 데이터")).toBeNull();
     expect(names()).toContain("demo_stop");
     expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  test("ending it does not wait for Rust, but the next start does, so that a late stop cannot end it", async () => {
+    const stopped = later<null>();
+    const { feed, names } = await openDemo({ demo_stop: () => stopped.promise });
+    await feed.send("demo", homeOf(first));
+    await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
+    expect(screen.getByText(welcome)).toBeTruthy();
+    await userEvent.click(await tryDemo());
+    const starts = () => names().filter((name) => name === "demo_start").length;
+    await new Promise((done) => { setTimeout(done, 20); });
+    expect(starts()).toBe(1);
+    await act(async () => stopped.reject(refusal("error.internal")));
+    await waitFor(() => expect(starts()).toBe(2));
   });
 
   test("the settings and what the app says about itself are still there", async () => {
@@ -170,6 +207,49 @@ describe("the play bar", () => {
     await press("데모 끝내기");
     await tell("demo-state", said(1));
     expect(screen.getByText(welcome)).toBeTruthy();
+  });
+});
+
+describe("answers that come late", () => {
+  const pick = async (name: RegExp) => {
+    await userEvent.click(screen.getByRole("button", { name: "장면 고르기" }));
+    await userEvent.click(await screen.findByRole("button", { name }));
+  };
+  const stateOf = (id: string): DemoState => ({ ...STARTED, id, caption: stepOf(id, 0).caption });
+
+  test("a scene that starts after the demo was ended does not open it again", async () => {
+    const slow = later<DemoState>();
+    const { feed, names } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "normal" ? STARTED : slow.promise) });
+    await feed.send("demo", homeOf(first));
+    await pick(/누구나 볼 수 있는 테이블이 있어요/);
+    await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
+    await act(async () => slow.resolve(stateOf("open-table")));
+    expect(screen.getByText(welcome)).toBeTruthy();
+    expect((await tryDemo()).getAttribute("aria-busy")).toBe("false");
+    expect(names().at(-1)).toBe("demo_stop");
+  });
+
+  test("a refusal that comes after the end is not shown on the first screen", async () => {
+    const [scene, press] = [later<DemoState>(), later<DemoState>()];
+    const { feed } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "normal" ? STARTED : scene.promise), demo_control: () => press.promise });
+    await feed.send("demo", homeOf(first));
+    await userEvent.click(screen.getByRole("button", { name: "처음부터 보기" }));
+    await pick(/누구나 볼 수 있는 테이블이 있어요/);
+    await userEvent.click(screen.getByRole("button", { name: "데모 끝내기" }));
+    await act(async () => { scene.reject(refusal("error.internal")); press.reject(refusal("error.internal")); });
+    expect(screen.queryByText("데모를 열지 못했어요")).toBeNull();
+  });
+
+  test("of two scenes picked quickly the last one stays, whichever answer comes first", async () => {
+    const slow = later<DemoState>();
+    const { feed } = await openDemo({ demo_start: ({ scenarioId }) => (scenarioId === "open-table" ? slow.promise : stateOf(scenarioId)) });
+    await feed.send("demo", homeOf(first));
+    await pick(/누구나 볼 수 있는 테이블이 있어요/);
+    await pick(/요청이 갑자기 몰려요/);
+    const bar = () => screen.getByRole("region", { name: "데모 재생" }).textContent;
+    await waitFor(() => expect(bar()).toContain("요청이 갑자기 몰려요"));
+    await act(async () => slow.resolve(stateOf("open-table")));
+    expect(bar()).toContain("요청이 갑자기 몰려요");
   });
 });
 

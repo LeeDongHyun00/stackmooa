@@ -33,12 +33,14 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   }, [forgetProblem]);
   useRescueFocus(stillOpen.isShown, focusMain);
   useRescueFocus(updates.ready !== null, focusMain);
-  useRescueFocus(demo.playhead !== null, focusMain);
+  // The button that opened the demo, and the one that ended it, are gone with their screen.
+  useRescueFocus(demo.snapshot === null, focusMain);
+  useRescueFocus(demo.snapshot !== null, focusMain);
 
   const tools = <Button onPress={() => setIsSettingsOpen(true)}>{t("action.settings")}</Button>;
   const notices = (
     <>
-      {demo.problem && <Notice tone="unknown" title={say(demo.problem)} />}
+      {demo.snapshot && demo.problem && <Notice tone="unknown" title={say(demo.problem.message)} />}
       {stillOpen.isShown && (
         <Notice tone="info" title={t("notice.still_open.title")} actions={<Button onPress={stillOpen.dismiss}>{t("action.got_it")}</Button>}>
           <p>{t("notice.still_open.body")}</p>
@@ -49,9 +51,9 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   );
   return (
     <>
-      {demo.playhead
-        ? <DemoHome playhead={demo.playhead} demo={demo} tools={tools} notices={notices} focusMain={focusMain} />
-        : <Welcome version={start.version} tools={tools} notices={notices} isDemoStarting={demo.isStarting} onTryDemo={() => demo.start()} />}
+      {demo.snapshot && demo.playhead
+        ? <DemoHome snapshot={demo.snapshot} playhead={demo.playhead} demo={demo} tools={tools} notices={notices} />
+        : <Welcome version={start.version} tools={tools} notices={notices} demo={demo} />}
       {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} />}
     </>
   );

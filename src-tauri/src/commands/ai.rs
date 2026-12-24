@@ -1,6 +1,6 @@
 //! The text for an AI. Sending it (`ai_ask`) is stage 5 and stays unregistered until then.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::ai::preview;
 use crate::contracts::common::IsoTime;
@@ -12,8 +12,8 @@ const LONGEST_QUESTION: usize = 4000;
 
 /// The demo has made-up data and no logs, so there is nothing to mask yet. Real services need the masking of 05-security.md first.
 #[tauri::command]
-pub async fn ai_preview(
-    app: AppHandle,
+pub async fn ai_preview<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     service_id: String,
     finding_id: String,

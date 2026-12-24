@@ -191,8 +191,8 @@ fn notices_every_kind_of_mismatch() {
         ("settings.rs", "change: SettingsChange)", "change: Settings)"),
         ("settings.rs", "Result<Settings, AppError>", "Result<SettingsChange, AppError>"),
         ("updates.rs", "Result<Option<UpdateInfo>, AppError>", "Result<UpdateInfo, AppError>"),
-        ("updates.rs", "fn update_check(app: AppHandle)", "fn update_check(app: AppHandle, force: bool)"),
-        ("updates.rs", "fn update_check(", "fn update_look("),
+        ("updates.rs", "(app: AppHandle<R>) -> Result<Option", "(app: AppHandle<R>, force: bool) -> Result<Option"),
+        ("updates.rs", "fn update_check<", "fn update_look<"),
         ("updates.rs", "use crate::contracts::ipc::{", "use crate::contracts::screen::{"),
         ("home.rs", "Channel<HomeSnapshot>", "Channel<TargetDetail>"),
         // FindingRef를 펼친 칸의 이름, 타입, 빠진 것

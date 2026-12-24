@@ -233,7 +233,7 @@ pub mod tests {
             sender.send(serde_json::from_str(&json).unwrap()).unwrap();
             Ok(())
         });
-        assert!(app.state::<Feed>().subscribe(DEMO_SERVICE_ID, window));
+        app.state::<Feed>().subscribe(DEMO_SERVICE_ID, window).unwrap();
         receiver
     }
 
@@ -284,7 +284,7 @@ pub mod tests {
         start(app.handle(), "normal").unwrap();
         for id in ["", "nothing", "../normal", "NORMAL"] {
             assert_eq!(start(app.handle(), id).err().unwrap().code, ErrorCode::NotFound, "{id}");
-            window(app.handle());
+            assert_eq!(window(app.handle()).try_recv().unwrap(), json!(first_screen()), "{id}");
             assert_eq!(control(app.handle(), DemoAction::Pause).unwrap().id, "normal");
         }
     }
@@ -352,7 +352,7 @@ pub mod tests {
         let app = app();
         start(app.handle(), "pause-risk").unwrap();
         stop(app.handle());
-        assert!(!app.state::<Feed>().subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))));
+        assert!(app.state::<Feed>().subscribe(DEMO_SERVICE_ID, Channel::new(|_| Ok(()))).is_err());
         for action in [DemoAction::Play, DemoAction::Pause, DemoAction::Restart] {
             assert_eq!(control(app.handle(), action).unwrap_err().code, ErrorCode::NotFound);
         }

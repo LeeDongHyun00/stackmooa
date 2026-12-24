@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { Message } from "../../../docs/stage1/contracts/common.ts";
-import type { DemoAction, DemoState } from "../../../docs/stage1/contracts/ipc.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { DEMO_SERVICE_ID } from "../../../docs/stage1/contracts/demo.ts";
+import type { AppError, DemoAction, DemoState } from "../../../docs/stage1/contracts/ipc.ts";
+import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import { useHome } from "../../hooks/useHome.ts";
 import { call, listenTo, toAppError } from "../../ipc/client.ts";
 
 /** The scene the first screen opens with. */
@@ -14,45 +16,88 @@ export interface Playhead {
   heardAt: number;
 }
 
-interface Opened {
+interface Asked {
   isStarting: boolean;
-  /** null while the first screen is shown */
+  /** Rust runs a scene, but its first screen may still be on its way. */
   playhead: Playhead | null;
-  /** Why the last press did nothing */
-  problem: Message | null;
+  problem: AppError | null;
 }
 
-export interface DemoControl extends Opened {
-  start: (scenarioId?: string) => void;
+export interface DemoControl {
+  /** From the press on the first screen until the first picture is here */
+  isOpening: boolean;
+  /** null while the demo is not open */
+  snapshot: HomeSnapshot | null;
+  playhead: Playhead | null;
+  /** Why the demo did not open or, inside it, why the last press did nothing */
+  problem: AppError | null;
+  /** Opens the demo from the first screen. */
+  start: () => void;
+  /** Changes the scene inside the demo. The one that runs stays until the new one has started. */
+  pick: (scenarioId: string) => void;
   control: (action: DemoAction) => void;
   stop: () => void;
 }
 
-const CLOSED: Opened = { isStarting: false, playhead: null, problem: null };
+const CLOSED: Asked = { isStarting: false, playhead: null, problem: null };
 
 const heardNow = (state: DemoState): Playhead => ({ state, heardAt: performance.now() });
 
 export function useDemo(): DemoControl {
-  const [opened, setOpened] = useState(CLOSED);
+  const [asked, setAsked] = useState(CLOSED);
+  const { snapshot, error } = useHome(asked.playhead ? DEMO_SERVICE_ID : null);
+  const problem = asked.problem ?? error;
+
+  // Starts and stops are numbered. An answer that is older than the last stop or the last answer comes too late to count.
+  const count = useRef(0);
+  const settled = useRef(0);
+  // A new start waits until Rust has answered the stop before it. Otherwise a late stop would end the newer demo.
+  const ending = useRef<Promise<unknown>>(Promise.resolve());
+
   // Rust moves the scene on. An event about a scene that was left behind is too late.
   useEffect(() => listenTo("demo-state", (state) => {
-    setOpened((now) => (now.playhead?.state.id === state.id ? { ...now, playhead: heardNow(state) } : now));
+    setAsked((now) => (now.playhead?.state.id === state.id ? { ...now, playhead: heardNow(state) } : now));
   }), []);
-  const start = useCallback((scenarioId = FIRST_SCENE) => {
-    setOpened((now) => ({ ...now, isStarting: true, problem: null }));
-    call("demo_start", { scenarioId, recording: scenarioId === RECORDING_SCENE }).then(
-      (state) => setOpened({ isStarting: false, playhead: heardNow(state), problem: null }),
-      (error: unknown) => setOpened((now) => ({ ...now, isStarting: false, problem: toAppError(error).message })),
-    );
+  const tellRustToStop = useCallback(() => {
+    // A demo that Rust failed to forget is replaced by the next one.
+    ending.current = call("demo_stop", {}).catch(() => undefined);
   }, []);
+  // Rust started the demo, but the window cannot listen to it. It must not run on for nobody.
+  useEffect(() => { if (error) tellRustToStop(); }, [error, tellRustToStop]);
+
+  const ask = useCallback(async (scenarioId: string) => {
+    count.current += 1;
+    const number = count.current;
+    const settle = (change: Partial<Asked>) => {
+      if (number <= settled.current) return;
+      settled.current = number;
+      setAsked((now) => ({ ...now, ...change, isStarting: number !== count.current }));
+    };
+    await ending.current;
+    // It was ended before Rust heard of it.
+    if (number <= settled.current) return;
+    try {
+      const state = await call("demo_start", { scenarioId, recording: scenarioId === RECORDING_SCENE });
+      settle({ playhead: heardNow(state), problem: null });
+    } catch (reason) {
+      settle({ problem: toAppError(reason) });
+    }
+  }, []);
+  const start = useCallback(() => {
+    setAsked({ ...CLOSED, isStarting: true });
+    ask(FIRST_SCENE);
+  }, [ask]);
+  const pick = useCallback((scenarioId: string) => {
+    setAsked((now) => ({ ...now, isStarting: true, problem: null }));
+    ask(scenarioId);
+  }, [ask]);
   const control = useCallback((action: DemoAction) => {
     // What changed comes as an event. The answer itself could arrive after a newer event and take the bar back.
-    call("demo_control", { action }).then(
-      () => setOpened((now) => ({ ...now, problem: null })),
-      (error: unknown) => setOpened((now) => ({ ...now, problem: toAppError(error).message })),
-    );
+    // After the end nobody waits for the answer any more.
+    const answered = (reason: AppError | null) => setAsked((now) => (now.playhead ? { ...now, problem: reason } : now));
+    call("demo_control", { action }).then(() => answered(null), (reason: unknown) => answered(toAppError(reason)));
   }, []);
-  const isPlaying = opened.playhead?.state.playing ?? false;
+  const isPlaying = asked.playhead?.state.playing ?? false;
   // Rust sees the window being closed to the tray and, on Windows, minimized. On macOS only the page learns that it was minimized.
   useEffect(() => {
     if (!isPlaying) return undefined;
@@ -61,9 +106,13 @@ export function useDemo(): DemoControl {
     return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
   }, [isPlaying, control]);
   const stop = useCallback(() => {
-    setOpened(CLOSED);
-    // Leaving must always work. A demo that Rust failed to forget is replaced by the next one.
-    call("demo_stop", {}).catch(() => undefined);
-  }, []);
-  return { ...opened, start, control, stop };
+    // Leaving always works, whatever Rust answers.
+    count.current += 1;
+    settled.current = count.current;
+    setAsked(CLOSED);
+    tellRustToStop();
+  }, [tellRustToStop]);
+
+  const isOpening = (asked.isStarting || asked.playhead !== null) && !snapshot && !problem;
+  return { isOpening, snapshot, playhead: asked.playhead, problem, start, pick, control, stop };
 }
