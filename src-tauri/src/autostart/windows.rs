@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
 use super::{Registered, program_in_command};
@@ -14,7 +14,7 @@ const FILE_NOT_FOUND: i32 = 0x8007_0002_u32.cast_signed();
 
 type Found<T> = Result<Option<T>, ()>;
 
-pub fn read(app: &AppHandle, exe: &Path) -> Registered {
+pub fn read<R: Runtime>(app: &AppHandle<R>, exe: &Path) -> Registered {
     let name = &app.package_info().name;
     let keys = [CURRENT_USER, LOCAL_MACHINE];
     let turned_off = keys.map(|key| find(key, APPROVED, |key| key.get_value(name)).map(|value| value.is_some_and(|bytes| is_turned_off(&bytes))));

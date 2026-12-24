@@ -493,6 +493,10 @@
   "node_hint.supabase.storage": "Keeps files such as photos.",
   "node_hint.vercel.functions": "Code that does the work behind the pages.",
   "node_hint.vercel.site": "The pages people see first.",
+  "play.failed": "Couldn't open the demo",
+  "play.opening": "Opening the demo",
+  "play.stop": "End the demo",
+  "play.welcome": "Connecting a service arrives in a later version. For now you can look around with demo data.",
   "notice.still_open.body": "To close it completely, right-click the small StackMooa icon next to the clock and choose 'Quit StackMooa'. If you don't see the icon, click ^ first.",
   "notice.still_open.title": "StackMooa is still open after you close the window",
   "question.answered": {
@@ -826,7 +830,6 @@
   "verdict.learning": "Learning what's usual",
   "verdict.not_applicable": "Doesn't apply",
   "verdict.unavailable": "Can't check",
-  "welcome.detail": "This version is only the frame of the app. Connecting services and the demo arrive in later versions.",
   "welcome.headline": "Not watching any service yet",
   "window.close": "Close window",
   "window.maximize": "Maximize",

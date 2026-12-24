@@ -5,7 +5,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 #[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::tray::{TrayIconBuilder, TrayIconId};
-use tauri::{AppHandle, include_image};
+use tauri::{AppHandle, Runtime, include_image};
 
 use crate::contracts::ipc::Locale;
 use crate::texts::text;
@@ -19,12 +19,12 @@ const ID: &str = "main";
 
 /// 아직 아무것도 보지 않으므로 "확인 불가" 모양이다. 다른 톤은 규칙 엔진이 생기는 4단계에서 더한다.
 #[cfg(target_os = "macos")]
-fn icon(_app: &AppHandle) -> Image<'static> {
+fn icon<R: Runtime>(_app: &AppHandle<R>) -> Image<'static> {
     include_image!("icons/tray/macos-template-unknown-36.png")
 }
 
 #[cfg(not(target_os = "macos"))]
-fn icon(app: &AppHandle) -> Image<'static> {
+fn icon<R: Runtime>(app: &AppHandle<R>) -> Image<'static> {
     let scale = app.primary_monitor().ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
     pick_icon(scale, is_taskbar_light())
 }
@@ -57,7 +57,7 @@ fn is_taskbar_light() -> bool {
     false
 }
 
-fn menu(app: &AppHandle, locale: Locale) -> tauri::Result<Menu<tauri::Wry>> {
+fn menu<R: Runtime>(app: &AppHandle<R>, locale: Locale) -> tauri::Result<Menu<R>> {
     let sentence = MenuItem::with_id(app, NO_SERVICE, text(locale, NO_SERVICE), false, None::<&str>)?;
     let open = MenuItem::with_id(app, OPEN, text(locale, OPEN), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, text(locale, QUIT), true, None::<&str>)?;
@@ -68,7 +68,7 @@ fn tooltip(locale: Locale) -> String {
     format!("StackMooa · {}", text(locale, NO_SERVICE))
 }
 
-pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
+pub fn create<R: Runtime>(app: &AppHandle<R>, locale: Locale) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id(ID);
     #[cfg(target_os = "macos")]
     let builder = builder.icon_templated(icon(app));
@@ -92,7 +92,7 @@ pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn set_locale(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
+pub fn set_locale<R: Runtime>(app: &AppHandle<R>, locale: Locale) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(&TrayIconId::new(ID)) else { return Ok(()) };
     tray.set_menu(Some(menu(app, locale)?))?;
     tray.set_tooltip(Some(tooltip(locale)))
@@ -100,9 +100,9 @@ pub fn set_locale(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
 
 /// 작업 표시줄의 색이나 화면 배율이 바뀌면 그림을 바꾼다.
 #[cfg(windows)]
-pub async fn follow_taskbar(app: AppHandle) {
+pub async fn follow_taskbar<R: Runtime>(app: AppHandle<R>) {
     const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
-    let look = |app: &AppHandle| (is_taskbar_light(), app.primary_monitor().ok().flatten().map(|monitor| monitor.scale_factor().to_bits()));
+    let look = |app: &AppHandle<R>| (is_taskbar_light(), app.primary_monitor().ok().flatten().map(|monitor| monitor.scale_factor().to_bits()));
     let mut last = look(&app);
     loop {
         tokio::time::sleep(EVERY).await;

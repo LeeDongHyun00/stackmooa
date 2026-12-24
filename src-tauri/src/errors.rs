@@ -17,6 +17,16 @@ pub fn internal() -> AppError {
     app_error(ErrorCode::Internal, "error.internal", true)
 }
 
+pub fn not_found() -> AppError {
+    app_error(ErrorCode::NotFound, "error.not_found", false)
+}
+
+/// 계약에는 있지만 아직 만들지 않은 명령. 다시 눌러도 같으므로 다시 해 보라고 하지 않는다.
+pub fn not_built(command: &str) -> AppError {
+    log::warn!("아직 만들지 않은 명령을 불렀다: {command}");
+    AppError { retryable: false, ..internal() }
+}
+
 /// dmg처럼 다음에는 없을 자리에서 켰다.
 pub fn autostart_not_lasting() -> AppError {
     app_error(ErrorCode::InvalidInput, "settings.autostart_not_lasting", false)
