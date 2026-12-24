@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::tokens::{TOKEN, replace, replace_kind};
+use super::tokens::{TOKEN, replace_kind};
 use super::{Counts, pattern};
 use crate::contracts::ipc::MaskKind;
 
@@ -13,15 +13,27 @@ pub const EMAIL: &str = "[이메일]";
 const V4_PREFIX: u8 = 24;
 const V6_PREFIX: u8 = 48;
 
-/// `postgres://user:password@host`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even
-/// spaces. The last `@` of the word ends it. A quote inside goes on with a letter.
-static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(:(?:\\*/){2})([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,3}[^\s"'<>`]*)@"#));
-/// `https://token@host`
-static USER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(:(?:\\*/){2})([^\s"'<>`/:@?#]+)@"#));
+/// The start of an address, up to the slashes
+static SCHEME: LazyLock<Regex> = LazyLock::new(|| pattern(r"([A-Za-z][A-Za-z0-9+.-]*)?:(?:\\*/){2}"));
+/// `user:password@`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even spaces. The last `@`
+/// of the word ends it. A quote inside goes on with a letter.
+static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,3}[^\s"'<>`]*)@"#));
+/// `user:password` where the line was cut off before the host
+static HALF: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#@]*:)([^\s"'<>`/@][^\s"'<>`@]*)"#));
+/// `token@`
+static USER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:@?#]+)@"#));
 /// `http://localhost:3000/@kim` has a port there, not a password.
-static PORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]{1,5}[/?#\s\\]"));
+static PORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]{1,5}(?:[^0-9A-Za-z!$%^&*_~+=@-]|$)"));
+/// Addresses that people write with a name and a password
+static WITH_LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)^(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|valkeys?|amqps?|smtps?|s?ftps?|mqtts?|nats|clickhouse|mssql|sqlserver)(?:\+\w+)?$")
+});
+/// The user of Supabase's pooler, which has a dot like a host
+static POOLER_USER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\w+\.(?:[a-z0-9]{20}|\[프로젝트\])$"));
 
 const ADDRESS: &str = r#"[a-zA-Z][a-zA-Z0-9+.-]*:(?:\\*/){2}[^\s"'<>`?#]*"#;
+/// `#jwt_session_error` is a place in a document.
+const FRAGMENT: &str = "#[A-Za-z_-]*[0-9=&%/?+~!$@*]";
 const PATH: &str = r#"[^\s"'<>`?#]*/[^\s"'<>`?#]*"#;
 const PARAMETER: &str = r"[\w.%\[\]-]+=";
 
@@ -30,19 +42,24 @@ const PARAMETER: &str = r"[\w.%\[\]-]+=";
 /// Without a scheme, `#` counts only with a value behind it: `owner/repo#12` is no address.
 static QUERIES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let between = |quote: char| {
-        let start = format!(r"{ADDRESS}[?#]|{PATH}(?:\?[^\s{quote}]|#[^\s{quote}]*=)|[^\s{quote}?#]*\?{PARAMETER}");
+        let start = format!(r"{ADDRESS}(?:\?|{FRAGMENT})|{PATH}(?:\?[^\s{quote}]|#[^\s{quote}]*=)|[^\s{quote}?#]*\?{PARAMETER}");
         pattern(&format!(r"({quote}(?:{start}))(?:[^{quote}]|{quote}[()\[\]]*[\w&%=])*?(\\*{quote}[()\[\]]*(?:$|[^\w&%=()\[\]]))"))
     };
-    let open = pattern(&format!(r"({ADDRESS}[?#]|{PATH}(?:\?[A-Za-z0-9_%.~&=\[$-]|#[^\s=]*=)|\?{PARAMETER})\S*"));
+    let open = pattern(&format!(r#"({ADDRESS}(?:\?|{FRAGMENT})|{PATH}(?:\?[\p{{L}}0-9_%.~&=\[{{$-]|#[^\s=]*=)|\?{PARAMETER})\S*"#));
     vec![between('"'), between('\''), between('`'), open]
 });
-/// `code=…&state=…` without its address.
-static PARAMETERS: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"{PARAMETER}[^\s&"'<>`]*(?:&(?:amp;)?{PARAMETER}[^\s&"'<>`]*)+"#)));
+/// An encoded question mark, as in `/login%3Fcode%3Dab12`
+static ENCODED_QUERY: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"((?:{ADDRESS}|{PATH}?))%(?:25)*3[Ff][^\s"'<>`]+"#)));
+/// `code=…&state=…` without its address, or only the end of it.
+static PARAMETERS: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?:{PARAMETER}[^\s&"'<>`]*)?(?:&(?:amp;)?{PARAMETER}[^\s&"'<>`]*)+"#)));
+
+/// `status=500&retry=1` is no secret.
+static HARMLESS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:&?(?:amp;)?[a-z_]+=(?:[0-9]{0,5}|true|false|null))+$"));
 
 /// The name can mix scripts (`홍길동kim@…`). First comes the ASCII host, so that a Korean ending (`a@b.com으로`) stays.
 static EMAILS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
     const USER: &str = r"[\p{L}\p{M}\p{N}_%+][\p{L}\p{M}\p{N}._%+'’-]*";
-    const AT: &str = r"(?:@|%(?:25)*40|\\u0040)";
+    const AT: &str = r"(?:@|＠|%(?:25)*40|\\u0040|&#0*64;|&#x40;)";
     const DOMAIN: &str = r"((?:[A-Za-z0-9-]+\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9])";
     [pattern(&format!(r"{USER}{AT}{DOMAIN}")), pattern(&format!(r"{USER}{AT}((?:[\p{{L}}\p{{N}}-]+\.)+\p{{L}}[\p{{L}}\p{{N}}-]+)"))]
 });
@@ -52,23 +69,61 @@ static NO_DOMAIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9]+(?:x\.|\.[
 static V4: LazyLock<Regex> = LazyLock::new(|| {
     const DOT: &str = r"(?:\.|%(?:25)*2[Ee])";
     const OCTET: &str = "([0-9]{1,3})";
-    pattern(&format!(r"{OCTET}{DOT}{OCTET}{DOT}{OCTET}{DOT}{OCTET}(?:/([0-9]{{1,3}}))?"))
+    pattern(&format!(r"{OCTET}{DOT}{OCTET}{DOT}{OCTET}{DOT}{OCTET}"))
 });
-/// The names of machines at Amazon.
-static V4_IN_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(ip-)([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})-[0-9]{1,3}\b"));
+/// The names of machines at Amazon and of lines at a provider
+static V4_IN_NAME: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\b(ip-)([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})-[0-9]{1,3}\b|\b()([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})-[0-9]{1,3}\b(\.[a-z])"));
 /// Only public addresses and those of a local network are in use. Both start with four digits, so times and
 /// `std::a1::b2` don't get in the way.
 static V6: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:[23][0-9a-f]|f[c-e])[0-9a-f]{2}(?::[0-9a-f]{0,4}){2,8}(?:(?:\.[0-9]{1,3}){3})?"));
 static V6_ENCODED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:[23][0-9a-f]|f[c-e])[0-9a-f]{2}(?:%(?:25)*3a[0-9a-f]{0,4}){2,8}"));
 static ENCODED_COLON: LazyLock<Regex> = LazyLock::new(|| pattern(r"%(?:25)*3[Aa]"));
-static PREFIX: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/[0-9]{1,3}"));
+static PREFIX: LazyLock<Regex> = LazyLock::new(|| pattern(r"^/([0-9]{1,3})"));
+/// `PostgreSQL 15.1.0.147`. `postgres 203.0.113.77` is a machine.
+static VERSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?:\b[vV]|\b[vV]ersion:?[ =]|\bPostgreSQL[ /])$"));
 
+/// An address never reaches over the start of the next one, so the port of one and the password of another are not
+/// taken together.
 pub fn passwords(text: &str, counts: &mut Counts) -> String {
-    let text = replace(&PASSWORD, text, counts, |found| {
-        let is_host = found[2].contains('.') || &found[2] == "localhost";
-        (!(is_host && PORT.is_match(&found[3]))).then(|| format!("{}{TOKEN}@", &found[1]))
-    });
-    replace(&USER, &text, counts, |found| (&found[2] != TOKEN).then(|| format!("{}{TOKEN}@", &found[1])))
+    let mut masked = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut schemes = SCHEME.captures_iter(text).peekable();
+    while let Some(scheme) = schemes.next() {
+        let Some(start) = scheme.get(0).map(|whole| whole.end()) else { break };
+        let end = schemes.peek().and_then(|next| next.get(0)).map_or(text.len(), |next| next.start().max(start));
+        if let Some((hidden, shown)) = login(scheme.get(1).map_or("", |name| name.as_str()), &text[start..end]) {
+            masked += &text[copied..start];
+            masked += &shown;
+            copied = start + hidden;
+            counts.add(MaskKind::Token);
+        }
+    }
+    masked + &text[copied..]
+}
+
+/// The length of the name and password at the start, and what to show for them
+fn login(scheme: &str, address: &str) -> Option<(usize, String)> {
+    if let Some(found) = PASSWORD.captures(address)
+        && !is_port(scheme, &found[1], &found[2])
+    {
+        return Some((found[0].len(), format!("{TOKEN}@")));
+    }
+    if let Some(found) = USER.captures(address) {
+        return (&found[1] != TOKEN).then(|| (found[0].len(), format!("{TOKEN}@")));
+    }
+    let found = HALF.captures(address).filter(|found| WITH_LOGIN.is_match(scheme) && !PORT.is_match(&found[2]) && !found[2].starts_with(TOKEN))?;
+    Some((found[0].len(), format!("{}{TOKEN}", &found[1])))
+}
+
+/// `host:3000/@kim` or `name:12345#x@host`? Before a space a number is a port. Otherwise it depends on what people
+/// write into such an address.
+fn is_port(scheme: &str, name: &str, rest: &str) -> bool {
+    if !PORT.is_match(rest) {
+        return false;
+    }
+    let is_host = name.contains('.') && !POOLER_USER.is_match(name) || name == "localhost";
+    rest.contains(' ') || is_host && !WITH_LOGIN.is_match(scheme)
 }
 
 pub fn queries(text: &str, counts: &mut Counts) -> String {
@@ -78,7 +133,8 @@ pub fn queries(text: &str, counts: &mut Counts) -> String {
             found[1].find(['?', '#']).map(|at| format!("{}{end}", &found[1][..at]))
         })
     });
-    replace_kind(&PARAMETERS, &text, MaskKind::UrlQuery, counts, |_| Some(String::new()))
+    let text = replace_kind(&ENCODED_QUERY, &text, MaskKind::UrlQuery, counts, |found| Some(found[1].to_owned()));
+    replace_kind(&PARAMETERS, &text, MaskKind::UrlQuery, counts, |found| (!HARMLESS.is_match(&found[0])).then(String::new))
 }
 
 pub fn emails(text: &str, counts: &mut Counts) -> String {
@@ -94,7 +150,12 @@ pub fn ips(text: &str, counts: &mut Counts) -> String {
         Some(format!("{}{}", shorten(ip), &plain[end..]))
     });
     let text = replace_kind(&V4, &text, MaskKind::Ip, counts, |found| mask_v4(&text, found));
-    replace_kind(&V4_IN_NAME, &text, MaskKind::Ip, counts, |found| Some(format!("{}{}.{}.{}.0/{V4_PREFIX}", &found[1], &found[2], &found[3], &found[4])))
+    let text = without_old_prefix(text);
+    replace_kind(&V4_IN_NAME, &text, MaskKind::Ip, counts, |found| {
+        let part = |number| found.get(number).map_or("", |part| part.as_str());
+        let [front, a, b, c] = if found.get(1).is_some() { [1, 2, 3, 4].map(part) } else { [5, 6, 7, 8].map(part) };
+        Some(format!("{front}{a}.{b}.{c}.0/{V4_PREFIX}{}", part(9)))
+    })
 }
 
 fn mask_v4(text: &str, found: &Captures<'_>) -> Option<String> {
@@ -105,10 +166,39 @@ fn mask_v4(text: &str, found: &Captures<'_>) -> Option<String> {
     // Rust refuses leading zeros in an address, log files don't.
     let octet = |number: usize| found[number].parse::<u8>().ok();
     let [a, b, c, d] = Ipv4Addr::new(octet(1)?, octet(2)?, octet(3)?, octet(4)?).octets();
-    // `Chrome/120.0.0.0` and `0.0.0.0` say nothing about a person.
-    let is_version = [b, c, d] == [0; 3];
-    let is_done = d == 0 && found.get(5).is_some_and(|prefix| prefix.as_str().parse::<u8>().is_ok_and(|prefix| prefix <= V4_PREFIX));
-    (!is_version && !is_done).then(|| format!("{a}.{b}.{c}.0/{V4_PREFIX}"))
+    // `Chrome/120.0.0.0`, `0.0.0.0` and the PC itself say nothing about a person.
+    let is_nobody = [b, c, d] == [0; 3] || a == 127;
+    let is_done = d == 0 && prefix_behind(&text[place.end()..]).is_some_and(|prefix| prefix <= V4_PREFIX);
+    let is_version = a < HIGHEST_VERSION && VERSION.is_match(&text[..place.start()]);
+    (!is_nobody && !is_done && !is_version).then(|| format!("{a}.{b}.{c}.0/{V4_PREFIX}{OLD_PREFIX}"))
+}
+
+const HIGHEST_VERSION: u8 = 40;
+
+/// Marks the place where the address had a prefix of its own. It can't be in the text: `clean` takes it out.
+const OLD_PREFIX: char = '\0';
+
+/// `203.0.113.77/32` becomes `203.0.113.0/24`, but `203.0.113.77/12/orders` keeps its path.
+fn without_old_prefix(text: String) -> String {
+    let mut parts = text.split(OLD_PREFIX);
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |text, part| {
+        let end = PREFIX.find(part).map_or(0, |prefix| prefix.end());
+        let mut next = part[end..].chars();
+        let is_path = match next.next() {
+            Some('.') => next.next().is_some_and(char::is_alphanumeric),
+            Some(letter) => letter.is_alphanumeric() || "/_-".contains(letter),
+            None => false,
+        };
+        text + if is_path { part } else { &part[end..] }
+    })
+}
+
+/// The prefix right behind an address. In `/2024` there is none.
+fn prefix_behind(text: &str) -> Option<u8> {
+    let prefix = PREFIX.captures(text)?;
+    let is_whole = !text[prefix[0].len()..].starts_with(|letter: char| letter.is_ascii_alphanumeric());
+    is_whole.then(|| prefix[1].parse().ok()).flatten()
 }
 
 /// `1.2.3.4.5` is a version or an object id. A dot at the end of a sentence is fine.

@@ -1,0 +1,311 @@
+//! Secrets that show by the name in front of them: `password: …`, `Authorization: Bearer …`, `Cookie: …`
+
+use std::sync::LazyLock;
+
+use regex::{Captures, Regex};
+
+use super::random::is_name;
+use super::tokens::{TOKEN, replace};
+use super::{Counts, pattern};
+use crate::contracts::ipc::MaskKind;
+
+/// `Authorization: Bearer …` in all its spellings, and `Bearer …` alone.
+static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    const SCHEME: &str = r"(?:bearer|basic|token|digest)(?:\s+|%20|\+)";
+    const VALUE: &str = "[A-Za-z0-9._~+/=%-]+";
+    const FIELD: &str = r#"authorization\\*["'`]?\s*[:=]\s*\\*["'`]?"#;
+    pattern(&format!(r"(?i)({FIELD}{SCHEME})({VALUE})|({FIELD}|\b(?:bearer|basic)(?:\s+|%20|\+))({VALUE})"))
+});
+
+/// All cookies of a header, with `Path=/` and what else belongs to it.
+static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
+    const PAIR: &str = r#"[^\s=;,"'`]+=(?:[^\s;"'`]|["'`]\w)*"#;
+    const NEXT: &str = r#"(?:;\s*(?:expires=[a-z]{3}, [0-9a-z: -]+?gmt|[^\s=;,"'`]+=(?:[^\s;"'`]|["'`]\w)*))*"#;
+    pattern(&format!(r#"(?i)(\bcookie\\*["'`]?\s*[:=]\s*(?:\[\s*)?\\*["'`]?)({PAIR}{NEXT})"#))
+});
+
+/// `PASWORD '…'` is a syntax error, and the log shows the whole statement.
+const PASSWORD: &str = "(?:pass?w(?:or|ro)d|passwd|pwd|passphrase|passcode|비밀번호|패스워드|암호)";
+const NAME: &str = concat!(
+    "(?:pass?w(?:or|ro)d|passwd|pwd|passphrase|passcode|비밀번호|패스워드|암호|인증번호|토큰",
+    "|secret|token|credentials?|api[_-]?key|(?:access|private|secret|service|role|anon|signing|encryption)[_-]?key",
+    r"|(?:\b|_)(?:pass|pw|otp|sid|session[_-]?id)|(?-i:[a-z]Pass))",
+    "(?:_?(?:hash|digest|base|confirmation|confirm|again|new|old|value|plain|raw|[0-9]))?",
+);
+
+/// `"password":"…"`, `password: '…'`, `password => "…"` and `PASSWORD '…'`. Escaped quotes don't end the value,
+/// and a value without an end goes to the end of the line.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]?\s*(?:=>|→|={{1,3}}|:|%3D)\s*|{PASSWORD}\s+)({})"#, quoted())));
+
+/// A name and its value apart: `{"key":"DB_PASSWORD","value":"…"}`
+static APART: LazyLock<Regex> = LazyLock::new(|| {
+    const NAMED: &str = r#"(?:key|name)\\*["'`]?\s*:\s*\\*["'`][^"'`\\]*"#;
+    pattern(&format!(r#"(?i)(\b{NAMED}{NAME}\\*["'`]\s*,\s*\\*["'`]?value\\*["'`]?\s*:\s*)({})"#, quoted()))
+});
+
+/// `["apikey", "…"]`. The next text can also be another name.
+static NEIGHBOUR: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)((?:{NAME}|authorization)\\*["'`]\s*,\s*)({})"#, quoted())));
+
+/// In `token: 'a, password: 'b'` a quote is missing. What looks like the end is the start of the next value, so both go.
+fn quoted() -> String {
+    let plain = ['"', '\'', '`'].map(|quote| {
+        let inside = format!(r"{quote}(?:\\.|[^{quote}\\])*");
+        format!(r"{inside}[:=]\s*{quote}\w[^{quote}\s]*{quote}(?:\s*:\s*{inside}{quote})?|{inside}(?:{quote}|\\?$)")
+    });
+    format!(r#"{}|\\+"(?:\\{{2,}}"?|\\[^"\\]|[^"\\])*(?:\\"|"|\\?$)"#, plain.join("|"))
+}
+
+/// How Postgres names the values of a key: `Key (email, password)=(…)`.
+static IN_KEY: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)({NAME}[^()=]{{0,80}}\)+=\()(.*?)(\)(?:[^\w)]|$)|$)")));
+
+/// A list or an object behind the name of a secret. A pattern can't find its end, so [`enclosed`] looks for it.
+static NESTED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i){NAME}(\\*)["'`]?\s*(?::|=>?)\s*[\[{{]"#)));
+/// `INSERT INTO users (email, password) VALUES (…)`: the values stand in the order of the names, so all of them go.
+static INSERTED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"(?i)\([^()]*{NAME}[^()]*(\\*)\)\s*VALUES\s*\(")));
+/// `"password":["is too short"]` is an explanation.
+static EXPLAINED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r#"(?i)^\[\s*\\*["'`](?:is|must|should|has|can|can't|cannot|needs|required|password|the|at|too) ?[^"'`\\]*\\*["'`]\s*\]"#));
+
+/// `Password=my dog;Database=x`. Only a name that belongs there ends the password.
+static LISTED: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?i)(\b(?:password|pwd)\s?=\s?)([^;"'\s][^;"']*)(;\s*(?:server|host|port|database|user|username|uid|(?:command )?timeout|pooling|ssl ?mode|trust server certificate|encrypt)\s?=)"#,
+    )
+});
+
+/// `password=…` up to the next space, `&` or quote.
+static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}(?:=>|={{1,3}}|%3D))((?:[^\s&"=>]|"\w)(?:\\&|[^\s&"]|"\w)*)"#)));
+/// `password%22%3A%22…%22`: JSON inside an address
+static ENCODED: LazyLock<Regex> = LazyLock::new(|| {
+    const NOT_A_QUOTE: &str = r#"(?:[^%\s"&]|%(?:[013-9a-f][0-9a-f]|2[013-9a-f]))+"#;
+    pattern(&format!(r"(?i)({NAME}%(?:25)*22%(?:25)*3A(?:%20|\+)?(?:%(?:25)*22)?)({NOT_A_QUOTE})"))
+});
+
+/// A number in JSON.
+static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\\*["'`]\s*:\s*)([^\s,}}\]"'`\\\[{{][^\s,}}\]]*)"#)));
+
+/// `password: hunter2` and `password = hunter2`. Here an ordinary sentence can follow too.
+static LOOSE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({NAME}\s?([:=])\s*)([^\s&"'`=>](?:[^\s&"'`]|["'`]\w)*)(\s*$)?"#)));
+
+/// `--password hunter`, `-u kim:hunter`
+static OPTION: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!(r#"(?i)(\s--?(?:[\w-]*{NAME})\s+["'`]?|\s(?:-u|--user)\s+["'`]?[^\s:"'`]+:|\s-p\s?["'`])([^\s"'`-][^\s"'`]*)"#)));
+
+/// A line of `.pgpass`: host, port, database, user, password
+static PGPASS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"((?:[\w.-]*[A-Za-z][\w.-]*|\*):(?:[0-9]{2,5}|\*):[A-Za-z*][\w-]*:[A-Za-z*][^\s:]*:)([^\s/][^\s]*)"));
+
+/// `password is hunter2`, `비밀번호는 hunter2`
+static SAID: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"(?i)({PASSWORD}(?:는|은|가|이|\s+(?:is|was))\s+)([!-~&&[^"'`(\[]]+)"#)));
+
+/// `인증번호는 482913`, `Your login code is 482913`
+static ONE_TIME: LazyLock<Regex> = LazyLock::new(|| {
+    const CODE: &str = r"(?:verification|security|login|sign-?in|one-time|confirmation|your) code";
+    pattern(&format!(r#"(?i)((?:인증 ?(?:번호|코드)|{CODE})(?:는|은|가|이| is|\\*["'`])?\W{{0,4}})([0-9]{{3}}[ -]?[0-9]{{1,5}})\b"#))
+});
+
+/// `pgp_sym_encrypt(note, 'key')`: text and key both stand between quotes, one of them per round.
+static ENCRYPTED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!(r"(?i)(\b(?:pgp_\w+|crypt|hmac|digest|encrypt|decrypt)\((?:[^()']|'\[토큰\]')*)({})", quoted())));
+
+/// `code=ab12cd34` at the end of a sign-in. `code=42P01` is an error.
+static SIGN_IN_CODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\bcode=)([A-Za-z0-9._~/-]{8,})"));
+
+pub fn named(text: &str, counts: &mut Counts) -> String {
+    let text = enclosed(&INSERTED, text, counts, |_| false);
+    let text = enclosed(&NESTED, &text, counts, |rest| EXPLAINED.is_match(rest));
+    let text = replace(&COOKIE, &text, counts, mask_second);
+    let text = replace(&HEADER, &text, counts, mask_header);
+    let text = replace(&APART, &text, counts, |found| mask_quoted(found, |_| true));
+    let text = replace(&NEIGHBOUR, &text, counts, |found| mask_quoted(found, |value| looks_made_up(value) && !is_text(value)));
+    let text = replace(&QUOTED, &text, counts, |found| {
+        if is_unexpected(&text, found) || is_next_name(&text, found) { None } else { mask_quoted(found, |value| !is_nothing(value)) }
+    });
+    let text = replace(&ENCRYPTED, &text, counts, |found| mask_quoted(found, |_| true));
+    let text = replace(&IN_KEY, &text, counts, mask_second);
+    let text = replace(&LISTED, &text, counts, mask_second);
+    let text = replace(&ASSIGNED, &text, counts, |found| if is_nothing(&found[2]) || is_code(&found[2]) { None } else { mask_second(found) });
+    let text = replace(&ENCODED, &text, counts, mask_second);
+    let text = replace(&BARE, &text, counts, |found| if is_nothing(&found[2]) { None } else { mask_second(found) });
+    let text = replace(&PGPASS, &text, counts, mask_second);
+    let text = replace(&OPTION, &text, counts, |found| {
+        // `-p 5432` is a port.
+        let is_number = found[2].bytes().all(|byte| byte.is_ascii_digit()) && !is_for_passwords(&found[1]);
+        if is_number || is_ordinary(&found[2]) { None } else { mask_second(found) }
+    });
+    let text = replace(&SAID, &text, counts, |found| looks_made_up(&found[2]).then(|| mask_second(found)).flatten());
+    let text = replace(&ONE_TIME, &text, counts, mask_second);
+    let text = replace(&SIGN_IN_CODE, &text, counts, |found| {
+        let has = |test: fn(&char) -> bool| found[2].contains(|letter| test(&letter));
+        (has(char::is_ascii_digit) && has(char::is_ascii_lowercase)).then(|| mask_second(found)).flatten()
+    });
+    replace(&LOOSE, &text, counts, mask_loose)
+}
+
+/// Masks a whole list or object, however deep it goes.
+fn enclosed(names: &Regex, text: &str, counts: &mut Counts, is_harmless: impl Fn(&str) -> bool) -> String {
+    let mut masked = String::with_capacity(text.len());
+    let (mut copied, mut at) = (0, 0);
+    while let Some(found) = names.captures_at(text, at) {
+        let (Some(whole), Some(slashes)) = (found.get(0), found.get(1)) else { break };
+        let start = whole.end() - 1;
+        if is_unexpected(text, &found) || text[..whole.start()].ends_with("weak_") || is_harmless(&text[start..]) {
+            at = whole.end();
+            continue;
+        }
+        at = start + end_of_value(&text[start..], slashes.len());
+        if text[start..].starts_with('(') {
+            at = end_of_rows(text, at, slashes.len());
+        }
+        if !matches!(&text[start..at], TOKEN | "([토큰])") {
+            masked += &text[copied..start];
+            masked += if text[start..].starts_with('(') { "([토큰])" } else { TOKEN };
+            copied = at;
+            counts.add(MaskKind::Token);
+        }
+    }
+    masked + &text[copied..]
+}
+
+/// `VALUES (…), (…)`
+fn end_of_rows(text: &str, mut end: usize, slashes: usize) -> usize {
+    while let Some(next) = text[end..].trim_start().strip_prefix(',').map(str::trim_start).filter(|next| next.starts_with('(')) {
+        end = text.len() - next.len() + end_of_value(next, slashes);
+    }
+    end
+}
+
+/// Where the bracket at the start is closed again, or the end of the text. In JSON inside JSON a quote has `slashes`
+/// in front of it (1, 3, 7 …); with more of them it belongs to the text between the quotes.
+fn end_of_value(text: &str, slashes: usize) -> usize {
+    let (mut depth, mut open_quote, mut slashes_before) = (0_usize, None, 0);
+    for (at, letter) in text.char_indices() {
+        let is_edge = slashes_before % (2 * (slashes + 1)) == slashes;
+        slashes_before = if letter == '\\' { slashes_before + 1 } else { 0 };
+        match (letter, open_quote) {
+            ('"' | '\'' | '`', None) => open_quote = Some(letter),
+            (_, Some(quote)) if letter == quote && is_edge => open_quote = None,
+            ('[' | '{' | '(', None) => depth += 1,
+            (']' | '}' | ')', None) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 {
+            return at + letter.len_utf8();
+        }
+    }
+    text.len()
+}
+
+fn mask_second(found: &Captures<'_>) -> Option<String> {
+    let value = &found[2];
+    if value.starts_with("[토큰];") && LISTED.is_match(&format!("password={value}")) {
+        return None;
+    }
+    let rest = found.get(3).map_or("", |rest| rest.as_str());
+    (!value.is_empty() && value != TOKEN).then(|| format!("{}{TOKEN}{rest}", &found[1]))
+}
+
+/// The text between the quotes, if `is_secret` says so. The quotes stay.
+fn mask_quoted(found: &Captures<'_>, is_secret: impl Fn(&str) -> bool) -> Option<String> {
+    let quoted = &found[2];
+    let start = quoted.find(['"', '\'', '`'])? + 1;
+    let quote = &quoted[..start];
+    let (value, end) = quoted[start..].strip_suffix(quote).map_or((&quoted[start..], ""), |value| (value, quote));
+    (!value.is_empty() && value != TOKEN && is_secret(value)).then(|| format!("{}{quote}{TOKEN}{end}", &found[1]))
+}
+
+fn mask_header(found: &Captures<'_>) -> Option<String> {
+    const LONG_WORD: usize = 10;
+    if let (Some(before), Some(value)) = (found.get(1), found.get(2)) {
+        return (!is_ordinary(value.as_str())).then(|| format!("{}{TOKEN}", before.as_str()));
+    }
+    let (before, value) = (&found[3], &found[4]);
+    // `Bearer realm="…"` is the answer of a server.
+    let is_answer = ["realm=", "error=", "scope=", "charset="].iter().any(|name| value.starts_with(name));
+    let is_long = before.starts_with("Bearer") && value.len() >= LONG_WORD && !is_ordinary(value);
+    (!is_answer && (looks_made_up(value) || is_long)).then(|| format!("{before}{TOKEN}"))
+}
+
+fn mask_loose(found: &Captures<'_>) -> Option<String> {
+    const SHORTEST: usize = 4;
+    let (name, value) = (&found[1], found[3].trim_end_matches([',', ';', '.', ')', '}', ']']));
+    if value.is_empty() || found[3].starts_with(TOKEN) || is_nothing(value) || is_ordinary(value) || is_code(value) {
+        return None;
+    }
+    let is_whole_rest = &found[2] == "=" && (found.get(4).is_some() || found[3].ends_with([',', ';']));
+    let is_password = is_for_passwords(name) && (value.chars().count() >= SHORTEST || &found[2] == "=");
+    let is_secret = is_whole_rest || is_password || looks_made_up(value);
+    is_secret.then(|| format!("{name}{TOKEN}{}{}", &found[3][value.len()..], found.get(4).map_or("", |end| end.as_str())))
+}
+
+/// Behind these even an ordinary word is likely to be the secret itself.
+fn is_for_passwords(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["password", "passwd", "pwd", "passphrase", "passcode", "_pass", "비밀번호", "패스워드", "암호"].iter().any(|word| name.contains(word))
+}
+
+/// `Unexpected token: {` is about a letter in a program.
+fn is_unexpected(text: &str, found: &Captures<'_>) -> bool {
+    const WORD: &str = "unexpected";
+    let before = found.get(0).map_or("", |whole| &text[..whole.start()]).trim_end();
+    before.len().checked_sub(WORD.len()).and_then(|start| before.get(start..)).is_some_and(|end| end.eq_ignore_ascii_case(WORD))
+}
+
+/// In `token: "ref":"…"` the first value is missing, and `ref` is a name again.
+fn is_next_name(text: &str, found: &Captures<'_>) -> bool {
+    let behind = found.get(0).map_or("", |whole| &text[whole.end()..]);
+    let next = behind.trim_start().strip_prefix(':').map(str::trim_start);
+    let is_word = found[2].trim_matches(['"', '\'', '`', '\\']).bytes().all(|letter| letter.is_ascii_alphabetic() || letter == b'_');
+    is_word && next.is_some_and(|next| next.starts_with(['"', '\'', '`', '\\']))
+}
+
+/// There was no secret, and that may be the whole mistake.
+fn is_nothing(value: &str) -> bool {
+    let value = value.trim_end_matches([',', ';', '.', ')', '}', ']']);
+    ["null", "undefined", "none", "nil", "nan", "true", "false"].iter().any(|word| value.eq_ignore_ascii_case(word))
+}
+
+/// The words an error goes on with: `password: must be longer`, `Authorization: token expired`
+fn is_ordinary(value: &str) -> bool {
+    const WORDS: &str = " a an and are as at authentication authorization be bigint but by can cannot char characters check could denied did do does \
+        empty error exceeded expected expired expires failed failure for format from given got had has have header if in incorrect integer invalid is it \
+        issued its length less login long malformed may mismatch missing more must needs new no not number of ok on only optional or password permission \
+        please provided received refresh refused rejected required reset revoked role scheme should short signature some string text than that the they \
+        this to token tokens too type unauthorized unknown unsupported use user validation value varchar verification was weak when which will with \
+        without wrong you your ";
+    let value = value.trim_end_matches([',', ';', '.', ')', '}', ']', ':', '!']).to_ascii_lowercase();
+    // `비밀번호: 8자 이상이어야 해요`, but not `사랑해1234`
+    let after_number = value.trim_start_matches(|letter: char| letter.is_ascii_digit());
+    let is_korean = !after_number.is_empty() && after_number.chars().all(|letter| !letter.is_ascii() && letter.is_alphabetic());
+    is_korean || is_nothing(&value) || !value.is_empty() && WORDS.contains(&format!(" {value} "))
+}
+
+/// `$1`, `?`, `crypt(…)`, `NEW.password` and `process.env.DB_PASSWORD` say where the secret comes from, not what it is.
+fn is_code(value: &str) -> bool {
+    const PLACES: [&str; 11] = ["process.", "new.", "old.", "excluded.", "req.", "request.", "env.", "body.", "this.", "import.meta.", "deno.env."];
+    let lower = value.to_ascii_lowercase();
+    let is_parameter = value.strip_prefix('$').is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+    let is_call = value
+        .split_once('(')
+        .is_some_and(|(name, _)| !name.is_empty() && name.split(['.', '_']).all(|part| is_name(part) && part.bytes().all(|byte| byte.is_ascii_alphabetic())));
+    is_parameter || is_call || value.trim_end_matches([',', ')', ';']) == "?" || PLACES.iter().any(|place| lower.starts_with(place))
+}
+
+/// Several words with spaces between them
+fn is_text(value: &str) -> bool {
+    value.contains(' ')
+}
+
+/// "Bearer of bad news", "basic JavaScript" and "Token: expired" are ordinary words. A key has digits, signs,
+/// capitals all over or no end.
+fn looks_made_up(value: &str) -> bool {
+    const SHORTEST: usize = 6;
+    const CAPITALS: usize = 2;
+    const NO_END: usize = 20;
+    let has_sign = value.contains(['~', '+', '=', '%', '!', '@', '#', '$', '^', '*']);
+    let has_digit = value.contains(|letter: char| letter.is_ascii_digit());
+    let capitals = value.as_bytes().windows(2).filter(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase()).count();
+    let is_call = value.contains(['(', '[']);
+    value.len() >= SHORTEST && (has_digit || has_sign || capitals >= CAPITALS && !is_call)
+        || value.len() >= NO_END && !value.contains(['_', '-', '.', '(', '['])
+}

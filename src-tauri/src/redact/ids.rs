@@ -15,7 +15,7 @@ pub const ID: &str = "[id]";
 /// Twenty small letters alone can be a word ("internationalization"), so the place has to say that it is a project.
 static SUPABASE: LazyLock<Regex> = LazyLock::new(|| {
     const HOST: &str = r"([a-z0-9]{20})(\.(?:[a-z0-9-]+\.)*supabase\.(?:co|com|in|net|red)\b)";
-    const FIELD: &str = r#"(?:project[_-]?(?:ref|id)|\bref)\\*["'`]?\s?[:=]\s?\\*["'`]?"#;
+    const FIELD: &str = r#"(?:project(?:[_-]?(?:ref|id))?|\bref|tenant)\\*["'`]?\s?[:=]\s?\\*["'`]?|--project-ref\s+|\bproject\s+"#;
     pattern(&format!(r"(?i){HOST}|(\bprojects?/|\bpostgres\.|{FIELD}|\bsb-)([a-z]{{20}})\b"))
 });
 static VERCEL: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?:prj|dpl|team)_([A-Za-z0-9]{8,})"));
@@ -73,7 +73,7 @@ pub fn in_paths(text: &str, counts: &mut Counts) -> String {
 /// `10000/20000` says how many of how many. In an address the digits before the slash belong to a longer word.
 fn is_ratio(text: &str, slash: usize) -> bool {
     const LONGEST: usize = 24;
-    let is_part = |letter: &char| letter.is_ascii_digit() || ".,/".contains(*letter);
+    let is_part = |letter: &char| letter.is_ascii_digit() || ",/".contains(*letter);
     let number: Vec<char> = text[..slash].chars().rev().take(LONGEST).take_while(is_part).collect();
     let is_word = text[..slash].chars().rev().nth(number.len()).is_none_or(|letter| letter.is_whitespace() || "\"'(`".contains(letter));
     is_word && number.last().is_some_and(char::is_ascii_digit)

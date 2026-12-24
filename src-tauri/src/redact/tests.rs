@@ -1,6 +1,6 @@
 //! Every token, address and id here is made up. The IP addresses are the ones kept for documentation.
 
-use super::{KnownProject, MAX_CHARS, MAX_INPUT, Purpose, clean, redact};
+use super::{KnownProject, MAX_CHARS, MAX_INPUT, Purpose, clean, random, redact, settle};
 use crate::contracts::ipc::{MaskCount, MaskKind};
 
 const REF: &str = "abcdefghijklmnopqrst";
@@ -147,21 +147,27 @@ fn masks_passwords_in_addresses() {
     ]);
 }
 
-/// Whoever knows the address can write into the channel.
+/// Whoever knows the address can write into the channel. Which service it was stays readable.
 #[test]
-fn masks_webhook_addresses_with_their_path() {
+fn masks_webhook_addresses_behind_their_host() {
     check(&[
-        (format!("post https://discord.com/api/webhooks/123456789012345678/{KEY}_-x failed"), "post [토큰] failed"),
-        ("https://discordapp.com/api/v10/webhooks/1/abc".into(), "[토큰]"),
-        ("https://canary.discord.com/api/webhooks/1/abc?wait=true".into(), "[토큰]"),
-        ("to=https%3A%2F%2Fdiscord.com%2Fapi%2Fwebhooks%2F1%2Fabc".into(), "to=[토큰]"),
-        ("\"https://hooks.slack.com/services/T000/B000/abc\"".into(), "\"[토큰]\""),
-        (r"https:\/\/discord.com\/api\/webhooks\/1\/abc".into(), "[토큰]"),
-        ("https://discord.com:443/api/webhooks/1/abc".into(), "[토큰]"),
-        ("https%253A%252F%252Fdiscord.com%252Fapi%252Fwebhooks%252F1%252Fabc".into(), "[토큰]"),
-        ("https://hooks.slack.com:443/services/T000/B000/abc".into(), "[토큰]"),
-        ("POST /api/webhooks/123456789012345678/abcdefghij-klmnopq_rs 404".into(), "POST [토큰] 404"),
-        ("hooks.slack.com/workflows/T000/A000/1/abc".into(), "[토큰]"),
+        (format!("post https://discord.com/api/webhooks/123456789012345678/{KEY}_-x failed"), "post https://discord.com/api/webhooks/[토큰] failed"),
+        ("https://discordapp.com/api/v10/webhooks/1/abc".into(), "https://discordapp.com/api/v10/webhooks/[토큰]"),
+        ("https://canary.discord.com/api/webhooks/1/abc?wait=true".into(), "https://canary.discord.com/api/webhooks/[토큰]"),
+        ("to=https%3A%2F%2Fdiscord.com%2Fapi%2Fwebhooks%2F1%2Fabc".into(), "to=https%3A%2F%2Fdiscord.com%2Fapi%2Fwebhooks%2F[토큰]"),
+        ("\"https://hooks.slack.com/services/T000/B000/abc\"".into(), "\"https://hooks.slack.com/[토큰]\""),
+        (r"https:\/\/discord.com\/api\/webhooks\/1\/abc".into(), r"https:\/\/discord.com\/api\/webhooks\/[토큰]"),
+        ("https://discord.com:443/api/webhooks/1/abc".into(), "https://discord.com:443/api/webhooks/[토큰]"),
+        ("https%253A%252F%252Fdiscord.com%252Fapi%252Fwebhooks%252F1%252Fabc".into(), "https%253A%252F%252Fdiscord.com%252Fapi%252Fwebhooks%252F[토큰]"),
+        ("https://hooks.slack.com:443/services/T000/B000/abc".into(), "https://hooks.slack.com:443/[토큰]"),
+        ("POST /api/webhooks/123456789012345678/abcdefghij-klmnopq_rs 404".into(), "POST /api/webhooks/[id]/[토큰] 404"),
+        ("hooks.slack.com/workflows/T000/A000/1/abc".into(), "hooks.slack.com/[토큰]"),
+        (
+            "https://api.vercel.com/v1/integrations/deploy/prj_9z8Y7x6W5v4U3t2S1r0Q9p8O/AbC123xyz9".into(),
+            "https://api.vercel.com/v1/integrations/deploy/[토큰]",
+        ),
+        ("POST /v1/integrations/deploy/prj_9z8Y7x6W/AbC123xyz9 201".into(), "POST /v1/integrations/deploy/[토큰] 201"),
+        ("https://api.telegram.org/bot12345:abc/sendMessage 401".into(), "https://api.telegram.org/bot[토큰] 401"),
     ]);
 }
 
@@ -228,6 +234,8 @@ fn an_unknown_project_never_shows() {
         (format!(r#"{{"ref":"{OTHER_REF}"}}"#), r#"{"ref":"[프로젝트]"}"#),
         (format!("project_id={OTHER_REF}, projectId: '{OTHER_REF}'"), "project_id=[프로젝트], projectId: '[프로젝트]'"),
         (format!("cookie sb-{OTHER_REF}-auth-token"), "cookie sb-[프로젝트]-auth-token"),
+        (format!("project={OTHER_REF} user=postgres"), "project=[프로젝트] user=postgres"),
+        (format!("Project {OTHER_REF} is paused"), "Project [프로젝트] is paused"),
         (format!("user postgres.{OTHER_REF}"), "user postgres.[프로젝트]"),
         (format!("/v1/projects/{OTHER_REF}/health"), "/v1/projects/[프로젝트]/health"),
         ("team_aBcDeFgHiJkLmNoPqRsTuVwX".into(), "[프로젝트]"),
@@ -329,9 +337,9 @@ fn long_and_odd_lines_take_no_time() {
 #[test]
 fn leaves_out_the_end_of_an_endless_line_without_halving_a_word() {
     let long = "가 ".repeat(MAX_INPUT / 2 - 3);
-    assert!(!clean::shorten(format!("{long}sbp_{KEY}")).contains("sbp"));
+    assert!(!clean::shorten(format!("{long}sbp_{KEY}")).unwrap().contains("sbp"));
     let long = "가 ".repeat(MAX_INPUT / 2 - 6);
-    assert!(!clean::shorten(format!("{long}://a:b c d e f")).contains("://"));
+    assert!(!clean::shorten(format!("{long}://a:b c d e f")).unwrap().contains("://"));
     assert_eq!(stored(&"a".repeat(MAX_INPUT + 1)), "[토큰]");
 }
 
@@ -381,12 +389,13 @@ impl Dice {
     fn secret(&mut self) -> (String, String) {
         const SMALL: &str = "abcdefghijklmnopqrstuvwxyz";
         const MIXED: &str = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789";
-        // A digit and a letter are always there; without them a word of twenty letters is a word.
-        let key = format!("{}7x{}", self.letters(MIXED, 12), self.letters(MIXED, 12));
+        // A name or a place says that these are secrets. How a key alone fares, `keys_alone_are_nearly_always_found` counts.
+        let key = self.letters(MIXED, 26);
         let name = format!("{}q{}", self.letters(SMALL, 5), self.letters(SMALL, 5));
         let id = self.letters(SMALL, 20);
-        let prefix = self.pick(&["sbp_", "sbp_oauth_", "sb_secret_", "vcp_", "vci_", "vca_", "vcr_", "vck_", "Bearer ", "password=", ""]);
-        match self.roll(14) {
+        let prefix =
+            self.pick(&["sbp_", "sbp_oauth_", "sb_secret_", "vcp_", "vci_", "vca_", "vcr_", "vck_", "Bearer ", "password=", "DB_PASS=", "Cookie: session="]);
+        match self.roll(26) {
             0 => (format!("eyJ{key}.{key}.{key}"), key),
             1 => (format!("{name}@example.com"), name),
             2 => (format!("https://discord.com/api/webhooks/1/{name}"), name),
@@ -398,6 +407,22 @@ impl Dice {
             8 => (format!("{{ password: '{name}' }}"), name),
             9 => (format!(r#""secret":"{name}\"{name}""#), name),
             10 => (format!("https://example.com/a?b='{name}'&c={name}"), name),
+            11 => (format!("postgresql://postgres.{id}:{name}@aws-0-ap.pooler.supabase.com:6543/postgres"), name),
+            12 => (format!("postgresql://postgres.{id}:{}/{name}$!@db.example.com:5432/main", self.roll(99_999)), name),
+            13 => (format!("redis://:{name}@localhost:6379"), name),
+            14 => (format!("https://api.vercel.com/v1/integrations/deploy/prj_{key}/{name}"), name),
+            15 | 16 => {
+                let ip = format!("203.0.113.{}", 100 + self.roll(156));
+                let around = self.pick(&["", ":443", "/2024/report", "/2024-12-24.csv", "/1234567", "/32", "/12/orders", "."]);
+                (format!("{}{ip}{around}", self.pick(&["", "http://", "peer=", "::ffff:"])), ip)
+            }
+            17 => {
+                let part = |dice: &mut Self, length| dice.letters("0123456789abcdef", length);
+                let uuid = format!("{}-{}-4{}-a{}-{}", part(self, 8), part(self, 4), part(self, 3), part(self, 3), part(self, 12));
+                (format!("/orders/{uuid}{}", self.pick(&["", "/items", "?a=b", ":443"])), uuid)
+            }
+            18 => (format!("prj_{key}"), key),
+            19 => (format!("{}{id}", self.pick(&[" project_ref=", " \"ref\":\"", " Project ", " --project-ref ", " postgres."])), id),
             _ => (format!("{prefix}{key}"), key),
         }
     }
@@ -417,7 +442,26 @@ fn roll_in_parallel(rounds: usize, seed: u64, play: impl Fn(&mut Dice, usize) + 
     });
 }
 
-const WORDS: [&str; 12] = ["주문이", "실패했어요", "error", "at", "orders", "GET", "/api/users", "200", "12:30", "team_members", "가", "https://example.com/a"];
+const WORDS: [&str; 18] = [
+    "http://localhost:3000",
+    "https://api.example.com:443/health",
+    "redis://cache:6379",
+    "http://203.0.113.0/24",
+    "token:",
+    "failed for",
+    "주문이",
+    "실패했어요",
+    "error",
+    "at",
+    "orders",
+    "GET",
+    "/api/users",
+    "200",
+    "12:30",
+    "team_members",
+    "가",
+    "https://example.com/a",
+];
 const BETWEEN: [&str; 10] = [" ", "\n", ", ", " (", "\"", "'", "\t", " = ", ") ", "<"];
 
 #[test]
@@ -438,11 +482,23 @@ fn no_secret_survives_in_random_text() {
         for purpose in [Purpose::Store, Purpose::Send] {
             let once = redact(&text, purpose, &PROJECTS).text;
             for secret in &secrets {
-                assert!(!once.as_str().contains(secret.as_str()), "round {round}: {secret} in {once}\nfrom {text}");
+                assert!(!once.as_str().contains(secret.as_str()), "round {round}: {secret} in {once}\nfrom {text:?}");
             }
             assert_eq!(redact(once.as_str(), purpose, &PROJECTS).text, once, "round {round}: twice is not once, from {text:?}");
         }
     });
+}
+
+/// Nothing says that these are keys. The rule can't be exact: names such as `createOrderWithItemsV2` have to stay.
+#[test]
+fn keys_alone_are_nearly_always_found() {
+    const KEYS: usize = 4_000;
+    let mut dice = Dice(0xfeed);
+    let mut passed = |alphabet: &str| (0..KEYS).filter(|_| random::is_name(&dice.letters(alphabet, 24))).count();
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let (mixed, only_letters) = (passed(&format!("{letters}0123456789")), passed(letters));
+    assert!(mixed * 200 < KEYS, "{mixed} of {KEYS} with digits");
+    assert!(only_letters * 25 < KEYS, "{only_letters} of {KEYS} without digits");
 }
 
 /// Pieces of every shape in any order, to find texts where one mask makes room for another.
@@ -509,4 +565,151 @@ fn masking_twice_is_masking_once() {
             assert!(once.as_str().chars().count() <= MAX_CHARS);
         }
     });
+}
+
+/// Round 1 of the judges and the check: ports, paths and mail addresses around a secret
+#[test]
+fn an_address_in_front_hides_no_password() {
+    check(&[
+        ("http://localhost:3000 failed: postgres://app:hunter@db:5432/main".into(), "http://localhost:3000 failed: postgres://[토큰]@db:5432/main"),
+        (
+            "proxy http://api.example.com:8080 to postgres://app:hunter@localhost:5432/main".into(),
+            "proxy http://api.example.com:8080 to postgres://[토큰]@localhost:5432/main",
+        ),
+        ("https://api.example.com:443/health, redis://:hunter@cache:6379".into(), "https://api.example.com:443/health, redis://[토큰]@cache:6379"),
+        ("connect to redis://cache:6379 failed for kim@example.com".into(), "connect to redis://cache:6379 failed for [이메일]"),
+        ("https://api.example.com:443: timeout for kim@example.com".into(), "https://api.example.com:443: timeout for [이메일]"),
+        ("https://example.com:443, contact kim@example.com".into(), "https://example.com:443, contact [이메일]"),
+        (
+            format!("postgresql://postgres.{OTHER_REF}:91827/Zebra$x9!@aws-0-ap.pooler.supabase.com:6543/postgres"),
+            "postgresql://[토큰]@aws-0-ap.pooler.supabase.com:6543/postgres",
+        ),
+        ("mysql://kim.lee:123/abc@db.example.com/shop".into(), "mysql://[토큰]@db.example.com/shop"),
+        // Cut off before the host
+        ("connect postgres://app:Qw3rty9!".into(), "connect postgres://app:[토큰]"),
+        ("token: password: hunter2".into(), "token: password: [토큰]"),
+        // A quote is missing
+        ("(token:'orders { password: 'hunter' }".into(), "(token:'[토큰]' }"),
+    ]);
+    check_unchanged(&["postgres://db:5432/main", "redis://cache:6379", "connect postgres://db.example.com:5432 failed"]);
+}
+
+#[test]
+fn an_ip_shows_neither_before_a_path_nor_in_a_name() {
+    check(&[
+        ("GET http://203.0.113.77/2024/report 500".into(), "GET http://203.0.113.0/24/2024/report 500"),
+        ("fetch http://203.0.113.77/2024-12-24.csv failed".into(), "fetch http://203.0.113.0/24/2024-12-24.csv failed"),
+        ("GET 203.0.113.77/1234567 404".into(), "GET 203.0.113.0/24/[id] 404"),
+        ("GET 203.0.113.77/12/orders 404".into(), "GET 203.0.113.0/24/12/orders 404"),
+        ("connect to postgres 203.0.113.77 failed".into(), "connect to postgres 203.0.113.0/24 failed"),
+        ("at 203-0-113-77.isp.example.net".into(), "at 203.0.113.0/24.isp.example.net"),
+    ]);
+    check_unchanged(&["PostgreSQL 15.1.0.147 on x86_64", "Next.js version 14.2.3.1", "connect ECONNREFUSED 127.0.0.1:5432", "done 10000/20000 rows"]);
+}
+
+#[test]
+fn names_and_error_words_stay() {
+    check_unchanged(&[
+        "handleStripeWebhookV2Event is not a function",
+        "createOrderWithItemsV2 is not a function",
+        "convertBase64ToArrayBuffer is not a function",
+        "TypeError: (0 , _lib_supabaseServer__WEBPACK_IMPORTED_MODULE_2__.createClient) is not a function",
+        "index idx_b2b_orders_customer_id_created_at is broken",
+        "enable_2fa_for_all_users_by_country",
+        "table orders_2024q4_archive_backup_table",
+        "constraint api_keys_hashed_secret_workspace_id_key",
+        "syntax error, unexpected token: { at line 3, relation orders",
+        "Unexpected token: 'export'",
+        "token=null token=undefined {\"token\":undefined}",
+        "Authorization: token expired",
+        "Authorization: Bearer undefined",
+        "password: must be longer",
+        "비밀번호: 8자 이상이어야 합니다",
+        "{\"password\":[\"is too short\"]}",
+        "{\"weak_password\":{\"reasons\":[\"length\"]}}",
+        "select id from sessions where token = $1",
+        "status=500&retry=1",
+        "update user_credentials set password_hash=?, password_updated_at=? where id=?",
+        "Read more at https://errors.authjs.dev#missingsecret",
+        "https://myapp-7x9k2m1qp-myteam.vercel.app/api/users",
+        "static/chunks/4bd1b696-9a2f3c4d5e6f7a8b.js",
+        "https://next-auth.js.org/errors#jwt_session_error",
+        "psql -h db -p 5432 -U postgres",
+        "Bearer realm=\"api\", error=\"invalid_token\"",
+    ]);
+}
+
+#[test]
+fn masks_secrets_behind_less_usual_names() {
+    check(&[
+        ("password: hunter".into(), "password: [토큰]"),
+        ("DB_PASSWORD: correcthorse".into(), "DB_PASSWORD: [토큰]"),
+        ("password = hunter failed".into(), "password = [토큰] failed"),
+        ("Bearer abcdefghijkl".into(), "Bearer [토큰]"),
+        ("Bearer my-secret-token-value".into(), "Bearer [토큰]"),
+        ("DB_PASS=hunter SMTP_PASS: 'hunter'".into(), "DB_PASS=[토큰] SMTP_PASS: '[토큰]'"),
+        (r#"{"pass":"hunter2","otp":"482913"}"#.into(), r#"{"pass":"[토큰]","otp":"[토큰]"}"#),
+        ("FormData { pw → 'bada#Kong55', pwConfirm → 'bada#Kong55' }".into(), "FormData { pw → '[토큰]', pwConfirm → '[토큰]' }"),
+        ("비밀번호: Qw3rty9".into(), "비밀번호: [토큰]"),
+        ("비밀번호: 사랑해1234".into(), "비밀번호: [토큰]"),
+        ("비밀번호는 Qw3rty9".into(), "비밀번호는 [토큰]"),
+        ("the password is Qw3rty9".into(), "the password is [토큰]"),
+        ("Cookie: session=abc123def; theme=dark".into(), "Cookie: [토큰]"),
+        ("Set-Cookie: sid=abc123def; Path=/; HttpOnly; SameSite=Lax -- called outside".into(), "Set-Cookie: [토큰]; HttpOnly; SameSite=Lax -- called outside"),
+        (r#"{"cookie":"session=abc"}"#.into(), r#"{"cookie":"[토큰]"}"#),
+        ("code=ab12cd34".into(), "code=[토큰]"),
+        ("password%22%3A%22hunter%22".into(), "password%22%3A%22[토큰]%22"),
+        ("Server=db;Password=my Qw3%7=rty9 dog;Database=x".into(), "Server=db;Password=[토큰];Database=x"),
+        (r#"{"key":"DB_PASSWORD","value":"hunter"}"#.into(), r#"{"key":"DB_PASSWORD","value":"[토큰]"}"#),
+        (r#"[["apikey","Qw3rty9"]]"#.into(), r#"[["apikey","[토큰]"]]"#),
+        (
+            "INSERT INTO users (email, password) VALUES ('kim', 'hun)ter'), ('lee', 'x') failed".into(),
+            "INSERT INTO users (email, password) VALUES ([토큰]) failed",
+        ),
+        ("curl -u kim:hunter http://db".into(), "curl -u kim:[토큰] http://db"),
+        ("supabase link -p 'Harbor^Mist*62'".into(), "supabase link -p '[토큰]'"),
+        (r"PGPASSWORD=quartz\&Moss31 pg_restore".into(), "PGPASSWORD=[토큰] pg_restore"),
+        ("line 3: db.example.com:5432:postgres:app:Pine;Cone~4410".into(), "line 3: db.example.com:5432:postgres:app:[토큰]"),
+        ("인증번호는 482913 입니다".into(), "인증번호는 [토큰] 입니다"),
+        ("Your login code is 482913.".into(), "Your login code is [토큰]."),
+        ("ALTER ROLE app PASWORD 'hunter' VALID".into(), "ALTER ROLE app PASWORD '[토큰]' VALID"),
+        ("SELECT pgp_sym_encrypt('my note', 'hunter') FROM a".into(), "SELECT pgp_sym_encrypt('[토큰]', '[토큰]') FROM a"),
+        ("hash $2b$10$abcdefghijklmnopqrstuv".into(), "hash [토큰]"),
+    ]);
+}
+
+#[test]
+fn masks_long_keys_with_slashes_or_without_digits() {
+    check(&[
+        ("key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY end".into(), "key [토큰] end"),
+        ("token aBcDeFgHiJkLmNoPqRsTuVwX used".into(), "token [토큰] used"),
+        ("whsec_MfKQ9r8G/KYqrTwjUPD8ILPZ/Io2LaLaSw".into(), "[토큰]"),
+    ]);
+    check_unchanged(&["/var/task/node_modules/@supabase/auth-js/dist/main/GoTrueClient.js", "/src/app/api/v2/orders/GetUsersByCountry/route.ts"]);
+}
+
+#[test]
+fn removes_an_odd_query_too() {
+    check(&[
+        ("GET /search?홍길동 200".into(), "GET /search 200"),
+        (r#"GET /cb?{"code":"ab12"} 200"#.into(), "GET /cb 200"),
+        ("redirect /login%3Fcode%3Dab12cd".into(), "redirect /login"),
+    ]);
+}
+
+#[test]
+fn an_endless_word_counts_as_hidden() {
+    let masked = redact(&"a1/x".repeat(MAX_INPUT), Purpose::Store, &[]);
+    assert_eq!((masked.text.as_str(), masked.masked), ("[토큰]", vec![MaskCount { kind: MaskKind::Token, count: 1 }]));
+}
+
+#[test]
+fn a_line_that_never_settles_is_hidden() {
+    let masked = settle("a".to_owned(), |text, _| format!("{text}a"));
+    assert_eq!((masked.text.as_str(), masked.masked), ("[토큰]", vec![MaskCount { kind: MaskKind::Token, count: 1 }]));
+}
+
+#[test]
+fn hides_a_private_key_whose_end_was_cut_off() {
+    check(&[("-----BEGIN RSA PRIVATE KEY----- MIIabc/def/ghi".into(), "[토큰]")]);
 }

@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::tokens::TOKEN;
 use super::{MAX_CHARS, MAX_INPUT, pattern};
 
 const LONGEST_PASSWORD: usize = 256;
@@ -36,13 +35,13 @@ fn is_invisible(letter: char) -> bool {
 }
 
 /// Ten times what is kept. The last word goes too: it may be half a token. So does an address at the end whose
-/// password has a space in it.
-pub fn shorten(text: String) -> String {
-    let Some((end, _)) = text.char_indices().nth(MAX_INPUT) else { return text };
-    let Some((whole_words, _)) = text[..end].rsplit_once(' ') else { return TOKEN.to_owned() };
+/// password has a space in it. `None`: it is one endless word.
+pub fn shorten(text: String) -> Option<String> {
+    let Some((end, _)) = text.char_indices().nth(MAX_INPUT) else { return Some(text) };
+    let (whole_words, _) = text[..end].rsplit_once(' ')?;
     let is_open = |start: &usize| whole_words.len() - start < LONGEST_PASSWORD && !whole_words[*start..].contains('@');
     let end = whole_words.rfind("://").filter(is_open).unwrap_or(whole_words.len());
-    whole_words[..end].to_owned()
+    Some(whole_words[..end].to_owned())
 }
 
 /// Never leaves half a mask, because the next round would mask and count it again.

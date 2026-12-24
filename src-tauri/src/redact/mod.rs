@@ -7,6 +7,8 @@
 mod address;
 mod clean;
 mod ids;
+mod named;
+mod random;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -70,36 +72,45 @@ pub struct Masked {
 
 /// One line at a time: line breaks become spaces, and what is longer than [`MAX_CHARS`] is cut after masking.
 pub fn redact(text: &str, purpose: Purpose, projects: &[KnownProject<'_>]) -> Masked {
+    let Some(text) = clean::shorten(clean::clean(text)) else { return hidden(Counts::default()) };
+    settle(text, |text, counts| mask(text, purpose, projects, counts))
+}
+
+/// Masks until nothing changes any more.
+fn settle(mut text: String, mask: impl Fn(&str, &mut Counts) -> String) -> Masked {
     let mut counts = Counts::default();
-    let mut text = clean::shorten(clean::clean(text));
     for _ in 0..MAX_ROUNDS {
         let mut found = counts.clone();
-        let masked = mask(&text, purpose, projects, &mut found);
+        let masked = mask(&text, &mut found);
         let next = clean::cut(&masked);
         if next == text {
             return Masked { text: Redacted(text), masked: counts.0 };
         }
         (text, counts) = (next.to_owned(), found);
     }
-    // It never settles, so nobody knows what is in it.
+    hidden(counts)
+}
+
+/// Nobody knows what is in this line.
+fn hidden(mut counts: Counts) -> Masked {
     counts.add(MaskKind::Token);
     Masked { text: Redacted(tokens::TOKEN.to_owned()), masked: counts.0 }
 }
 
 /// The order matters. Webhooks go first as a whole. A query could take the `@host` of a password or the name of a
-/// secret with it, so it comes after both. Shapes with a name go before "long and random".
+/// secret or a project with it, so it comes after them. Shapes with a name go before "long and random".
 fn mask(text: &str, purpose: Purpose, projects: &[KnownProject<'_>], counts: &mut Counts) -> String {
     let text = tokens::webhooks(text, counts);
     let text = address::passwords(&text, counts);
-    let text = tokens::named(&text, counts);
-    let text = address::queries(&text, counts);
+    let text = named::named(&text, counts);
     let text = tokens::shapes(&text, counts);
     let text = ids::known_projects(&text, purpose, projects, counts);
     let text = ids::other_projects(&text, counts);
+    let text = address::queries(&text, counts);
     let text = address::emails(&text, counts);
     let text = address::ips(&text, counts);
     let text = ids::in_paths(&text, counts);
-    tokens::long_and_random(&text, counts)
+    random::long_and_random(&text, counts)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -115,8 +126,9 @@ impl Counts {
 }
 
 /// All patterns are constants, and a test builds each of them. Going on without one would let secrets through.
+/// `\b` looks at ASCII only: `키token` has an edge in the middle, and with Unicode a Korean line takes ten times as long.
 fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|error| panic!("a pattern is broken: {error}"))
+    Regex::new(&text.replace(r"\b", r"(?-u:\b)")).unwrap_or_else(|error| panic!("a pattern is broken: {error}"))
 }
 
 /// A letter or digit on either side means that the match is only a piece of something else.
