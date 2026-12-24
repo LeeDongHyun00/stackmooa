@@ -334,6 +334,7 @@ pub mod tests {
         assert!(events.try_recv().is_err(), "a paused scene has nothing new to say");
         assert_ne!(app.state::<Demo>().stage().run, old);
         assert!(control(app.handle(), DemoAction::Play).unwrap().playing, "it goes on when someone presses play");
+        assert!(next_step(app.handle(), old).is_none(), "a run that ended takes no step of the one after it");
     }
 
     #[test]
