@@ -16,13 +16,16 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 dirs = "7.0.0"
+flate2 = "1.1.11"
 log = { version = "0.4.35", features = ["std"] }
-# 업데이트 서버가 답한 상태 코드를 로그에 적을 때만 쓴다. TLS는 업데이트 플러그인이 고른 것을 함께 쓴다.
-reqwest = { version = "0.13.5", default-features = false }
+# 공급자에게 묻는 net과, 업데이트 서버의 상태 코드를 로그에 적는 곳에서 쓴다. rustls 기능은 켜지 않는다. 암호 모듈(aws-lc-rs)이 하나 더 들어온다.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rfd = { version = "0.18.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 schemars = "1.2.3"
+secrecy = "0.10.3"
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -47,6 +50,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2-foundation"] }
 
 [dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 syn = { version = "2.0.119", features = ["full", "extra-traits"] }
 quote = "1.0.47"
 tauri = { version = "2.13.1", features = ["test"] }

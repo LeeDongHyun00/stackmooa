@@ -100,10 +100,8 @@ fn says_when_the_next_request_fits() {
 #[test]
 fn budgets_and_owners_are_counted_apart() {
     let mut limits = limits();
-    let project = |project: &str| Place {
-        budget: "supabase.metrics".to_owned(),
-        owner: Owner::Project { connection: "c1".to_owned(), project: project.to_owned() },
-    };
+    let project =
+        |project: &str| Place { budget: "supabase.metrics".to_owned(), owner: Owner::Project { connection: "c1".to_owned(), project: project.to_owned() } };
     assert_eq!(count(&mut limits, &project("p1"), Share::Detail, 0), 2);
     assert_eq!(count(&mut limits, &project("p2"), Share::Detail, 0), 2);
     assert_eq!(count(&mut limits, &place("supabase.metrics"), Share::Detail, 0), 2);

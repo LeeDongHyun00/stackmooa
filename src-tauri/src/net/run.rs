@@ -1,0 +1,195 @@
+//! One run of a collector: ask, repeat where that helps, and say what came of it
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::budget::{Gate, Pass, Place, Share};
+use crate::contracts::collectors::Collector;
+use crate::contracts::common::StatusReason;
+
+use super::address::{Address, Bases, Host, Refusal, Span, Values};
+use super::http::{Bearer, Broken, Http, Reply, Trouble};
+use super::internet::Internet;
+use super::meaning;
+
+/// The waits before the second and the third try
+const REPEAT_AFTER_MS: [f64; 2] = [2000.0, 8000.0];
+/// ±30%
+const SPREAD: f64 = 0.3;
+
+/// Gives numbers from 0 to 1.
+pub type Chance = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+pub struct Call<'a> {
+    pub collector: &'a Collector,
+    pub values: &'a Values,
+    /// Which share of the budget pays. `Backfill` also asks the way the file wants it for the past.
+    pub share: Share,
+    /// Only for log questions
+    pub span: Option<Span>,
+    /// When the next regular run of this collector is due, on the clock of the `Gate` (monotonic). A repeat that can't
+    /// go before that is dropped.
+    pub next_run_ms: Option<i64>,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// A body can hold personal data, so it is never printed.
+impl fmt::Debug for Answer {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "Answer {{ status: {}, body: {} bytes }}", self.status, self.body.len())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Failure {
+    /// Nothing was sent.
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error("reading failed: {:?}", .0.reason)]
+    Failed(Failed),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub reason: StatusReason,
+    /// The status of the last try, if an answer came
+    pub status: Option<u16>,
+    /// The names a 403 gives, as the provider writes them
+    pub missing_permissions: Vec<String>,
+    pub tries: usize,
+}
+
+/// One try that brought nothing
+struct Miss {
+    reason: StatusReason,
+    status: Option<u16>,
+    missing_permissions: Vec<String>,
+    may_pass: bool,
+}
+
+pub struct Runner {
+    http: Http,
+    gate: Arc<Gate>,
+    internet: Arc<Internet>,
+    chance: Chance,
+    bases: Arc<Bases>,
+}
+
+impl Runner {
+    pub fn new(http: Http, gate: Arc<Gate>, internet: Arc<Internet>, chance: Chance, bases: Arc<Bases>) -> Self {
+        Self { http, gate, internet, chance, bases }
+    }
+
+    /// The first try waits for the budget as long as it takes.
+    pub async fn run(&self, call: &Call<'_>, host: Host, place: &Place, bearer: Option<&Bearer>) -> Result<Answer, Failure> {
+        let address = Address::of(&self.bases, host, call.collector, call.values, call.share, call.span)?;
+        let mut pass = self.gate.pass(place, call.share, None).await.map_err(Refusal::from)?;
+        let (mut answered, mut tries) = (false, 1);
+        loop {
+            let miss = match self.ask(call, place, &address, bearer, pass).await {
+                Ok(answer) => return Ok(answer),
+                Err(miss) => miss,
+            };
+            answered |= miss.status.is_some();
+            let next = if miss.may_pass { self.next_try(call, place, tries).await } else { None };
+            let Some(next) = next else { return Err(Failure::Failed(self.settle(miss, answered, tries).await)) };
+            pass = next;
+            tries += 1;
+        }
+    }
+
+    async fn ask(&self, call: &Call<'_>, place: &Place, address: &Address, bearer: Option<&Bearer>, pass: Pass) -> Result<Answer, Miss> {
+        let collector = call.collector;
+        let time = Duration::from_secs(u64::from(collector.timeout_sec));
+        let replied = self.http.get(address, bearer, time, |status| meaning::wants_body(collector, status)).await;
+        let heard = match &replied {
+            Ok(reply) => Some(&reply.heard),
+            Err(broken) => broken.heard.as_ref(),
+        };
+        if let Some(heard) = heard {
+            self.gate.heard(place, pass, heard);
+        }
+        let result = judge(collector, replied, bearer.is_some());
+        if let Err(miss) = &result {
+            let took_ms = self.gate.clock().now().mono_ms.saturating_sub(pass.at.mono_ms);
+            log::warn!("{}", log_line(&collector.id, miss, took_ms));
+        }
+        result
+    }
+
+    /// Waits for the next try. `None`: there is none, or it can't go before the next regular run.
+    async fn next_try(&self, call: &Call<'_>, place: &Place, tries: usize) -> Option<Pass> {
+        let delay_ms = spread(*REPEAT_AFTER_MS.get(tries.checked_sub(1)?)?, (self.chance)());
+        let clock = self.gate.clock();
+        let at_ms = clock.now().mono_ms.saturating_add(delay_ms);
+        if call.next_run_ms.is_some_and(|due_ms| at_ms >= due_ms) {
+            return None;
+        }
+        clock.sleep(delay_ms).await;
+        self.gate.pass(place, call.share, call.next_run_ms).await.ok()
+    }
+
+    async fn settle(&self, miss: Miss, answered: bool, tries: usize) -> Failed {
+        // Any answer proves that the internet works.
+        let is_offline = !answered && self.internet.works().await == Some(false);
+        let reason = if is_offline { StatusReason::NetworkDown } else { miss.reason };
+        Failed { reason, status: miss.status, missing_permissions: miss.missing_permissions, tries }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn spread(ms: f64, chance: f64) -> i64 {
+    let chance = if chance.is_nan() { 0.5 } else { chance.clamp(0.0, 1.0) };
+    (ms * (1.0 - SPREAD + 2.0 * SPREAD * chance)).round() as i64
+}
+
+fn judge(collector: &Collector, replied: Result<Reply, Broken>, with_token: bool) -> Result<Answer, Miss> {
+    let Reply { heard, body } = replied.map_err(broke)?;
+    let status = heard.status;
+    if meaning::is_success(status) {
+        return Ok(Answer { status, body: body.unwrap_or_default() });
+    }
+    let reason = meaning::reason(collector, status, body.as_deref(), with_token);
+    let names = body.filter(|_| status == 403).map(|body| meaning::missing_permissions(&body));
+    Err(Miss { reason, status: Some(status), missing_permissions: names.unwrap_or_default(), may_pass: meaning::is_passing(status) })
+}
+
+fn broke(broken: Broken) -> Miss {
+    let (reason, may_pass) = match broken.trouble {
+        Trouble::Timeout => (StatusReason::Timeout, true),
+        Trouble::Cut => (StatusReason::ProviderError, true),
+        Trouble::Unreadable => (StatusReason::FormatChanged, false),
+    };
+    Miss { reason, status: broken.heard.map(|heard| heard.status), missing_permissions: Vec::new(), may_pass }
+}
+
+/// Everything the app log gets to see
+fn log_line(collector: &str, miss: &Miss, took_ms: i64) -> String {
+    let status = miss.status.map_or_else(|| "no answer".to_owned(), |status| status.to_string());
+    format!("{collector}: {status}, {:?}, {took_ms} ms", miss.reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spreads_the_waits_by_thirty_percent_and_survives_a_broken_die() {
+        assert_eq!([0.0, 0.5, 1.0].map(|chance| spread(2000.0, chance)), [1400, 2000, 2600]);
+        assert_eq!([0.0, 0.5, 1.0].map(|chance| spread(8000.0, chance)), [5600, 8000, 10400]);
+        assert_eq!([-5.0, 9.0, f64::NAN].map(|chance| spread(2000.0, chance)), [1400, 2600, 2000]);
+    }
+
+    #[test]
+    fn the_app_log_sees_id_status_reason_and_time() {
+        let miss = Miss { reason: StatusReason::MissingPermission, status: Some(403), missing_permissions: vec!["names_stay_out".to_owned()], may_pass: false };
+        assert_eq!(log_line("supabase.organization", &miss, 120), "supabase.organization: 403, MissingPermission, 120 ms");
+        assert_eq!(log_line("a", &Miss { status: None, ..miss }, 1), "a: no answer, MissingPermission, 1 ms");
+    }
+}

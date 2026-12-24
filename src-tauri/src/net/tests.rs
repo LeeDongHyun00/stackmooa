@@ -1,0 +1,723 @@
+//! Against servers on this PC, with made-up tokens. The clock is a fake one, so waiting costs nothing; only the time limit of a
+//! request is real.
+
+use std::io::Write;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use secrecy::SecretString;
+use tauri::async_runtime::block_on;
+
+use crate::budget::testing::{FakeClock, START_MS};
+use crate::budget::{Clock, Gate, Limits, Owner, Place, Share, Table};
+use crate::contracts::collectors::{Collector, CollectorAuth, CollectorFile, CollectorRequest, HostRef};
+use crate::contracts::common::StatusReason;
+
+use super::address::Address;
+use super::fake::{Reply, Seen, Server, mute, nobody, reply};
+use super::http::MOST_BYTES;
+use super::*;
+
+const TOKEN: &str = "sbp_made_up_for_tests_0123456789";
+const REF: &str = "abcdefghijklmnopqrst";
+const HOUR_MS: i64 = 3_600_000;
+
+fn collectors() -> Vec<Collector> {
+    let files = [
+        include_str!("../../../docs/stage1/collectors/supabase.json"),
+        include_str!("../../../docs/stage1/collectors/supabase-logs.json"),
+        include_str!("../../../docs/stage1/collectors/vercel.json"),
+        include_str!("../../../docs/stage1/collectors/external.json"),
+    ];
+    files.iter().flat_map(|text| serde_json::from_str::<CollectorFile>(text).unwrap().collectors).collect()
+}
+
+fn collector(id: &str) -> Collector {
+    collectors().into_iter().find(|one| one.id == id).unwrap()
+}
+
+/// `supabase.projects` with a time limit of a second
+fn hurried() -> Collector {
+    Collector { timeout_sec: 1, ..collector("supabase.projects") }
+}
+
+fn values() -> Values {
+    let pairs = [
+        ("ref", REF),
+        ("functionId", "0b0e7c5e-1111-4222-8333-444455556666"),
+        ("projectId", "prj_made_up"),
+        ("deploymentId", "dpl_made_up"),
+        ("organization", "my-org"),
+    ];
+    pairs.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
+}
+
+/// The clients with their fake surroundings
+struct Setup {
+    net: Net,
+    clock: Arc<FakeClock>,
+    gate: Arc<Gate>,
+    token: SecretString,
+    values: Values,
+    next_run_ms: Option<i64>,
+}
+
+impl Setup {
+    /// Both providers and both status pages at the given addresses
+    fn at(provider: &str, supabase_page: &str, vercel_page: &str) -> Self {
+        let clock = Arc::new(FakeClock::new());
+        let limits = Limits::new(Table::built_in().unwrap());
+        let gate = Arc::new(Gate::new(limits, Arc::clone(&clock) as Arc<dyn Clock>, Box::new(|_| {})));
+        let bases = Bases::for_tests([provider, provider, supabase_page, vercel_page]);
+        let net = Net::for_tests(Arc::clone(&gate), Arc::new(|| 0.5), bases);
+        Self { net, clock, gate, token: TOKEN.to_owned().into(), values: values(), next_run_ms: None }
+    }
+
+    /// The status pages answer, so the internet works.
+    fn online(provider: &Server) -> Self {
+        let page = Server::answering(200, "{}");
+        Self::at(&provider.url, &page.url, &page.url)
+    }
+
+    fn call<'a>(&'a self, collector: &'a Collector) -> Call<'a> {
+        let is_logs = matches!(collector.request, CollectorRequest::Logs { .. });
+        let span = is_logs.then_some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS });
+        Call { collector, values: &self.values, share: Share::Detail, span, next_run_ms: self.next_run_ms }
+    }
+
+    fn token_for(&self, collector: &Collector) -> Token<'_> {
+        if collector.auth == CollectorAuth::VercelToken { Token::Vercel(&self.token) } else { Token::Supabase(&self.token) }
+    }
+
+    fn ask(&self, collector: &Collector) -> Result<Answer, Failure> {
+        self.send(&self.call(collector), self.token_for(collector))
+    }
+
+    fn send(&self, call: &Call<'_>, token: Token<'_>) -> Result<Answer, Failure> {
+        block_on(self.net.provider.get(call, Caller { connection: "c1", project: Some("p1") }, token))
+    }
+
+    fn fail(&self, collector: &Collector) -> Failed {
+        failed(self.ask(collector))
+    }
+}
+
+fn failed(result: Result<Answer, Failure>) -> Failed {
+    match result {
+        Err(Failure::Failed(failed)) => failed,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn refused(result: Result<Answer, Failure>) -> Refusal {
+    match result {
+        Err(Failure::Refused(refusal)) => refusal,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn authorization(seen: &Seen) -> Option<&str> {
+    seen.headers.get("authorization").map(String::as_str)
+}
+
+// ── What goes out ────────────────────────────────────────
+
+#[test]
+fn sends_get_with_the_token_and_gives_back_the_body() {
+    let server = Server::answering(200, "[1]");
+    let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
+    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec() });
+    let seen = &server.seen()[0];
+    assert_eq!((seen.method.as_str(), seen.target.as_str()), ("GET", "/v1/projects"));
+    assert_eq!(authorization(seen), Some(format!("Bearer {TOKEN}").as_str()));
+    assert_eq!(seen.headers["user-agent"], concat!("StackMooa/", env!("CARGO_PKG_VERSION")));
+    assert!(!seen.headers.contains_key("content-length") && !seen.headers.contains_key("transfer-encoding"), "{}", seen.raw);
+}
+
+#[test]
+fn every_collector_of_the_files_gets_an_address() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::at(&server.url, &server.url, &server.url);
+    let mut asked = 0;
+    for collector in collectors() {
+        let can = matches!(collector.request, CollectorRequest::Http { .. } | CollectorRequest::Logs { .. });
+        let result = match collector.auth {
+            CollectorAuth::None => block_on(setup.net.status_pages.get(&setup.call(&collector))),
+            _ => setup.ask(&collector),
+        };
+        assert_eq!(result.is_ok(), can, "{}: {result:?}", collector.id);
+        asked += usize::from(can);
+        assert_eq!(server.count(), asked, "{}", collector.id);
+    }
+    for seen in server.seen() {
+        assert_eq!(seen.method, "GET");
+        assert!(!seen.target.contains('{') && !seen.target.contains("%7B"), "{}", seen.target);
+        assert_eq!(authorization(&seen).is_none(), seen.target.starts_with("/api/v2/"), "{}", seen.target);
+    }
+}
+
+#[test]
+fn a_log_question_carries_its_sql_its_step_and_its_span() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::online(&server);
+    let edge = collector("supabase.logs.edge");
+    let asked = |share| {
+        setup.send(&Call { share, ..setup.call(&edge) }, Token::Supabase(&setup.token)).unwrap();
+        let target = server.seen().pop().unwrap().target;
+        let url = reqwest::Url::parse(&format!("http://x{target}")).unwrap();
+        assert_eq!(url.path(), format!("/v1/projects/{REF}/analytics/endpoints/logs"));
+        url.query_pairs().into_owned().collect::<Values>()
+    };
+    let query = asked(Share::Pulse);
+    let CollectorRequest::Logs { sql, .. } = &edge.request else { panic!() };
+    assert_eq!(query["sql"], sql.replace("{step}", "60"));
+    assert_eq!((query["iso_timestamp_start"].as_str(), query["iso_timestamp_end"].as_str()), ("2026-12-23T23:00:00Z", "2026-12-24T00:00:00Z"));
+    assert_eq!(query.len(), 3);
+    let step = edge.backfill.as_ref().unwrap().step_sec;
+    assert_eq!(asked(Share::Backfill)["sql"], sql.replace("{step}", &step.to_string()));
+}
+
+#[test]
+fn a_backfill_uses_the_query_the_file_has_for_the_past() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::online(&server);
+    let with_query = collectors().into_iter().find(|one| one.backfill.as_ref().is_some_and(|backfill| backfill.query.is_some())).unwrap();
+    setup.send(&Call { share: Share::Backfill, ..setup.call(&with_query) }, Token::Supabase(&setup.token)).unwrap();
+    assert!(server.seen()[0].target.contains("interval=1day"), "{}", server.seen()[0].target);
+    let without = collector("supabase.projects");
+    let call = Call { share: Share::Backfill, ..setup.call(&without) };
+    assert_eq!(refused(setup.send(&call, Token::Supabase(&setup.token))), Refusal::NoBackfill);
+}
+
+// ── What never goes out ──────────────────────────────────
+
+#[test]
+fn a_redirect_never_takes_the_token_along() {
+    for status in [301, 302, 303, 307, 308] {
+        let second = Server::answering(200, "{}");
+        let target = format!("{}/v1/projects", second.url);
+        let first = Server::start(move |_, _| reply(status, &[("location", &target)], b""));
+        let failed = Setup::online(&first).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(status), 1));
+        assert_eq!((first.count(), second.count()), (1, 0), "{status}");
+    }
+}
+
+#[test]
+fn a_token_only_goes_to_its_own_host() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::at(&server.url, &server.url, &server.url);
+    let (supabase, vercel) = (Token::Supabase(&setup.token), Token::Vercel(&setup.token));
+    let ask = |collector: &Collector, token| refused(setup.send(&setup.call(collector), token));
+    assert_eq!(ask(&collector("supabase.projects"), vercel), Refusal::WrongHost);
+    assert_eq!(ask(&collector("status.supabase"), supabase), Refusal::WrongHost);
+    // Files somebody has changed
+    for host in [HostRef::VercelApi, HostRef::SupabaseStatus, HostRef::VercelStatus, HostRef::OwnSite] {
+        let mut changed = collector("supabase.projects");
+        let CollectorRequest::Http { host: written, .. } = &mut changed.request else { panic!() };
+        *written = host;
+        assert_eq!(ask(&changed, supabase), Refusal::WrongHost, "{host:?}");
+        assert_eq!(refused(block_on(setup.net.status_pages.get(&setup.call(&changed)))), Refusal::WrongHost);
+    }
+    let changed = Collector { auth: CollectorAuth::None, ..collector("supabase.projects") };
+    assert_eq!(ask(&changed, supabase), Refusal::WrongHost);
+    assert_eq!(server.count(), 0);
+}
+
+#[test]
+fn the_last_look_keeps_the_token_away_from_another_host() {
+    let server = Server::answering(200, "{}");
+    let bases = Bases::for_tests([&server.url; 4]);
+    let bearer = http::Bearer::new(address::Host::SupabaseApi, &TOKEN.to_owned().into()).unwrap();
+    let page = Address::status_page(&bases, address::Host::VercelStatus).unwrap();
+    block_on(Http::for_tests().get(&page, Some(&bearer), Duration::from_secs(5), |_| true)).unwrap();
+    assert_eq!(authorization(&server.seen()[0]), None);
+}
+
+#[test]
+fn neither_a_path_nor_a_value_can_change_the_address() {
+    let server = Server::answering(200, "{}");
+    let mut setup = Setup::online(&server);
+    let with_path = |path: &str| {
+        let mut changed = collector("supabase.projects");
+        let CollectorRequest::Http { path: written, .. } = &mut changed.request else { panic!() };
+        *written = path.to_owned();
+        refused(setup.ask(&changed))
+    };
+    for path in [
+        "",
+        "v1/projects",
+        "//evil.example/x",
+        "/v1//projects",
+        "/v1/../x",
+        "/v1/./x",
+        "/v1/%2e%2e/x",
+        "/@evil.example",
+        "/v1\\x",
+        "/v1/projects?x=1",
+        "/v1/x#y",
+        "/v1/a{ref}",
+        "/v1/{ref}b",
+        "/v1/projects/",
+        "/v1/{ref",
+        "/v1/projects/x/api-keys",
+        "/v1/projects/x/SECRETS",
+        "/v9/projects/x/env",
+        "/v9/x/env.json",
+    ] {
+        assert_eq!(with_path(path), Refusal::WrongPath, "{path}");
+    }
+    assert_eq!(with_path("/v1/{somethingElse}"), Refusal::MissingValue("somethingElse".to_owned()));
+    let wrong = [
+        ("ref", "../../v1/projects"),
+        ("ref", "ABCDEFGHIJKLMNOPQRST"),
+        ("ref", "abc"),
+        ("ref", ""),
+        ("functionId", "0b0e7c5e"),
+        ("projectId", ""),
+        ("projectId", ".."),
+        ("projectId", "a/b"),
+        ("projectId", "a?b"),
+        ("projectId", "a%2fb"),
+        ("deploymentId", "ä"),
+        ("organization", "a b"),
+    ];
+    for (name, value) in wrong {
+        let place = format!("{{{name}}}");
+        let using = collectors().into_iter().find(|one| matches!(&one.request, CollectorRequest::Http { path, query, .. } if path.contains(&place) || query.iter().flatten().any(|(_, text)| *text == place))).unwrap();
+        setup.values = values();
+        setup.values.insert(name.to_owned(), value.to_owned());
+        assert_eq!(refused(setup.ask(&using)), Refusal::BadValue(name.to_owned()), "{name} {value}");
+    }
+    assert_eq!(server.count(), 0);
+}
+
+#[test]
+fn a_log_question_without_a_fitting_span_is_not_sent() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::online(&server);
+    let edge = collector("supabase.logs.edge");
+    let CollectorRequest::Logs { max_span_sec, .. } = edge.request else { panic!() };
+    let longest = i64::from(max_span_sec) * 1000;
+    let ask = |span| setup.send(&Call { span, ..setup.call(&edge) }, Token::Supabase(&setup.token));
+    let of = |length_ms| Some(Span { start_ms: START_MS, end_ms: START_MS + length_ms });
+    for span in
+        [None, of(0), of(-1), of(longest + 1), Some(Span { start_ms: i64::MIN, end_ms: i64::MAX }), Some(Span { start_ms: i64::MAX - 1, end_ms: i64::MAX })]
+    {
+        assert_eq!(refused(ask(span)), Refusal::BadSpan, "{span:?}");
+    }
+    assert_eq!(server.count(), 0);
+    ask(of(longest)).unwrap();
+}
+
+#[test]
+fn a_token_no_header_can_hold_is_not_sent() {
+    let server = Server::answering(200, "{}");
+    let mut setup = Setup::online(&server);
+    setup.token = "two\r\nlines: x".to_owned().into();
+    assert_eq!(refused(setup.ask(&collector("supabase.projects"))), Refusal::BadToken);
+    assert_eq!(server.count(), 0);
+}
+
+#[test]
+fn the_real_clients_know_only_the_four_hosts_and_only_https() {
+    let bases = Bases::real().unwrap();
+    let at = |host| Address::status_page(&bases, host).unwrap().url().to_string();
+    use address::Host::*;
+    let hosts = [SupabaseApi, VercelApi, SupabaseStatus, VercelStatus].map(at);
+    let expected = ["api.supabase.com", "api.vercel.com", "status.supabase.com", "www.vercel-status.com"];
+    assert_eq!(hosts, expected.map(|host| format!("https://{host}/api/v2/status.json")));
+
+    let server = Server::answering(200, "{}");
+    let page = Address::status_page(&Bases::for_tests([&server.url; 4]), SupabaseStatus).unwrap();
+    assert!(block_on(Http::new().unwrap().get(&page, None, Duration::from_secs(5), |_| true)).is_err());
+    assert_eq!(server.count(), 0);
+}
+
+#[test]
+fn a_certificate_nobody_vouches_for_ends_the_connection() {
+    let http = Http::new().unwrap();
+    let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+    let config = rustls::ServerConfig::builder_with_provider(Arc::clone(rustls::crypto::CryptoProvider::get_default().unwrap()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key.into())
+        .unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut tls = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        while tls.is_handshaking() {
+            tls.complete_io(&mut stream).map_err(|error| error.to_string())?;
+        }
+        // With TLS 1.3 the refusal comes after the server is done.
+        tls.complete_io(&mut stream).map(|_| ()).map_err(|error| error.to_string())
+    });
+    let page = Address::status_page(&Bases::for_tests([&url; 4]), address::Host::SupabaseStatus).unwrap();
+    let broken = block_on(http.get(&page, None, Duration::from_secs(10), |_| true)).unwrap_err();
+    assert_eq!(broken.trouble, http::Trouble::Cut);
+    let error = server.join().unwrap().unwrap_err();
+    assert!(error.contains("alert"), "{error}");
+}
+
+// ── What an answer means ─────────────────────────────────
+
+#[test]
+fn every_status_has_its_reason() {
+    let reason = |id: &str, status: u16, body: &str| {
+        let server = Server::answering(status, body);
+        let failed = Setup::online(&server).fail(&collector(id));
+        assert_eq!(failed.status, Some(status));
+        failed.reason
+    };
+    let (supabase, vercel) = ("supabase.projects", "vercel.projects");
+    assert_eq!(reason(supabase, 401, ""), StatusReason::TokenInvalid);
+    assert_eq!(reason(supabase, 402, ""), StatusReason::QuotaExceeded);
+    assert_eq!(reason(supabase, 403, ""), StatusReason::MissingPermission);
+    assert_eq!(reason(supabase, 429, ""), StatusReason::RateLimited);
+    // Not in the file
+    assert!(!collector(supabase).on_status.unwrap().contains_key("404"));
+    assert_eq!(reason(supabase, 404, ""), StatusReason::MissingPermission);
+    assert_eq!(reason(supabase, 400, ""), StatusReason::ProviderError);
+    assert_eq!(reason(supabase, 418, ""), StatusReason::ProviderError);
+    assert_eq!(reason(supabase, 304, ""), StatusReason::ProviderError);
+    // onBody comes before onStatus, and only when the field is really true.
+    assert_eq!(reason(vercel, 403, r#"{"error":{"invalidToken":true}}"#), StatusReason::TokenInvalid);
+    for body in [r#"{"error":{"invalidToken":false}}"#, r#"{"error":{"invalidToken":"true"}}"#, r#"{"invalidToken":true}"#, "<html>", ""] {
+        assert_eq!(reason(vercel, 403, body), StatusReason::MissingPermission, "{body}");
+    }
+}
+
+#[test]
+fn a_401_is_about_the_token_whatever_the_file_says() {
+    let mut changed = collector("supabase.projects");
+    changed.on_status.as_mut().unwrap().insert("401".to_owned(), StatusReason::ProviderError);
+    assert_eq!(Setup::online(&Server::answering(401, "")).fail(&changed).reason, StatusReason::TokenInvalid);
+    changed.on_status = None;
+    assert_eq!(Setup::online(&Server::answering(401, "")).fail(&changed).reason, StatusReason::TokenInvalid);
+}
+
+#[test]
+fn a_status_page_has_no_token_to_blame() {
+    for status in [401, 404, 429] {
+        let server = Server::answering(status, "");
+        let setup = Setup::at(&mute().url, &server.url, &server.url);
+        let failed = failed(block_on(setup.net.status_pages.get(&setup.call(&collector("status.supabase")))));
+        assert_eq!((failed.reason, failed.status), (StatusReason::ProviderError, Some(status)));
+    }
+}
+
+#[test]
+fn a_403_names_the_missing_permissions() {
+    let names = |body: &str| Setup::online(&Server::answering(403, body)).fail(&collector("supabase.organization")).missing_permissions;
+    assert_eq!(names(r#"{"error":{"missing_permissions":["organizations_read","projects:read"]}}"#), ["organizations_read", "projects:read"]);
+    assert_eq!(names(r#"{"missing_permissions":["organizations_read"]}"#), ["organizations_read"]);
+    // Only what looks like a name comes through.
+    assert_eq!(names(r#"{"missing_permissions":["<b>x</b>", 1, "", "a b", "ok"]}"#), ["ok"]);
+    let many = serde_json::json!({ "missing_permissions": vec!["x"; 1000] }).to_string();
+    assert_eq!(names(&many).len(), 20);
+    assert!(names("not json").is_empty());
+}
+
+// ── Bodies ───────────────────────────────────────────────
+
+#[test]
+fn unpacks_what_is_packed() {
+    let server = Server::start(|_, seen| {
+        assert_eq!(seen.headers["accept-encoding"], "gzip");
+        reply(200, &[("content-encoding", "gzip")], &gzip(b"hello"))
+    });
+    assert_eq!(Setup::online(&server).ask(&collector("supabase.projects")).unwrap().body, b"hello");
+}
+
+#[test]
+fn eight_megabytes_pass_and_one_byte_more_does_not() {
+    let ask = |length: usize, packed: bool| {
+        let server = Server::start(move |_, _| {
+            let body = vec![b'x'; length];
+            if packed { reply(200, &[("content-encoding", "gzip")], &gzip(&body)) } else { reply(200, &[], &body) }
+        });
+        Setup::online(&server).ask(&collector("supabase.projects"))
+    };
+    for packed in [false, true] {
+        assert_eq!(ask(MOST_BYTES, packed).unwrap().body.len(), MOST_BYTES);
+        let failed = failed(ask(MOST_BYTES + 1, packed));
+        assert_eq!((failed.reason, failed.tries), (StatusReason::FormatChanged, 1));
+    }
+}
+
+#[test]
+fn a_gzip_bomb_is_dropped_before_it_unfolds() {
+    // 1 GB of zeros in about 1 MB, made of members of 16 MB
+    let member = gzip(&vec![0; 16 * 1024 * 1024]);
+    let bomb = member.repeat(64);
+    let server = Server::start(move |_, _| reply(200, &[("content-encoding", "gzip")], &bomb));
+    let failed = Setup::online(&server).fail(&collector("supabase.projects"));
+    assert_eq!((failed.reason, failed.tries), (StatusReason::FormatChanged, 1));
+}
+
+#[test]
+fn an_endless_answer_ends_at_the_limit() {
+    let endless = |head: &'static str, piece: Vec<u8>| {
+        let server = Server::start(move |_, _| Reply::Endless(format!("HTTP/1.1 200 OK\r\n{head}\r\n").into_bytes(), piece.clone()));
+        let failed = Setup::online(&server).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.tries), (StatusReason::FormatChanged, 1), "{head}");
+    };
+    endless("", vec![b'x'; 64 * 1024]);
+    let chunk = [b"10000\r\n".as_slice(), &[b'x'; 0x10000], b"\r\n"].concat();
+    endless("transfer-encoding: chunked\r\n", chunk);
+    // Says at once that it is too long.
+    endless("content-length: 99999999999\r\n", vec![b'x'; 1024]);
+}
+
+#[test]
+fn what_cannot_be_unpacked_is_a_changed_format() {
+    let cases: [(&'static str, Vec<u8>); 3] = [("br", b"xyz".to_vec()), ("gzip", b"not packed at all".to_vec()), ("gzip", gzip(&[7; 5000])[..20].to_vec())];
+    for (encoding, body) in cases {
+        let server = Server::start(move |_, _| reply(200, &[("content-encoding", encoding)], &body));
+        let failed = Setup::online(&server).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::FormatChanged, Some(200), 1), "{encoding}");
+    }
+}
+
+#[test]
+fn a_cut_answer_is_repeated_and_then_the_providers_fault() {
+    let packed = gzip(&[7; 5000]);
+    let cuts = [
+        b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nhalf".to_vec(),
+        b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nhalf\r\n".to_vec(),
+        [b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\r\n".as_slice(), &packed[..20]].concat(),
+        b"HTTP/1.1 200".to_vec(),
+    ];
+    for cut in cuts {
+        let text = String::from_utf8_lossy(&cut).into_owned();
+        let server = Server::start(move |_, _| Reply::Raw(cut.clone()));
+        let failed = Setup::online(&server).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.tries), (StatusReason::ProviderError, 3), "{text}");
+        assert_eq!(server.count(), 3);
+    }
+}
+
+#[test]
+fn a_slow_answer_ends_with_its_time() {
+    // One never begins, the other never ends.
+    for start in ["", "HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nhalf"] {
+        let server = Server::start(move |_, _| Reply::Stalls(start.as_bytes().to_vec()));
+        let mut setup = Setup::online(&server);
+        setup.next_run_ms = Some(0);
+        let began = Instant::now();
+        let failed = setup.fail(&hurried());
+        assert_eq!((failed.reason, failed.tries), (StatusReason::Timeout, 1));
+        assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+    }
+}
+
+#[test]
+fn the_body_of_other_statuses_is_never_read() {
+    let server = Server::start(|_, _| Reply::Stalls(b"HTTP/1.1 404 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec()));
+    let failed = Setup::online(&server).fail(&hurried());
+    assert_eq!((failed.reason, failed.tries), (StatusReason::MissingPermission, 1));
+}
+
+// ── Repeats ──────────────────────────────────────────────
+
+#[test]
+fn repeats_twice_after_two_and_eight_seconds() {
+    let server = Server::answering(503, "");
+    let setup = Setup::online(&server);
+    let failed = setup.fail(&collector("supabase.projects"));
+    assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(503), 3));
+    assert_eq!((server.count(), setup.clock.slept()), (3, vec![2000, 8000]));
+}
+
+#[test]
+fn stops_repeating_as_soon_as_it_works() {
+    let server = Server::start(|number, _| if number == 0 { reply(500, &[], b"") } else { reply(200, &[], b"ok") });
+    let setup = Setup::online(&server);
+    assert_eq!(setup.ask(&collector("supabase.projects")).unwrap().body, b"ok");
+    assert_eq!((server.count(), setup.clock.slept()), (2, vec![2000]));
+}
+
+#[test]
+fn repeats_nothing_else() {
+    for status in [302, 400, 401, 402, 403, 404, 408, 429] {
+        let server = Server::answering(status, "");
+        let setup = Setup::online(&server);
+        assert_eq!(setup.fail(&collector("supabase.projects")).tries, 1, "{status}");
+        assert_eq!((server.count(), setup.clock.slept()), (1, vec![]), "{status}");
+    }
+}
+
+#[test]
+fn drops_a_repeat_that_would_run_into_the_next_regular_run() {
+    // 10,000 is the moment of the third try: 2 s and 8 s after the first.
+    for (next_run_ms, tries) in [(0, 1), (2000, 1), (2001, 2), (10_000, 2), (10_001, 3)] {
+        let server = Server::start(|number, _| reply(500 + u16::try_from(number).unwrap(), &[], b""));
+        let mut setup = Setup::online(&server);
+        setup.next_run_ms = Some(next_run_ms);
+        let failed = setup.fail(&collector("supabase.projects"));
+        // The reason and the status are those of the last try.
+        assert_eq!((failed.tries, failed.status), (tries, Some(499 + u16::try_from(tries).unwrap())), "{next_run_ms}");
+        assert_eq!(server.count(), tries);
+    }
+}
+
+#[test]
+fn every_try_takes_from_the_budget_and_waits_for_it() {
+    let server = Server::start(|_, _| reply(503, &[("retry-after", "30")], b""));
+    let status = collector("status.supabase");
+    // The budget has two places a minute, so the third try waits for the first to be a minute old.
+    let page = Setup::at(&mute().url, &server.url, &server.url);
+    let result = failed(block_on(page.net.status_pages.get(&page.call(&status))));
+    assert_eq!((result.tries, server.count()), (3, 3));
+    assert!(page.clock.now().mono_ms >= 60_000);
+    // With the next regular run before that, the third try is dropped.
+    let call = Call { next_run_ms: Some(30_000), ..page.call(&status) };
+    let page = Setup::at(&mute().url, &server.url, &server.url);
+    assert_eq!(failed(block_on(page.net.status_pages.get(&call))).tries, 2);
+    assert!(page.clock.now().mono_ms < 30_000);
+}
+
+#[test]
+fn a_refusal_rests_the_budget_the_way_the_provider_says() {
+    let server = Server::start(|_, _| reply(429, &[("retry-after", "120"), ("x-ratelimit-reset", "7")], b""));
+    let setup = Setup::online(&server);
+    let projects = collector("supabase.projects");
+    setup.fail(&projects);
+    let place = Place { budget: projects.budget, owner: Owner::Project { connection: "c1".to_owned(), project: "p1".to_owned() } };
+    assert_eq!(setup.gate.rest_left_ms(&place), 120_000);
+    let server = Server::start(|_, _| reply(429, &[("x-ratelimit-reset", "7")], b""));
+    let setup = Setup::online(&server);
+    setup.fail(&collector("supabase.projects"));
+    assert_eq!(setup.gate.rest_left_ms(&place), 7000);
+}
+
+#[test]
+fn the_limits_count_by_project_for_supabase_and_by_connection_for_vercel() {
+    let server = Server::answering(429, "");
+    let setup = Setup::online(&server);
+    let connection = || "c1".to_owned();
+    for (id, owner, other) in [
+        ("supabase.projects", Owner::Project { connection: connection(), project: "p1".to_owned() }, Owner::Connection(connection())),
+        ("vercel.projects", Owner::Connection(connection()), Owner::App),
+    ] {
+        let collector = collector(id);
+        setup.fail(&collector);
+        let left = |owner| setup.gate.rest_left_ms(&Place { budget: collector.budget.clone(), owner });
+        assert!(left(owner) > 0 && left(other) == 0, "{id}");
+    }
+}
+
+#[test]
+fn an_unknown_budget_is_refused() {
+    let server = Server::answering(200, "");
+    let changed = Collector { budget: "nobody.knows".to_owned(), ..collector("supabase.projects") };
+    assert!(matches!(refused(Setup::online(&server).ask(&changed)), Refusal::NoPass(_)));
+    assert_eq!(server.count(), 0);
+}
+
+// ── Is it my internet? ───────────────────────────────────
+
+#[test]
+fn says_whose_fault_it_is_when_nobody_answers() {
+    let page = Server::answering(500, "");
+    for (provider, supabase, vercel, reason) in [
+        (mute().url, page.url.clone(), mute().url, StatusReason::ProviderError),
+        (mute().url, mute().url, page.url.clone(), StatusReason::ProviderError),
+        (nobody(), mute().url, mute().url, StatusReason::NetworkDown),
+    ] {
+        let failed = Setup::at(&provider, &supabase, &vercel).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.status, failed.tries), (reason, None, 3));
+    }
+    for seen in page.seen() {
+        assert_eq!((seen.method.as_str(), authorization(&seen)), ("GET", None));
+        assert!(!seen.raw.contains(TOKEN));
+    }
+}
+
+#[test]
+fn a_timeout_stays_a_timeout_when_the_internet_works() {
+    let silent = Server::start(|_, _| Reply::Stalls(Vec::new()));
+    let (page, mute) = (Server::answering(200, ""), mute());
+    for (page, reason) in [(&page.url, StatusReason::Timeout), (&mute.url, StatusReason::NetworkDown)] {
+        let mut setup = Setup::at(&silent.url, page, page);
+        setup.next_run_ms = Some(0);
+        assert_eq!(setup.fail(&hurried()).reason, reason);
+    }
+}
+
+#[test]
+fn any_answer_proves_that_the_internet_works() {
+    // The first try gets an answer, the others don't. Nobody has to ask the status pages.
+    let server = Server::start(|number, _| if number == 0 { reply(500, &[], b"") } else { Reply::Raw(Vec::new()) });
+    let page = Server::answering(200, "");
+    let failed = Setup::at(&server.url, &page.url, &page.url).fail(&collector("supabase.projects"));
+    assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, None, 3));
+    assert_eq!(page.count(), 0);
+}
+
+#[test]
+fn asks_the_status_pages_once_a_minute_at_most() {
+    let page = Server::answering(200, "");
+    let mut setup = Setup::at(&mute().url, &page.url, &page.url);
+    setup.next_run_ms = Some(0);
+    let projects = collector("supabase.projects");
+    let ask = |advance_ms| {
+        setup.clock.advance(advance_ms);
+        assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
+        page.count()
+    };
+    assert_eq!([ask(0), ask(0), ask(59_999), ask(1)], [1, 1, 1, 2]);
+}
+
+#[test]
+fn claims_nothing_when_the_status_pages_cannot_be_asked() {
+    let mut setup = Setup::at(&mute().url, &mute().url, &mute().url);
+    setup.next_run_ms = Some(0);
+    let place = Place { budget: "status_pages".to_owned(), owner: Owner::App };
+    let projects = collector("supabase.projects");
+    // One place is left, so only one page can be asked.
+    setup.gate.try_pass(&place, Share::Demand).unwrap();
+    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
+    // Not knowing isn't remembered.
+    setup.clock.advance(60_000);
+    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
+}
+
+#[test]
+fn the_internet_check_agrees_with_the_collector_file() {
+    let control = collector("probe.control");
+    assert_eq!(control.budget, internet::BUDGET);
+    assert_eq!(Duration::from_secs(u64::from(control.timeout_sec)), internet::TIME);
+    assert_eq!(control.auth, CollectorAuth::None);
+}
+
+// ── What nobody gets to see ──────────────────────────────
+
+#[test]
+fn neither_token_nor_body_shows_in_what_is_printed() {
+    let secret = "body_that_nobody_may_see";
+    let server = Server::answering(200, secret);
+    let setup = Setup::online(&server);
+    let answer = setup.ask(&collector("supabase.projects")).unwrap();
+    assert_eq!(format!("{answer:?}"), format!("Answer {{ status: 200, body: {} bytes }}", secret.len()));
+    let mut texts = Vec::new();
+    for provider in [Server::answering(403, &format!("{{\"message\":\"{TOKEN} {secret}\"}}")).url, mute().url] {
+        let failure = Setup::at(&provider, &mute().url, &mute().url).ask(&collector("supabase.projects")).unwrap_err();
+        texts.push(format!("{failure:?} {failure}"));
+    }
+    for text in texts {
+        assert!(!text.contains(TOKEN) && !text.contains(secret) && !text.contains("127.0.0.1"), "{text}");
+    }
+}

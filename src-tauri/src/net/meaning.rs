@@ -1,0 +1,58 @@
+//! What an answer means, in the reasons of the contract
+
+use serde_json::Value;
+
+use crate::contracts::collectors::Collector;
+use crate::contracts::common::StatusReason;
+
+const MOST_NAMES: usize = 20;
+const LONGEST_NAME: usize = 64;
+
+/// Only these bodies are ever read. All others are dropped with the connection.
+pub fn wants_body(collector: &Collector, status: u16) -> bool {
+    is_success(status) || status == 403 || body_rules(collector, status).next().is_some()
+}
+
+pub fn is_success(status: u16) -> bool {
+    (200..300).contains(&status)
+}
+
+/// Another try may help.
+pub fn is_passing(status: u16) -> bool {
+    (500..600).contains(&status)
+}
+
+/// Only `with_token` can a 401 or an unlisted 404 say something about the token.
+pub fn reason(collector: &Collector, status: u16, body: Option<&[u8]>, with_token: bool) -> StatusReason {
+    if with_token && status == 401 {
+        return StatusReason::TokenInvalid;
+    }
+    let from_body = body.and_then(|body| serde_json::from_slice::<Value>(body).ok()).and_then(|body| {
+        let rule = body_rules(collector, status).find(|(field, _)| at(&body, field) == Some(&Value::Bool(true)));
+        rule.map(|(_, reason)| reason)
+    });
+    let listed = || collector.on_status.as_ref().and_then(|table| table.get(&status.to_string()).copied());
+    let unlisted = if with_token && status == 404 { StatusReason::MissingPermission } else { StatusReason::ProviderError };
+    from_body.or_else(listed).unwrap_or(unlisted)
+}
+
+fn body_rules(collector: &Collector, status: u16) -> impl Iterator<Item = (&str, StatusReason)> {
+    let rules = collector.on_body.iter().flatten();
+    rules.filter(move |rule| rule.status == status.to_string()).map(|rule| (rule.field.as_str(), rule.reason))
+}
+
+/// The permissions a 403 names. Supabase puts them under `error`.
+pub fn missing_permissions(body: &[u8]) -> Vec<String> {
+    let Ok(body) = serde_json::from_slice::<Value>(body) else { return Vec::new() };
+    let names = at(&body, "error.missing_permissions").or_else(|| at(&body, "missing_permissions")).and_then(Value::as_array);
+    names.into_iter().flatten().filter_map(Value::as_str).filter(|name| is_name(name)).take(MOST_NAMES).map(str::to_owned).collect()
+}
+
+/// This is text from outside. Only what looks like the name of a permission is passed on.
+fn is_name(text: &str) -> bool {
+    (1..=LONGEST_NAME).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.'))
+}
+
+fn at<'a>(body: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(body, |value, name| value.get(name))
+}

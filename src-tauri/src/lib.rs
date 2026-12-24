@@ -10,6 +10,7 @@ mod events;
 mod home;
 mod logs;
 mod menu;
+pub mod net;
 mod place;
 pub mod settings;
 mod state;

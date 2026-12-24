@@ -297,7 +297,9 @@ impl Limits {
 
     pub fn snapshot(&self, now: Moment) -> Snapshot {
         let saved = self.buckets.iter().map(|(place, bucket)| save_bucket(place, bucket, now));
-        Snapshot { buckets: saved.filter(|saved| !saved.sent.is_empty() || saved.rest_until_ms.is_some() || saved.slowdown.is_some() || saved.hourly).collect() }
+        Snapshot {
+            buckets: saved.filter(|saved| !saved.sent.is_empty() || saved.rest_until_ms.is_some() || saved.slowdown.is_some() || saved.hourly).collect(),
+        }
     }
 }
 
