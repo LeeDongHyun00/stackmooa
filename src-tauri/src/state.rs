@@ -28,6 +28,11 @@ impl AppState {
         Ok(store)
     }
 
+    #[cfg(test)]
+    pub fn close(&self) {
+        *self.store.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     pub fn settings(&self) -> Result<Settings, StoreError> {
         settings::load(&*self.store()?, system_locale().as_deref())
     }
