@@ -9,13 +9,11 @@ export function fillDom(): void {
     this.open = false;
     this.dispatchEvent(new Event("close"));
   };
-  // 크기를 재는 화면(React Flow)이 만든다. jsdom에는 배치가 없어 잴 것이 없으므로 부르지 않는다.
+  // 크기를 재는 화면(흐름도)이 만든다. jsdom에는 배치가 없어 잴 것이 없으므로 부르지 않는다.
   globalThis.ResizeObserver = class {
     observe() { /* 잴 것이 없다 */ }
     unobserve() { /* 잴 것이 없다 */ }
     disconnect() { /* 잴 것이 없다 */ }
   };
-  // 선에 붙은 글자의 크기를 잰다.
-  (SVGElement.prototype as SVGGraphicsElement).getBBox = () => new DOMRect();
   Element.prototype.animate = () => ({ finished: Promise.resolve(), cancel: () => undefined }) as unknown as Animation;
 }

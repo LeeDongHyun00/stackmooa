@@ -1,0 +1,70 @@
+/* 흐름도. 자리는 layout.ts와 labels.ts가 정하고 여기서는 모양만 정한다.
+   돌의 두께와 물길의 바닥은 아직 고르지 않았다. 고르면 토큰에 --stone-depth(box-shadow), --route-bed(색), --route-bed-width를 더하기만 하면 된다. */
+.flow-map { --flow-drop: var(--water); --flow-drop-failed: var(--critical); position: relative; display: flex; flex-direction: column; height: 100%; container-type: inline-size; }
+.flow-frame { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.flow-map:focus-visible { outline-offset: -3px; }
+.flow-stage { position: relative; overflow: hidden; }
+.flow-routes, .flow-water { position: absolute; inset: 0; pointer-events: none; }
+.flow-water { width: 100%; height: 100%; }
+
+.flow-zone { position: absolute; border-radius: var(--radius-zone); background: var(--zone); }
+.flow-zone-name { position: absolute; font: var(--font-label) var(--font-family); white-space: nowrap; }
+
+.flow-bed { fill: none; stroke: var(--route-bed, transparent); stroke-width: var(--route-bed-width, 0); }
+.flow-route { fill: none; stroke: var(--route); stroke-width: 2; }
+/* 점선은 짐작한 연결에만 쓴다. */
+.flow-route[data-assumed="true"] { stroke-dasharray: 3 7; stroke-linecap: round; }
+.flow-route[data-failing="true"] { stroke: var(--critical); stroke-width: 2.5; }
+.flow-volume { position: absolute; transform: translate(-50%, -50%); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
+.flow-volume[data-failing="true"] { color: var(--critical); font-weight: 700; }
+
+.flow-stone { --flow-ring: 0 0 #0000; position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 10px; border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: var(--flow-ring), var(--stone-depth, 0 0 #0000); font: var(--font-label) var(--font-family); white-space: nowrap; cursor: pointer; }
+.flow-stone:hover, .flow-stone[data-picked="true"] { border-color: var(--ink-soft); }
+.flow-stone[data-health="info"] { border-color: var(--info); }
+.flow-stone[data-health="warning"] { border-color: var(--warning); }
+.flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); border-color: var(--critical); }
+/* Safari 16.1까지는 color-mix를 모른다. */
+@supports not (color: color-mix(in srgb, red 20%, transparent)) { .flow-stone[data-health="critical"] { --flow-ring: 0 0 0 6px var(--edge-critical); } }
+.flow-stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; }
+/* 왼쪽 돌은 틀의 끝에서 3px 떨어져 있다. 초점의 테두리가 잘리지 않게 돌에 붙인다. */
+.flow-stone:focus-visible { outline-offset: 0; border-radius: var(--radius-stone); }
+.flow-stone .mark { position: absolute; right: -8px; top: -9px; width: 25px; height: 25px; }
+.flow-icon { flex: none; width: 21px; height: 21px; fill: none; stroke: var(--ink-soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.flow-todo { position: absolute; right: 13px; bottom: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.flow-map[data-compact="true"] .flow-stone { padding: 0 4px; border-radius: 22px 18px 24px 17px / 20px 24px 17px 22px; font-size: 13px; }
+.flow-map[data-compact="true"] .flow-icon { display: none; }
+.flow-map[data-compact="true"] .flow-zone { border-radius: 26px; }
+
+.flow-notes { position: absolute; z-index: 1; top: 2px; right: 0; display: flex; gap: 0 18px; color: var(--ink-soft); }
+.flow-map[data-compact="true"] .flow-notes { flex-direction: column; align-items: flex-end; }
+.flow-note-button { min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: var(--font-small) var(--font-family); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.flow-note-button:hover { text-decoration-thickness: 2px; }
+.flow-note { position: absolute; top: 100%; right: 0; width: max-content; max-width: 100cqw; max-height: 60vh; margin-top: 4px; padding: 16px 20px; overflow: auto; scrollbar-width: thin; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font: var(--font-small) var(--font-family); }
+.flow-legend { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.flow-legend li { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; }
+.flow-legend svg { width: 34px; height: 12px; overflow: visible; }
+.flow-key-drop { fill: var(--flow-drop); }
+.flow-key-failed { fill: var(--flow-drop-failed); }
+.flow-key-line { fill: none; stroke: var(--flow-drop); stroke-width: 1.8; stroke-linecap: round; }
+.flow-key-assumed { fill: none; stroke: var(--ink-soft); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+.flow-table { border-collapse: collapse; overflow-wrap: break-word; }
+.flow-table caption { padding-bottom: 6px; text-align: left; color: var(--ink-soft); }
+.flow-table :is(th, td) { padding: 5px 16px 5px 0; text-align: left; font: var(--font-small) var(--font-family); }
+.flow-table :is(th, td):last-child { padding-right: 0; }
+.flow-table thead th { font-weight: 700; }
+.flow-table tbody :is(th, td) { border-top: 1px solid var(--line); }
+.flow-table tr[data-failing="true"] .flow-failed { color: var(--critical); font-weight: 700; }
+
+/* 그림을 굴려 볼 만큼 좁으면 단추가 돌을 가리지 않게 위로 올린다. */
+@container (max-width: 539px) {
+  .flow-map[data-compact="true"] .flow-notes { position: relative; top: 0; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+}
+
+/* 고대비에서는 배경색이 지워지므로 영역과 물길을 시스템 색으로 그린다. */
+@media (forced-colors: active) {
+  .flow-map { --flow-drop: CanvasText; --flow-drop-failed: Highlight; }
+  .flow-zone { border: 1px solid CanvasText; }
+  .flow-route { stroke: CanvasText; }
+  .flow-route[data-failing="true"] { stroke: Highlight; stroke-width: 4; }
+  .flow-todo { forced-color-adjust: none; background: ButtonText; }
+}

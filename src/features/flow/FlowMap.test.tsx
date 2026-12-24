@@ -1,0 +1,187 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
+import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
+import { FlowMap } from "./FlowMap.tsx";
+
+const calm = homeOf(stepOf("normal", 0));
+const broken = homeOf(stepOf("deploy-regression", 3));
+const page = (snapshot: HomeSnapshot, onPick: (id: string) => void = () => undefined) => (
+  <SpeechContext value={withNames(speechFor("ko"), [...snapshot.groups, ...snapshot.nodes])}><FlowMap snapshot={snapshot} picked={null} onPick={onPick} /></SpeechContext>
+);
+
+describe("돌", () => {
+  test("Tab으로 물이 흐르는 순서대로 옮겨 가고 Enter와 Space로 고른다", async () => {
+    const user = userEvent.setup();
+    const picked: string[] = [];
+    render(page(calm, (id) => picked.push(id)));
+    await user.tab();
+    await user.tab();
+    const order: string[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      await user.tab();
+      order.push(document.activeElement?.getAttribute("data-node") ?? "");
+    }
+    expect(order.map((id) => id.split("@")[0])).toEqual(["client", "site", "functions", "data_api", "auth", "storage", "database"]);
+    await user.keyboard("{Enter} ");
+    expect(picked).toEqual([order.at(-1), order.at(-1)]);
+  });
+
+  test("새 자료가 와도 초점이 남고, 돌이 사라지면 그림으로 옮긴다", () => {
+    const { rerender } = render(page(calm));
+    act(() => screen.getByRole("button", { name: /^데이터베이스/ }).focus());
+    rerender(page(broken));
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^데이터베이스/);
+    rerender(page({ ...calm, nodes: calm.nodes.filter((node) => node.kind !== "supabase.database") }));
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "요청이 흐르는 그림" }));
+  });
+
+  test("문제가 난 돌은 이름, 상태, 한 문장을 읽어 준다", () => {
+    render(page(broken));
+    expect(screen.getByRole("button", { name: "서버 함수, 위험. 방금 배포한 뒤부터 에러가 늘었어요" })).toBeTruthy();
+  });
+});
+
+describe("그림의 설명", () => {
+  test("표에는 모든 단계의 모든 길이 있고, 추정과 짐작을 밝힌다", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(page(calm));
+    await user.click(screen.getByRole("button", { name: "표로 보기" }));
+    for (const demo of DEMOS) for (const step of demo.steps) {
+      const home = homeOf(step);
+      rerender(page(home));
+      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(home.edges.length + 1);
+    }
+    const text = screen.getByRole("table").textContent;
+    expect(text).toContain("최근 5분 동안의 값이에요");
+    expect(text).toContain("(추정)");
+    expect(text).toContain("(짐작한 연결)");
+    expect(text).toContain("모름");
+  });
+
+  test("느린 길은 표에서도 느리다고 말한다", async () => {
+    render(page(homeOf(stepOf("duplicate-requests", 2))));
+    await userEvent.click(screen.getByRole("button", { name: "표로 보기" }));
+    expect(screen.getByRole("table").textContent).toContain("평소보다 느려요");
+  });
+
+  test("하나를 열면 다른 것은 닫히고, Esc로 닫으면 누른 단추로 돌아간다", async () => {
+    const user = userEvent.setup();
+    render(page(calm));
+    await user.click(screen.getByRole("button", { name: "표로 보기" }));
+    const legend = screen.getByRole("button", { name: "그림 읽는 법" });
+    await user.click(legend);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "그림 읽는 법" })).getAllByRole("listitem")).toHaveLength(5);
+    await user.tab();
+    await user.tab();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(document.activeElement).toBe(legend);
+  });
+});
+
+test("설명을 연 채 돌로 옮겨 가면 설명이 닫히고, 초점이 다른 데 있어도 Esc로 닫힌다", async () => {
+  const user = userEvent.setup();
+  render(page(calm));
+  const table = screen.getByRole("button", { name: "표로 보기" });
+  await user.click(table);
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement?.getAttribute("data-node")).toBe("client");
+  expect(screen.queryByRole("table")).toBeNull();
+  await user.click(table);
+  act(() => table.blur());
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+describe("흐르는 물", () => {
+  let frames: Map<number, FrameRequestCallback>;
+  let context: Record<string, ReturnType<typeof vi.fn>>;
+  let isHidden = false;
+  let now = 0;
+
+  /** 화면이 seconds초 동안 그린다. */
+  const pass = (seconds: number): void => {
+    for (let i = 0; i < seconds * 60; i += 1) {
+      now += 1000 / 60;
+      const due = [...frames.values()];
+      frames.clear();
+      due.forEach((work) => work(now));
+    }
+  };
+  const look = async (motion: "full" | "reduce", theme = "light"): Promise<void> => {
+    await act(async () => { Object.assign(document.documentElement.dataset, { motion, theme }); });
+  };
+  const hide = (value: boolean): void => {
+    isHidden = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  beforeEach(() => {
+    frames = new Map();
+    now = 0;
+    isHidden = false;
+    let id = 0;
+    context = Object.fromEntries(["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "closePath", "arc", "fill", "stroke"].map((name) => [name, vi.fn()]));
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", (work: FrameRequestCallback) => { id += 1; frames.set(id, work); return id; });
+    vi.stubGlobal("cancelAnimationFrame", (one: number) => frames.delete(one));
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => isHidden);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(784);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(598);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset["motion"];
+    delete document.documentElement.dataset["theme"];
+  });
+
+  test("점이 흐르고, 실패한 길에는 마름모도 흐른다", () => {
+    render(page({ ...broken, flows: broken.flows.map((flow) => ({ ...flow, errorRatio: flow.failing ? 1 : 0 })) }));
+    pass(3);
+    expect(context["arc"]).toHaveBeenCalled();
+    expect(context["closePath"]).toHaveBeenCalled();
+  });
+
+  test("요청 수를 모르면 앱의 확인 신호 말고는 아무것도 그리지 않는다", () => {
+    render(page({ ...calm, flows: [] }));
+    pass(1);
+    expect(context["stroke"]).toHaveBeenCalled();
+    context["arc"]!.mockClear();
+    now = 3000;
+    pass(1);
+    expect(context["arc"]).not.toHaveBeenCalled();
+  });
+
+  test("창이 숨으면 그리기를 멈추고, 보이면 다시 그린다", () => {
+    render(page(calm));
+    pass(0.5);
+    hide(true);
+    expect(frames.size).toBe(0);
+    hide(false);
+    expect(frames.size).toBe(1);
+  });
+
+  test("움직임을 줄이면 멈춘 그림 한 장만 그리고, 밝기가 바뀌면 다시 칠한다", async () => {
+    render(page(calm));
+    await look("reduce");
+    expect(frames.size).toBe(0);
+    expect(context["arc"]).toHaveBeenCalled();
+    context["clearRect"]!.mockClear();
+    await look("reduce", "dark");
+    expect(context["clearRect"]).toHaveBeenCalledTimes(1);
+    act(() => { dispatchEvent(new Event("resize")); });
+    expect(context["clearRect"]).toHaveBeenCalledTimes(2);
+  });
+
+  test("화면에서 사라지면 그리기를 그만둔다", () => {
+    const { unmount } = render(page(calm));
+    unmount();
+    expect(frames.size).toBe(0);
+  });
+});

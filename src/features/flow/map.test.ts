@@ -1,0 +1,64 @@
+import { describe, expect, test } from "vitest";
+import type { TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import { speechFor, withNames } from "../../i18n/texts.ts";
+import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
+import { labelOf, lookOf, mapOf, volumeText, waysOf } from "./map.ts";
+
+const speech = speechFor("ko");
+const steps = DEMOS.flatMap((demo) => demo.steps.map((step, i) => ({ name: `${demo.id} ${i + 1}`, home: homeOf(step) })));
+const calm = homeOf(stepOf("normal", 0));
+const state = (change: Partial<TargetState>): TargetState => ({ target: "a", health: "ok", verdict: "clear", reason: null, confidence: "confirmed", summary: { key: "summary.quiet" }, findingIds: [], ...change });
+
+describe("선의 색과 돌의 글 (1-3)", () => {
+  test.each(steps)("$name: 빨간 선의 어느 끝도 문제 없다고 말하지 않고, 어느 한쪽은 표시를 단다", ({ home }) => {
+    const { routes, volumes } = mapOf(home, 784, 598, speech);
+    const failing = waysOf(home).filter(({ flow }) => flow.failing);
+    expect(routes.filter((route) => route.flow.failing).map((route) => route.id)).toEqual(failing.map(({ edge }) => edge.id));
+    expect(volumes.filter((one) => one.isFailing).every((one) => failing.some(({ edge }) => edge.id === one.edge))).toBe(true);
+    const stateOf = (id: string): TargetState => home.states.find((one) => one.target === id)!;
+    for (const { from, to } of failing) for (const { id } of [from, to]) expect(speech.say(stateOf(id).summary)).not.toContain("문제 없어요");
+    if (failing.length > 0) expect(failing.some(({ from, to }) => [from, to].some(({ id }) => lookOf(stateOf(id)).mark !== null))).toBe(true);
+  });
+
+  // 돌의 글은 1시간, 선은 5분의 값이라 실패가 멎으면 선만 먼저 돌아온다.
+  test.each(steps)("$name: 실패를 적은 돌에는 표시가 있다", ({ home }) => {
+    for (const one of home.states.filter(({ summary }) => summary.key === "summary.failed")) expect(lookOf(one).mark).not.toBeNull();
+  });
+});
+
+describe("돌의 모습", () => {
+  test("값만 적은 정보는 조용하고, 처음 보는 문장의 정보에는 표시를 단다", () => {
+    expect(lookOf(state({ health: "info", summary: { key: "summary.database" }, findingIds: ["f"] }))).toEqual({ mark: null, hasTodo: true });
+    expect(lookOf(state({ health: "info", summary: { key: "summary.later" } })).mark).toBe("info");
+    expect(lookOf(state({ health: "info", confidence: "suspected", summary: { key: "summary.requests" } })).mark).toBe("info");
+  });
+
+  test("읽는 이름에는 상태가 있고, 판단하지 않은 곳은 정상이라고 하지 않는다", () => {
+    expect(labelOf(state({}), speech)).toBe("a, 정상. 최근 1시간 요청이 없어요");
+    expect(labelOf(state({ verdict: "not_applicable" }), speech)).toBe("a. 최근 1시간 요청이 없어요");
+    expect(labelOf(state({ health: "critical" }), speech)).toContain("a, 위험.");
+    expect(labelOf(state({ findingIds: ["f"] }), speech)).toContain("a, 미리 챙길 일.");
+  });
+
+  test("상태를 받지 못한 돌은 확인 불가다", () => {
+    const { stones } = mapOf({ ...calm, states: [] }, 784, 598, withNames(speech, calm.nodes));
+    expect(stones[0]).toMatchObject({ label: "사용자, 확인 불가", look: { mark: "unknown" } });
+  });
+});
+
+describe("물길의 뜻", () => {
+  test("점선은 짐작한 연결뿐이다", () => {
+    const assumed = calm.edges.filter((edge) => edge.evidence === "assumed").map((edge) => edge.id);
+    expect(mapOf(calm, 784, 598, speech).routes.filter((route) => route.isAssumed).map((route) => route.id)).toEqual(assumed);
+  });
+
+  test("추정한 수는 추정이라고, 모르는 수는 모른다고 쓴다", () => {
+    const flow = calm.flows.find((one) => one.basis === "estimated")!;
+    expect(volumeText(flow, speech)).toMatch(/추정/);
+    expect(volumeText({ ...flow, perMinute: null, basis: "unknown" }, speech)).toBe("요청 수 모름");
+  });
+
+  test("흐름을 받지 못한 길은 모르는 길이다", () => {
+    expect(waysOf({ ...calm, flows: [] }).every(({ flow }) => flow.perMinute === null && flow.basis === "unknown")).toBe(true);
+  });
+});
