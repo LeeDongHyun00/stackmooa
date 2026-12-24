@@ -223,8 +223,6 @@ fn a_dialog_of_the_system_holds_up_nobody_else() {
     let waiting = wait(async { tokio::time::timeout(Duration::from_millis(20), vault.list()).await });
     assert!(waiting.is_err());
 
-    // One for the save, one for the list nobody waits for any more.
-    answer.send(()).unwrap();
     answer.send(()).unwrap();
     assert!(wait(reading).is_ok());
 }
@@ -245,6 +243,10 @@ fn tells_the_window_what_happened() {
         (shown.code, shown.message.key)
     };
     assert_eq!(told(SecretError::Stopped), (ErrorCode::SecretStoreUnavailable, "error.secret_store_unavailable".to_owned()));
+    assert_eq!(told(SecretError::Saved), (ErrorCode::Internal, "error.internal".to_owned()));
+    assert_eq!(told(SecretError::Internal("odd")), (ErrorCode::Internal, "error.internal".to_owned()));
+    // The first of two clicks may still fail.
+    assert!(AppError::from(SecretError::BeingSaved).retryable);
     assert_eq!(told(SecretError::NotFound), (ErrorCode::NotFound, "error.not_found".to_owned()));
     assert_eq!(told(SecretError::Expired), (ErrorCode::Expired, "error.expired".to_owned()));
     assert_eq!(told(SecretError::NotOurs), (ErrorCode::Internal, "error.internal".to_owned()));
@@ -313,6 +315,8 @@ fn a_failed_save_leaves_no_entry_behind() {
     let error = wait(vault.save(SecretKind::Ai, &secret("ai-key"))).unwrap_err();
     assert_eq!(error, SecretError::Unavailable("locked meanwhile".to_owned()));
     assert_eq!(shelf.calls()[0], "write ai-key");
+    // The entry goes after the answer. This is in line behind it.
+    wait(vault.list()).unwrap();
     assert!(shelf.entries().is_empty());
 }
 
@@ -326,12 +330,36 @@ fn removes_the_entry_of_a_failed_save_as_soon_as_the_store_works_again() {
         let shelf = FakeShelf::default();
         let (vault, is_broken) = Blind::vault(&shelf, false);
         assert!(wait(vault.save(SecretKind::Ai, &secret("first"))).is_err());
+        wait(vault.list()).unwrap();
         assert_eq!(shelf.entries().len(), 1);
         is_broken.store(false, Ordering::SeqCst);
         let expected = use_again(&vault);
+        wait(vault.list()).unwrap();
         let left: Vec<_> = shelf.entries().into_values().collect();
         assert_eq!(left, ["second"][..expected]);
     }
+}
+
+/// The caller stops waiting while the value is being written.
+#[test]
+fn an_entry_whose_name_nobody_got_goes_again() {
+    let (opened, is_open) = mpsc::channel::<()>();
+    let (answer, dialog) = mpsc::channel::<()>();
+    let shelf = FakeShelf::default();
+    let first = AtomicBool::new(true);
+    let hold_the_first = move || {
+        if first.swap(false, Ordering::SeqCst) {
+            opened.send(()).unwrap();
+            dialog.recv().unwrap();
+        }
+    };
+    let vault = Vault::with_shelf(APP, Box::new(Slow(shelf.clone(), Box::new(hold_the_first)))).unwrap();
+    let saving = vault.save(SecretKind::Ai, &secret("ai-key"));
+    is_open.recv().unwrap();
+    drop(saving);
+    answer.send(()).unwrap();
+    assert_eq!(wait(vault.list()).unwrap(), Vec::<String>::new());
+    assert_eq!(shelf.calls()[0], "write ai-key");
 }
 
 /// Five questions from macOS after one refusal would be four too many.
@@ -375,6 +403,7 @@ fn only_the_same_value_counts_as_saved() {
     let shelf = FakeShelf::default();
     let vault = Vault::with_shelf(APP, Box::new(Sure { shelf: Garbling(shelf.clone()), pause: Duration::ZERO })).unwrap();
     assert!(matches!(wait(vault.save(SecretKind::Vercel, &secret("token"))), Err(SecretError::Unavailable(_))));
+    wait(vault.list()).unwrap();
     assert!(shelf.entries().is_empty());
 }
 
@@ -394,12 +423,15 @@ fn skips_a_read_nobody_waits_for_any_more() {
     let holding = vault.list();
     drop(vault.read(&name));
     drop(vault.list());
-    drop(vault.save(SecretKind::Vercel, &secret("token")));
+    // Nobody would learn the name.
+    drop(vault.save(SecretKind::Ai, &secret("ai-key")));
+    let gone = format!("StackMooa/{APP}/vercel/{}", "1".repeat(32));
+    drop(vault.remove(&gone));
     answer.send(()).unwrap();
     wait(holding).unwrap();
     // The last call is in line behind all the others.
     assert_eq!(wait(vault.read(&name)).unwrap_err(), SecretError::NotFound);
-    assert_eq!(calls.calls(), ["names".to_owned(), "write token".to_owned(), format!("read {name}")]);
+    assert_eq!(calls.calls(), ["names".to_owned(), format!("remove {gone}"), format!("read {name}")]);
 }
 
 /// Reports success, shows the value for a moment and then loses it, once. That is how Windows loses a change when
@@ -505,4 +537,11 @@ fn never_says_saved_or_removed_when_the_change_is_lost() {
     assert!(matches!(wait(vault.save(SecretKind::Vercel, &secret("token"))), Err(SecretError::Unavailable(_))));
     let name = wait(shelf.vault().save(SecretKind::Vercel, &secret("token"))).unwrap();
     assert!(matches!(wait(vault.remove(&name)), Err(SecretError::Unavailable(_))));
+}
+
+/// `logs.rs` tests that a line with such a name passes the app log.
+#[test]
+fn a_short_name_has_the_kind_and_the_start_of_the_id() {
+    let name = Name::parse(&Owner::new(APP).unwrap(), &format!("StackMooa/{APP}/ai/{}", "0a1b2c3d".repeat(4))).unwrap();
+    assert_eq!(name.short(), "ai/0a1b2c3d…");
 }

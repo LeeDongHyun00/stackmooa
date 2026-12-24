@@ -16,7 +16,7 @@ type Job = Box<dyn FnOnce(&mut Worker) + Send>;
 ///
 /// One thread does all the work in the order of the calls. The store promises no order for the same entry,
 /// and macOS may show a dialog and wait for the person; only the callers of the vault wait with it.
-/// A call is in line as soon as it is made. Changes are also done when nobody waits for the answer.
+/// A call is in line as soon as it is made. Removing is also done when nobody waits for the answer.
 #[derive(Debug)]
 pub struct Vault {
     jobs: mpsc::Sender<Job>,
@@ -36,7 +36,9 @@ struct Worker {
     owner: Owner,
     /// Entries of this start of the app. Their row may be on its way.
     written: HashSet<String>,
-    /// Saving them failed and so did removing them. Nobody else knows these names, so they are tried again.
+    /// Entries that may exist although nobody got their name: saving failed, or the caller was gone. They are removed
+    /// right away, and if that fails, with the next save or cleaning. This list ends with the app. After that an AI key
+    /// can stay, because the database has no place for its name yet; the log then says so.
     unsaved: Vec<Name>,
 }
 
@@ -44,7 +46,7 @@ struct Worker {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Unheard {
     Do,
-    /// It only answers, and on macOS it could open a dialog for nobody.
+    /// On macOS it could open a dialog for nobody, and the name of a new entry would be lost.
     Skip,
 }
 
@@ -64,10 +66,17 @@ impl Vault {
     }
 
     /// Always writes a new entry and returns its name, the `secret_ref`. To replace a token, save the new one,
-    /// change the row, then remove the old entry.
+    /// change the row, then remove the old entry. If nobody waits for the name any more, no entry stays.
     pub fn save(&self, kind: SecretKind, secret: &Secret) -> impl Future<Output = Result<String, SecretError>> + Send + use<> {
         let value = secret.value().clone();
-        self.submit(Unheard::Do, move |worker| worker.save(kind, &value))
+        self.submit_and_then(
+            Unheard::Skip,
+            move |worker| worker.save(kind, &value),
+            |worker, unheard| {
+                worker.unsaved.extend(unheard.and_then(|name| Name::parse(&worker.owner, &name)));
+                worker.remove_unsaved();
+            },
+        )
     }
 
     pub fn read(&self, name: &str) -> impl Future<Output = Result<SecretString, SecretError>> + Send + use<> {
@@ -98,6 +107,16 @@ impl Vault {
         T: Send + 'static,
         W: FnOnce(&mut Worker) -> Result<T, SecretError> + Send + 'static,
     {
+        self.submit_and_then(unheard, work, |_, _| {})
+    }
+
+    /// `then` runs after the answer, so nobody waits for it. It gets the result if the caller was gone.
+    fn submit_and_then<T, W, A>(&self, unheard: Unheard, work: W, then: A) -> impl Future<Output = Result<T, SecretError>> + Send + use<T, W, A>
+    where
+        T: Send + 'static,
+        W: FnOnce(&mut Worker) -> Result<T, SecretError> + Send + 'static,
+        A: FnOnce(&mut Worker, Option<T>) + Send + 'static,
+    {
         let (reply, answer) = oneshot::channel();
         let job = move |worker: &mut Worker| {
             if unheard == Unheard::Skip && reply.is_closed() {
@@ -107,8 +126,8 @@ impl Vault {
             if let Err(error @ (SecretError::Unavailable(_) | SecretError::NotOurs | SecretError::Internal(_))) = &result {
                 log::error!("{error}");
             }
-            // The caller may have stopped waiting.
-            let _ = reply.send(result);
+            let unheard = reply.send(result).err().and_then(Result::ok);
+            then(worker, unheard);
         };
         // If the thread is gone, the job is dropped together with `reply`, and `answer` tells.
         let _ = self.jobs.send(Box::new(job));
@@ -127,11 +146,9 @@ impl Worker {
         if let Err(error) = self.shelf.write(&name, value.expose_secret()) {
             // The value may be there all the same, for example if only looking at it failed.
             self.unsaved.push(name);
-            self.remove_unsaved();
             return Err(error.into());
         }
         self.written.insert(name.to_string());
-        self.remove_unsaved();
         Ok(name.to_string())
     }
 
@@ -139,7 +156,7 @@ impl Worker {
     fn remove_unsaved(&mut self) {
         for name in std::mem::take(&mut self.unsaved) {
             if let Err(error) = self.remove(&name.to_string()) {
-                log::error!("the entry of a failed save may still be there, {name}: {error}");
+                log::error!("the entry of a failed save may still be there, {}: {error}", name.short());
                 self.unsaved.push(name);
             }
         }

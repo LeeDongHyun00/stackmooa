@@ -59,8 +59,10 @@ impl From<SecretError> for AppError {
             SecretError::Stopped => (ErrorCode::SecretStoreUnavailable, "error.secret_store_unavailable", false),
             SecretError::NotFound => (ErrorCode::NotFound, "error.not_found", false),
             SecretError::Expired => (ErrorCode::Expired, "error.expired", false),
+            // If that save fails, the token can be saved again.
+            SecretError::BeingSaved => return errors::internal(),
             // Trying again changes none of these.
-            SecretError::BeingSaved | SecretError::Saved | SecretError::NotOurs | SecretError::Internal(_) => {
+            SecretError::Saved | SecretError::NotOurs | SecretError::Internal(_) => {
                 return Self { retryable: false, ..errors::internal() };
             }
         };
