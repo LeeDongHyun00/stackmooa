@@ -17,6 +17,31 @@ const SUPABASE_STATUS: &str = "https://status.supabase.com";
 const VERCEL_STATUS: &str = "https://www.vercel-status.com";
 
 const LOGS_PATH: &str = "/v1/projects/{ref}/analytics/endpoints/logs";
+const STATUS_PATH: &str = "/api/v2/status.json";
+/// Every path a collector file may ask for, exactly as it is written there. A list of forbidden words would always miss one:
+/// `/v1/branches/{ref}` or `/database/password` name no secret and still give one away. A test keeps the list equal to the files.
+pub const PATHS: &[(Host, &str)] = &[
+    (Host::SupabaseApi, "/v1/organizations/{organization}"),
+    (Host::SupabaseApi, "/v1/projects"),
+    (Host::SupabaseApi, "/v1/projects/{ref}"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/advisors/security"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/analytics/endpoints/functions.combined-stats"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/analytics/endpoints/usage.api-counts"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/analytics/metrics"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/config/disk/util"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/database/backups"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/functions"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/health"),
+    (Host::SupabaseApi, "/v1/projects/{ref}/readonly"),
+    (Host::VercelApi, "/v10/projects"),
+    (Host::VercelApi, "/v13/deployments/{deploymentId}"),
+    (Host::VercelApi, "/v7/deployments"),
+    (Host::VercelApi, "/v9/projects/{projectId}"),
+    (Host::VercelApi, "/v9/projects/{projectId}/domains"),
+    (Host::SupabaseStatus, "/api/v2/components.json"),
+    (Host::SupabaseStatus, "/api/v2/incidents.json"),
+    (Host::VercelStatus, "/api/v2/summary.json"),
+];
 /// The length of a cell when the collector file doesn't say
 const USUAL_STEP_SEC: u32 = 60;
 const LONGEST_VALUE: usize = 128;
@@ -40,6 +65,9 @@ pub enum Refusal {
     WrongKind,
     #[error("the path or the query in the collector file is not allowed")]
     WrongPath,
+    /// The limits count per project. Without its id the same question would be counted in two places.
+    #[error("a question about one project needs our id of the project")]
+    NoProject,
     #[error("no value for {0}")]
     MissingValue(String),
     #[error("the value for {0} has the wrong shape")]
@@ -131,7 +159,7 @@ impl Address {
 
     /// The status page of a provider, for asking whether the internet works. It is small, and any answer will do.
     pub fn status_page(bases: &Bases, host: Host) -> Result<Self, Refusal> {
-        on(bases, host, "/api/v2/status.json", &Values::new(), &[])
+        on(bases, host, STATUS_PATH, &Values::new(), &[])
     }
 
     pub fn of(bases: &Bases, host: Host, collector: &Collector, values: &Values, share: Share, span: Option<Span>) -> Result<Self, Refusal> {
@@ -142,6 +170,9 @@ impl Address {
         };
         match &collector.request {
             CollectorRequest::Http { path, query, .. } => {
+                if !PATHS.contains(&(host, path.as_str())) {
+                    return Err(Refusal::WrongPath);
+                }
                 let mut pairs = query.clone().unwrap_or_default();
                 pairs.extend(backfill.and_then(|backfill| backfill.query.clone()).unwrap_or_default());
                 let filled = pairs.into_iter().map(|(name, value)| Ok((name, fill(&value, values)?))).collect::<Result<Vec<_>, Refusal>>()?;
@@ -171,10 +202,19 @@ fn iso(ms: i64) -> Result<String, Refusal> {
     at.format(&Rfc3339).map_err(|_| Refusal::BadSpan)
 }
 
+/// Whether the question is about one Supabase project
+pub fn is_about_project(request: &CollectorRequest) -> bool {
+    match request {
+        CollectorRequest::Http { path, .. } => path.contains("{ref}"),
+        CollectorRequest::Logs { .. } => true,
+        _ => false,
+    }
+}
+
 /// Only a path and a query are added, piece by piece and encoded, so nothing in them can change the host.
 fn on(bases: &Bases, host: Host, path: &str, values: &Values, query: &[(String, String)]) -> Result<Address, Refusal> {
     let segments = path.strip_prefix('/').ok_or(Refusal::WrongPath)?.split('/');
-    let segments = segments.map(|segment| fill_segment(segment, values)).collect::<Result<Vec<_>, _>>()?;
+    let segments = segments.map(|segment| fill(segment, values)).collect::<Result<Vec<_>, _>>()?;
     let mut url = bases.of(host).clone();
     url.path_segments_mut().map_err(|()| Refusal::WrongPath)?.clear().extend(segments);
     if !query.is_empty() {
@@ -185,27 +225,6 @@ fn on(bases: &Bases, host: Host, path: &str, values: &Values, query: &[(String, 
         return Err(Refusal::WrongPath);
     }
     Ok(Address { host, url })
-}
-
-/// A piece of the path is fixed text or one value.
-fn fill_segment(segment: &str, values: &Values) -> Result<String, Refusal> {
-    if segment.starts_with('{') {
-        return fill(segment, values);
-    }
-    let is_plain = segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    // An empty piece counts as dots too.
-    let is_dots = segment.bytes().all(|byte| byte == b'.');
-    if is_plain && !is_dots && !gives_secrets(segment) { Ok(segment.to_owned()) } else { Err(Refusal::WrongPath) }
-}
-
-/// Paths that answer with secrets: keys, the settings of the sign-in, the settings of PostgREST with the JWT secret.
-/// `scripts/stage1/lib/cross.ts` checks the files for some of these words.
-fn gives_secrets(segment: &str) -> bool {
-    let segment = segment.to_ascii_lowercase();
-    let is_env = segment.strip_prefix("env").is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_'));
-    is_env
-        || segment == "auth"
-        || ["secret", "api-keys", "service_role", "privileged", "postgrest", "pgsodium", "jwt", "signing-key"].iter().any(|word| segment.contains(word))
 }
 
 /// A whole `{name}` becomes its value. Other text stays as it is, but may not hold brackets.

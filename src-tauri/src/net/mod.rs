@@ -25,7 +25,7 @@ use crate::budget::Gate;
 use address::Bases;
 use http::Http;
 use internet::Internet;
-use run::Runner;
+use run::{REPEATS, Runner};
 
 pub use address::{Refusal, Span, Values};
 pub use provider::{Caller, ProviderClient, Token};
@@ -58,7 +58,8 @@ impl Net {
     fn build(gate: Arc<Gate>, chance: Chance, bases: Bases, [with_token, public, control]: [Http; 3]) -> Self {
         let bases = Arc::new(bases);
         let internet = Arc::new(Internet::new(control, Arc::clone(&gate), Arc::clone(&bases)));
-        let runner = |http| Runner::new(http, Arc::clone(&gate), Arc::clone(&internet), Arc::clone(&chance), Arc::clone(&bases));
-        Self { provider: ProviderClient::new(runner(with_token)), status_pages: StatusPages::new(runner(public)) }
+        let runner = |http, repeats| Runner::new(http, repeats, Arc::clone(&gate), Arc::clone(&internet), Arc::clone(&chance), Arc::clone(&bases));
+        // The status pages have one place a minute for all their collectors, so a second repeat would only hold up the others.
+        Self { provider: ProviderClient::new(runner(with_token, &REPEATS)), status_pages: StatusPages::new(runner(public, &REPEATS[..1])) }
     }
 }

@@ -1,11 +1,12 @@
 //! The only file that sends anything. It knows GET and nothing else.
 
+use std::error::Error;
 use std::io::{self, Write};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use flate2::write::MultiGzDecoder;
-use reqwest::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER, TRANSFER_ENCODING};
+use reqwest::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, DATE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER, TRANSFER_ENCODING};
 use reqwest::{Client, ClientBuilder, Response, redirect, retry};
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
@@ -28,15 +29,41 @@ pub struct Reply {
     pub heard: Heard,
     /// `None` when nobody wanted it, or when the body of an error could not be read. Its status says enough.
     pub body: Option<Vec<u8>>,
+    /// The connection broke in the body of an error, or it took too long. What it would have said is unknown.
+    pub is_cut: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
     Timeout,
     /// No connection, or it broke
-    Cut,
+    Cut(Cause),
     /// Too large, or can't be unpacked
     Unreadable,
+}
+
+/// Why there was no whole answer. For the app log: an address or a text of the error would say too much there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The name of the host can't be looked up.
+    Dns,
+    /// Nobody takes the connection, or the proxy doesn't.
+    Connect,
+    /// No safe connection. A wrong clock and a company that reads along look like this.
+    Tls,
+    /// The connection was there and broke.
+    Broken,
+}
+
+impl Cause {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Dns => "dns",
+            Self::Connect => "connect",
+            Self::Tls => "tls",
+            Self::Broken => "broken",
+        }
+    }
 }
 
 /// `heard` is there when an answer had begun.
@@ -88,13 +115,15 @@ impl Http {
         let response = question.send().await.map_err(|error| Broken { trouble: trouble(&error), heard: None })?;
         let heard = heard(&response);
         if !wants(heard.status) {
-            return Ok(Reply { heard, body: None });
+            return Ok(Reply { heard, body: None, is_cut: false });
         }
         if !response.status().is_success() {
-            return Ok(Reply { heard, body: read(response, MOST_ERROR_BYTES).await.ok() });
+            let read = read(response, MOST_ERROR_BYTES).await;
+            let is_cut = matches!(read, Err(Trouble::Timeout | Trouble::Cut(_)));
+            return Ok(Reply { heard, body: read.ok(), is_cut });
         }
         match read(response, MOST_BYTES).await {
-            Ok(body) => Ok(Reply { heard, body: Some(body) }),
+            Ok(body) => Ok(Reply { heard, body: Some(body), is_cut: false }),
             Err(trouble) => Err(Broken { trouble, heard: Some(heard) }),
         }
     }
@@ -119,12 +148,36 @@ fn prepare_tls() {
 }
 
 fn trouble(error: &reqwest::Error) -> Trouble {
-    if error.is_timeout() { Trouble::Timeout } else { Trouble::Cut }
+    if error.is_timeout() { Trouble::Timeout } else { Trouble::Cut(cause(error)) }
+}
+
+fn cause(error: &reqwest::Error) -> Cause {
+    if error.is_dns() {
+        Cause::Dns
+    } else if is_tls(error) {
+        Cause::Tls
+    } else if error.is_connect() {
+        Cause::Connect
+    } else {
+        Cause::Broken
+    }
+}
+
+fn is_tls(error: &reqwest::Error) -> bool {
+    std::iter::successors(error.source(), |error| inside(*error)).any(|error| error.is::<rustls::Error>())
+}
+
+/// An error of `io` is only a cover here, and `source` skips what is directly under it.
+fn inside<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'static)> {
+    match error.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+        Some(inner) => Some(inner),
+        None => error.source(),
+    }
 }
 
 fn heard(response: &Response) -> Heard {
     let text = |name: &HeaderName| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
-    Heard { status: response.status().as_u16(), retry_after: text(&RETRY_AFTER), reset: text(&RESET) }
+    Heard { status: response.status().as_u16(), retry_after: text(&RETRY_AFTER), reset: text(&RESET), date: text(&DATE) }
 }
 
 async fn read(mut response: Response, most: usize) -> Result<Vec<u8>, Trouble> {
@@ -133,7 +186,7 @@ async fn read(mut response: Response, most: usize) -> Result<Vec<u8>, Trouble> {
     if length.is_some_and(|length| length > most as u64) {
         return Err(Trouble::Unreadable);
     }
-    // Without a length or chunks, a broken connection looks like the end.
+    // Without a length or chunks, a broken connection looks like the end. Only gzip has an end of its own.
     let end_is_known = length.is_some() || response.headers().contains_key(TRANSFER_ENCODING);
     let mut received = 0;
     while let Some(chunk) = response.chunk().await.map_err(|error| trouble(&error))? {
@@ -142,10 +195,13 @@ async fn read(mut response: Response, most: usize) -> Result<Vec<u8>, Trouble> {
             return Err(Trouble::Unreadable);
         }
     }
-    if received == 0 {
+    if received == 0 && end_is_known {
         return Ok(Vec::new());
     }
-    body.finish().map_err(|_| if end_is_known { Trouble::Unreadable } else { Trouble::Cut })
+    if !end_is_known && (received == 0 || matches!(body, Unpacker::Plain(_))) {
+        return Err(Trouble::Cut(Cause::Broken));
+    }
+    body.finish().map_err(|_| if end_is_known { Trouble::Unreadable } else { Trouble::Cut(Cause::Broken) })
 }
 
 /// Takes no more than `most`.
@@ -208,5 +264,18 @@ mod tests {
     fn the_header_with_the_token_does_not_print_it() {
         let bearer = Bearer::new(Host::SupabaseApi, &"made_up".to_owned().into()).unwrap();
         assert_eq!(format!("{:?}", bearer.value), "Sensitive");
+    }
+
+    #[test]
+    fn unpacking_stops_at_the_limit_and_not_after_it() {
+        const MOST: usize = 1000;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(&vec![0; 16 * 1024 * 1024]).unwrap();
+        let bomb = encoder.finish().unwrap();
+        let headers = HeaderMap::from_iter([(CONTENT_ENCODING, HeaderValue::from_static("gzip"))]);
+        let mut body = Unpacker::new(&headers, MOST).unwrap();
+        assert!(body.take(&bomb).is_err());
+        let Unpacker::Gzip(decoder) = body else { panic!() };
+        assert!(decoder.get_ref().bytes.capacity() <= 2 * MOST);
     }
 }

@@ -20,4 +20,4 @@ pub use clock::{Clock, Moment, SystemClock};
 pub use gate::{Gate, Heard, Keep, NoPass, Pass};
 pub use limits::{Answer, Limits, Owner, Pace, Place, Share, Ticket, UnknownBudget};
 pub use snapshot::{BucketSnapshot, SavedRequest, SavedSlowdown, Snapshot};
-pub use table::{Table, TableError};
+pub use table::{STATUS_PAGES, Table, TableError};

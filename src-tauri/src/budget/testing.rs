@@ -26,6 +26,11 @@ impl FakeClock {
         now.mono_ms += ms;
     }
 
+    /// Somebody sets the clock of the PC, or a Mac slept.
+    pub fn move_wall(&self, ms: i64) {
+        self.now.lock().unwrap().wall_ms += ms;
+    }
+
     pub fn slept(&self) -> Vec<i64> {
         self.slept.lock().unwrap().clone()
     }

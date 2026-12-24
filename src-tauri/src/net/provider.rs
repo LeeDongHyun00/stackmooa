@@ -5,7 +5,7 @@ use secrecy::SecretString;
 use crate::budget::{Owner, Place};
 use crate::contracts::collectors::CollectorAuth;
 
-use super::address::{Host, Refusal};
+use super::address::{Host, Refusal, is_about_project};
 use super::http::Bearer;
 use super::run::{Answer, Call, Failure, Runner};
 
@@ -16,11 +16,11 @@ pub enum Token<'a> {
     Vercel(&'a SecretString),
 }
 
-/// Whose request it is, in our own ids. The limits count by these.
+/// Whose request it is, in our own ids. The limits count by these, so one project always needs the same id.
 #[derive(Debug, Clone, Copy)]
 pub struct Caller<'a> {
     pub connection: &'a str,
-    /// Supabase counts per project. `None` where the question is not about one.
+    /// Supabase counts per project. `None` only where the question is not about one; otherwise it is refused.
     pub project: Option<&'a str>,
 }
 
@@ -32,6 +32,9 @@ impl ProviderClient {
     }
 
     /// Asks, and up to twice more when that can help. Dropping the future ends it.
+    ///
+    /// The first try waits for the budget as long as it takes. After a refusal that can be an hour; `Gate::rest_left_ms` says so
+    /// before. A log question then goes out with the span it was given.
     pub async fn get(&self, call: &Call<'_>, caller: Caller<'_>, token: Token<'_>) -> Result<Answer, Failure> {
         // One host per token. What the file says has to agree with it.
         let (host, auth, secret) = match token {
@@ -40,6 +43,9 @@ impl ProviderClient {
         };
         if Host::of(&call.collector.request) != Some(host) || call.collector.auth != auth {
             return Err(Refusal::WrongHost.into());
+        }
+        if host == Host::SupabaseApi && caller.project.is_none() && is_about_project(&call.collector.request) {
+            return Err(Refusal::NoProject.into());
         }
         let bearer = Bearer::new(host, secret).ok_or(Refusal::BadToken)?;
         let connection = caller.connection.to_owned();

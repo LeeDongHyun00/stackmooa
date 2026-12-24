@@ -87,6 +87,8 @@ impl Source {
 
     fn count(&self, code: &str) -> usize {
         let code: Vec<&str> = code.split(' ').collect();
+        // A typing mistake would count nothing, for ever.
+        assert!(code.iter().all(|word| split(word).eq(&[*word])), "{code:?} is not split into words");
         self.words.windows(code.len()).filter(|part| part.iter().eq(code.iter())).count()
     }
 }
@@ -205,7 +207,10 @@ fn leaves_out_what_only_tests_have_and_nothing_else() {
     for test in ["net/tests.rs", "net/fake.rs", "net/only_get.rs", "budget/tests.rs", "testing.rs"] {
         assert!(!paths.iter().any(|path| path == test), "{test}");
     }
-    assert!(!source("net/mod.rs").has("for_tests"));
+    // The doors to other hosts
+    for source in sources() {
+        assert!(!source.has("for_tests"), "{}", source.path);
+    }
 }
 
 #[test]
@@ -214,7 +219,9 @@ fn only_one_file_talks_to_the_providers() {
         let allowed = [SENDER, UPDATES, ADDRESS].contains(&source.path.as_str());
         assert!(allowed || !source.has("reqwest"), "{} uses reqwest", source.path);
         for &way in OTHER_WAYS {
-            let is_provider_choice = way == "rustls" && source.path == SENDER && source.count("rustls") == 1;
+            // The choice of the crypto module and the type of an error
+            let known = ["rustls : : crypto : : ring : : default_provider ( )", "rustls : : Error"].map(|code| source.count(code)).iter().sum::<usize>();
+            let is_provider_choice = way == "rustls" && source.path == SENDER && source.count("rustls") == known;
             assert!(is_provider_choice || !source.has(way), "{} uses {way}", source.path);
         }
         // This scan would not see code that comes in from elsewhere.
@@ -235,9 +242,9 @@ fn the_build_has_no_way_to_send_anything_but_get() {
     }
     assert_eq!(sender.count(". send ("), 1);
     assert_eq!(sender.count("self . 0 . get ( address . url ( )"), 1);
-    assert_eq!(sender.count("Client : : "), 0, "the count splits at single spaces");
     assert_eq!(sender.count("Client : : builder"), 1);
     assert_eq!(sender.count("Client : : new"), 0);
+    assert_eq!(sender.count(". retry ( retry : : never ( ) )"), 1, "repeats nobody counts");
 }
 
 #[test]
@@ -270,8 +277,6 @@ fn no_setting_and_no_variable_can_change_a_host() {
             // The version of the app is the one thing read, and while building.
             let fine = match (source.path.as_str(), word) {
                 (SENDER, "env") => source.count("env ! ( \" CARGO_PKG_VERSION \" )") == 1 && source.count("env") == 1,
-                // The word in the list of forbidden paths
-                (ADDRESS, "env") => source.count("env") == 1,
                 (ADDRESS, "Url") => source.count("Url : : parse") == 1,
                 _ => !source.has(word),
             };

@@ -31,6 +31,7 @@ fn share_of(id: &str) -> Share {
     match id {
         "supabase.logs.edge" => Share::Pulse,
         "supabase.logs.functions" => Share::Demand,
+        "probe.control" => Share::Look,
         _ => Share::Detail,
     }
 }

@@ -26,9 +26,12 @@ pub enum Share {
     Detail,
     Backfill,
     Demand,
+    /// The look whether the internet is there. In the budget of the status pages one place belongs to it alone.
+    Look,
 }
 
 impl Share {
+    /// The four of the log budget
     pub const ALL: [Self; 4] = [Self::Pulse, Self::Detail, Self::Backfill, Self::Demand];
 
     pub fn name(self) -> &'static str {
@@ -37,6 +40,7 @@ impl Share {
             Self::Detail => "detail",
             Self::Backfill => "backfill",
             Self::Demand => "demand",
+            Self::Look => "look",
         }
     }
 
@@ -140,11 +144,12 @@ impl Bucket {
         self.rest_until_ms = self.rest_until_ms.filter(|until| *until > now_ms);
     }
 
-    /// When the count of `share` (or of everything) falls below `most`. `None`: it is below now.
-    fn full_until(&self, share: Option<Share>, most: usize) -> Option<i64> {
-        let mut counted = self.sent.iter().filter(|sent| share.is_none_or(|share| share == sent.share));
+    /// When the count of the requests of `whose` falls below `most`. `None`: it is below now.
+    fn full_until(&self, whose: impl Fn(Share) -> bool, most: usize) -> Option<i64> {
+        let mut counted = self.sent.iter().filter(|sent| whose(sent.share)).map(|sent| sent.at_ms);
         let too_many = counted.clone().count().checked_sub(most)?;
-        counted.nth(too_many).map(|sent| sent.at_ms.saturating_add(MINUTE_MS))
+        // With `most` at zero there never is a place.
+        Some(counted.nth(too_many).map_or(i64::MAX, |at_ms| at_ms.saturating_add(MINUTE_MS)))
     }
 
     fn waits_before(&self, number: u64, who: impl Fn(Share) -> bool) -> bool {
@@ -158,18 +163,18 @@ impl Bucket {
     /// The share to take the request from, or the earliest time that can be worked out. When somebody stands in front,
     /// that is the next moment, and `Gate` wakes the line whenever it moves.
     fn choose(&self, rule: &Rule, number: u64, share: Share, now_ms: i64) -> Result<Share, i64> {
-        if let Some(until) = self.rest_until_ms.or_else(|| self.full_until(None, rule.cap)) {
+        if let Some(until) = self.rest_until_ms.or_else(|| self.full_until(|_| true, rule.cap)) {
             return Err(until);
         }
         let next = now_ms.saturating_add(1);
         match &rule.shares {
             Some(shares) => self.choose_shared(shares, number, share, next),
-            None => self.choose_unshared(rule.cap, number, share, next),
+            None => self.choose_unshared(rule, number, share, next),
         }
     }
 
     fn choose_shared(&self, shares: &BTreeMap<Share, usize>, number: u64, share: Share, next: i64) -> Result<Share, i64> {
-        let full = |share: Share| self.full_until(Some(share), shares.get(&share).copied().unwrap_or(0));
+        let full = |share: Share| self.full_until(|other| other == share, shares.get(&share).copied().unwrap_or(0));
         if self.waits_before(number, |other| other == share) {
             let own = full(share).unwrap_or(next);
             return Err(if share.may_borrow() { own.min(full(Share::Backfill).unwrap_or(next)) } else { own });
@@ -189,13 +194,20 @@ impl Bucket {
         }
     }
 
-    fn choose_unshared(&self, cap: usize, number: u64, share: Share, next: i64) -> Result<Share, i64> {
-        let ordinary = |other: Share| other != Share::Backfill;
+    fn choose_unshared(&self, rule: &Rule, number: u64, share: Share, next: i64) -> Result<Share, i64> {
+        // It never stands behind the others: it needs its place now or not at all.
+        if share == Share::Look {
+            return Ok(share);
+        }
+        if let Some(until) = self.full_until(|other| other != Share::Look, rule.cap - rule.kept) {
+            return Err(until);
+        }
+        let ordinary = |other: Share| !matches!(other, Share::Backfill | Share::Look);
         if ordinary(share) {
             return if self.waits_before(number, ordinary) { Err(next) } else { Ok(share) };
         }
         // Half stays free for ordinary requests that come a moment later.
-        if let Some(until) = self.full_until(Some(share), (cap / 2).max(1)) {
+        if let Some(until) = self.full_until(|other| other == share, (rule.cap / 2).max(1)) {
             return Err(until);
         }
         let in_front = self.waits(ordinary) || self.waits_before(number, |other| other == share);
@@ -263,7 +275,8 @@ impl Limits {
         }
     }
 
-    /// Takes in the status of an answer to a request that went out at `sent_ms`.
+    /// Takes in the status of an answer to a request that went out at `sent_ms`. The wall clock in `now` is only compared with
+    /// the times the provider gives, so it is best the provider's own.
     pub fn answered(&mut self, place: &Place, status: u16, sent_ms: i64, retry_after: Option<&str>, reset: Option<&str>, now: Moment) {
         let Some(rule) = self.table.rule(&place.budget) else { return };
         let bucket = self.buckets.entry(place.clone()).or_default();

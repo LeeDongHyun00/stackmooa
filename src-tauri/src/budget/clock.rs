@@ -23,6 +23,7 @@ pub trait Clock: Send + Sync {
 /// The clock of this PC, and the only place in `budget` and `net` that reads one.
 ///
 /// On macOS the monotonic clock stands still while the PC sleeps. Requests then count longer than they have to, never shorter.
+/// Whatever has to grow old in time looks at both clocks, as `net/internet.rs` does.
 pub struct SystemClock {
     started: Instant,
 }

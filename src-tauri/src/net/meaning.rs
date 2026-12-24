@@ -10,7 +10,7 @@ const LONGEST_NAME: usize = 64;
 
 /// Only these bodies are ever read. All others are dropped with the connection.
 pub fn wants_body(collector: &Collector, status: u16) -> bool {
-    is_success(status) || status == 403 || body_rules(collector, status).next().is_some()
+    is_success(status) || status == 403 || depends_on_body(collector, status)
 }
 
 pub fn is_success(status: u16) -> bool {
@@ -27,13 +27,22 @@ pub fn reason(collector: &Collector, status: u16, body: Option<&[u8]>, with_toke
     if with_token && status == 401 {
         return StatusReason::TokenInvalid;
     }
-    let from_body = body.and_then(|body| serde_json::from_slice::<Value>(body).ok()).and_then(|body| {
-        let rule = body_rules(collector, status).find(|(field, _)| at(&body, field) == Some(&Value::Bool(true)));
-        rule.map(|(_, reason)| reason)
-    });
     let listed = || collector.on_status.as_ref().and_then(|table| table.get(&status.to_string()).copied());
     let unlisted = if with_token && status == 404 { StatusReason::MissingPermission } else { StatusReason::ProviderError };
-    from_body.or_else(listed).unwrap_or(unlisted)
+    body.and_then(|body| from_body(collector, status, body)).or_else(listed).unwrap_or(unlisted)
+}
+
+/// What `onBody` of the file says about this answer. A success can hold a refusal too.
+pub fn from_body(collector: &Collector, status: u16, body: &[u8]) -> Option<StatusReason> {
+    let mut rules = body_rules(collector, status).peekable();
+    rules.peek()?;
+    let body = serde_json::from_slice::<Value>(body).ok()?;
+    rules.find(|(field, _)| at(&body, field) == Some(&Value::Bool(true))).map(|(_, reason)| reason)
+}
+
+/// The body of this status could change its meaning.
+pub fn depends_on_body(collector: &Collector, status: u16) -> bool {
+    body_rules(collector, status).next().is_some()
 }
 
 fn body_rules(collector: &Collector, status: u16) -> impl Iterator<Item = (&str, StatusReason)> {

@@ -11,7 +11,7 @@ use secrecy::SecretString;
 use tauri::async_runtime::block_on;
 
 use crate::budget::testing::{FakeClock, START_MS};
-use crate::budget::{Clock, Gate, Limits, Owner, Place, Share, Table};
+use crate::budget::{Clock, Gate, Limits, Owner, Pace, Place, Share, Table};
 use crate::contracts::collectors::{Collector, CollectorAuth, CollectorFile, CollectorRequest, HostRef};
 use crate::contracts::common::StatusReason;
 
@@ -19,6 +19,9 @@ use super::address::Address;
 use super::fake::{Reply, Seen, Server, mute, nobody, reply};
 use super::http::{MOST_BYTES, MOST_ERROR_BYTES};
 use super::*;
+
+mod app_log;
+mod offline;
 
 const TOKEN: &str = "sbp_made_up_for_tests_0123456789";
 const REF: &str = "abcdefghijklmnopqrst";
@@ -67,10 +70,15 @@ struct Setup {
 impl Setup {
     /// Both providers and both status pages at the given addresses
     fn at(provider: &str, supabase_page: &str, vercel_page: &str) -> Self {
+        Self::with([provider, provider, supabase_page, vercel_page])
+    }
+
+    /// Supabase, Vercel and their pages
+    fn with(bases: [&str; 4]) -> Self {
         let clock = Arc::new(FakeClock::new());
         let limits = Limits::new(Table::built_in().unwrap());
         let gate = Arc::new(Gate::new(limits, Arc::clone(&clock) as Arc<dyn Clock>, Box::new(|_| {})));
-        let bases = Bases::for_tests([provider, provider, supabase_page, vercel_page]);
+        let bases = Bases::for_tests(bases);
         let net = Net::for_tests(Arc::clone(&gate), Arc::new(|| 0.5), bases);
         Self { net, clock, gate, token: TOKEN.to_owned().into(), values: values(), next_run_ms: None }
     }
@@ -276,10 +284,19 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         "/v1/projects/x/config/auth",
         "/v1/projects/x/pgsodium",
         "/v9/x/env.json",
+        // These name no secret and answer with one.
+        "/v1/branches/{ref}",
+        "/v1/projects/{ref}/database/password",
+        "/v1/projects/{ref}/analytics/log-drains",
+        "/v1/projects/{ref}/{organization}",
+        "/v1/edge-config/x/tokens",
+        "/v1/{somethingElse}",
+        // Allowed, but on another host
+        "/v10/projects",
+        "/api/v2/incidents.json",
     ] {
         assert_eq!(with_path(path), Refusal::WrongPath, "{path}");
     }
-    assert_eq!(with_path("/v1/{somethingElse}"), Refusal::MissingValue("somethingElse".to_owned()));
     let wrong = [
         ("ref", "../../v1/projects"),
         ("ref", "ABCDEFGHIJKLMNOPQRST"),
@@ -293,6 +310,7 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         ("projectId", "a%2fb"),
         ("deploymentId", "ä"),
         ("organization", "a b"),
+        ("organization", &"a".repeat(129)),
     ];
     for (name, value) in wrong {
         let place = format!("{{{name}}}");
@@ -300,8 +318,46 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         setup.values = values();
         setup.values.insert(name.to_owned(), value.to_owned());
         assert_eq!(refused(setup.ask(&using)), Refusal::BadValue(name.to_owned()), "{name} {value}");
+        setup.values.remove(name);
+        assert_eq!(refused(setup.ask(&using)), Refusal::MissingValue(name.to_owned()));
     }
     assert_eq!(server.count(), 0);
+    setup.values.insert("organization".to_owned(), "a".repeat(128));
+    setup.ask(&collector("supabase.organization")).unwrap();
+}
+
+/// Whoever adds a path to a collector file has to add it to the list too, and to think about what it answers.
+#[test]
+fn the_allowed_paths_are_exactly_those_of_the_collector_files() {
+    let asked = collectors().into_iter().filter_map(|collector| match &collector.request {
+        CollectorRequest::Http { path, .. } => Some((address::Host::of(&collector.request).unwrap(), path.clone())),
+        _ => None,
+    });
+    let sorted = |paths: Vec<(address::Host, String)>| {
+        let mut paths: Vec<_> = paths.into_iter().map(|(host, path)| format!("{host:?} {path}")).collect();
+        paths.sort();
+        paths
+    };
+    let mut asked = sorted(asked.collect());
+    asked.dedup();
+    assert_eq!(sorted(address::PATHS.iter().map(|(host, path)| (*host, (*path).to_owned())).collect()), asked);
+}
+
+#[test]
+fn a_question_about_a_project_names_the_project() {
+    let server = Server::answering(200, "{}");
+    let setup = Setup::online(&server);
+    let ask = |id: &str| {
+        let collector = collector(id);
+        block_on(setup.net.provider.get(&setup.call(&collector), Caller { connection: "c1", project: None }, setup.token_for(&collector)))
+    };
+    for id in ["supabase.project", "supabase.health", "supabase.logs.edge"] {
+        assert_eq!(refused(ask(id)), Refusal::NoProject, "{id}");
+    }
+    assert_eq!(server.count(), 0);
+    for id in ["supabase.projects", "supabase.organization", "vercel.project"] {
+        ask(id).unwrap();
+    }
 }
 
 #[test]
@@ -370,7 +426,7 @@ fn a_certificate_nobody_vouches_for_ends_the_connection() {
     });
     let page = Address::status_page(&Bases::for_tests([&url; 4]), address::Host::SupabaseStatus).unwrap();
     let broken = block_on(http.get(&page, None, Duration::from_secs(10), |_| true)).err().unwrap();
-    assert_eq!(broken.trouble, http::Trouble::Cut);
+    assert_eq!(broken.trouble, http::Trouble::Cut(http::Cause::Tls));
     let error = server.join().unwrap().unwrap_err();
     assert!(error.contains("alert"), "{error}");
 }
@@ -410,6 +466,16 @@ fn a_401_is_about_the_token_whatever_the_file_says() {
     assert_eq!(Setup::online(&Server::answering(401, "")).fail(&changed).reason, StatusReason::TokenInvalid);
     changed.on_status = None;
     assert_eq!(Setup::online(&Server::answering(401, "")).fail(&changed).reason, StatusReason::TokenInvalid);
+}
+
+#[test]
+fn a_success_can_hold_a_refusal() {
+    let mut changed = collector("vercel.projects");
+    changed.on_body.as_mut().unwrap()[0].status = "200".to_owned();
+    let ask = |body: &str| Setup::online(&Server::answering(200, body)).ask(&changed);
+    let failed = failed(ask(r#"{"error":{"invalidToken":true}}"#));
+    assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::TokenInvalid, Some(200), 1));
+    assert_eq!(ask(r#"{"error":{"invalidToken":false}}"#).unwrap().status, 200);
 }
 
 #[test]
@@ -481,9 +547,7 @@ fn unpacks_an_answer_made_of_several_packed_parts() {
 fn an_error_keeps_its_status_when_its_body_cannot_be_read() {
     let huge = format!(r#"{{"error":{{"invalidToken":true}},"rest":"{}"}}"#, "x".repeat(MOST_ERROR_BYTES));
     let packed = gzip(huge.as_bytes());
-    let answers: [Box<dyn Fn() -> Reply + Send + Sync>; 5] = [
-        Box::new(|| Reply::Raw(b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec())),
-        Box::new(|| Reply::Stalls(b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec())),
+    let answers: [Box<dyn Fn() -> Reply + Send + Sync>; 3] = [
         Box::new(|| reply(403, &[("content-encoding", "br")], b"xyz")),
         Box::new(move || reply(403, &[], huge.as_bytes())),
         Box::new(move || reply(403, &[("content-encoding", "gzip")], &packed)),
@@ -529,6 +593,10 @@ fn a_cut_answer_is_repeated_and_then_the_providers_fault() {
     let cuts = [
         b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nhalf".to_vec(),
         b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nhalf\r\n".to_vec(),
+        // Nobody knows whether this is all of it.
+        b"HTTP/1.1 200 OK\r\n\r\nhalf".to_vec(),
+        b"HTTP/1.1 200 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\r\n".to_vec(),
         [b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\r\n".as_slice(), &packed[..20]].concat(),
         b"HTTP/1.1 200".to_vec(),
     ];
@@ -538,6 +606,20 @@ fn a_cut_answer_is_repeated_and_then_the_providers_fault() {
         let failed = Setup::online(&server).fail(&collector("supabase.projects"));
         assert_eq!((failed.reason, failed.tries), (StatusReason::ProviderError, 3), "{text}");
         assert_eq!(server.count(), 3);
+    }
+}
+
+#[test]
+fn an_answer_without_a_length_is_whole_when_its_end_can_be_seen() {
+    let whole = [b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\r\n".as_slice(), &gzip(b"hello")].concat();
+    let ask = |bytes: Vec<u8>| Setup::online(&Server::start(move |_, _| Reply::Raw(bytes.clone()))).ask(&collector("supabase.projects")).unwrap();
+    assert_eq!(ask(whole).body, b"hello");
+    for empty in [
+        "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 204 No Content\r\n\r\n",
+    ] {
+        assert_eq!(ask(empty.as_bytes().to_vec()).body, b"", "{empty}");
     }
 }
 
@@ -560,6 +642,38 @@ fn the_body_of_other_statuses_is_never_read() {
     let server = Server::start(|_, _| Reply::Stalls(b"HTTP/1.1 404 X\r\ncontent-length: 100\r\n\r\nhalf".to_vec()));
     let failed = Setup::online(&server).fail(&hurried());
     assert_eq!((failed.reason, failed.tries), (StatusReason::MissingPermission, 1));
+}
+
+#[test]
+fn a_refusal_that_breaks_off_is_asked_again_and_then_claims_no_more_than_it_knows() {
+    const HALF: &[u8] = b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf";
+    let breaks: [fn() -> Reply; 2] = [|| Reply::Raw(HALF.to_vec()), || Reply::Stalls(HALF.to_vec())];
+    for answer in breaks {
+        // The body of Vercel could have been about the token. For Supabase a 403 is always about a permission.
+        for (id, reason) in [("vercel.projects", StatusReason::ProviderError), ("supabase.projects", StatusReason::MissingPermission)] {
+            let failed = Setup::online(&Server::start(move |_, _| answer())).fail(&Collector { timeout_sec: 1, ..collector(id) });
+            assert_eq!((failed.reason, failed.status, failed.tries), (reason, Some(403), 3), "{id}");
+        }
+    }
+    let server = Server::start(|number, _| if number == 0 { Reply::Raw(HALF.to_vec()) } else { reply(403, &[], br#"{"error":{"invalidToken":true}}"#) });
+    let failed = Setup::online(&server).fail(&collector("vercel.projects"));
+    assert_eq!((failed.reason, failed.tries), (StatusReason::TokenInvalid, 2));
+}
+
+/// The status of such an answer still counts for the limits.
+#[test]
+fn a_success_that_breaks_off_ends_the_hourly_pace() {
+    let server =
+        Server::start(|number, _| if number == 0 { reply(402, &[], b"") } else { Reply::Raw(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nhalf".to_vec()) });
+    let mut setup = Setup::online(&server);
+    setup.next_run_ms = Some(0);
+    let edge = collector("supabase.logs.edge");
+    let place = Place { budget: edge.budget.clone(), owner: Owner::Project { connection: "c1".to_owned(), project: "p1".to_owned() } };
+    setup.fail(&edge);
+    assert_eq!(setup.gate.pace(&place), Pace::Hourly);
+    setup.clock.advance(60_000);
+    setup.fail(&edge);
+    assert_eq!(setup.gate.pace(&place), Pace::Times(1));
 }
 
 // ── Repeats ──────────────────────────────────────────────
@@ -609,18 +723,40 @@ fn drops_a_repeat_that_would_run_into_the_next_regular_run() {
 
 #[test]
 fn every_try_takes_from_the_budget_and_waits_for_it() {
-    let server = Server::start(|_, _| reply(503, &[("retry-after", "30")], b""));
+    let server = Server::answering(503, "");
     let status = collector("status.supabase");
-    // The budget has two places a minute, so the third try waits for the first to be a minute old.
+    // One place a minute is for the collectors of the pages, so the second try waits for the first to be a minute old. There is
+    // no third one: the other collectors want their place too.
     let page = Setup::at(&mute().url, &server.url, &server.url);
     let result = failed(block_on(page.net.status_pages.get(&page.call(&status))));
-    assert_eq!((result.tries, server.count()), (3, 3));
-    assert!(page.clock.now().mono_ms >= 60_000);
-    // With the next regular run before that, the third try is dropped.
+    assert_eq!((result.tries, server.count()), (2, 2));
+    assert_eq!(page.clock.now().mono_ms, 60_000);
+    // With the next regular run before that, the second try is dropped.
     let call = Call { next_run_ms: Some(30_000), ..page.call(&status) };
     let page = Setup::at(&mute().url, &server.url, &server.url);
-    assert_eq!(failed(block_on(page.net.status_pages.get(&call))).tries, 2);
+    assert_eq!(failed(block_on(page.net.status_pages.get(&call))).tries, 1);
     assert!(page.clock.now().mono_ms < 30_000);
+}
+
+#[test]
+fn a_repeat_waits_as_long_as_the_provider_says_and_not_shorter_than_usual() {
+    for (after, slept) in [("1", vec![2000, 8000]), ("30", vec![30_000, 30_000]), ("60", vec![60_000, 60_000]), ("61", vec![]), ("soon", vec![2000, 8000])] {
+        let server = Server::start(move |_, _| reply(503, &[("retry-after", after)], b""));
+        let setup = Setup::online(&server);
+        assert_eq!(setup.fail(&collector("supabase.projects")).tries, slept.len() + 1, "{after}");
+        assert_eq!(setup.clock.slept(), slept, "{after}");
+    }
+}
+
+#[test]
+fn a_reset_time_is_compared_with_the_clock_of_the_provider() {
+    // The clock of the PC is an hour slow. Without the date this would be a rest of an hour.
+    let reset = ((START_MS + HOUR_MS) / 1000 + 20).to_string();
+    let server = Server::start(move |_, _| reply(429, &[("date", "Thu, 24 Dec 2026 01:00:00 GMT"), ("x-ratelimit-reset", &reset)], b""));
+    let setup = Setup::online(&server);
+    setup.fail(&collector("vercel.projects"));
+    let place = Place { budget: "vercel.default".to_owned(), owner: Owner::Connection("c1".to_owned()) };
+    assert_eq!(setup.gate.rest_left_ms(&place), 20_000);
 }
 
 #[test]
@@ -659,123 +795,6 @@ fn an_unknown_budget_is_refused() {
     let changed = Collector { budget: "nobody.knows".to_owned(), ..collector("supabase.projects") };
     assert!(matches!(refused(Setup::online(&server).ask(&changed)), Refusal::NoPass(_)));
     assert_eq!(server.count(), 0);
-}
-
-// ── Is it my internet? ───────────────────────────────────
-
-#[test]
-fn says_whose_fault_it_is_when_nobody_answers() {
-    let page = Server::answering(500, "");
-    for (provider, supabase, vercel, reason) in [
-        (mute().url, page.url.clone(), mute().url, StatusReason::ProviderError),
-        (mute().url, mute().url, page.url.clone(), StatusReason::ProviderError),
-        (nobody(), mute().url, mute().url, StatusReason::NetworkDown),
-    ] {
-        let failed = Setup::at(&provider, &supabase, &vercel).fail(&collector("supabase.projects"));
-        assert_eq!((failed.reason, failed.status, failed.tries), (reason, None, 3));
-    }
-    for seen in page.seen() {
-        assert_eq!((seen.method.as_str(), authorization(&seen)), ("GET", None));
-        assert!(!seen.raw.contains(TOKEN));
-    }
-}
-
-#[test]
-fn a_timeout_stays_a_timeout_when_the_internet_works() {
-    let silent = Server::start(|_, _| Reply::Stalls(Vec::new()));
-    let (page, mute) = (Server::answering(200, ""), mute());
-    for (page, reason) in [(&page.url, StatusReason::Timeout), (&mute.url, StatusReason::NetworkDown)] {
-        let mut setup = Setup::at(&silent.url, page, page);
-        setup.next_run_ms = Some(0);
-        assert_eq!(setup.fail(&hurried()).reason, reason);
-    }
-}
-
-#[test]
-fn any_answer_proves_that_the_internet_works() {
-    // The first try gets an answer, the others don't. Nobody has to ask the status pages.
-    let server = Server::start(|number, _| if number == 0 { reply(500, &[], b"") } else { Reply::Raw(Vec::new()) });
-    let page = Server::answering(200, "");
-    let failed = Setup::at(&server.url, &page.url, &page.url).fail(&collector("supabase.projects"));
-    assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, None, 3));
-    assert_eq!(page.count(), 0);
-}
-
-#[test]
-fn asks_the_status_pages_once_a_minute_at_most() {
-    let page = Server::answering(200, "");
-    let mut setup = Setup::at(&mute().url, &page.url, &page.url);
-    setup.next_run_ms = Some(0);
-    let projects = collector("supabase.projects");
-    let ask = |advance_ms| {
-        setup.clock.advance(advance_ms);
-        assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
-        page.count()
-    };
-    assert_eq!([ask(0), ask(0), ask(59_999), ask(1)], [1, 1, 1, 2]);
-}
-
-#[test]
-fn claims_nothing_when_the_status_pages_cannot_be_asked() {
-    let mut setup = Setup::at(&mute().url, &mute().url, &mute().url);
-    setup.next_run_ms = Some(0);
-    let place = Place { budget: "status_pages".to_owned(), owner: Owner::App };
-    let projects = collector("supabase.projects");
-    // One place is left, so only one page can be asked.
-    setup.gate.try_pass(&place, Share::Demand).unwrap();
-    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
-    // Not knowing isn't remembered.
-    setup.clock.advance(60_000);
-    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
-}
-
-#[test]
-fn knows_that_the_internet_is_gone_when_the_status_collectors_used_up_the_budget() {
-    let mut setup = Setup::at(&mute().url, &mute().url, &mute().url);
-    setup.next_run_ms = Some(0);
-    let page = |id| {
-        let collector = collector(id);
-        failed(block_on(setup.net.status_pages.get(&setup.call(&collector)))).reason
-    };
-    // The first one asks the other page itself, which takes the second place of this minute.
-    assert_eq!(page("status.supabase"), StatusReason::NetworkDown);
-    assert_eq!(setup.fail(&collector("supabase.projects")).reason, StatusReason::NetworkDown);
-    // Old silence doesn't count.
-    setup.clock.advance(60_000);
-    let place = Place { budget: "status_pages".to_owned(), owner: Owner::App };
-    setup.gate.try_pass(&place, Share::Demand).unwrap();
-    setup.gate.try_pass(&place, Share::Demand).unwrap();
-    assert_eq!(setup.fail(&collector("supabase.projects")).reason, StatusReason::ProviderError);
-}
-
-#[test]
-fn an_answer_from_anywhere_ends_the_silence() {
-    let server = Server::start(|number, _| if number == 1 { reply(404, &[], b"") } else { Reply::Raw(Vec::new()) });
-    let mut setup = Setup::at(&server.url, &mute().url, &mute().url);
-    setup.next_run_ms = Some(0);
-    let projects = collector("supabase.projects");
-    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
-    assert_eq!(setup.fail(&projects).reason, StatusReason::MissingPermission);
-    // The budget of the pages is used up, so nobody knows whether it is gone again.
-    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
-}
-
-#[test]
-fn an_earlier_answer_of_a_provider_does_not_hide_a_lost_connection() {
-    let server = Server::start(|number, _| if number == 0 { reply(200, &[], b"") } else { Reply::Raw(Vec::new()) });
-    let mut setup = Setup::at(&server.url, &mute().url, &mute().url);
-    setup.next_run_ms = Some(0);
-    let projects = collector("supabase.projects");
-    setup.ask(&projects).unwrap();
-    assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
-}
-
-#[test]
-fn the_internet_check_agrees_with_the_collector_file() {
-    let control = collector("probe.control");
-    assert_eq!(control.budget, internet::BUDGET);
-    assert_eq!(Duration::from_secs(u64::from(control.timeout_sec)), internet::TIME);
-    assert_eq!(control.auth, CollectorAuth::None);
 }
 
 // ── What nobody gets to see ──────────────────────────────

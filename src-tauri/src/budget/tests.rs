@@ -174,6 +174,31 @@ fn without_shares_the_backfill_leaves_half_for_requests_that_come_later() {
 }
 
 #[test]
+fn one_place_of_the_status_pages_is_kept_for_the_look() {
+    let pages = place(STATUS_PAGES);
+    for share in [Share::Detail, Share::Pulse, Share::Demand, Share::Backfill] {
+        let mut limits = limits();
+        assert_eq!(count(&mut limits, &pages, share, 0), 1, "{share:?}");
+        // Somebody stands in line and doesn't keep the look from going.
+        let waiting = limits.join(&pages, share).unwrap();
+        assert_eq!(limits.ask(&waiting, 1), Answer::Wait { until_ms: MINUTE });
+        assert_eq!(count(&mut limits, &pages, Share::Look, 1), 1, "{share:?}");
+    }
+    // The cap counts for the look too, and what it took is gone for the others.
+    let mut limits = limits();
+    assert_eq!(count(&mut limits, &pages, Share::Look, 0), 2);
+    assert_eq!(count(&mut limits, &pages, Share::Detail, 0), 0);
+    assert_eq!(count(&mut limits, &pages, Share::Detail, MINUTE), 1);
+}
+
+#[test]
+fn a_share_nobody_gave_a_place_never_goes() {
+    let mut limits = limits();
+    let look = limits.join(&logs(), Share::Look).unwrap();
+    assert_eq!(limits.ask(&look, 0), Answer::Wait { until_ms: i64::MAX });
+}
+
+#[test]
 fn whoever_came_first_goes_first_and_leaving_makes_room() {
     let mut limits = limits();
     for place in [place("supabase.usage"), logs()] {
@@ -384,6 +409,18 @@ fn a_snapshot_with_absurd_values_is_survived() {
 }
 
 #[test]
+fn saved_slowdowns_and_requests_are_put_in_order() {
+    let usage = place("supabase.usage");
+    let sent = [40_000, 10_000, 30_000, 20_000].map(|ms| SavedRequest { at_ms: START_MS + ms, share: Share::Detail }).to_vec();
+    let slowdown = Some(SavedSlowdown { steps: 255, last_refusal_ms: START_MS });
+    let snapshot = Snapshot { buckets: vec![BucketSnapshot { place: usage.clone(), sent, rest_until_ms: None, slowdown, hourly: false }] };
+    let mut limits = Limits::restore(Table::built_in().unwrap(), &snapshot, at(50_000));
+    assert_eq!(limits.pace(&usage, 50_000), Pace::Times(8), "never more than eight times");
+    let ticket = limits.join(&usage, Share::Detail).unwrap();
+    assert_eq!(limits.ask(&ticket, 50_000), Answer::Wait { until_ms: 70_000 }, "the oldest makes room first");
+}
+
+#[test]
 fn moving_the_wall_clock_changes_nothing_while_the_app_runs() {
     let mut limits = limits();
     let usage = place("supabase.usage");
@@ -450,6 +487,53 @@ fn the_gate_hands_out_a_snapshot_when_a_rest_begins_and_not_for_every_answer() {
     assert_eq!(kept.lock().unwrap().len(), 1);
     gate.heard(&logs(), pass, &heard(429));
     assert_eq!(kept.lock().unwrap()[1].buckets[0].rest_until_ms, Some(START_MS + MINUTE));
+}
+
+#[test]
+fn a_moved_clock_brings_a_new_snapshot_so_that_a_restart_gives_nothing_away() {
+    for moved in [2 * HOUR, -2 * HOUR] {
+        let (gate, clock, kept) = gate();
+        let usage = place("supabase.usage");
+        for _ in 0..4 {
+            gate.try_pass(&usage, Share::Detail).unwrap();
+        }
+        clock.advance(1000);
+        clock.move_wall(1000);
+        gate.check_clock();
+        assert_eq!(kept.lock().unwrap().len(), 4, "a second is no move");
+        clock.move_wall(moved);
+        gate.check_clock();
+        gate.check_clock();
+        assert_eq!(kept.lock().unwrap().len(), 5, "once per move");
+        let newest = kept.lock().unwrap().last().unwrap().clone();
+        let mut back = Limits::restore(Table::built_in().unwrap(), &newest, Moment { mono_ms: 0, ..clock.now() });
+        assert_eq!(count(&mut back, &usage, Share::Detail, MINUTE - 1001), 0);
+        assert_eq!(count(&mut back, &usage, Share::Detail, MINUTE - 1000), 4);
+        // A request that has to wait looks as well.
+        clock.move_wall(moved);
+        assert_eq!(gate.try_pass(&usage, Share::Detail), Err(NoPass::TooLate));
+        assert_eq!(kept.lock().unwrap().len(), 6);
+    }
+}
+
+#[test]
+fn the_clock_of_this_pc_runs_as_fast_as_time_does() {
+    use std::time::{Duration, Instant, SystemTime};
+    let clock = SystemClock::new();
+    let wall = || i64::try_from(SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap();
+    let (began, wall_before) = (Instant::now(), wall());
+    let first = clock.now();
+    assert!((wall_before..=wall()).contains(&first.wall_ms), "UTC in milliseconds");
+    block_on(async { clock.sleep(60).await });
+    let slept = began.elapsed();
+    let inner = Instant::now();
+    std::thread::sleep(Duration::from_millis(60));
+    let least = i64::try_from(inner.elapsed().as_millis()).unwrap() + 60;
+    let second = clock.now();
+    let most = i64::try_from(began.elapsed().as_millis()).unwrap() + 1;
+    assert!(slept >= Duration::from_millis(60), "{slept:?}");
+    // One millisecond for rounding
+    assert!((least - 1..=most).contains(&(second.mono_ms - first.mono_ms)), "{first:?} {second:?} {least} {most}");
 }
 
 #[test]
@@ -532,6 +616,36 @@ fn whoever_leaves_the_line_wakes_the_others() {
         let woken = tokio::time::timeout(std::time::Duration::from_secs(5), behind).await;
         assert!(woken.is_ok_and(|pass| pass.is_ok()));
     });
+}
+
+#[test]
+fn a_refusal_wakes_those_who_wait_in_vain() {
+    let gate = Gate::new(limits(), Arc::new(StillClock(FakeClock::new())), Box::new(|_| ()));
+    let usage = place("supabase.usage");
+    block_on(async {
+        let mut last = None;
+        for _ in 0..4 {
+            last = Some(gate.pass(&usage, Share::Detail, None).await.unwrap());
+        }
+        // In time now, but not after a rest of ten minutes.
+        let mut waiting = Box::pin(gate.pass(&usage, Share::Detail, Some(2 * MINUTE)));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(20), waiting.as_mut()).await.is_err());
+        gate.heard(&usage, last.unwrap(), &Heard { retry_after: Some("600".to_owned()), ..heard(429) });
+        let told = tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await;
+        assert_eq!(told.unwrap(), Err(NoPass::TooLate));
+    });
+}
+
+#[test]
+fn whoever_stands_behind_somebody_does_not_ask_without_a_pause() {
+    let (gate, clock, _) = gate();
+    let usage = place("supabase.usage");
+    let in_front = gate.stand_for_tests(&usage);
+    block_on(async {
+        assert_eq!(gate.pass(&usage, Share::Detail, Some(1000)).await, Err(NoPass::TooLate));
+    });
+    assert_eq!(clock.slept(), [250; 4]);
+    drop(in_front);
 }
 
 #[test]

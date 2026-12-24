@@ -9,19 +9,29 @@ use tokio::sync::Notify;
 
 use super::clock::{Clock, Moment};
 use super::limits::{Answer, Limits, Pace, Place, Share, Ticket, UnknownBudget};
+use super::rest;
 use super::snapshot::Snapshot;
 
 /// Gets the newest snapshot before every request and after every refusal, always in order. It should be quick: the line
-/// stands still meanwhile. Whatever goes wrong while keeping it stays with the caller; the app goes on watching.
+/// stands still meanwhile, and calling the gate from inside would wait for itself for ever. Whatever goes wrong while keeping
+/// it stays with the caller; the app goes on watching.
 pub type Keep = Box<dyn Fn(&Snapshot) + Send + Sync>;
 
 const LOOK_AGAIN_MS: i64 = 250;
+/// The two clocks never run exactly alike. More than this, and somebody moved the wall clock or the PC slept.
+const MOVED_MS: u64 = 1000;
 
 pub struct Gate {
-    limits: Mutex<Limits>,
+    held: Mutex<Held>,
     clock: Arc<dyn Clock>,
     keep: Keep,
     moved: Notify,
+}
+
+struct Held {
+    limits: Limits,
+    /// How far apart the two clocks were at the newest snapshot
+    apart_ms: i64,
 }
 
 /// One request may go out, now.
@@ -44,11 +54,25 @@ pub struct Heard {
     pub status: u16,
     pub retry_after: Option<String>,
     pub reset: Option<String>,
+    /// The clock of the provider. The one of this PC can be wrong.
+    pub date: Option<String>,
+}
+
+impl Heard {
+    /// How long the provider wants to be left alone, if it says so
+    pub fn retry_after_ms(&self, wall_ms: i64) -> Option<i64> {
+        rest::told_ms(self.retry_after.as_deref()?, self.provider_ms(wall_ms))
+    }
+
+    fn provider_ms(&self, wall_ms: i64) -> i64 {
+        self.date.as_deref().and_then(rest::date_ms).unwrap_or(wall_ms)
+    }
 }
 
 impl Gate {
     pub fn new(limits: Limits, clock: Arc<dyn Clock>, keep: Keep) -> Self {
-        Self { limits: Mutex::new(limits), clock, keep, moved: Notify::new() }
+        let held = Mutex::new(Held { limits, apart_ms: apart_ms(clock.now()) });
+        Self { held, clock, keep, moved: Notify::new() }
     }
 
     pub fn clock(&self) -> &dyn Clock {
@@ -60,9 +84,8 @@ impl Gate {
     pub async fn pass(&self, place: &Place, share: Share, before_ms: Option<i64>) -> Result<Pass, NoPass> {
         let spot = self.stand(place, share)?;
         loop {
-            // Listening starts before asking, so a move in between isn't missed.
-            let mut moved = pin!(self.moved.notified());
-            moved.as_mut().enable();
+            // Listening starts here, before asking, so a move in between isn't missed.
+            let moved = self.moved.notified();
             let until_ms = match self.ask(&spot, before_ms) {
                 Ok(pass) => return Ok(pass),
                 Err(until_ms) => until_ms,
@@ -86,54 +109,85 @@ impl Gate {
 
     /// Takes in what the provider answered to the request of `pass`.
     pub fn heard(&self, place: &Place, pass: Pass, heard: &Heard) {
-        let mut limits = self.lock();
+        let mut held = self.lock();
         let now = self.clock.now();
-        let before = limits.snapshot(now);
-        limits.answered(place, heard.status, pass.at.mono_ms, heard.retry_after.as_deref(), heard.reset.as_deref(), now);
-        let after = limits.snapshot(now);
-        if before != after {
-            (self.keep)(&after);
+        let before = held.limits.snapshot(now);
+        let told = Moment { wall_ms: heard.provider_ms(now.wall_ms), ..now };
+        held.limits.answered(place, heard.status, pass.at.mono_ms, heard.retry_after.as_deref(), heard.reset.as_deref(), told);
+        if before != held.limits.snapshot(now) {
+            self.hand_over(&mut held, now);
         }
-        drop(limits);
+        drop(held);
         self.moved.notify_waiters();
     }
 
+    /// Hands over a new snapshot when the wall clock was moved. The old one has the old time, and a restart would take its
+    /// requests for long gone. Every request looks too, but between two of them somebody has to: the schedule should call this
+    /// every few seconds. A clock that is moved while the app is closed can't be noticed.
+    pub fn check_clock(&self) {
+        let mut held = self.lock();
+        let now = self.clock.now();
+        self.look_at_clock(&mut held, now);
+    }
+
     pub fn pace(&self, place: &Place) -> Pace {
-        self.lock().pace(place, self.clock.now().mono_ms)
+        self.lock().limits.pace(place, self.clock.now().mono_ms)
     }
 
     pub fn rest_left_ms(&self, place: &Place) -> i64 {
-        self.lock().rest_left_ms(place, self.clock.now().mono_ms)
+        self.lock().limits.rest_left_ms(place, self.clock.now().mono_ms)
     }
 
     fn ask(&self, spot: &Spot<'_>, before_ms: Option<i64>) -> Result<Pass, i64> {
-        let mut limits = self.lock();
+        let mut held = self.lock();
         let at = self.clock.now();
+        self.look_at_clock(&mut held, at);
         if before_ms.is_some_and(|before| at.mono_ms >= before) {
             return Err(at.mono_ms);
         }
-        match limits.ask(&spot.ticket, at.mono_ms) {
+        match held.limits.ask(&spot.ticket, at.mono_ms) {
             Answer::Go => {
-                (self.keep)(&limits.snapshot(at));
+                self.hand_over(&mut held, at);
                 Ok(Pass { at })
             }
             Answer::Wait { until_ms } => Err(until_ms),
         }
     }
 
+    fn look_at_clock(&self, held: &mut Held, now: Moment) {
+        if apart_ms(now).abs_diff(held.apart_ms) > MOVED_MS {
+            self.hand_over(held, now);
+        }
+    }
+
+    fn hand_over(&self, held: &mut Held, now: Moment) {
+        held.apart_ms = apart_ms(now);
+        (self.keep)(&held.limits.snapshot(now));
+    }
+
     fn stand(&self, place: &Place, share: Share) -> Result<Spot<'_>, UnknownBudget> {
-        let ticket = self.lock().join(place, share)?;
+        let ticket = self.lock().limits.join(place, share)?;
         Ok(Spot { gate: self, ticket })
+    }
+
+    /// Stands in line without ever asking.
+    #[cfg(test)]
+    pub fn stand_for_tests(&self, place: &Place) -> impl Drop {
+        self.stand(place, Share::Detail).unwrap()
     }
 
     #[cfg(test)]
     pub fn into_limits(self) -> Limits {
-        self.limits.into_inner().unwrap_or_else(PoisonError::into_inner)
+        self.held.into_inner().unwrap_or_else(PoisonError::into_inner).limits
     }
 
-    fn lock(&self) -> MutexGuard<'_, Limits> {
-        self.limits.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn apart_ms(at: Moment) -> i64 {
+    at.wall_ms.saturating_sub(at.mono_ms)
 }
 
 /// Leaves the line when it is dropped, whether the request went out, came too late or was given up.
@@ -144,7 +198,7 @@ struct Spot<'a> {
 
 impl Drop for Spot<'_> {
     fn drop(&mut self) {
-        self.gate.lock().leave(&self.ticket);
+        self.gate.lock().limits.leave(&self.ticket);
         self.gate.moved.notify_waiters();
     }
 }

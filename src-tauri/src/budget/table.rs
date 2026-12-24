@@ -6,6 +6,10 @@ use crate::contracts::registry::{Budgets, ResetHeader};
 
 use super::limits::Share;
 
+/// The budget of the public status pages. One place of it is kept for the look whether the internet is there. Without that the
+/// collectors of these pages use it up, and a lost connection looks like a failure of the provider.
+pub const STATUS_PAGES: &str = "status_pages";
+
 const BUILT_IN: &str = include_str!("../../../docs/stage1/registry/budgets.json");
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +27,8 @@ pub enum TableError {
 #[derive(Debug, Clone)]
 pub(super) struct Rule {
     pub cap: usize,
+    /// Places of the cap that only `Share::Look` may take, always fewer than the cap
+    pub kept: usize,
     pub reset: ResetHeader,
     pub shares: Option<BTreeMap<Share, usize>>,
 }
@@ -48,7 +54,8 @@ impl Table {
                 Some(shares) => Some(read_shares(&shares, cap).ok_or_else(|| TableError::BadShares(name.clone()))?),
                 None => None,
             };
-            if rules.insert(name.clone(), Rule { cap, reset: budget.reset_header, shares }).is_some() {
+            let kept = usize::from(name == STATUS_PAGES && cap > 1);
+            if rules.insert(name.clone(), Rule { cap, kept, reset: budget.reset_header, shares }).is_some() {
                 return Err(TableError::Twice(name));
             }
         }
