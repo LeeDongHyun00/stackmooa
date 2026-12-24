@@ -18,8 +18,7 @@ function section(title, note, ...content) {
 }
 
 function sampleStone(kind, health, left) {
-  const icon = h("svg:svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, h("svg:path", { d: ICONS[kind], fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-  return h("div", { class: "stone", "data-health": health, style: `left:${left}px;top:48px` }, icon, h("b", {}, word(`node.${kind}`)), health === "ok" ? null : mark(health, word(`health.${health}`)));
+  return h("div", { class: "stone", "data-health": health, style: `left:${left}px;top:48px` }, puck(kind), h("span", { class: "stone-text" }, h("b", {}, word(`node.${kind}`)), h("span", { class: "role" }, word(`node_role.${kind}`))), health === "ok" ? null : mark(health, word(`health.${health}`)));
 }
 
 function typeSamples(token) {
@@ -34,7 +33,7 @@ function colorSections(token) {
   const marks = ["ok", "info", "warning", "critical", "unknown"].map((one) => h("span", { class: "status" }, mark(one), word(`health.${one}`)));
   return [
     section("상태의 색", "넓은 면이 색을 맡고, 뜻은 늘 문장과 표시의 모양이 함께 전한다.", h("div", { class: "fields" }, FIELDS.map(([name, text]) => h("div", { style: `background:var(--field-${name})` }, h("strong", {}, text), h("p", { class: "small soft" }, token(`field-${name}`)))))),
-    section("위험도별 카드", "카드의 배경이 위험도를 먼저 말한다. 물든 바탕 위에서도 서로 달라 보이게 밝은 화면과 어두운 화면의 색을 따로 골랐다.", h("div", { class: "levels" }, LEVELS.map(([name, text]) => h("div", { style: `background:var(--card-${name});border-color:var(--edge-${name})` }, h("span", { class: "status" }, mark(name), text), h("p", { class: "small soft" }, token(`card-${name}`)))))),
+    section("위험도의 이름표", "카드의 바탕은 중립색이고 이름표가 이 색을 띤다. 밝은 화면과 어두운 화면의 색을 따로 골랐다.", h("div", { class: "levels" }, LEVELS.map(([name, text]) => h("div", { style: `background:var(--card-${name});border-color:var(--edge-${name})` }, h("span", { class: "status" }, mark(name), text), h("p", { class: "small soft" }, token(`card-${name}`)))))),
     section("표시", "동그라미, 세모, 팔각형, 점선 동그라미. 색을 지워도 구분된다.", h("div", { class: "states" }, marks, h("span", { class: "status" }, mark("none"), word("capability.not_applicable")))),
     section("글자색과 선", "본문 글자는 바탕과 4.5:1 이상, 그림은 3:1 이상이다. 빌드할 때 계산해서 못 미치면 멈춘다.", h("ul", { class: "swatches" }, Object.entries(COLORS).map(([name, use]) => h("li", {}, h("i", { style: `background:var(--${name})` }), h("strong", {}, use), h("p", { class: "small soft" }, token(name)))))),
   ];

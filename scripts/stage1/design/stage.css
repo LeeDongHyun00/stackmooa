@@ -14,37 +14,59 @@
 .headline[data-size="sentence"] { font: var(--font-sentence) var(--font-family); }
 .headline-detail { margin-top: 12px; max-width: 34em; }
 
+/* 흐름도는 상태의 색 위에 놓인 중립색 판이다. 판 안에서는 문제가 난 곳만 색을 쓴다. */
+.board { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 14px 14px; border: 1px solid var(--board-edge); border-radius: var(--radius-board); background: var(--board); box-shadow: 0 12px 28px -14px var(--stone-shade); }
+.board-head { flex: none; display: flex; align-items: baseline; gap: 0 12px; min-height: 48px; padding: 12px 6px 4px; }
+.board-head h2 { flex: none; font: 700 15px/1.6 var(--font-family); letter-spacing: var(--tracking-title); }
+.board-head > p { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--ink-soft); font: var(--font-small) var(--font-family); text-overflow: ellipsis; white-space: nowrap; }
+.board > .stage-frame { flex: 1; }
 .stage-frame { position: relative; min-width: 0; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
 .stage-frame[data-scrolls] { overflow-x: auto; overflow-y: hidden; }
 .stage { position: relative; }
 .stage canvas, .stage svg.routes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .zone { position: absolute; border-radius: var(--radius-zone); background: var(--zone); }
-.zone-name { position: absolute; font: var(--font-label) var(--font-family); white-space: nowrap; }
-/* 정상인 물길은 배경처럼 물러나고 문제가 난 길과 돌이 먼저 보이게 옅게 둔다. */
-.beds { opacity: .34; }
+.zone-name { position: absolute; color: var(--ink-soft); font: var(--font-label) var(--font-family); white-space: nowrap; }
+/* 점토로 만든 물길. 돌과 같은 재료라 옆면이 있다. */
 .beds path { fill: none; }
 .beds circle { stroke: none; }
+.beds .side { fill: var(--stone-side); stroke: var(--stone-side); transform: translateY(4px); }
 .beds .rim { fill: var(--bed-rim); stroke: var(--bed-rim); }
 .beds .bed { fill: var(--bed); stroke: var(--bed); }
 .route { fill: none; stroke: var(--route); stroke-width: 2; }
 .route.assumed { stroke-dasharray: 3 7; stroke-linecap: round; }
-.route.bad { stroke: var(--critical); stroke-width: 2.5; }
-.volume { position: absolute; transform: translate(-50%, -50%); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
+.route.bad { stroke: var(--critical); stroke-width: 3; }
+.volume { position: absolute; transform: translate(-50%, -50%); color: var(--ink-soft); font: var(--font-small) var(--font-family); line-height: 16px; white-space: nowrap; pointer-events: none; }
 .volume.bad { color: var(--critical); font-weight: 700; }
 
-.stone { --ring: 0 0 #0000; position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; width: 140px; height: 56px; padding: 0 10px; transform: translate(-50%, -50%); border: 2px solid transparent; border-radius: var(--radius-stone); background: var(--surface); box-shadow: 0 6px 0 var(--stone-side), var(--ring), 0 15px 20px var(--stone-shade); font: var(--font-label) var(--font-family); white-space: nowrap; }
-button.stone:hover { border-color: var(--ink-soft); }
-.stone svg.icon { flex: none; width: 21px; height: 21px; color: var(--ink-soft); }
-.stone b { font-weight: inherit; }
+.stone { --line-in: 0 0 #0000; --ring: 0 0 #0000; position: absolute; display: flex; align-items: center; gap: 8px; width: 152px; height: 60px; padding: 0 8px; transform: translate(-50%, -50%); border-radius: var(--radius-stone); background: linear-gradient(var(--clay), var(--clay-low)); box-shadow: var(--line-in), inset 0 1.5px 1px var(--clay-light), inset 0 -5px 7px -4px var(--stone-side), 0 6px 0 var(--stone-side), var(--ring), 0 14px 18px -2px var(--stone-shade); white-space: nowrap; }
+button.stone:hover { --line-in: inset 0 0 0 2px var(--ink-soft); }
+.stone-text { display: grid; flex: 1; min-width: 0; }
+.stone-text > * { overflow: hidden; text-overflow: ellipsis; }
+.stone b { font: 700 14px/1.35 var(--font-family); }
+.stone .role { color: var(--ink-soft); font: 500 12px/1.35 var(--font-family); }
 .stone .mark { position: absolute; right: -8px; top: -9px; width: 25px; height: 25px; }
-.stage[data-compact] .stone { padding: 0 4px; border-radius: 22px 18px 24px 17px / 20px 24px 17px 22px; font-size: 13px; }
-.stage[data-compact] .stone .icon { display: none; }
-.stage[data-compact] .zone { border-radius: 26px; }
-.stone[data-health="info"] { border-color: var(--info); }
-.stone[data-health="warning"] { border-color: var(--warning); }
-.stone[data-health="critical"] { border-color: var(--critical); --ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
-.stone[data-health="unknown"] { border: 2px dashed var(--unknown); background: transparent; box-shadow: none; }
-.stone .todo { position: absolute; right: 13px; bottom: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.stage[data-compact] .stone { gap: 5px; padding: 0 5px 0 7px; border-radius: 18px 16px 19px 15px / 17px 19px 15px 18px; }
+.stage[data-compact] .puck { width: 24px; height: 24px; border-radius: 8px; }
+.stage[data-compact] .stone b { font-size: 13px; }
+.stage[data-compact] .stone .role { display: none; }
+.stage[data-compact] .zone { border-radius: 24px; }
+.stone[data-health="info"] { --line-in: inset 0 0 0 2px var(--info); }
+.stone[data-health="warning"] { --line-in: inset 0 0 0 2px var(--warning); }
+.stone[data-health="critical"] { --line-in: inset 0 0 0 2px var(--critical); --ring: 0 0 0 6px color-mix(in srgb, var(--critical) 20%, transparent); }
+.stone[data-health="unknown"] { padding: 0 6px; border: 2px dashed var(--unknown); background: transparent; box-shadow: none; }
+
+/* 점토 조각. 첫 화면 그림의 고리와 같은 청록이다. */
+.puck { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: linear-gradient(var(--puck), var(--puck-low)); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .38), inset 0 -2px 3px rgb(0 0 0 / .18), 0 3px 0 var(--puck-side); color: var(--on-puck); }
+.puck svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+/* 문제가 난 곳의 조각은 상태의 색이 된다. */
+:is([data-health="critical"], [data-health="warning"], [data-health="info"]) > .puck { background: var(--tint); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .38), inset 0 -2px 3px rgb(0 0 0 / .18); color: var(--surface); }
+/* 확인하지 못한 곳의 조각은 속이 비어 정상처럼 보이지 않는다. */
+[data-health="unknown"] > .puck { background: none; box-shadow: inset 0 0 0 2px var(--unknown); color: var(--unknown); }
+[data-health="critical"] { --tint: var(--critical); }
+[data-health="warning"] { --tint: var(--warning); }
+[data-health="info"] { --tint: var(--info); }
+
+.stone .todo { position: absolute; right: 11px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
 
 .legend { display: grid; gap: 8px; }
 .legend li { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; }

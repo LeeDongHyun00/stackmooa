@@ -21,6 +21,14 @@ describe("돌의 자리", () => {
     });
   });
 
+  test("큰 돌을 쓸 때 데이터베이스로 모이는 길에 굽을 자리를 남긴다", () => {
+    const by = Object.fromEntries(nodes.map(({ id, kind }) => [kind, id]));
+    for (const [width, height, room] of [[700, 500, 66], [784, 604, 66], [940, 600, 84], [1000, 800, 84]] as const) {
+      const { stones } = placeStones(width, height, nodes);
+      expect(stones.get(by["supabase.database"]!)!.left - stones.get(by["supabase.auth"]!)!.right, `${width}×${height}`).toBeGreaterThanOrEqual(room - 0.01);
+    }
+  });
+
   test("아주 좁으면 돌을 줄이지 않고 그림을 틀보다 크게 그린다", () => {
     expect(placeStones(200, 100, nodes)).toMatchObject(LEAST);
   });

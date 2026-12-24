@@ -13,11 +13,11 @@ html[data-theme="dark"] { --splash: #0A2627; --on-splash: #7FDCD1; }
 .field > .appbar { grid-area: 1 / 1 / 2 / -1; }
 .field > .headline { --digits: normal; --feature: var(--feature-display); grid-area: 2 / 2; padding-top: 20px; letter-spacing: var(--tracking-headline); }
 .field > .headline-detail { grid-area: 3 / 2; }
-.field > .parts { grid-area: 4 / 2; margin: 18px 0 16px; }
-.field > .stage-frame { grid-area: 2 / 4 / 5 / 5; margin: 6px 0 16px; }
+.field > .parts { grid-area: 4 / 2; margin: 18px 0 20px; }
+.field > .board { grid-area: 2 / 4 / 5 / 5; margin: 6px 0 20px; }
 .field > .legend { display: none; }
 @media (max-width: 859px) {
   .field { grid-template: auto auto auto auto 460px var(--layout-shore) / var(--layout-pad) minmax(0, 1fr) var(--layout-pad); }
   .field > .appbar { flex-wrap: wrap; padding-block: 12px; }
-  .field > .stage-frame { grid-area: 5 / 2; }
+  .field > .board { grid-area: 5 / 2; }
 }

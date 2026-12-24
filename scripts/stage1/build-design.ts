@@ -54,11 +54,12 @@ function over(top: string, back: string): string {
   return `#${[1, 3, 5].map((i) => mix(i).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** 흐름도는 색이 겹친다. 물든 바탕, 그 위의 묶음 영역, 그 위의 선과 글자를 겹친 그대로 잰다. */
-function stageErrors(theme: "light" | "dark", fields: string[]): string[] {
+/** 흐름도는 색이 겹친다. 중립색 판, 그 위의 묶음 영역과 물길, 그 위의 선과 글자를 겹친 그대로 잰다. */
+function stageErrors(theme: "light" | "dark"): string[] {
   const color = tokens.color[theme];
   const least: [string, number][] = [["route", 3], ["water", 3], ["critical", 4.5], ["ink", 4.5], ["ink-soft", 4.5], ["info", 3], ["warning", 3], ["unknown", 3]];
-  return fields.flatMap((field) => [[field, color[field]!], [`${field}+zone`, over(color["zone"]!, color[field]!)]] as [string, string][]).flatMap(([name, back]) => least.flatMap(([top, need]) => {
+  const backs: [string, string][] = [["board", color["board"]!], ["board+zone", over(color["zone"]!, color["board"]!)], ["bed", color["bed"]!], ["clay", color["clay"]!], ["clay-low", color["clay-low"]!]];
+  return backs.flatMap(([name, back]) => least.flatMap(([top, need]) => {
     const ratio = contrast(over(color[top]!, back), back);
     return ratio >= need ? [] : [`${theme}: ${top} / ${name} = ${ratio.toFixed(2)} (필요 ${need})`];
   }));
@@ -73,7 +74,7 @@ function colorErrors(): string[] {
   const pairs: [string, string, number][] = [
     ...cards.flatMap((name): [string, string, number][] => [["ink", `card-${name}`, 4.5], ["ink-soft", `card-${name}`, 4.5], ["brand", `card-${name}`, 4.5], [name, `card-${name}`, 3], ["critical", `card-${name}`, 3]]),
     ...["ink", "ink-soft"].flatMap((text) => ["surface", "sheet", ...fields].map((back): [string, string, number] => [text, back, 4.5])),
-    ["on-brand", "brand", 4.5], ["brand", "surface", 4.5], ["brand", "sheet", 4.5], ["sheet", "ink", 4.5],
+    ["on-brand", "brand", 4.5], ["on-puck", "puck", 3], ["on-puck", "puck-low", 3], ["brand", "surface", 4.5], ["brand", "sheet", 4.5], ["sheet", "ink", 4.5],
     ...["surface", "sheet"].flatMap((back) => ["ok", "info", "warning", "critical", "unknown", "water"].map((mark): [string, string, number] => [mark, back, 3])),
     ...fields.flatMap((back): [string, string, number][] => [["water", back, 3], ["critical", back, 4.5], ["brand", back, 4.5], ...["ok", "info", "warning", "unknown"].map((mark): [string, string, number] => [mark, back, 3])]),
   ];
@@ -86,7 +87,7 @@ function colorErrors(): string[] {
     const ratio = contrast(over(tokens.color[theme]["ink"]! + BAR_ALPHA, back), back);
     return ratio >= 3 ? [] : [`${theme}: 막대 / card-${name} = ${ratio.toFixed(2)} (필요 3)`];
   });
-  return (["light", "dark"] as const).flatMap((theme) => [...plain(theme), ...bars(theme), ...stageErrors(theme, fields)]);
+  return (["light", "dark"] as const).flatMap((theme) => [...plain(theme), ...bars(theme), ...stageErrors(theme)]);
 }
 
 // ── 화면에 넣을 자료 ───────────────────────────────────────────

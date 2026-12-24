@@ -1,13 +1,14 @@
-/* 위험도는 배경으로 먼저 보인다. 표시와 글자가 같은 말을 한 번 더 하므로 색만으로 구분하지 않는다. */
-.finding, .folded { background: var(--surface); border: 1px solid var(--line); min-width: 0; }
-:is(.finding, .folded)[data-severity="critical"] { --severity: var(--critical); background: var(--card-critical); border-color: var(--edge-critical); }
-:is(.finding, .folded)[data-severity="warning"] { --severity: var(--warning); background: var(--card-warning); border-color: var(--edge-warning); }
-:is(.finding, .folded)[data-severity="info"] { --severity: var(--info); background: var(--card-info); border-color: var(--edge-info); }
+/* 위험도는 화면의 바탕이 먼저 말한다. 카드는 읽기 좋은 중립색 판이고, 표시와 위험도의 글자만 색을 띤다. */
+.finding, .folded, .parts { --chip: var(--card-unknown); background: var(--surface); border: 1px solid var(--board-edge); box-shadow: 0 10px 24px -14px var(--stone-shade); min-width: 0; }
+:is(.finding, .folded)[data-severity="critical"] { --severity: var(--critical); --chip: var(--card-critical); }
+:is(.finding, .folded)[data-severity="warning"] { --severity: var(--warning); --chip: var(--card-warning); }
+:is(.finding, .folded)[data-severity="info"] { --severity: var(--info); --chip: var(--card-info); }
 
 .finding { padding: var(--layout-lead-pad); border-radius: var(--radius-card); }
 .finding:focus-visible { border-radius: var(--radius-card); }
 .finding .who { display: flex; align-items: center; gap: 8px; font: var(--font-label) var(--font-family); }
 .finding .who .soft { font-weight: 400; }
+.finding .severity { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 6px; border-radius: 14px; background: var(--chip); }
 .finding .controls { display: flex; align-items: center; gap: 10px; margin: -6px 0 -6px auto; }
 .finding .collapse { display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; border-radius: var(--radius-control); }
 .finding .collapse:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
@@ -15,14 +16,14 @@
 .suspected { border-bottom: 2px dotted var(--ink-soft); }
 .finding .headline { margin-top: 10px; font: var(--font-card-headline) var(--font-family); }
 .finding .name { margin-top: 10px; font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-title); text-wrap: balance; }
-.finding .impact { margin-top: 10px; max-width: 62ch; text-wrap: pretty; }
+.finding .impact { margin-top: 8px; max-width: 62ch; color: var(--ink-soft); text-wrap: pretty; }
 .finding .button:not(.main, .link) { border-color: color-mix(in srgb, var(--ink) 26%, transparent); }
 .finding .button:not(.main, .link):hover { border-color: var(--ink); }
 .finding .next { margin-top: 20px; }
 .finding .next .main { flex: 1 1 auto; justify-content: center; }
 .button.link { padding-inline: 6px; border-color: transparent; background: none; color: var(--brand); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .button.link:hover { text-decoration-thickness: 2px; }
-.finding.resolved { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; padding: 12px 14px; border-radius: var(--radius-card-folded); background: var(--card-ok); border-color: var(--edge-ok); }
+.finding.resolved { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; padding: 12px 14px; border-radius: var(--radius-card-folded); }
 .finding.resolved :is(h2, h3) { font: var(--font-label) var(--font-family); }
 .finding.resolved .small { grid-column: 2; }
 
@@ -88,23 +89,28 @@ summary { cursor: pointer; min-height: 28px; font: var(--font-small) var(--font-
 .note .text-button { color: var(--ink); }
 .note + .note { margin-top: 2px; }
 
-/* 곳별 지금 상태 */
-.parts { display: flex; flex-direction: column; border-bottom: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); }
-.parts li { display: flex; flex: 1 1 auto; max-height: 112px; border-top: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); }
-.parts button { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 1; min-height: 48px; padding: 3px 0; font: var(--font-body) var(--font-family); line-height: 1.4; }
+/* 곳별 지금 상태. 줄마다 그림, 이름과 값, 추세가 같은 자리에 온다. 그림은 흐름도의 돌과 같다. */
+.parts { display: flex; flex-direction: column; padding: 6px; border-radius: var(--radius-card); }
+.parts li { display: flex; flex: 1; max-height: 76px; }
+.parts li + li { border-top: 1px solid var(--line); }
+.parts button { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 48px; padding: 4px 10px; border-radius: 14px; font: var(--font-body) var(--font-family); line-height: 1.4; }
+.parts button:hover { background: var(--sheet); }
 .parts button:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .parts b { display: block; font: var(--font-label) var(--font-family); }
+.parts .part-text { flex: 1; min-width: 0; }
+.parts .puck { width: 32px; height: 32px; border-radius: 11px; }
 .parts .mark { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
-.parts svg:not(.mark) { flex: none; width: 98px; height: 28px; }
-.parts svg:not(.mark) path { fill: none; stroke: var(--water); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.parts .spark { flex: none; width: 98px; height: 28px; }
+.parts .spark path { fill: none; stroke: var(--water); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .parts circle { fill: var(--water); }
 
 /* 오늘 있었던 일. 사이의 거리는 시간의 길이가 아니므로 줄로 잇지 않는다. */
-.timeline { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 300px); gap: 24px; overflow-x: auto; scrollbar-width: thin; }
+.timeline { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; }
+.timeline li { flex: 0 0 auto; max-width: 320px; padding: 8px 14px 8px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .timeline li > p { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; }
-.timeline time { font: var(--font-label) var(--font-family); }
+.timeline time { color: var(--ink-soft); font: var(--font-small) var(--font-family); }
 .timeline .mark { width: 16px; height: 16px; }
-.timeline li > span { display: block; line-height: 1.45; text-wrap: pretty; }
+.timeline li > span { display: block; overflow: hidden; padding-left: 23px; font: var(--font-label) var(--font-family); text-overflow: ellipsis; white-space: nowrap; }
 
 .trend { padding: 14px 0; border-top: 1px solid var(--line); }
 .trend .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }

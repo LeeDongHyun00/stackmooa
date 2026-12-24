@@ -2,13 +2,13 @@
 
 const DEFAULT_ICON = "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z";
 /** 이보다 좁거나 낮으면 줄이지 않고 틀 안에서 굴려 본다. 글자를 줄이지 않기 위해서다. */
-const LEAST = { width: 540, height: 340 };
+const LEAST = { width: 540, height: 400 };
 const MOST_HEIGHT = 780;
 /** 큰 돌은 세 줄이 겹치지 않을 만큼 높을 때만 쓴다(tall). 넓어도 낮으면 작은 돌을 쓴다. */
 const SIZES = [
-  { from: 940, tall: 440, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
-  { from: 700, tall: 420, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
-  { from: 0, tall: 0, stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 },
+  { from: 940, tall: 440, stone: [172, 66], pad: 20, inset: 38, drop: 48, gap: 100, reach: 84 },
+  { from: 700, tall: 420, stone: [152, 60], pad: 16, inset: 34, drop: 46, gap: 90, reach: 66 },
+  { from: 0, tall: 0, stone: [110, 46], pad: 11, inset: 32, drop: 40, gap: 86, reach: 0 },
 ];
 
 /**
@@ -18,11 +18,13 @@ const SIZES = [
 function placeStones(frameWidth, frameHeight, nodes) {
   const width = Math.max(LEAST.width, frameWidth);
   const height = Math.max(LEAST.height, frameHeight);
-  const { stone: [sw, sh], pad, inset, drop, gap } = SIZES.find((one) => width >= one.from && height >= one.tall);
+  const { stone: [sw, sh], pad, inset, drop, gap, reach } = SIZES.find((one) => width >= one.from && height >= one.tall);
   const tall = Math.min(height, MOST_HEIGHT);
   const start = (height - tall) / 2;
   const free = (width - 4 * sw - pad - 10) / 3;
-  const [x0, x1, x2, x3] = [0, 1, 2, 3].map((i) => 3 + sw / 2 + i * (sw + free));
+  const [x0, x1, middleColumn, x3] = [0, 1, 2, 3].map((i) => 3 + sw / 2 + i * (sw + free));
+  // 데이터베이스로 모이는 세 물길이 가파르게 꺾이지 않을 만큼 마지막 열을 띄운다.
+  const x2 = Math.min(middleColumn, x3 - sw - reach);
   const top = start + inset + sh / 2;
   const vercelEnd = top + sh / 2 + pad - 2;
   const api = vercelEnd + drop + pad + sh / 2;
@@ -75,15 +77,19 @@ const ICONS = {
   "supabase.data_api": "M4 8h13m-3.5-3.5L17 8l-3.5 3.5M20 16H7m3.5-3.5L7 16l3.5 3.5", "supabase.auth": "M8.5 14.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm4.3-3H21v4m-4-4v3",
   "supabase.storage": "M4 6h6l2 2.5h8V19H4z", "supabase.database": "M5 6.5C5 4.8 8 4 12 4s7 .8 7 2.5S16 9 12 9 5 8.2 5 6.5Zm0 0v11C5 19.2 8 20 12 20s7-.8 7-2.5v-11M5 12c0 1.7 3 2.5 7 2.5s7-.8 7-2.5",
 };
+/** 곳마다의 그림을 얹은 점토 조각. 돌과 왼쪽 목록이 같은 것을 쓴다. */
+const puck = (kind) => h("span", { class: "puck", "aria-hidden": "true" }, h("svg:svg", { viewBox: "0 0 24 24" }, h("svg:path", { d: ICONS[kind] ?? DEFAULT_ICON })));
 const SAMPLES = 120;
 const SLOWEST_GAP_SEC = 4;
 const MIN_ERROR_SHARE = 0.12;
 /** 물길 바닥의 폭. 테두리(rim)가 바닥(bed)의 양옆으로 조금 나온다. */
-const BED = { rim: 23, bed: 20 };
+const BED = { rim: 20, bed: 18 };
+/** 점토로 만든 물길의 옆면 높이. stage.css의 .beds .side와 같다. */
+const BED_SIDE = 4;
 /** 돌의 옆면 높이. stage.css의 box-shadow와 같다. */
 const STONE_SIDE = 6;
-/** 글자는 바닥의 테두리 밖으로 3px 더 떨어진다. */
-const LABEL = { height: 16, away: 8 + BED.rim / 2 + 3, clear: BED.rim / 2 + 3 };
+/** 글자는 물길의 테두리와 옆면 밖으로 조금 더 떨어진다. */
+const LABEL = { height: 16, away: 8 + BED.rim / 2 + BED_SIDE + 1, clear: BED.rim / 2 + BED_SIDE + 1 };
 
 /** 물길에서 상자까지의 가장 가까운 거리 */
 function clearance([x, y], halfWidth, routes) {
@@ -200,8 +206,7 @@ class Stage {
     const status = loud ? word(`health.${state.health}`) : state.verdict === "clear" ? word("health.ok") : null;
     const label = `${[nodeName(node.id), status].filter(Boolean).join(", ")}. ${say(state.summary)}`;
     return h("button", { class: "stone", type: "button", "data-node": node.id, "data-health": loud ? state.health : "ok", style: `left:${x}px;top:${y}px;width:${sw}px;height:${sh}px`, "aria-label": label, onclick: () => this.onPick?.(node.id) },
-      h("svg:svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, h("svg:path", { d: ICONS[node.kind] ?? DEFAULT_ICON, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round" })),
-      h("b", {}, nodeName(node.id)), loud ? mark(state.health) : null, !loud && state.findingIds.some((id) => !putAway.has(id)) ? h("span", { class: "todo" }) : null);
+      puck(node.kind), h("span", { class: "stone-text" }, h("b", {}, nodeName(node.id)), h("span", { class: "role" }, word(`node_role.${node.kind}`))), loud ? mark(state.health) : null, !loud && state.findingIds.some((id) => !putAway.has(id)) ? h("span", { class: "todo" }) : null);
   }
 
   #setRoutes(routes, isSolid) {
@@ -209,8 +214,8 @@ class Stage {
     const paths = routes.map(({ edge, flow, d }) => h("svg:path", { d, class: ["route", edge.evidence === "assumed" && "assumed", flow.failing && "bad"].filter(Boolean).join(" ") }));
     // 바닥은 돌 밑으로 둥글게 밀어 넣는다. 속이 비치는 돌의 끝은 뺀다.
     const caps = paths.flatMap((path, i) => [[routes[i].edge.from, 0], [routes[i].edge.to, path.getTotalLength()]].filter(([id]) => isSolid(id)).map(([, at]) => path.getPointAtLength(at)));
-    // 바닥은 한 묶음으로 옅게 한다. 하나씩 옅게 하면 겹친 곳이 진해진다.
-    const beds = Object.entries(BED).map(([part, wide]) => h("svg:g", { class: part, "stroke-width": wide }, routes.map(({ d }) => h("svg:path", { d })), caps.map(({ x, y }) => h("svg:circle", { cx: x, cy: y, r: wide / 2 }))));
+    // 옆면을 모두 깔고 윗면을 얹어야 길이 모이는 곳이 한 덩어리로 보인다.
+    const beds = [["side", BED.rim], ["rim", BED.rim], ["bed", BED.bed]].map(([part, wide]) => h("svg:g", { class: part, "stroke-width": wide }, routes.map(({ d }) => h("svg:path", { d })), caps.map(({ x, y }) => h("svg:circle", { cx: x, cy: y, r: wide / 2 }))));
     this.#routeLayer.replaceChildren(h("svg:g", { class: "beds" }, beds), ...paths);
     this.#routes = routes.map((route, i) => {
       const length = paths[i].getTotalLength();

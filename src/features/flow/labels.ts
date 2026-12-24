@@ -1,12 +1,12 @@
 // 요청 수 글자의 자리. 제 물길 가까이에서 어느 물길, 돌, 영역의 테두리와도 닿지 않는 곳을 고른다.
 
-import { BED, type Box, type Layout, overlaps, type Point, SAMPLES, STONE_SIDE } from "./layout.ts";
+import { BED, BED_SIDE, type Box, type Layout, overlaps, type Point, SAMPLES, STONE_SIDE } from "./layout.ts";
 
 export const LABEL_HEIGHT = 16;
-/** 물길의 가운데에서 글자의 상자까지. 바닥의 테두리 밖으로 3px 더 떨어진다. */
-export const CLEAR = BED.rim / 2 + 3;
+/** 물길의 가운데에서 글자의 상자까지. 바닥의 테두리와 옆면 밖으로 조금 더 떨어진다. */
+export const CLEAR = BED.rim / 2 + BED_SIDE + 1;
 const AWAY = LABEL_HEIGHT / 2 + CLEAR;
-/** 겹쳤을 때 물리는 값. 큰 것부터 피한다. near는 가장 커도 CLEAR × 25 = 362.5라 blocked보다 작다. */
+/** 겹쳤을 때 물리는 값. 큰 것부터 피한다. near는 가장 커도 CLEAR × 25 = 375라 blocked보다 작다. */
 const COST = { outside: 800, blocked: 500, tight: 40, torn: 40, near: 25, offMiddle: 16 };
 /** 글자가 놓일 수 있는, 물길 위의 자리 */
 const ALONG = Array.from({ length: 29 }, (_, i) => 0.15 + i * 0.025);

@@ -30,7 +30,7 @@ export function checkTexts({ texts: { ko, en }, registry }: Design): string[] {
   const keys = [...new Set([...Object.keys(ko), ...Object.keys(en)])];
   const required = [
     ...[...NODE_KINDS, "group.vercel", "group.supabase"].map((kind) => `node.${kind}`),
-    ...NODE_KINDS.map((kind) => `node_hint.${kind}`), ...[...ITEM_IDS, ...CHECK_IDS, "A-6", "A-11"].map((id) => `item.${id}`),
+    ...NODE_KINDS.flatMap((kind) => [`node_hint.${kind}`, `node_role.${kind}`]), ...[...ITEM_IDS, ...CHECK_IDS, "A-6", "A-11"].map((id) => `item.${id}`),
     ...CAPABILITIES.map((one) => `capability.${one}`), ...READINGS.map((one) => `reading.${one}`), ...VERDICTS.map((one) => `verdict.${one}`),
     ...SEVERITIES.map((one) => `severity.${one}`), ...CONFIDENCES.map((one) => `confidence.${one}`), ...NATURES.map((one) => `nature.${one}`),
     ...HEALTHS.map((one) => `health.${one}`), ...STATUS_REASONS.map((one) => `reason.${one}`), ...ANSWERS.map((one) => `answer.${one}`),

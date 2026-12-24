@@ -140,7 +140,7 @@ function findingCard(finding, redraw = () => {}, { isHeadline = false, level = 3
   if (finding.status === "resolved") return resolvedCard(finding, level);
   const needsHelp = !finding.question || finding.question.subjects.some((one) => ["not_intended", "unsure"].includes(answers.get(one.key)));
   return h("article", { class: "finding", "data-severity": finding.severity, id: `finding-${finding.id}`, tabindex: "-1", "aria-label": say(finding.title) },
-    h("p", { class: "who" }, mark(finding.severity), h("span", {}, word(`severity.${finding.severity}`)), finding.confidence === "suspected" ? h("span", { class: "suspected" }, word("confidence.suspected")) : null,
+    h("p", { class: "who" }, h("span", { class: "severity" }, mark(finding.severity), word(`severity.${finding.severity}`)), finding.confidence === "suspected" ? h("span", { class: "suspected" }, word("confidence.suspected")) : null,
       finding.nature === "preventive" ? h("span", { class: "soft" }, word("nature.preventive")) : h("time", { class: "soft", datetime: finding.startedAt }, timeText(finding.startedAt)),
       cardControls(finding, onCollapse, onPutAway)),
     h(isHeadline ? "h1" : `h${level}`, { class: isHeadline ? "headline display" : "name" }, say(finding.title)),
@@ -210,7 +210,7 @@ function sparkline(points) {
   const top = Math.max(...recent.map(([, value]) => value), 1e-9);
   const spot = ([, value], i) => [3 + (i / (recent.length - 1)) * 90, 25 - (value / top) * 21];
   const [x, y] = spot(recent.at(-1), recent.length - 1);
-  return h("svg:svg", { viewBox: "0 0 98 28", "aria-hidden": "true" }, h("svg:path", { d: recent.map((point, i) => `${i ? "L" : "M"}${spot(point, i).map((n) => n.toFixed(1)).join(" ")}`).join("") }), h("svg:circle", { cx: x, cy: y, r: 3 }));
+  return h("svg:svg", { class: "spark", viewBox: "0 0 98 28", "aria-hidden": "true" }, h("svg:path", { d: recent.map((point, i) => `${i ? "L" : "M"}${spot(point, i).map((n) => n.toFixed(1)).join(" ")}`).join("") }), h("svg:circle", { cx: x, cy: y, r: 3 }));
 }
 
 /** 정상일 때 왼쪽 기둥을 채우는 목록. 흐름도에 적지 않는 값(최근 1시간, 사용률)을 말한다. */
@@ -221,7 +221,7 @@ function partList(states, trends, asOf, onPick) {
   return h("ul", { class: "parts", "aria-label": word("ui.parts") }, parts.map((state) => {
     const mine = trends[state.target] ?? {};
     const points = ((mine["http.requests"] ?? Object.values(mine)[0])?.points ?? []).filter(([at]) => at <= until);
-    return h("li", {}, h("button", { type: "button", "data-focus": `part|${state.target}`, onclick: () => onPick(state.target) },
-      h("span", {}, h("b", {}, nodeName(state.target)), h("span", { class: "small soft" }, isLoud(state) ? mark(state.health, word(`health.${state.health}`)) : null, say(state.summary))), points.length > 1 ? sparkline(points) : null));
+    return h("li", {}, h("button", { type: "button", "data-health": isLoud(state) ? state.health : "ok", "data-focus": `part|${state.target}`, onclick: () => onPick(state.target) },
+      puck(nodeKinds[state.target]), h("span", { class: "part-text" }, h("b", {}, nodeName(state.target)), h("span", { class: "small soft" }, isLoud(state) ? mark(state.health, word(`health.${state.health}`)) : null, say(state.summary))), points.length > 1 ? sparkline(points) : null));
   }));
 }

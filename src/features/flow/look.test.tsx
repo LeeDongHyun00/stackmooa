@@ -6,7 +6,7 @@ import tokens from "../../../docs/stage1/design/tokens.json";
 import { speechFor } from "../../i18n/texts.ts";
 import { homeOf, stepOf } from "../../test/home.ts";
 import { FlowMap } from "./FlowMap.tsx";
-import { STONE_SIDE } from "./layout.ts";
+import { BED_SIDE, STONE_SIDE } from "./layout.ts";
 import { mapOf } from "./map.ts";
 
 const css = readFileSync("src/features/flow/flow.css", "utf8");
@@ -22,32 +22,29 @@ const over = (top: string, back: Rgb, alpha = alphaOf(top)): Rgb => channels(top
 const light = (color: Rgb): number => color.map((value) => value / 255).map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i]!, 0);
 const contrast = (a: Rgb, b: Rgb): number => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
 
-describe("물길의 바닥", () => {
-  test.each(["light", "dark"] as const)("%s: 바닥 위에서도 길, 점, 실패가 3:1 이상으로 보인다", (theme) => {
+describe("점토로 만든 물길", () => {
+  test.each(["light", "dark"] as const)("%s: 물길 위에서도 길, 점, 실패가 3:1 이상으로 보이고, 테두리는 길보다 옅다", (theme) => {
     const color: Record<string, string> = tokens.color[theme];
-    const alpha = Number(/opacity: ([\d.]+)/.exec(ruleOf(".flow-beds"))![1]);
-    for (const field of Object.keys(color).filter((name) => name.startsWith("field-"))) {
-      const plain = channels(color[field]!);
-      for (const back of [plain, over(color["zone"]!, plain)]) {
-        const bed = over(color["bed"]!, back, alpha);
-        for (const top of ["route", "water", "critical"]) expect(contrast(over(color[top]!, bed), bed), `${field} ${top}`).toBeGreaterThanOrEqual(3);
-        // 바닥의 테두리는 길보다 늘 옅다.
-        expect(contrast(over(color["bed-rim"]!, back, alpha), back), `${field} rim`).toBeLessThan(contrast(over(color["route"]!, bed), bed) / 1.5);
-      }
+    const bed = channels(color["bed"]!);
+    for (const top of ["route", "water", "critical"]) expect(contrast(over(color[top]!, bed), bed), top).toBeGreaterThanOrEqual(3);
+    const board = channels(color["board"]!);
+    for (const back of [board, over(color["zone"]!, board)]) expect(contrast(channels(color["bed-rim"]!), back)).toBeLessThan(contrast(over(color["route"]!, bed), bed) / 1.5);
+  });
+
+  test("옆면, 테두리, 윗면을 이 순서로 모두 깐 뒤에 길을 그린다", () => {
+    const { container } = render(<FlowMap snapshot={calm} picked={null} onPick={() => undefined} />);
+    const [first, ...rest] = container.querySelector(".flow-routes")!.children;
+    expect(rest.every((one) => one.classList.contains("flow-route"))).toBe(true);
+    expect([...first!.children].map((one) => one.getAttribute("class"))).toEqual(["flow-bed-side", "flow-bed-rim", "flow-bed-bed"]);
+    for (const part of first!.children) {
+      expect(part.querySelectorAll("path")).toHaveLength(rest.length);
+      // 돌 밑으로 밀어 넣은 둥근 끝이 물길마다 둘씩 있다.
+      expect(part.querySelectorAll("circle")).toHaveLength(rest.length * 2);
     }
   });
 
-  test("한 묶음으로 옅게 하고 모든 길보다 먼저 그린다", () => {
-    const { container } = render(<FlowMap snapshot={calm} picked={null} onPick={() => undefined} />);
-    const [first, ...rest] = container.querySelector(".flow-routes")!.children;
-    expect(first!.getAttribute("class")).toBe("flow-beds");
-    expect(rest.every((one) => one.classList.contains("flow-route"))).toBe(true);
-    for (const part of [".flow-rim", ".flow-bed"]) expect(first!.querySelectorAll(`${part} path`)).toHaveLength(rest.length);
-    // 돌 밑으로 밀어 넣은 둥근 끝이 물길마다 둘씩 있다.
-    for (const part of [".flow-rim", ".flow-bed"]) expect(first!.querySelectorAll(`${part} circle`)).toHaveLength(rest.length * 2);
-  });
-
-  test("고대비에서는 바닥이 길로 읽히지 않게 지운다", () => {
+  test("옆면은 글자가 피하는 높이와 같고, 고대비에서는 길로 읽히지 않게 지운다", () => {
+    expect(ruleOf(".flow-bed-side")).toContain(`translateY(${BED_SIDE}px)`);
     expect(ruleOf(".flow-beds", css.slice(css.indexOf("forced-colors")))).toContain("display: none");
   });
 });

@@ -13,7 +13,7 @@ const DAY_SEC = 86_400;
 
 const toneOf = ({ severity, unconfirmedSince }: Finding) => (unconfirmedSince === null ? severity : "unknown");
 
-function Chevron({ isUp = false }: { isUp?: boolean }) {
+export function Chevron({ isUp = false }: { isUp?: boolean }) {
   return <svg className="lead-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d={isUp ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4"} /></svg>;
 }
 
@@ -62,8 +62,7 @@ function Top({ finding, asOf, command, onFold, onCollapse }: { finding: Finding;
   const { t } = useSpeech();
   return (
     <div className="lead-top">
-      <StateMark kind={toneOf(finding)} />
-      <span>{t(`severity.${finding.severity}`)}</span>
+      <span className="lead-severity"><StateMark kind={toneOf(finding)} />{t(`severity.${finding.severity}`)}</span>
       {finding.confidence === "suspected" && <span className="lead-suspected">{t("confidence.suspected")}</span>}
       {finding.nature === "preventive" ? <span className="soft">{t("nature.preventive")}</span> : <Since startedAt={finding.startedAt} asOf={asOf} />}
       <span className="lead-controls">

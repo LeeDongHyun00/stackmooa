@@ -1,3 +1,5 @@
 /* 공용 표시(src/design)에 없는 상태의 색. 크기는 쓰는 곳에서 정한다. */
 .state-mark-undecided { color: var(--unknown); }
 .state-mark-starting, .state-mark-closed { color: var(--ink-soft); }
+.node-state { display: flex; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--sheet); }
+.node-state .mark { width: 24px; height: 24px; }

@@ -20,13 +20,13 @@ export interface Layout {
 }
 
 /** 이보다 좁거나 낮으면 줄이지 않고 틀 안에서 굴려 본다. 글자를 줄이지 않기 위해서다. */
-export const LEAST = { width: 540, height: 340 };
+export const LEAST = { width: 540, height: 400 };
 const MOST_HEIGHT = 780;
-const COMPACT = { stone: [100, 46], pad: 11, inset: 32, drop: 40, gap: 86 } as const;
+const COMPACT = { stone: [110, 46], pad: 11, inset: 32, drop: 40, gap: 86, reach: 0 } as const;
 /** 큰 돌은 세 줄이 겹치지 않을 만큼 높을 때만 쓴다(tall). 넓어도 낮으면 작은 돌을 쓴다. */
 const SIZES = [
-  { from: 940, tall: 440, stone: [152, 58], pad: 20, inset: 38, drop: 48, gap: 96 },
-  { from: 700, tall: 420, stone: [140, 56], pad: 18, inset: 36, drop: 46, gap: 90 },
+  { from: 940, tall: 440, stone: [172, 66], pad: 20, inset: 38, drop: 48, gap: 100, reach: 84 },
+  { from: 700, tall: 420, stone: [152, 60], pad: 16, inset: 34, drop: 46, gap: 90, reach: 66 },
 ] as const;
 const NAME_HEIGHT = 20;
 
@@ -41,12 +41,14 @@ export function placeStones(frameWidth: number, frameHeight: number, nodes: Flow
   const width = Math.max(LEAST.width, frameWidth);
   const height = Math.max(LEAST.height, frameHeight);
   const size = SIZES.find((one) => width >= one.from && height >= one.tall) ?? COMPACT;
-  const { stone: [sw, sh], pad, inset, drop, gap } = size;
+  const { stone: [sw, sh], pad, inset, drop, gap, reach } = size;
   const tall = Math.min(height, MOST_HEIGHT);
   const start = (height - tall) / 2;
   const free = (width - 4 * sw - pad - 10) / 3;
   const column = (i: number): number => 3 + sw / 2 + i * (sw + free);
-  const [x0, x1, x2, x3] = [column(0), column(1), column(2), column(3)];
+  const [x0, x1, x3] = [column(0), column(1), column(3)];
+  // 데이터베이스로 모이는 세 물길이 가파르게 꺾이지 않을 만큼 마지막 열을 띄운다.
+  const x2 = Math.min(column(2), x3 - sw - reach);
   const top = start + inset + sh / 2;
   const vercelEnd = top + sh / 2 + pad - 2;
   const api = vercelEnd + drop + pad + sh / 2;
@@ -108,7 +110,9 @@ export function curveBetween({ stones, kinds }: Layout, from: string, to: string
 export const pathOf = ([a, b, c, d]: Curve): string => `M${a.join(" ")} C ${b.join(" ")}, ${c.join(" ")}, ${d.join(" ")}`;
 
 /** 물길 바닥의 폭. 테두리(rim)가 바닥(bed)의 양옆으로 조금 나온다. */
-export const BED = { rim: 23, bed: 20 } as const;
+export const BED = { rim: 20, bed: 18 } as const;
+/** 점토로 만든 물길의 옆면 높이. flow.css의 .flow-bed-side와 같다. */
+export const BED_SIDE = 4;
 /** 돌의 옆면 높이. flow.css의 box-shadow와 같다. */
 export const STONE_SIDE = 6;
 

@@ -7,7 +7,7 @@ import { type PlaceState, placeState } from "../state/placeState.ts";
 import { markOn, placeLabels, widthOf } from "./labels.ts";
 import { type Box, curveBetween, drawn, type Layout, pathOf, placeStones, type Point, sample } from "./layout.ts";
 
-export interface Route { id: string; d: string; points: Point[]; length: number; /** 바닥을 돌 밑으로 둥글게 밀어 넣을 끝. 속이 비치는 돌의 끝은 뺀다. */ caps: Point[]; flow: EdgeFlow; isAssumed: boolean; isProbed: boolean }
+export interface Route { id: string; from: string; to: string; d: string; points: Point[]; length: number; /** 바닥을 돌 밑으로 둥글게 밀어 넣을 끝. 속이 비치는 돌의 끝은 뺀다. */ caps: Point[]; flow: EdgeFlow; isAssumed: boolean; isProbed: boolean }
 export interface Volume { edge: string; text: string; at: Point; isFailing: boolean }
 export interface Stone { id: string; kind: string; box: Box; look: StoneLook; label: string }
 export interface Zone { id: string; box: Box; name: Point }
@@ -43,6 +43,12 @@ const UNKNOWN_FLOW = { perMinute: null, errorRatio: null, latencyMs: null, windo
 
 export interface Way { edge: FlowEdge; from: FlowNode; to: FlowNode; flow: EdgeFlow }
 
+/** 돌과 바로 이어진 길과 돌. 돌에 올리거나 초점을 두면 이것만 도드라진다. */
+export function nearOf(routes: readonly Pick<Route, "id" | "from" | "to">[], id: string | null): ReadonlySet<string> {
+  if (id === null) return new Set();
+  return new Set([id, ...routes.filter(({ from, to }) => from === id || to === id).flatMap((route) => [route.id, route.from, route.to])]);
+}
+
 /** 그린 돌 사이의 길과 그 흐름. 흐름을 받지 못한 길은 모르는 길이다. */
 export function waysOf({ nodes, edges, flows }: Pick<HomeSnapshot, "nodes" | "edges" | "flows">): Way[] {
   const byId = new Map(drawn(nodes).map((node) => [node.id, node]));
@@ -64,7 +70,7 @@ export function mapOf(snapshot: HomeSnapshot, width: number, height: number, spe
   const hollow = new Set(stones.filter(({ look }) => look.mark === "unknown").map(({ id }) => id));
   const routes = ways.flatMap(({ edge, from, to, flow }): Route[] => {
     const curve = curveBetween(layout, from.id, to.id);
-    return curve ? [{ id: edge.id, d: pathOf(curve), ...sample(curve), caps: [...(hollow.has(from.id) ? [] : [curve[0]]), ...(hollow.has(to.id) ? [] : [curve[3]])], flow, isAssumed: edge.evidence === "assumed", isProbed: from.kind === "client" && to.kind === "vercel.site" }] : [];
+    return curve ? [{ id: edge.id, from: from.id, to: to.id, d: pathOf(curve), ...sample(curve), caps: [...(hollow.has(from.id) ? [] : [curve[0]]), ...(hollow.has(to.id) ? [] : [curve[3]])], flow, isAssumed: edge.evidence === "assumed", isProbed: from.kind === "client" && to.kind === "vercel.site" }] : [];
   });
   // 데이터베이스로 모이는 길은 좁아서 글자를 두지 않는다. 표에는 있다.
   const crowded = new Set(ways.filter(({ to }) => to.kind === "supabase.database").map(({ edge }) => edge.id));

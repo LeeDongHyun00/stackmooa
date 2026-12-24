@@ -1,6 +1,6 @@
 /* 한 문장과 문제 카드. 시안(scripts/stage1/design/cards.css, home.css)을 옮겼다. */
 /* 본문의 위 여백은 첫 화면의 것이다. 카드는 흐름도와 위를 맞춘다. */
-.lead-stack { display: flex; flex-direction: column; gap: var(--space-2); margin-top: -14px; }
+.lead-stack { display: flex; flex-direction: column; gap: 10px; margin-top: -14px; }
 /* 덧붙는 알림이 없으면 기둥을 바닥까지 채운다. */
 .lead-stack:has(+ .notices:empty) { min-height: calc(100% + 14px); }
 .lead-stack > * { flex: none; }
@@ -17,30 +17,40 @@
 .lead-note .lead-text-button { color: var(--ink); }
 .lead-note + .lead-note { margin-top: 2px; }
 
-.lead-sentence { padding: 14px 0 18px; }
-.lead-sentence > .mark { display: block; width: 32px; height: 32px; margin-bottom: 10px; }
+.lead-sentence { padding: 14px 4px 14px; }
+.lead-sentence > .mark { display: block; width: 40px; height: 40px; margin-bottom: 12px; filter: drop-shadow(0 3px 0 var(--stone-shade)); }
 .lead-sentence[data-calm="false"] .headline { font: var(--font-sentence) var(--font-family); }
 
-/* 위험도는 배경으로 먼저 보인다. 표시와 글이 같은 말을 한 번 더 한다. */
-.lead-card, .lead-folded, .lead-resolved { min-width: 0; border: 1px solid var(--edge-unknown); background: var(--card-unknown); --severity: var(--unknown); }
-.lead-stack [data-tone="critical"] { --severity: var(--critical); background: var(--card-critical); border-color: var(--edge-critical); }
-.lead-stack [data-tone="warning"] { --severity: var(--warning); background: var(--card-warning); border-color: var(--edge-warning); }
-.lead-stack [data-tone="info"] { --severity: var(--info); background: var(--card-info); border-color: var(--edge-info); }
-.lead-stack [data-tone="ok"] { background: var(--card-ok); border-color: var(--edge-ok); }
+/* 위험도는 화면의 바탕이 먼저 말한다. 카드는 읽기 좋은 중립색 판이고, 표시와 위험도의 글자만 색을 띤다. */
+.lead-card, .lead-folded, .lead-resolved, .lead-parts { min-width: 0; border: 1px solid var(--board-edge); background: var(--surface); box-shadow: 0 10px 24px -14px var(--stone-shade); --severity: var(--unknown); --chip: var(--card-unknown); }
+.lead-stack [data-tone="critical"] { --severity: var(--critical); --chip: var(--card-critical); }
+.lead-stack [data-tone="warning"] { --severity: var(--warning); --chip: var(--card-warning); }
+.lead-stack [data-tone="info"] { --severity: var(--info); --chip: var(--card-info); }
+.lead-stack [data-tone="ok"] { --severity: var(--ok); --chip: var(--card-ok); }
 
-.lead-card { padding: var(--layout-lead-pad); border-radius: var(--radius-card); }
+.lead-card { overflow: clip; padding: var(--layout-lead-pad); border-radius: var(--radius-card); }
 .lead-card:focus-visible { border-radius: var(--radius-card); }
 .lead-top { display: flex; align-items: center; gap: 8px; font: var(--font-label) var(--font-family); }
 .lead-top .soft { font-weight: 400; }
+.lead-severity { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 6px; border-radius: 14px; background: var(--chip); }
 .lead-controls { display: flex; align-items: center; gap: 10px; margin: -6px 0 -6px auto; }
 .lead-collapse { display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; padding: 0; border-radius: var(--radius-control); }
 .lead-collapse:hover, .lead-stack .lead-folded button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .lead-chevron { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .lead-suspected { border-bottom: 2px dotted var(--ink-soft); }
-.lead-card :is(h1, h2) { margin-top: 10px; text-wrap: balance; }
+.lead-card :is(h1, h2) { margin-top: 14px; text-wrap: balance; }
 .lead-card .headline { font: var(--font-card-headline) var(--font-family); }
-.lead-impact { margin-top: 10px; text-wrap: pretty; }
-.lead-help { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 20px; }
+/* 카드가 하나뿐이면 남는 높이는 막대가 받아 흐름도와 바닥을 맞춘다. */
+.lead-stack > .lead-card:last-child:has(.lead-minutes) { display: flex; flex: 1 0 auto; flex-direction: column; }
+.lead-card:last-child > .lead-minutes { display: flex; flex: 1; flex-direction: column; }
+.lead-card:last-child > .lead-minutes svg { flex: 1; min-height: 72px; }
+.lead-impact { margin-top: 8px; color: var(--ink-soft); text-wrap: pretty; }
+.lead-help { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 8px; padding-top: 12px; }
+/* 창이 낮아 카드가 잘려도 다음에 누를 단추는 늘 보인다. */
+@media (min-height: 600px) {
+  .lead-card > .lead-help { position: sticky; bottom: -20px; z-index: 1; margin-bottom: calc(-1 * var(--layout-lead-pad)); padding: 12px 0 var(--layout-lead-pad); background: var(--surface); }
+  .lead { scroll-padding-bottom: 96px; }
+}
 .lead-help .main { flex: 1 1 auto; }
 .lead-help .lead-docs { padding-inline: 6px; border-color: transparent; background: none; color: var(--brand); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .lead-help .lead-docs:hover { text-decoration-thickness: 2px; }
@@ -107,22 +117,30 @@
 .lead-shelf > ul > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding: 4px 0; color: var(--ink); font: var(--font-small) var(--font-family); }
 .lead-shelf .lead-note { flex: 1 1 100%; margin-top: 0; }
 
-/* 곳별 지금 상태 */
-.lead-parts { display: flex; flex: 1 1 auto; flex-direction: column; border-bottom: 1px solid var(--edge); }
-.lead-folded + .lead-parts { margin-top: 8px; }
-.lead-parts li { display: flex; flex: 1 1 auto; max-height: 96px; border-top: 1px solid var(--edge); }
-.lead-stack .lead-parts button { display: flex; flex: 1; flex-direction: column; justify-content: center; min-height: 46px; padding: 3px 0; line-height: 1.4; }
+/* 곳별 지금 상태. 줄마다 그림, 이름과 값, 상태가 같은 자리에 온다. 그림은 흐름도의 돌과 같다. */
+.lead-parts { display: flex; flex: 1 0 auto; flex-direction: column; padding: 6px; border-radius: var(--radius-card); }
+.lead-parts li { display: flex; flex: 1; max-height: 76px; }
+.lead-parts li + li { border-top: 1px solid var(--line); }
+.lead-stack .lead-parts button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 6px 10px; border-radius: 14px; line-height: 1.4; }
+.lead-stack .lead-parts button:hover { background: var(--sheet); }
 .lead-parts button:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.lead-parts .mark { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
+.lead-parts .puck { width: 32px; height: 32px; border-radius: 11px; }
+.lead-part-text { display: grid; }
+.lead-parts .mark { width: 20px; height: 20px; }
+.lead-parts .lead-chevron { color: var(--ink-soft); transform: rotate(-90deg); }
 
 @media (max-width: 1099px) {
   .lead-stack { gap: 6px; }
-  .lead-sentence { padding: 8px 0 12px; }
+  .lead-sentence { padding: 8px 4px 10px; }
+  .lead-sentence > .mark { width: 32px; height: 32px; margin-bottom: 8px; }
   .lead-proof, .lead-question, .lead-help { margin-top: 12px; }
   .lead-stack .lead-folded button { min-height: 46px; padding: 5px 12px; }
   .lead-help { gap: 6px; }
   .lead-help .button { padding-inline: 8px; }
-  .lead-stack .lead-parts button { min-height: 40px; padding: 0; line-height: 1.3; }
+  .lead-stack .lead-parts button { min-height: 44px; padding: 3px 8px; gap: 10px; line-height: 1.3; }
+  /* 좁으면 정상인 곳의 글만 한 줄로 줄인다. 다른 상태의 글은 끝까지 보인다. */
+  .lead-parts [data-health="ok"] .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lead-parts .puck { width: 28px; height: 28px; border-radius: 10px; }
 }
 
 /* Windows의 고대비에서는 배경색이 지워진다. 막대와 고른 답을 시스템 색으로 그린다. */

@@ -439,7 +439,8 @@ describe("공식 문서와 곳별 상태", () => {
     const { container } = render(page({ ...CALM, states }));
     const row = [...container.querySelectorAll(".lead-parts li")].find((one) => one.textContent?.includes("데이터베이스"))!;
     expect(row.querySelector(".lead-hidden")?.textContent).toBe(`${word}. `);
-    expect(row.querySelector("svg")?.getAttribute("class") ?? null).toEqual(mark && expect.stringContaining(mark));
+    expect(row.querySelector("button")?.dataset.health).toBe(mark?.replace("mark-", "") ?? "ok");
+    expect(row.querySelector(".mark")?.getAttribute("class") ?? null).toEqual(mark && expect.stringContaining(mark));
   });
 });
 

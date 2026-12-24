@@ -62,6 +62,58 @@ describe("그림", () => {
   });
 });
 
+describe("이어진 곳", () => {
+  const nearIn = (container: HTMLElement): string[] => [...container.querySelectorAll('.flow-stone[data-near="true"]')].map((one) => one.getAttribute("data-node")!.split("@")[0]!);
+
+  test("돌에 올리면 바로 이어진 돌과 길만 도드라지고, 하는 일을 말한다", async () => {
+    const user = userEvent.setup();
+    const { container } = render(page(calm));
+    const stone = screen.getByRole("button", { name: /^서버 함수/ });
+    await user.hover(stone);
+    expect(nearIn(container)).toEqual(["site", "functions", "data_api"]);
+    expect(container.querySelectorAll('.flow-route[data-near="true"]')).toHaveLength(calm.edges.filter(({ from, to }) => [from, to].includes(stone.getAttribute("data-node")!)).length);
+    expect([...container.querySelectorAll('.flow-volume[data-near="true"]')]).toHaveLength(2);
+    expect(container.querySelector(".flow-hint")!.textContent).toBe("서버 함수 화면 뒤에서 일을 처리하는 코드예요.");
+    await user.unhover(stone);
+    expect(nearIn(container)).toEqual([]);
+    expect(container.querySelector(".flow-hint")!.textContent).toContain("내 서비스가");
+  });
+
+  test("키보드로 옮겨 가도 같고, 돌이 사라지면 처음으로 돌아간다", () => {
+    const { container, rerender } = render(page(calm));
+    act(() => screen.getByRole("button", { name: /^데이터베이스/ }).focus());
+    expect(nearIn(container)).toEqual(["data_api", "auth", "storage", "database"]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(nearIn(container)).toEqual([]);
+    act(() => screen.getByRole("button", { name: /^데이터베이스/ }).focus());
+    rerender(page({ ...calm, nodes: calm.nodes.filter((node) => node.kind !== "supabase.database") }));
+    expect(nearIn(container)).toEqual([]);
+  });
+
+  test("마우스가 다른 돌을 지나가면 초점이 남은 돌로 돌아간다", async () => {
+    const user = userEvent.setup();
+    const { container } = render(page(calm));
+    act(() => screen.getByRole("button", { name: /^데이터베이스/ }).focus());
+    await user.hover(screen.getByRole("button", { name: /^사이트/ }));
+    expect(nearIn(container)).toEqual(["client", "site", "functions"]);
+    await user.unhover(screen.getByRole("button", { name: /^사이트/ }));
+    expect(nearIn(container)).toEqual(["data_api", "auth", "storage", "database"]);
+  });
+
+  test("모든 돌이 두 언어로 하는 일을 말하고, 처음 보는 종류는 지어내지 않는다", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const { container, unmount } = render(<SpeechContext value={speechFor(locale)}><FlowMap snapshot={calm} picked={null} onPick={() => undefined} /></SpeechContext>);
+      expect(container.querySelectorAll(".flow-stone-role")).toHaveLength(container.querySelectorAll(".flow-stone").length);
+      for (const stone of container.querySelectorAll(".flow-stone")) expect(document.getElementById(stone.getAttribute("aria-describedby")!)!.textContent).toBe(stone.querySelector(".flow-stone-role")!.textContent);
+      unmount();
+    }
+    const strange = { ...calm, nodes: calm.nodes.map((node) => (node.kind === "client" ? { ...node, kind: "later.kind" as never } : node)) };
+    const { container } = render(page(strange));
+    expect(container.querySelector('[data-node="client"] .flow-stone-role')).toBeNull();
+    expect(container.textContent).not.toContain("node_role");
+  });
+});
+
 describe("그림의 설명", () => {
   test("표에는 모든 단계의 모든 길이 있고, 추정과 짐작을 밝힌다", async () => {
     const user = userEvent.setup();

@@ -1,7 +1,9 @@
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 9px 16px; border-radius: var(--radius-control); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); font: var(--font-label) var(--font-family); cursor: pointer; }
 .button:hover { border-color: var(--ink); }
 .button:active { transform: translateY(1px); }
-.button.main { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+/* 다음에 누를 것 하나만 점토로 빚어 도드라지게 한다. */
+.button.main { background: var(--brand); border-color: var(--brand); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .3), 0 3px 0 var(--puck-side); color: var(--on-brand); }
+.button.main:active { box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .3), 0 1px 0 var(--puck-side); }
 .button.main:hover { filter: brightness(1.12); }
 .button[aria-disabled="true"] { opacity: .55; cursor: default; transform: none; filter: none; }
 
@@ -11,6 +13,17 @@
 .mark-warning { color: var(--warning); }
 .mark-critical { color: var(--critical); }
 .mark-unknown { color: var(--unknown); }
+
+/* 점토 조각. 첫 화면 그림의 고리와 같은 청록이다. */
+.puck { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: linear-gradient(var(--puck), var(--puck-low)); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .38), inset 0 -2px 3px rgb(0 0 0 / .18), 0 3px 0 var(--puck-side); color: var(--on-puck); }
+.puck svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+/* 문제가 난 곳의 조각은 상태의 색이 된다. */
+:is([data-health="critical"], [data-health="warning"], [data-health="info"]) > .puck { background: var(--tint); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .38), inset 0 -2px 3px rgb(0 0 0 / .18); color: var(--surface); }
+/* 확인하지 못한 곳의 조각은 속이 비어 정상처럼 보이지 않는다. */
+[data-health="unknown"] > .puck { background: none; box-shadow: inset 0 0 0 2px var(--unknown); color: var(--unknown); }
+[data-health="critical"] { --tint: var(--critical); }
+[data-health="warning"] { --tint: var(--warning); }
+[data-health="info"] { --tint: var(--info); }
 
 .wordmark { display: inline-flex; flex: none; align-items: center; gap: 9px; color: var(--brand); }
 .wordmark .symbol { flex: none; width: 28px; height: 28px; }
@@ -76,6 +89,7 @@
 
 /* Windows의 고대비에서는 배경색이 지워진다. 고른 것과 켜진 것을 시스템 색으로 그린다. */
 @media (forced-colors: active) {
+  .puck { border: 1px solid; }
   .choice input:checked + span { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .switch input::before { forced-color-adjust: none; background: ButtonText; }
   .switch input:checked { forced-color-adjust: none; border-color: Highlight; background: Highlight; }

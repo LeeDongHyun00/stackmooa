@@ -22,7 +22,7 @@ function scene() {
   const { headline } = demo.steps[0].expected;
   const logo = wordmark();
   const field = h("div", { class: "field", "data-tone": "calm" }, h("div", { class: "appbar" }, logo, h("span", { class: "service" }, word("demo.service")), h("span", { class: "push" }), h("span", { class: "badge" }, word("ui.demo_badge"))),
-    h("h1", { class: "headline" }, say(headline.message)), h("p", { class: "headline-detail" }, word("ui.nothing_to_do")), partList(demo.steps[0].expected.states, demo.trends, demo.steps[0].asOf, () => {}), stage.frame, h("div", { class: "legend" }));
+    h("h1", { class: "headline" }, say(headline.message)), h("p", { class: "headline-detail" }, word("ui.nothing_to_do")), partList(demo.steps[0].expected.states, demo.trends, demo.steps[0].asOf, () => {}), h("section", { class: "board" }, h("div", { class: "board-head" }, h("h2", {}, word("ui.flow_map")), h("p", {}, word("ui.flow_hint"))), stage.frame), h("div", { class: "legend" }));
   return { field, logo };
 }
 

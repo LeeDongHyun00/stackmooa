@@ -7,7 +7,7 @@
 .swatches li { width: 132px; }
 .swatches i { display: block; height: 44px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 6px; }
 .states { display: flex; flex-wrap: wrap; gap: 14px 32px; }
-.stones { position: relative; height: 104px; background: var(--field-calm); border-radius: var(--radius-card); overflow-x: auto; }
+.stones { position: relative; height: 104px; background: var(--board); border-radius: var(--radius-card); overflow-x: auto; }
 .type { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px 24px; align-items: baseline; }
 .type dt { color: var(--ink-soft); font: var(--font-small) var(--font-family); }
 .radii { display: flex; flex-wrap: wrap; gap: 24px; }

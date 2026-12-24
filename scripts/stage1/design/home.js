@@ -8,6 +8,8 @@ const live = h("p", { class: "hidden-text", role: "status" });
 const field = h("div", { class: "field" });
 const lead = h("section", { class: "lead" });
 const flowTools = h("div", { class: "flow-tools" });
+const boardTitle = h("h2", {});
+const boardHint = h("p", {});
 const today = h("section", { class: "today", "aria-labelledby": "today-title" });
 const app = h("div", { class: "app" });
 const drawer = h("aside", { class: "drawer", hidden: true, tabindex: "-1" });
@@ -172,6 +174,8 @@ function draw() {
   if (live.textContent !== say(top.message)) live.textContent = say(top.message);
   drawToday(expected.findings, step.asOf);
   drawLead();
+  boardTitle.textContent = word("ui.flow_map");
+  boardHint.textContent = word("ui.flow_hint");
   drawFlowTools(current, expected);
   stage.draw(current.topology, { ...expected, states: calmed(expected.states, expected.findings) });
   if (!drawer.hidden) openNode(drawer.dataset.node, true);
@@ -253,7 +257,7 @@ setInterval(() => {
 applyView();
 if (query.get("record") === "1") document.documentElement.dataset.record = "";
 picker.append(...DATA.demos.map((one) => h("option", { value: one.id, selected: one.id === player.id }, DATA.texts.ko[one.title.key])));
-app.append(field, h("header", { class: "appbar" }, wordmark(), service, checked, h("span", { class: "push" }), badge, connect), h("main", { class: "home" }, lead, flowTools, stage.frame, today), live);
+app.append(field, h("header", { class: "appbar" }, wordmark(), service, checked, h("span", { class: "push" }), badge, connect), h("main", { class: "home" }, lead, h("section", { class: "board" }, h("div", { class: "board-head" }, boardTitle, boardHint, flowTools), stage.frame), today), live);
 document.body.append(app, drawer, toolbar(picker, play, scrub, caption));
 connect.addEventListener("click", () => { location.href = "splash.html"; });
 onViewChange(render);

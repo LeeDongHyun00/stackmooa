@@ -1,0 +1,14 @@
+/* 오늘 있었던 일. 한 줄로 늘어놓고, 다 보이지 않으면 옆으로 굴려 본다. */
+.today { display: flex; align-items: center; gap: 20px; height: 100%; }
+.today-title { flex: none; font: 700 15px/1.6 var(--font-family); letter-spacing: var(--tracking-title); }
+.today-list { display: flex; flex: 1; min-width: 0; margin: 0; padding: 8px; overflow-x: auto; list-style: none; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+.today-list li { flex: 0 0 auto; }
+.today-list li + li { margin-left: 8px; }
+.today-entry { position: relative; display: grid; gap: 2px; min-height: 56px; padding: 8px 14px 8px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; }
+button.today-entry { cursor: pointer; }
+button.today-entry:hover { border-color: var(--ink-soft); }
+.today-when { display: flex; align-items: center; gap: 7px; }
+.today-when .mark { width: 17px; height: 17px; }
+/* 다른 곳에 없는 글이라 자르지 않는다. */
+.today-what { padding-left: 24px; font: var(--font-label) var(--font-family); white-space: nowrap; }
+.today-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
