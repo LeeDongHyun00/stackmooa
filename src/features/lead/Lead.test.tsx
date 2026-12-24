@@ -9,7 +9,7 @@ import { answer, later, refusal } from "../../test/rust.ts";
 import { FoldedCard } from "./FindingCard.tsx";
 import { Lead } from "./Lead.tsx";
 
-const OPEN_TABLE = homeOf(stepOf("open-table", 1));
+const OPEN_TABLE = homeOf(stepOf("open-table", 2));
 const REGRESSION = homeOf(stepOf("deploy-regression", 3));
 const TWO = homeOf(stepOf("duplicate-requests", 3));
 const PAUSE = homeOf(stepOf("pause-risk", 1));
@@ -176,9 +176,12 @@ describe("문제 카드", () => {
 
   test("비교할 값이 있으면 두 값과 구간을 나란히 보인다", () => {
     render(page(REGRESSION));
+    const { show } = speechFor("ko");
+    const { value, windowSec, compare } = REGRESSION.findings[0]!.evidence[0]!;
+    const over = (seconds: number | null): string => `${show({ type: "duration", value: seconds! })} 동안`;
     const proof = screen.getByRole("group", { name: "이렇게 판단했어요" });
-    expect(proof.textContent).toContain("배포 전0%1시간 동안");
-    expect(proof.textContent).toContain("지금23%10분 동안");
+    expect(proof.textContent).toContain(`배포 전${show(compare!.value)}${over(compare!.windowSec)}`);
+    expect(proof.textContent).toContain(`지금${show(value)}${over(windowSec)}`);
     expect(proof.querySelectorAll(".lead-track")).toHaveLength(2);
   });
 
@@ -459,7 +462,7 @@ describe("공식 문서와 곳별 상태", () => {
     [{ health: "ok", verdict: "insufficient", reason: "low_traffic" }, "아직 판단하지 못함", "undecided"],
     [{ health: "unknown", verdict: "unavailable", reason: "warming_up", summary: { key: "summary.warming_up" } }, "아직 판단하지 못함", "undecided"],
     [{ health: "ok", verdict: "clear", summary: { key: "summary.unavailable" } }, "확인 불가", "mark-unknown"],
-    [{ health: "ok", verdict: "not_applicable", reason: "no_rule" }, "아직 판단할 줄 모르는 것이에요", null],
+    [{ health: "ok", verdict: "not_applicable", reason: "no_rule" }, speechFor("ko").t("reason.no_rule"), null],
   ] as [Partial<TargetState>, string, string | null][])("%o인 곳은 %s이라고 읽는다", (change, word, mark) => {
     const states = CALM.states.map((one) => (one.target.startsWith("database") ? { ...one, ...change } : one));
     const { container } = render(page({ ...CALM, states }));

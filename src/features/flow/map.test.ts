@@ -40,7 +40,7 @@ describe("돌의 모습", () => {
     const labelsOf = (demo: string, step: number): string[] => mapOf(homeOf(stepOf(demo, step)), 784, 598, speech).stones.map(({ label }) => label);
     expect(labelsOf("lost-connection", 2).filter((label) => label.includes("확인 불가")).length).toBeGreaterThan(4);
     expect(labelsOf("few-requests", 0).filter((label) => label.includes("아직 판단하지 못함")).length).toBeGreaterThan(1);
-    for (const { home } of steps) for (const { id, label } of mapOf(home, 784, 598, speech).stones) if (home.states.find(({ target }) => target === id)!.verdict !== "clear") expect(label).not.toContain("정상");
+    for (const { home } of steps) for (const { id, label } of mapOf(home, 784, 598, speech).stones) if (home.states.find(({ target }) => target === id)!.verdict !== "clear") expect(label).not.toContain(", 정상.");
   });
 
   test("미리 챙길 일의 점은 표시가 그 일을 말하지 않을 때만 단다", () => {

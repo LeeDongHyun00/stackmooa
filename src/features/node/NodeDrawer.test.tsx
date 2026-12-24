@@ -56,7 +56,7 @@ test.each([
 test("판단하지 못한 까닭을 말하고, 같은 말을 두 번 하지 않는다", async () => {
   expect(now(await open({}, changed({ health: "unknown", verdict: "unavailable", reason: "timeout" }))).textContent).toContain("답이 오지 않았어요");
   const twice = now(await open({}, changed({ verdict: "not_applicable", reason: "no_rule" }))).textContent!;
-  expect(twice.split("아직 판단할 줄 모르는 것이에요")).toHaveLength(2);
+  expect(twice.split(speechFor("ko").t("reason.no_rule"))).toHaveLength(2);
 });
 
 test("상태를 받지 못한 곳은 확인하지 못했다고 말한다", async () => {
@@ -66,9 +66,8 @@ test("상태를 받지 못한 곳은 확인하지 못했다고 말한다", async
 });
 
 test("사용자에게는 상태도 걸린 일도 붙이지 않는다", async () => {
-  const surge = homeOf(stepOf("traffic-surge", 3));
-  const container = await open({}, surge, idOf("client"));
-  expect(surge.states.find((one) => one.target === idOf("client"))!.health).toBe("warning");
+  const one = problem({ id: "one", targets: [idOf("client")] });
+  const container = await open({}, { ...changed({ health: "warning", findingIds: ["one"] }, idOf("client")), findings: [one] }, idOf("client"));
   expect(container.querySelector(".mark")).toBeNull();
   expect(now(container).dataset.tone).toBe("none");
   expect(container.querySelector(".node-problems")).toBeNull();
@@ -143,7 +142,7 @@ test("얼마나 지났는지를 재는 값은 전이라고 적는다", async () 
 test("판단할 규칙이 없는 곳은 값을 먼저 말하고 까닭을 그 아래에 적는다", async () => {
   const container = await open({}, changed({ verdict: "not_applicable", reason: "no_rule" }));
   expect(now(container).querySelector(".node-title")!.textContent).toContain("요청");
-  expect(now(container).querySelector(".node-verdict")!.textContent).toBe("아직 판단할 줄 모르는 것이에요");
+  expect(now(container).querySelector(".node-verdict")!.textContent).toBe(speechFor("ko").t("reason.no_rule"));
 });
 
 test("짐작한 값은 추정이라고, 하루에 는 비율은 포인트라고 적는다", async () => {

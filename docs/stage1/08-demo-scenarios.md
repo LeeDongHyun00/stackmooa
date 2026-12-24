@@ -7,11 +7,11 @@
 | [normal.json](demo/normal.json) | 정상 흐름. 배포를 해도 조용하다 | 24초 | 괜찮아요 |
 | [deploy-regression.json](demo/deploy-regression.json) | **PC-7** 배포 뒤 함수 에러 → 되돌린 뒤 정상화 | 36초 | 위험 → 괜찮아요 |
 | [duplicate-requests.json](demo/duplicate-requests.json) | **PC-5** 시간 초과 → 다시 누름 → DB가 중복을 막음 | 34초 | 주의(의심) |
-| [open-table.json](demo/open-table.json) | **PC-10** 행 보안이 꺼진 테이블 2개와 "의도한 건가요?" | 28초 | 위험 |
+| [open-table.json](demo/open-table.json) | **PC-10** 행 보안이 꺼진 테이블 2개, 이어서 실행할 수 있는 함수 6개. "의도한 건가요?"라고 묻는다 | 28초 | 위험 |
 | [pause-risk.json](demo/pause-risk.json) | **PC-15** 요청이 거의 없는 무료 프로젝트 | 20초 | 사이트는 잘 열려요 + 챙길 일 2개 |
-| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 에러는 늘지 않는다 | 32초 | 달라짐 → 주의 |
-| [few-requests.json](demo/few-requests.json) | 새벽의 몇 안 되는 요청이 실패한다. 괜찮다고도 위험하다고도 하지 않는다 | 26초 | 아직 판단하지 못해요 |
-| [lost-connection.json](demo/lost-connection.json) | Supabase가 답하지 않다가 인터넷까지 끊긴다 → 다시 연결된다 | 30초 | 확인하지 못하고 있어요 → 괜찮아요 |
+| [traffic-surge.json](demo/traffic-surge.json) | 요청 급증. 에러는 늘지 않는다 → 가라앉는다 | 32초 | 달라짐 → 주의 → 괜찮아요 |
+| [few-requests.json](demo/few-requests.json) | 새벽의 몇 안 되는 요청 가운데 하나가 실패한다. 괜찮다고도 위험하다고도 하지 않는다 | 26초 | 아직 판단하지 못해요 |
+| [lost-connection.json](demo/lost-connection.json) | Supabase가 답하지 않다가 인터넷까지 끊긴다 → 다시 연결되고, 읽지 못한 시간을 알려 준다 | 30초 | 확인하지 못하고 있어요 → 괜찮아요 |
 | [recording.json](demo/recording.json) | 녹화용 10초, 1280×800(DM-3) | 10초 | 위험 |
 
 DM-2가 말한 시나리오가 모두 있다. "AI에게 물어보기" 미리보기는 마지막 문제의 근거로 화면이 만들므로 파일에 따로 넣지 않았다.
@@ -44,10 +44,10 @@ steps[]: atMs(재생 시각), asOf(가상 시각), caption(자막)
 
 흐름도의 돌과 묶음마다 하나씩 있다. 무엇을 보일지는 [registry/items.json](registry/items.json)의 `card`와 `showOn`이 정한다.
 
-- **추세(`trends`)**: 요청 수, 서버 오류, 시간 초과는 최근 1시간을 1분 칸으로, 나머지는 최근 3시간을 5분 칸으로 그린다. 하루에 한 번 읽는 값은 하루 칸이다. `current`가 몇 초 동안의 값인지는 `windowSec`에 있고, 한순간의 값이면 null이다. 읽지 못한 칸은 0이 아니라 null이다. `values`는 `current`와 같은 단위다.
-- **문제 카드의 1분 막대**: 지금 벌어진 일(PC-7, AP-4, PC-5, SB-4)은 근거의 곳에 요청과 실패의 1분 칸이 60개씩 있어 막대를 그린다. 미리 챙길 일(PC-10, SB-3, PC-14, PC-15)은 요청을 세는 근거가 아니라 막대가 없다.
+- **추세(`trends`)**: 요청 수, 서버 오류, 시간 초과는 최근 1시간을 1분 칸으로, 나머지는 최근 3시간을 5분 칸으로 그린다. 인증서의 남은 날처럼 한 시간에 한 번 읽는 값은 1시간 칸, 하루에 한 번 읽는 값은 하루 칸이다. `current`가 몇 초 동안의 값인지는 `windowSec`에 있고, 한순간의 값이면 null이다. 읽지 못한 칸은 0이 아니라 null이고, 그 항목을 지금 읽지 못하면 `current`도 null이다. `values`는 `current`와 같은 단위다.
+- **문제 카드의 1분 막대**: 지금 벌어진 일 가운데 PC-7, AP-4, SB-4는 근거의 곳에 요청과 실패의 1분 칸이 60개씩 있어 막대를 그린다. PC-5는 지금 막대를 그리지 않는다. 근거인 `db.errors`, `repeat.same_posts`, `repeat.after_timeout`에 막대가 쓰는 1분 칸이 없다. 미리 챙길 일(PC-10, SB-3, PC-14, PC-15)은 요청을 세는 근거가 아니라 막대가 없다.
 - **넣지 않는 추세**: 받은 적이 없는 지표, 예·아니요인 지표, 접속 단계별 시간(`probe.phase_ms`). 마지막 것은 계약에 단계를 나눌 칸이 없다.
-- **감시 항목(`coverage`)**: 그 항목으로 돌린 규칙들의 판단 가운데 가장 급한 것 하나다.
+- **감시 항목(`coverage`)**: 고르는 순서는 [02](02-data-format.md) 6장에 있다. `validate.ts`가 돌의 상태와 어긋나는 줄이 없는지 본다.
 - **`consoleUrl`**: 연결한 프로젝트가 없으므로 늘 null이다.
 
 `details`는 단계에 하나라 답을 눌러도 바뀌지 않는다. 모두 "의도했어요"라고 답해도 SB-3 줄의 판단은 문제 있음으로 남는다.

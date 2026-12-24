@@ -55,21 +55,22 @@ function flowTable(topology, flows) {
   return h("table", { class: "flow-table" }, h("thead", {}, h("tr", {}, heads.map((head) => h("th", { scope: "col" }, head)))), h("tbody", {}, rows.map((row) => h("tr", {}, row.map((cell) => h("td", {}, cell))))));
 }
 
-function timeline(findings, asOf) {
-  const deploys = demo().events.filter((event) => event.at <= asOf).map((event) => ({ at: event.at, mark: "info", text: say(event.message) }));
-  const changes = findings.flatMap((finding) => [
-    { at: finding.startedAt, mark: finding.peakSeverity, text: say(finding.title) },
-    ...(finding.status === "resolved" ? [{ at: finding.resolvedAt, mark: finding.recovery ? "ok" : "none", text: closing(finding) }] : []),
-  ]);
-  return [...deploys, ...changes].toSorted((a, b) => b.at.localeCompare(a.at));
+/** 끝난 줄은 나아졌다고 말할 수 있을 때만 정상 표시를 붙인다. */
+function entryMark({ kind, severity, message }) {
+  if (kind !== "finding.resolved") return severity;
+  return message.key === "event.finding.closed" ? "none" : "ok";
 }
+
+const timeline = (entries) => entries.map((entry) => ({ at: entry.at, mark: entryMark(entry), text: say(entry.message) }));
 
 // ── 왼쪽 기둥 ───────────────────────────────────────────────
 
 /** 미리 챙길 일의 수는 접어 둔 것을 빼고 다시 센다. */
 function withoutPutAway(top, open) {
-  if (top.detail?.key !== "headline.todo") return top;
+  const { key, params } = top.detail ?? {};
   const count = open.filter((finding) => finding.nature === "preventive" && finding.severity !== "critical").length;
+  if (key?.endsWith("_todo")) return { ...top, detail: count ? { key, params: { ...params, count: { type: "count", value: count } } } : { key: key.replace(/_todo$/, ""), params } };
+  if (key !== "headline.todo") return top;
   return { ...top, detail: count ? { key: "headline.todo", params: { count: { type: "count", value: count } } } : null };
 }
 
@@ -152,8 +153,8 @@ function drawFlowTools({ topology }, { flows }) {
   flowTools.replaceChildren(button("legend", "ui.legend"), button("table", "ui.view_table"), ...(content ? [h("div", { class: "pop" }, content())] : []));
 }
 
-function drawToday(findings, asOf) {
-  const entries = timeline(findings, asOf);
+function drawToday(expected) {
+  const entries = timeline(expected.timeline);
   today.replaceChildren(h("h2", { id: "today-title" }, word("ui.timeline")), entries.length ? timelineList(entries) : h("p", { class: "soft" }, word("ui.no_events")));
 }
 
@@ -172,7 +173,7 @@ function draw() {
   checked.textContent = word("ui.last_checked", { duration: { type: "duration", value: DEMO_CHECKED_SEC } });
   flood(top.tone, cause?.targets[0]);
   if (live.textContent !== say(top.message)) live.textContent = say(top.message);
-  drawToday(expected.findings, step.asOf);
+  drawToday(expected);
   drawLead();
   boardTitle.textContent = word("ui.flow_map");
   boardHint.textContent = word("ui.flow_hint");
@@ -202,7 +203,7 @@ function openNode(id, isRefresh = false) {
     h("button", { class: "button plain close", type: "button", "data-focus": "drawer-close", onclick: closeNode }, word("action.close")),
     h("h2", { class: "title" }, nodeName(id)), h("p", { class: "small soft" }, word(`node_hint.${nodeKinds[id]}`)),
     h("p", { class: "status", style: "margin:16px 0" }, mark(shownHealth), say(state.summary)),
-    ...trendsFor(id, step.asOf).slice(0, 5).map((trend) => trendBlock(trend.metric, trend.points, trend.unit)));
+    ...(isUnread(state) ? [] : trendsFor(id, step.asOf)).slice(0, 5).map((trend) => trendBlock(trend.metric, trend.points, trend.unit)));
   if (!isRefresh) drawer.focus();
 }
 

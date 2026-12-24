@@ -140,7 +140,7 @@ function slim(demo: DemoScenario): object {
     events: items.filter((item): item is MonitorEvent => item.type === "event"),
     trends: trendsOf(series), minutes: minutesOf(series),
     // 시안이 그리는 칸만 넣는다. 앱에만 쓰는 칸이 바뀌어도 시안은 그대로다.
-    steps: demo.steps.map(({ atMs, asOf, caption, expected: { headline, flows, states, findings } }) => ({ atMs, asOf, caption, expected: { headline, flows, states, findings } })),
+    steps: demo.steps.map(({ atMs, asOf, caption, expected: { headline, flows, states, findings, timeline } }) => ({ atMs, asOf, caption, expected: { headline, flows, states, findings, timeline } })),
   };
 }
 

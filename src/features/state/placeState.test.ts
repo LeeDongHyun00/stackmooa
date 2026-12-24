@@ -13,7 +13,7 @@ type Given = Pick<TargetState, "health" | "verdict" | "reason" | "summary">;
 const SUMMARIES = [...Object.keys(ko).filter((key) => key.startsWith("summary.")), "rule.pc-7.deploy-regression.title", "summary.나중에_생긴_말"];
 const ALL: Given[] = HEALTHS.flatMap((health) => VERDICTS.flatMap((verdict) => [null, ...STATUS_REASONS].flatMap((reason) => SUMMARIES.map((key) => ({ health, verdict, reason, summary: { key } })))));
 
-const PLAIN = ["summary.client", "summary.database", "summary.few", "summary.group", "summary.probe_only", "summary.quiet", "summary.requests", "summary.site"];
+const PLAIN = ["summary.client", "summary.database", "summary.few", "summary.few_part", "summary.group", "summary.probe_only", "summary.quiet", "summary.quiet_part", "summary.requests", "summary.requests_part", "summary.site"];
 const NOT_JUDGED = ["requests_stopped", "no_rule", "warming_up", "not_checked_yet"];
 
 /** 정한 표. 위에서부터 보고 처음 걸리는 줄이 답이다. */
@@ -51,6 +51,12 @@ test("사용자는 무엇을 받아도 판단하지 않아 표시도 말도 없�
 
 test("상태를 받지 못한 곳은 정상이 아니라 확인 불가다", () => {
   expect(placeState("vercel.functions", undefined)).toEqual({ mark: "unknown", word: "health.unknown" });
+});
+
+test("1시간 가운데 일부만 확인한 요청 수도 값만 적은 글이고, 그 안에 실패가 있으면 정상이 아니다", () => {
+  const wordOf = (key: string) => placeState("vercel.functions", { health: "ok", verdict: "clear", reason: null, summary: { key } }).word;
+  expect(["few_part", "quiet_part", "requests_part"].map((one) => wordOf(`summary.${one}`))).toEqual(["health.ok", "health.ok", "health.ok"]);
+  expect(wordOf("summary.failed_part")).toBe("health.info");
 });
 
 test("말은 모두 문구 파일에 있다", () => {

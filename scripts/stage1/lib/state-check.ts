@@ -1,8 +1,40 @@
 // 상태 한 줄의 앞뒤가 맞는지 본다. 장면 도구(scenes.ts)와 validate.ts가 함께 쓴다.
 
-import type { TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
+import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
+import type { CoverageRow, EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 
 /** 글로는 확인하지 못했다고 하면서 상태나 판단으로는 괜찮다고 하는 곳. 화면이 "정상"이라고 읽게 된다. */
 export const falselyFine = (states: TargetState[]): string[] =>
   states.filter(({ summary, health, verdict }) => summary.key === "summary.unavailable" && (health !== "unknown" || verdict === "clear"))
     .map(({ target, health, verdict }) => `${target}: 확인하지 못했다고 하면서 health는 ${health}, verdict는 ${verdict}다`);
+
+/** 읽지 못하는 곳의 연결선이 앞서 읽은 요청 수나 실패율을 지금의 값처럼 보이는가 */
+export function oldFlows(flows: EdgeFlow[], states: TargetState[]): string[] {
+  const isUnread = (target: string) => states.some((one) => one.target === target && one.summary.key === "summary.unavailable");
+  return flows.filter(({ edge, perMinute, errorRatio, latencyMs, basis }) => {
+    const [from, to] = edge.split(">") as [string, string];
+    // 추정한 값은 보내는 쪽에서 빌린 것이라, 받는 쪽만 읽지 못할 때는 지금의 값이다.
+    const hasSource = basis === "measured" ? !isUnread(to) : !(isUnread(from) && isUnread(to));
+    return !hasSource && [perMinute, errorRatio, latencyMs].some((value) => value !== null);
+  }).map(({ edge }) => `${edge}: 읽지 못하는데 연결선에 값이 있다`);
+}
+
+/** 읽지 못하는 항목의 값이 카드에 지금의 값으로 있는가 */
+export function oldCardValues({ target, trends, facts, lists, coverage }: DemoDetail, { items }: ItemRegistry): string[] {
+  const isRead = ({ capability, reading }: CoverageRow): boolean => capability === "on" && reading === "ok";
+  const namesOf = (rows: CoverageRow[]) => items.filter((item) => rows.some((row) => row.itemId === item.id)).flatMap((item) => item.card);
+  // 같은 값을 다른 항목으로 읽고 있으면 지금의 값이다.
+  const read = namesOf(coverage.filter(isRead));
+  const names = namesOf(coverage.filter((row) => row.capability !== "not_applicable" && !isRead(row))).filter((name) => !read.includes(name));
+  const shown = [
+    ...trends.filter((one) => one.current !== null).map((one) => one.metric), ...facts.filter((one) => one.value !== null).map((one) => one.fact),
+    ...lists.filter((one) => one.groups !== null).map((one) => one.set),
+  ];
+  return shown.filter((name) => names.includes(name)).map((name) => `${target}: 읽지 못하는데 ${name}의 값이 있다`);
+}
+
+/** 돌은 문제라고 하는데 카드의 감시 항목은 모두 괜찮다고 하는가 */
+export const silentCards = (states: TargetState[], details: DemoDetail[]): string[] =>
+  states.filter((state) => state.verdict === "firing" && !details.find((one) => one.target === state.target)?.coverage.some((row) => row.verdict === "firing"))
+    .map(({ target }) => `${target}: 돌에는 문제가 있는데 카드의 감시 항목에는 없다`);

@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { speechFor } from "../../i18n/texts.ts";
 import { homeOf, stepOf } from "../../test/home.ts";
 import { answer, later, refusal } from "../../test/rust.ts";
 import type { AiPreview } from "../../../docs/stage1/contracts/ipc.ts";
@@ -82,7 +83,10 @@ test("닫으면 알린다", async () => {
 test("미리보기의 글에는 무슨 일, 영향, 구간이 있는 근거, 물음이 있다", () => {
   const { text } = answers(step).ai_preview!({ ...about, question: "무엇부터 볼까요?", logSampleIds: [] });
   expect(text).toContain("방금 배포한 뒤부터 에러가 늘었어요");
-  expect(text).toContain("에러 비율: 23% (10분 동안), 배포 전 0% (1시간 동안)");
+  // 근거의 값과 비교한 값은 저마다의 구간과 함께 적는다.
+  const { show } = speechFor("ko");
+  const { value, compare } = finding.evidence[0]!;
+  expect(text).toContain(`에러 비율: ${show(value)} (10분 동안), 배포 전 ${show(compare!.value)} (1시간 동안)`);
   expect(text.endsWith("무엇부터 볼까요?")).toBe(true);
   expect(() => answers(step).ai_preview!({ ...about, findingId: "없음", question: null, logSampleIds: [] })).toThrow();
 });

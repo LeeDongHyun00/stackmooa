@@ -9,9 +9,11 @@ import { tick, visibleFindings, type EngineInput, type EngineState } from "./eng
 import { flowOf, headlineOf, statesOf } from "./home.ts";
 import type { Design } from "./load.ts";
 import { monitorOf } from "./monitor.ts";
+import { remember, type Steps } from "./steps.ts";
 import { timelineOf } from "./timeline.ts";
 import { touchedOf } from "./touched.ts";
-import { addItems, EMPTY, seconds, type World } from "./world.ts";
+import { unreadEntries } from "./unread.ts";
+import { addItems, EMPTY, expireCoverage, seconds, type World } from "./world.ts";
 
 const TICK_SEC = 60;
 /** 첫 단계의 자료는 이미 몇 분 지켜본 상태에서 시작한다. */
@@ -21,7 +23,7 @@ export type Expected = DemoStep["expected"];
 export type GivenStep = Omit<DemoStep, "expected">;
 
 /** 한 단계의 자료를 모두 넣고 그 시각까지 돌린 뒤의 엔진 */
-export interface Moment { design: Design; world: World; state: EngineState; answers: Answers; now: number }
+export interface Moment { design: Design; world: World; state: EngineState; steps: Steps; answers: Answers; now: number }
 
 /** 사용자가 누르면 달라지는 칸 */
 export interface Shown { headline: Headline; states: TargetState[]; findings: Finding[]; timeline: TimelineEntry[] }
@@ -30,25 +32,28 @@ export const engineOf = ({ design, world, answers }: Moment): EngineInput =>
   ({ world, vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, answers });
 
 export function shownAt(moment: Moment): Shown {
-  const { design, world, state, now } = moment;
+  const { design, world, state, steps, now } = moment;
   const input = { ...engineOf(moment), registry: design.registry, now };
   const findings = visibleFindings(input, state);
   const states = statesOf(input, findings, state);
-  return { headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now) };
+  return { headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now, { steps, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }) }) };
 }
 
 /** 다음 단계의 자료를 더하고 1분씩 돌린다. */
 export function advanceTo(before: Moment, { ingest, asOf }: GivenStep): Moment {
   const after = { ...before, world: addItems(before.world, ingest), now: seconds(asOf) };
   const engine = engineOf(after);
-  let { state } = before;
-  for (let time = before.now + TICK_SEC; time <= after.now; time += TICK_SEC) state = tick(engine, state, time);
-  return { ...after, state };
+  let { state, steps } = before;
+  for (let time = before.now + TICK_SEC; time <= after.now; time += TICK_SEC) {
+    state = tick(engine, state, time);
+    steps = remember(steps, state);
+  }
+  return { ...after, state, steps };
 }
 
 /** 단계마다의 엔진 */
 export function momentsOf(steps: GivenStep[], design: Design): Moment[] {
-  let moment: Moment = { design, world: EMPTY, state: {}, answers: {}, now: seconds(steps[0]!.asOf) - WARM_UP_SEC };
+  let moment: Moment = { design, world: EMPTY, state: {}, steps: {}, answers: {}, now: seconds(steps[0]!.asOf) - WARM_UP_SEC };
   return steps.map((step) => (moment = advanceTo(moment, step)));
 }
 

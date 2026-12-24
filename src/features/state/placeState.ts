@@ -14,7 +14,7 @@ export interface PlaceState {
 const UNDECIDED: ReadonlySet<StatusReason | null> = new Set<StatusReason>(["requests_stopped", "no_rule", "warming_up", "not_checked_yet"]);
 
 /** 값만 적은 글. 여기에 없는 글에는 실패가 적혀 있을 수 있어 정상이라고 하지 않는다. */
-const PLAIN: ReadonlySet<string> = new Set(["client", "database", "few", "group", "probe_only", "quiet", "requests", "site"].map((one) => `summary.${one}`));
+const PLAIN: ReadonlySet<string> = new Set(["client", "database", "few", "few_part", "group", "probe_only", "quiet", "quiet_part", "requests", "requests_part", "site"].map((one) => `summary.${one}`));
 
 /**
  * 곳(노드와 묶음)의 상태를 표시와 말로 바꾼다. 앱에 이것 하나만 둔다.
