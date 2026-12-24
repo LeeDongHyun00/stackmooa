@@ -15,11 +15,29 @@ use crate::window::Visits;
 
 const NEWER: &str = "9.9.9";
 
-fn app(dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+/// 시험이 끝나면 저장소를 닫는다. Tauri의 앱은 제 상태(PathResolver) 안에 자기를 가리키는 손잡이를 두어, 시험이 끝나도 상태를 놓지 않는다.
+/// 저장소가 열려 있으면 Windows에서는 시험 폴더를 지우지 못한다. 진짜 앱은 프로세스와 함께 끝나므로 상관없다.
+struct TestApp(App<MockRuntime>);
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        self.0.state::<AppState>().close();
+    }
+}
+
+impl std::ops::Deref for TestApp {
+    type Target = App<MockRuntime>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+fn app(dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     app_trusting("", dir, endpoint)
 }
 
-fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     let mut context = mock_context(noop_assets());
     let endpoints: Vec<&str> = endpoint.into_iter().collect();
     let config = serde_json::json!({ "pubkey": pubkey, "requireSignedVersion": true, "endpoints": endpoints, "dangerousInsecureTransportProtocol": true });
@@ -28,7 +46,7 @@ fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<Mock
     app.manage(AppState::new(dir.path().join("a.db")));
     app.manage(Updates::default());
     app.manage(Visits::default());
-    app
+    TestApp(app)
 }
 
 /// 설치 파일의 주소는 늘 404인 latest.json
@@ -75,20 +93,30 @@ fn says_the_network_is_down_only_when_nothing_answers() {
     assert_eq!((error.code, error.message.key.as_str()), (ErrorCode::NetworkDown, "error.update_server_unreachable"));
 }
 
-/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류
+/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류. 시계는 시험이 돌린다. 진짜 시간을 재면 바쁜 PC에서는 앞부분이 오기 전에 시간이 다 될 수 있다.
 fn stalled(sent: &'static str) -> AppError {
+    const LIMIT: Duration = Duration::from_secs(60);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         std::io::Write::write_all(&mut stream, sent.as_bytes()).unwrap();
-        std::thread::sleep(Duration::from_secs(5));
+        // 받는 쪽이 끊을 때까지 이어 둔다. 끊는 모양은 시험의 결과와 상관없다.
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
     });
     let ask = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_millis(300)).build()?;
-        client.get(address).send().await?.bytes().await
+        let request = reqwest::Client::builder().timeout(LIMIT).build()?.get(address);
+        if sent.is_empty() {
+            // 멈춘 시계는 기다릴 일만 남으면 다음 시각으로 건너뛴다.
+            tokio::time::pause();
+        }
+        let answer = request.send().await?;
+        tokio::time::pause();
+        tokio::time::advance(LIMIT).await;
+        answer.bytes().await
     };
-    AppError::from(tauri_plugin_updater::Error::Reqwest(block(ask).unwrap_err()))
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    AppError::from(tauri_plugin_updater::Error::Reqwest(runtime.block_on(ask).unwrap_err()))
 }
 
 #[test]
