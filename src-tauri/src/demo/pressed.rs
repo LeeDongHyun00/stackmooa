@@ -330,6 +330,16 @@ mod tests {
         assert!(plain > 0 && groups > 0 && each > 0, "{plain} {groups} {each}");
     }
 
+    /// No scene has such an address yet, so the scenes cannot show that it gets lost.
+    #[test]
+    fn a_card_keeps_the_address_of_the_console() {
+        let (_, mut step) = all_steps().into_iter().find(|(_, step)| !step.expected.details.is_empty()).unwrap();
+        let url = Some("https://supabase.com/dashboard".to_owned());
+        step.expected.details[0].console_url.clone_from(&url);
+        let target = step.expected.details[0].target.clone();
+        assert_eq!(Pressed::default().detail_of(&step, &target).unwrap().console_url, url);
+    }
+
     #[test]
     fn a_card_shows_its_state_and_findings_as_they_are_now() {
         for (at, step) in all_steps() {

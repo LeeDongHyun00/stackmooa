@@ -432,4 +432,25 @@ describe("what the window says about itself", () => {
     await userEvent.click(within(screen.getByRole("main").parentElement!).getByRole("button", { name: "사이트" }));
     expect(within(await screen.findByRole("dialog")).getByText("데모 데이터")).toBeTruthy();
   });
+
+  test("a new scene starts with nothing opened from the old one", async () => {
+    const { feed } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    await userEvent.click(within(screen.getByRole("main").parentElement!).getByRole("button", { name: "사이트" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await tell("demo-state", newScene("traffic-surge"));
+    await feed.send("demo", homeOf(stepOf("traffic-surge", 0)), 2);
+    expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain(titleOf("traffic-surge"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("the caption is read out when it changes", async () => {
+    const { feed } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    const caption = screen.getByText("사용자의 요청이 사이트를 지나 데이터베이스까지 흘러요");
+    expect(caption.getAttribute("aria-live")).toBe("polite");
+    await tell("demo-state", stateOf("normal", 1, { picture: 2 }));
+    await feed.send("demo", homeOf(stepOf("normal", 1)), 2);
+    expect(caption.textContent).toContain("새 배포가 연결돼도");
+  });
 });

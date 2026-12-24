@@ -14,6 +14,7 @@ mod menu;
 mod place;
 pub mod secrets;
 pub mod settings;
+mod shape;
 mod state;
 mod still_open;
 pub mod store;

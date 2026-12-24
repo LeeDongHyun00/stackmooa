@@ -133,20 +133,22 @@ mod tests {
     //! Real calls through Tauri: the same state, handler and permissions as in the app. Only the runtime is a stand-in.
 
     use std::sync::mpsc::{Receiver, channel};
-    use std::thread::{ThreadId, current};
+    use std::thread::{ThreadId, current, sleep};
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
     use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder};
     use tauri::webview::InvokeRequest;
-    use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+    use tauri::{App, Listener, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
     use tauri::Manager;
 
     use super::{context, set_up};
     use crate::demo::tests::{first_screen, scenes};
+    use crate::shape::{Remembered, Screen};
     use crate::state::AppState;
-    use crate::window;
+    use crate::window::{self, Visits};
 
     type Answer = Result<Value, Value>;
 
@@ -273,7 +275,92 @@ mod tests {
         let asked = |question: String| call(&window, "ai_preview", with(json!({ "question": question, "logSampleIds": [] })));
         assert!(asked("왜".repeat(4000)).is_ok(), "the limit counts characters, not bytes");
         assert_eq!(code(&asked("왜".repeat(4001))), "invalid_input");
+        let with_logs = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [1] })));
+        assert_eq!(code(&with_logs), "not_found", "the demo has no logs");
+        call(&window, "settings_set", json!({ "change": { "locale": "en" } })).unwrap();
+        let in_english = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap();
+        assert_ne!(in_english["text"], preview["text"], "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+    }
+
+    fn on_a_screen(width: u32, height: u32) -> Remembered {
+        let screen = Screen(PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(width, height) });
+        Remembered { position: PhysicalPosition::new(150, 80), size: PhysicalSize::new(1100, 760), screens: vec![screen], ..Remembered::default() }
+    }
+
+    /// The person puts the window there, and the app hears of it.
+    fn put(window: &WebviewWindow<MockRuntime>, shape: &Remembered) {
+        *window.state::<Visits>().shape.lock().unwrap() = shape.clone();
+        window::on_event(&window.as_ref().window(), &WindowEvent::Resized(shape.size));
+    }
+
+    fn shape(window: &WebviewWindow<MockRuntime>) -> Remembered {
+        window.state::<Visits>().shape.lock().unwrap().clone()
+    }
+
+    /// The window gets its size in steps of a tenth of a second.
+    fn wait_for_size(window: &WebviewWindow<MockRuntime>, size: PhysicalSize<u32>) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while shape(window).size != size && Instant::now() < until {
+            sleep(Duration::from_millis(10));
+        }
+        assert_eq!(shape(window).size, size);
+    }
+
+    #[test]
+    fn a_recording_gives_the_window_its_size_and_every_way_out_gives_the_old_place_back() {
+        let normal = on_a_screen(1920, 1032);
+        let maximized = Remembered { is_maximized: true, ..normal.clone() };
+        for (command, args) in [
+            ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
+            ("demo_start", json!({ "scenarioId": "recording", "recording": false })),
+            ("demo_stop", json!({})),
+            ("app_start", json!({})),
+        ] {
+            for before in [&normal, &maximized] {
+                let (app, window) = opened();
+                app.manage(AppState::new(":memory:".into()));
+                put(&window, &normal);
+                put(&window, before);
+                let state = call(&window, "demo_start", json!({ "scenarioId": "recording", "recording": true })).unwrap();
+                assert_eq!(state["tooSmallFor"], Value::Null);
+                wait_for_size(&window, PhysicalSize::new(1280, 800));
+                let recording = shape(&window);
+                assert_eq!((recording.position, recording.is_maximized), (PhysicalPosition::new(320, 116), false), "in the middle");
+                window::on_event(&window.as_ref().window(), &WindowEvent::Resized(recording.size));
+
+                call(&window, command, args.clone()).unwrap();
+                assert_eq!(shape(&window).place(), before.place(), "{command} {args}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_changes_only_for_a_recording_that_was_asked_for_and_fits() {
+        for (scene, recording, screen, too_small_for) in [
+            ("recording", false, (1920, 1032), Value::Null),
+            ("normal", true, (1920, 1032), Value::Null),
+            ("recording", true, (1280, 672), json!({ "width": 1280, "height": 800 })),
+        ] {
+            let (_app, window) = opened();
+            let before = on_a_screen(screen.0, screen.1);
+            put(&window, &before);
+            let state = call(&window, "demo_start", json!({ "scenarioId": scene, "recording": recording })).unwrap();
+            assert_eq!(state["tooSmallFor"], too_small_for, "{scene} {recording}");
+            sleep(Duration::from_millis(250));
+            assert_eq!(shape(&window).place(), before.place(), "{scene} {recording}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_loads_again_ends_the_demo_of_the_page_before() {
+        let (app, window) = opened();
+        app.manage(AppState::new(":memory:".into()));
+        start(&window).unwrap();
+        assert_eq!(subscribe(&window), Ok(Value::Null));
+        call(&window, "app_start", json!({})).unwrap();
+        assert_eq!(code(&subscribe(&window)), "not_found");
+        assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found");
     }
 
     /// The mock runtime sends no window events, so this only reads that `set_up` hands them on.

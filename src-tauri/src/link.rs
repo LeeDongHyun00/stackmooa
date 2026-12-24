@@ -102,6 +102,7 @@ mod tests {
             "https://supabase.com@evil.example/docs/",
             "https://user@supabase.com/docs/",
             "https://user:secret@supabase.com/docs/",
+            "https://:secret@supabase.com/docs/",
             "https://supabase.com:8443/docs/",
             "https://supabase.com/",
             "https://supabase.com/docs-old/",

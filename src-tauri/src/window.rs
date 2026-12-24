@@ -16,6 +16,7 @@ use crate::contracts::demo::RecordingSize;
 use crate::contracts::ipc::{StillOpen, Theme};
 use crate::home::Feed;
 use crate::place::{Change, Place};
+use crate::shape::{self, Shape};
 use crate::state::AppState;
 use crate::texts::text;
 use crate::{demo, dialog, events, still_open};
@@ -71,6 +72,8 @@ pub struct Visits {
     was_fullscreen: AtomicBool,
     /// 녹화하려고 전체 화면을 풀라고 한 때(macOS)
     left_fullscreen: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    pub shape: Mutex<shape::Remembered>,
 }
 
 impl Visits {
@@ -186,7 +189,7 @@ fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
         .on_new_window(|_, _| NewWindowResponse::Deny);
     let window = builder.build()?;
     color_behind(app, window.theme()?);
-    if let Some(Err(error)) = place.map(|place| place.restore(&window)) {
+    if let Some(Err(error)) = place.map(|place| place.restore(&shape::of(&window.as_ref().window()))) {
         log::warn!("창을 두었던 자리로 되돌리지 못했다: {error}");
     }
     was_created.store(true, Ordering::Relaxed);
@@ -243,7 +246,7 @@ fn remember_place<R: Runtime>(window: &Window<R>, change: Change) {
         return;
     }
     // 잠근 채로 창에 묻지 않는다. 묻는 동안 창의 이벤트가 이 함수를 또 부를 수 있다.
-    let Some(now) = Place::of(window) else { return };
+    let Some(now) = Place::of(&shape::of(window)) else { return };
     let visits = window.state::<Visits>();
     let mut place = visits.place();
     *place = Some(Place::after(*place, now, change));
@@ -275,7 +278,7 @@ fn hide<R: Runtime>(window: &Window<R>) {
 
 /// 최소화하고 되돌릴 때 크기 이벤트가 온다. 숨긴 창을 깨우는 것은 open이 한다.
 fn rest_while_minimized<R: Runtime>(window: &Window<R>) {
-    rest(window.app_handle(), window.is_minimized().unwrap_or(false), window.is_visible().unwrap_or(true));
+    rest(window.app_handle(), shape::of(window).is_minimized().unwrap_or(false), window.is_visible().unwrap_or(true));
 }
 
 fn rest<R: Runtime>(app: &AppHandle<R>, is_minimized: bool, is_visible: bool) {
@@ -410,7 +413,7 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, size: Option<RecordingSize>) -> Op
         return None;
     };
     let window = app.get_webview_window(LABEL)?;
-    let monitor = window.current_monitor().ok().flatten().filter(|monitor| {
+    let monitor = shape::of(&window.as_ref().window()).current_monitor().ok().flatten().filter(|monitor| {
         let room = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
         has_room(&size, (room.width, room.height))
     });
@@ -432,7 +435,7 @@ fn start_recording<R: Runtime>(window: &WebviewWindow<R>, size: PhysicalSize<u32
     let visits = window.state::<Visits>();
     let is_leaving_fullscreen = visits.is_leaving_fullscreen();
     if !visits.is_recording.swap(true, Ordering::SeqCst) {
-        visits.was_fullscreen.store(is_leaving_fullscreen || window.is_fullscreen().unwrap_or(false), Ordering::SeqCst);
+        visits.was_fullscreen.store(is_leaving_fullscreen || shape::of(&window.as_ref().window()).is_fullscreen().unwrap_or(false), Ordering::SeqCst);
     }
     let number = visits.recordings.fetch_add(1, Ordering::SeqCst) + 1;
     let app = window.app_handle().clone();
@@ -443,7 +446,7 @@ fn start_recording<R: Runtime>(window: &WebviewWindow<R>, size: PhysicalSize<u32
             let fitted = on_main(&app, move |app| {
                 let visits = app.state::<Visits>();
                 let is_mine = visits.is_recording.load(Ordering::SeqCst) && visits.recordings.load(Ordering::SeqCst) == number;
-                app.get_webview_window(LABEL).filter(|_| is_mine).map(|window| fitting.go_on(&window, size, area))
+                app.get_webview_window(LABEL).filter(|_| is_mine).map(|window| fitting.go_on(&shape::of(&window.as_ref().window()), &visits, size, area))
             });
             match fitted.await.flatten() {
                 Some(Ok(Some(more))) => fitting = more,
@@ -485,11 +488,11 @@ enum Step {
 
 impl Fitting {
     /// 다음 일을 한다. 더 할 것이 없으면 `None`
-    fn go_on<R: Runtime>(mut self, window: &WebviewWindow<R>, wanted: PhysicalSize<u32>, area: PhysicalRect<i32, u32>) -> tauri::Result<Option<Self>> {
+    fn go_on<R: Runtime>(mut self, window: &Shape<R>, visits: &Visits, wanted: PhysicalSize<u32>, area: PhysicalRect<i32, u32>) -> tauri::Result<Option<Self>> {
         let seen = Seen { is_fullscreen: window.is_fullscreen()?, is_maximized: window.is_maximized()?, size: window.inner_size()? };
         match self.next(&seen, wanted) {
             Step::LeaveFullscreen => {
-                *window.state::<Visits>().left_fullscreen() = Some(Instant::now());
+                *visits.left_fullscreen() = Some(Instant::now());
                 window.set_fullscreen(false)?;
             }
             Step::Unmaximize => window.unmaximize()?,
@@ -548,7 +551,7 @@ pub fn end_recording<R: Runtime>(app: &AppHandle<R>) {
         let place = *visits.place();
         let was_fullscreen = visits.was_fullscreen.load(Ordering::SeqCst);
         if let Some(window) = handle.get_webview_window(LABEL)
-            && let Err(error) = go_back(&window, place, was_fullscreen)
+            && let Err(error) = go_back(&shape::of(&window.as_ref().window()), place, was_fullscreen)
         {
             log::warn!("녹화하기 전의 창으로 되돌리지 못했다: {error}");
         }
@@ -560,7 +563,7 @@ pub fn end_recording<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// 녹화하는 동안 사용자가 전체 화면으로 바꾸었으면 그대로 둔다.
-fn go_back<R: Runtime>(window: &WebviewWindow<R>, place: Option<Place>, was_fullscreen: bool) -> tauri::Result<()> {
+fn go_back<R: Runtime>(window: &Shape<R>, place: Option<Place>, was_fullscreen: bool) -> tauri::Result<()> {
     if window.is_fullscreen()? {
         return Ok(());
     }
@@ -676,7 +679,9 @@ mod tests {
         let app = app();
         let window = app.get_webview_window(LABEL).unwrap();
         let visits = app.state::<Visits>();
-        let now = Place::of(&window.as_ref().window()).unwrap();
+        // It has the size already, so nothing changes it in the background.
+        visits.shape.lock().unwrap().size = WANTED;
+        let now = Place::of(&shape::of(&window.as_ref().window())).unwrap();
         let moved = || on_event(&window.as_ref().window(), &WindowEvent::Resized(WANTED));
         start_recording(&window, WANTED, PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(1920, 1032) });
         moved();
@@ -701,7 +706,8 @@ mod tests {
         assert!(is_playing() && !was_paused());
         rest(app.handle(), false, true);
         assert!(!was_paused(), "it is still on the screen");
-        rest(app.handle(), true, true);
+        app.state::<Visits>().shape.lock().unwrap().is_minimized = true;
+        on_event(&window, &WindowEvent::Resized(PhysicalSize::default()));
         assert!(was_paused(), "minimized");
     }
 
