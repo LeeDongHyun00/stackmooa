@@ -1,0 +1,240 @@
+//! Taking in one batch of a collector, whole or not at all.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::convert::{json_of, millis, name_of};
+use super::snapshot::source_of;
+use super::vocabulary::kind_of;
+use super::{Store, StoreError};
+use crate::contracts::common::IsoTime;
+use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind};
+
+/// The lengths of a cell the table knows, in seconds.
+const STEPS: [u32; 5] = [60, 300, 1800, 3600, 86400];
+
+/// One batch and where the collector goes on. Both are stored together: a cursor ahead of its data would lose the data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Incoming {
+    pub service_id: String,
+    pub batch: IngestBatch,
+    pub progress: Option<Progress>,
+}
+
+/// The state of one collector for one target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub collector_id: String,
+    pub target_id: String,
+    pub next_ms: i64,
+    /// Up to where it has read, earlier counter values.
+    pub cursor: serde_json::Value,
+    pub failures: u32,
+}
+
+/// What became of a batch that was not refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TakenIn {
+    pub skipped: Skipped,
+    /// The disk is full: the batch is only in memory for now.
+    pub is_waiting: bool,
+}
+
+/// Items that have no place in the store yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Skipped {
+    /// The tables `node` and `edge` are being changed by another piece.
+    pub topology: usize,
+    /// Lists need a table that says when a list was last read. Without it "nothing found" and "never read" look the same.
+    pub objects: usize,
+}
+
+/// Why nothing of a batch was stored.
+#[derive(Debug, thiserror::Error)]
+pub enum TakeInError {
+    #[error("demo data is never stored")]
+    Demo,
+    #[error("the service of the batch doesn't exist")]
+    UnknownService,
+    /// Says which part, never its value.
+    #[error("the batch breaks the contract: {0}")]
+    Invalid(&'static str),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<rusqlite::Error> for TakeInError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error.into())
+    }
+}
+
+impl Store {
+    /// Stores a batch in one transaction. `now` is the corrected time in UTC milliseconds.
+    ///
+    /// While the disk is full the batch is held in memory and counts as stored for every reading.
+    pub fn take_in(&self, incoming: Incoming, now: i64) -> Result<TakenIn, TakeInError> {
+        if incoming.batch.source.kind == SourceKind::Demo {
+            return Err(TakeInError::Demo);
+        }
+        self.write_or_hold(incoming, now)
+    }
+}
+
+/// Writes everything of a batch. The caller opens the transaction and commits.
+pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skipped, TakeInError> {
+    let Incoming { service_id, batch, progress } = incoming;
+    let service = connection.prepare_cached("SELECT 1 FROM service WHERE id = ?1")?.query_row([service_id], |_| Ok(())).optional()?;
+    if service.is_none() {
+        return Err(TakeInError::UnknownService);
+    }
+    let sent = time_of(&batch.sent_at)?;
+    let mut skipped = Skipped::default();
+    let mut coverage = HashMap::new();
+    for item in &batch.items {
+        match item {
+            IngestItem::Topology(_) => skipped.topology += 1,
+            IngestItem::Objects(_) => skipped.objects += 1,
+            IngestItem::Metric(series) => write_series(connection, service_id, series)?,
+            IngestItem::Fact(fact) => write_fact(connection, service_id, fact)?,
+            IngestItem::Event(event) => write_event(connection, service_id, event)?,
+            // Two answers for one place in one batch are one step in time: only the last one counts.
+            IngestItem::Coverage(update) => {
+                coverage.insert((update.item_id, &update.target), update);
+            }
+        }
+    }
+    for update in coverage.into_values() {
+        write_coverage(connection, service_id, update, sent)?;
+    }
+    if let Some(progress) = progress {
+        write_progress(connection, service_id, progress)?;
+    }
+    Ok(skipped)
+}
+
+fn time_of(time: &IsoTime) -> Result<i64, TakeInError> {
+    millis(time).ok_or(TakeInError::Invalid("a time"))
+}
+
+fn optional_time(time: Option<&IsoTime>) -> Result<Option<i64>, TakeInError> {
+    time.map(time_of).transpose()
+}
+
+fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<(), TakeInError> {
+    if kind_of(&series.metric)?.is_none() {
+        return Err(TakeInError::Invalid("the name of a metric"));
+    }
+    if !STEPS.contains(&series.step_sec) {
+        return Err(TakeInError::Invalid("the length of a cell"));
+    }
+    if series.values.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(TakeInError::Invalid("a value"));
+    }
+    let start = time_of(&series.start)?;
+    let step = i64::from(series.step_sec) * 1000;
+    // An unknown cell gets no row. It must never look like a zero, and it doesn't erase what was read before.
+    let known: Vec<(i64, f64)> = (0..).zip(&series.values).filter_map(|(index, value)| value.map(|value| (start + index * step, value))).collect();
+    if known.is_empty() {
+        return Ok(());
+    }
+    let id = series_id(connection, service_id, series)?;
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO metric_point (series_id, step_sec, at_ms, value) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = NULL",
+    )?;
+    for (at, value) in known {
+        insert.execute(params![id, series.step_sec, at, value])?;
+    }
+    Ok(())
+}
+
+fn series_id(connection: &Connection, service_id: &str, series: &MetricSeries) -> Result<i64, TakeInError> {
+    // A BTreeMap writes its keys in order, so the same labels are always the same text.
+    let dims = json_of(&series.dims.clone().unwrap_or_default())?;
+    let mut upsert = connection.prepare_cached(
+        "INSERT INTO metric_series (service_id, metric, target_id, dims_json, quality) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (service_id, metric, target_id, dims_json) DO UPDATE SET quality = excluded.quality RETURNING id",
+    )?;
+    Ok(upsert.query_row(params![service_id, series.metric, series.target.0, dims, name_of(&series.quality)?], |row| row.get(0))?)
+}
+
+/// Facts go by their own time: one that arrives late never replaces a newer one.
+fn write_fact(connection: &Connection, service_id: &str, fact: &FactUpdate) -> Result<(), TakeInError> {
+    let mut upsert = connection.prepare_cached(
+        "INSERT INTO fact (service_id, fact, target_id, domain, value_json, changed_ms, seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+         ON CONFLICT (service_id, fact, target_id, domain) DO UPDATE SET
+             changed_ms = CASE WHEN value_json = excluded.value_json THEN changed_ms ELSE excluded.changed_ms END,
+             value_json = excluded.value_json, seen_ms = excluded.seen_ms
+         WHERE excluded.seen_ms >= seen_ms",
+    )?;
+    let domain = fact.domain.as_deref().unwrap_or("");
+    upsert.execute(params![service_id, fact.fact, fact.target.0, domain, json_of(&fact.value)?, time_of(&fact.at)?])?;
+    Ok(())
+}
+
+fn write_event(connection: &Connection, service_id: &str, event: &MonitorEvent) -> Result<(), TakeInError> {
+    // The table keeps the source only as a part of the id.
+    if source_of(&event.id, event.kind)? != event.source_id {
+        return Err(TakeInError::Invalid("the id of an event"));
+    }
+    let mut upsert = connection.prepare_cached(
+        "INSERT INTO event (service_id, id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (service_id, id) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id, item_id = excluded.item_id,
+             severity = excluded.severity, confidence = excluded.confidence, message_json = excluded.message_json,
+             at_ms = excluded.at_ms, end_ms = excluded.end_ms",
+    )?;
+    upsert.execute(params![
+        service_id,
+        event.id,
+        name_of(&event.kind)?,
+        event.target.0,
+        event.item_id.as_ref().map(name_of).transpose()?,
+        name_of(&event.severity)?,
+        name_of(&event.confidence)?,
+        json_of(&event.message)?,
+        time_of(&event.at)?,
+        optional_time(event.end_at.as_ref())?
+    ])?;
+    Ok(())
+}
+
+/// `since` stays while the state is the same. A place that was never tried has no time of its own; the column needs one, so it gets the batch's.
+fn write_coverage(connection: &Connection, service_id: &str, update: &CoverageUpdate, sent: i64) -> Result<(), TakeInError> {
+    let attempt = optional_time(update.last_attempt_at.as_ref())?;
+    let mut upsert = connection.prepare_cached(
+        "INSERT INTO coverage (service_id, item_id, target_id, capability, reading, reason, missing_json, since_ms, success_ms, attempt_ms, stale_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT (service_id, item_id, target_id) DO UPDATE SET
+             since_ms = CASE WHEN capability = excluded.capability AND reading IS excluded.reading THEN since_ms ELSE excluded.since_ms END,
+             capability = excluded.capability, reading = excluded.reading, reason = excluded.reason, missing_json = excluded.missing_json,
+             success_ms = excluded.success_ms, attempt_ms = excluded.attempt_ms, stale_ms = excluded.stale_ms",
+    )?;
+    upsert.execute(params![
+        service_id,
+        name_of(&update.item_id)?,
+        update.target.0,
+        name_of(&update.capability)?,
+        update.reading.as_ref().map(name_of).transpose()?,
+        update.reason.as_ref().map(name_of).transpose()?,
+        json_of(update.missing_permissions.as_ref().unwrap_or(&Vec::new()))?,
+        attempt.unwrap_or(sent),
+        optional_time(update.last_success_at.as_ref())?,
+        attempt,
+        optional_time(update.stale_after.as_ref())?
+    ])?;
+    Ok(())
+}
+
+fn write_progress(connection: &Connection, service_id: &str, progress: &Progress) -> Result<(), TakeInError> {
+    let mut upsert = connection.prepare_cached(
+        "INSERT INTO collector_state (service_id, collector_id, target_id, next_ms, cursor_json, failures) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (service_id, collector_id, target_id) DO UPDATE SET
+             next_ms = excluded.next_ms, cursor_json = excluded.cursor_json, failures = excluded.failures",
+    )?;
+    let Progress { collector_id, target_id, next_ms, cursor, failures } = progress;
+    upsert.execute(params![service_id, collector_id, target_id, next_ms, cursor.to_string(), failures])?;
+    Ok(())
+}

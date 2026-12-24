@@ -1,0 +1,226 @@
+use serde_json::{Value, json};
+
+use super::convert::{MINUTE, iso, millis};
+use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, Skipped, Span, Store, TakeInError, Why};
+use crate::contracts::common::IsoTime;
+use crate::contracts::rules::Aggregation;
+use crate::testing::TempDir;
+
+pub const SERVICE: &str = "service-1";
+const METRIC: &str = "http.requests";
+const TARGET: &str = "data_api@r2";
+
+/// 2026-12-15T06:00:00Z
+pub const NOON: i64 = 1_797_314_400_000;
+
+pub fn add_service(store: &Store, id: &str) {
+    store.with(|connection| Ok(connection.execute("INSERT INTO service (id, name, created_ms) VALUES (?1, 'Shop', 0)", [id])?)).unwrap();
+}
+
+pub fn new_store(dir: &TempDir) -> Store {
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    add_service(&store, SERVICE);
+    store
+}
+
+pub fn batch(sent: i64, items: Value) -> Incoming {
+    let text = json!({ "schemaVersion": 1, "source": { "kind": "live", "collector": "test" }, "sentAt": iso(sent).unwrap(), "items": items });
+    Incoming { service_id: SERVICE.to_owned(), batch: serde_json::from_value(text).unwrap(), progress: None }
+}
+
+pub fn requests(start: i64, step_sec: u32, values: &[Option<f64>]) -> Value {
+    json!({ "type": "metric", "metric": METRIC, "target": TARGET, "start": iso(start).unwrap(), "stepSec": step_sec, "values": values, "quality": "measured" })
+}
+
+/// The number of requests in the time before `now`.
+pub fn sum(store: &Store, window: i64, now: i64) -> Answer {
+    let query = MetricQuery { metric: METRIC.to_owned(), target: TARGET.to_owned(), dims: Labels::new() };
+    let span = Span { agg: Aggregation::Sum, window, offset: 0, now, min_known: MIN_KNOWN_RATIO, split: None };
+    store.read(|view| view.metric(SERVICE, &query, &span)).unwrap()
+}
+
+pub fn count(store: &Store, table: &str) -> i64 {
+    store.with(|connection| Ok(connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))?)).unwrap()
+}
+
+/// Everything in the tables a batch can write to.
+fn contents(store: &Store) -> Vec<String> {
+    const TABLES: [&str; 6] = ["metric_series", "metric_point", "fact", "event", "coverage", "collector_state"];
+    let dump = |table: &str| {
+        store.with(|connection| {
+            let mut query = connection.prepare(&format!("SELECT * FROM {table}"))?;
+            let width = query.column_count();
+            let rows = query.query_map([], |row| Ok((0..width).map(|index| format!("{:?}", row.get_ref(index).unwrap())).collect::<Vec<_>>().join("|")))?;
+            Ok(rows.map(Result::unwrap).collect::<Vec<_>>())
+        })
+    };
+    TABLES.iter().flat_map(|table| dump(table).unwrap()).collect()
+}
+
+fn fact(value: &str, at: i64) -> Value {
+    json!({ "type": "fact", "fact": "supabase.plan", "target": "supabase@r2", "value": value, "at": iso(at).unwrap() })
+}
+
+fn coverage(reading: &str, at: i64, stale: i64) -> Value {
+    json!({ "type": "coverage", "itemId": "SB-4", "target": TARGET, "capability": "on", "reading": reading,
+        "reason": if reading == "ok" { Value::Null } else { json!("timeout") },
+        "lastSuccessAt": iso(at).unwrap(), "lastAttemptAt": iso(at).unwrap(), "staleAfter": iso(stale).unwrap() })
+}
+
+fn event(id: &str, source: &str, at: i64) -> Value {
+    json!({ "type": "event", "id": id, "kind": "deployment.live", "sourceId": source, "at": iso(at).unwrap(), "endAt": null, "target": "site@r1",
+        "itemId": null, "severity": "info", "confidence": "confirmed", "message": { "key": "event.deployment.live", "params": {} } })
+}
+
+#[test]
+fn demo_data_is_refused_and_nothing_is_written() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let mut incoming = batch(NOON, json!([requests(NOON, 60, &[Some(1.0)]), fact("pro", NOON)]));
+    incoming.batch.source.kind = crate::contracts::ingest::SourceKind::Demo;
+    assert!(matches!(store.take_in(incoming, NOON), Err(TakeInError::Demo)));
+    assert!(contents(&store).is_empty());
+}
+
+#[test]
+fn the_same_batch_twice_changes_nothing() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let items = json!([
+        requests(NOON, 60, &[Some(1.0), None, Some(3.0)]),
+        fact("pro", NOON),
+        event("deployment.live:dpl@1", "dpl", NOON),
+        coverage("ok", NOON, NOON + 1),
+        coverage("unavailable", NOON + 1, NOON + 2),
+    ]);
+    let cursor = Progress { collector_id: "c".into(), target_id: TARGET.into(), next_ms: NOON, cursor: json!({ "seen": 5 }), failures: 1 };
+    let incoming = Incoming { progress: Some(cursor.clone()), ..batch(NOON, items) };
+    store.take_in(incoming.clone(), NOON).unwrap();
+    let before = contents(&store);
+    store.take_in(incoming, NOON + 1).unwrap();
+    assert_eq!(contents(&store), before);
+    assert_eq!(before.len(), 1 + 2 + 1 + 1 + 1 + 1, "an unknown cell has no row");
+    assert_eq!(store.read(|view| view.progress(SERVICE, "c", TARGET)).unwrap(), Some(cursor));
+}
+
+#[test]
+fn a_later_value_wins_and_an_unknown_one_erases_nothing() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    for values in [[Some(1.0), Some(2.0)], [None, Some(5.0)]] {
+        store.take_in(batch(NOON, json!([requests(NOON, 60, &values)])), NOON).unwrap();
+    }
+    assert_eq!(sum(&store, 2 * MINUTE, NOON + 2 * MINUTE), Answer::Known(6.0));
+}
+
+#[test]
+fn time_that_was_not_read_is_unknown_and_not_zero() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    assert_eq!(sum(&store, MINUTE, NOON), Answer::Unknown(Why::NotCheckedYet));
+    store.take_in(batch(NOON, json!([requests(NOON, 60, &[None, None, Some(0.0)])])), NOON).unwrap();
+    assert_eq!(sum(&store, 3 * MINUTE, NOON + 3 * MINUTE), Answer::Unknown(Why::PartlyRead));
+    assert_eq!(sum(&store, MINUTE, NOON + 3 * MINUTE), Answer::Known(0.0));
+    assert_eq!(sum(&store, MINUTE, NOON + 14 * MINUTE), Answer::Unknown(Why::NoNewData));
+}
+
+#[test]
+fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let good = requests(NOON, 60, &[Some(1.0)]);
+    let changed = |name: &str, value: Value| {
+        let mut item = good.clone();
+        item[name] = value;
+        item
+    };
+    let bad = [
+        changed("metric", json!("http.unheard_of")),
+        changed("stepSec", json!(61)),
+        changed("start", json!("yesterday")),
+        event("deployment.live:other@1", "dpl", NOON),
+    ];
+    for item in bad {
+        let result = store.take_in(batch(NOON, json!([good, item])), NOON);
+        assert!(matches!(result, Err(TakeInError::Invalid(_))), "{item}: {result:?}");
+        assert!(contents(&store).is_empty());
+    }
+    let mut infinite = batch(NOON, json!([good]));
+    if let crate::contracts::ingest::IngestItem::Metric(series) = &mut infinite.batch.items[0] {
+        series.values[0] = Some(f64::INFINITY);
+    }
+    assert!(matches!(store.take_in(infinite, NOON), Err(TakeInError::Invalid("a value"))));
+    let stranger = Incoming { service_id: "nobody".to_owned(), ..batch(NOON, json!([good])) };
+    assert!(matches!(store.take_in(stranger, NOON), Err(TakeInError::UnknownService)));
+}
+
+#[test]
+fn lists_and_the_map_are_reported_as_skipped_and_the_rest_goes_in() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let items = json!([
+        { "type": "topology", "groups": [], "nodes": [], "edges": [] },
+        { "type": "objects", "set": "advisors.security", "target": "supabase@r2", "complete": true, "asOf": iso(NOON).unwrap(), "objects": [] },
+        fact("pro", NOON),
+    ]);
+    let taken = store.take_in(batch(NOON, items), NOON).unwrap();
+    assert_eq!(taken.skipped, Skipped { topology: 1, objects: 1 });
+    assert_eq!(count(&store, "fact"), 1);
+}
+
+#[test]
+fn facts_go_by_their_own_time_and_an_earlier_moment_is_unknown() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    for (value, at) in [("free", NOON), ("pro", NOON + 10), ("free", NOON + 5), ("pro", NOON + 20)] {
+        store.take_in(batch(NOON, json!([fact(value, at)])), NOON).unwrap();
+    }
+    let read = |now| store.read(|view| view.fact(SERVICE, "supabase.plan", "supabase@r2", now)).unwrap();
+    let latest = read(NOON + 20).unwrap();
+    assert_eq!(serde_json::to_value(&latest.value).unwrap(), json!("pro"));
+    assert_eq!((latest.changed_ms, latest.seen_ms), (NOON + 10, NOON + 20));
+    assert_eq!(read(NOON + 19), None);
+}
+
+#[test]
+fn coverage_keeps_since_and_runs_out() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let read = |now| store.read(|view| view.coverage(SERVICE, now)).unwrap().remove(0);
+    for (reading, at) in [("ok", NOON), ("ok", NOON + 10), ("unavailable", NOON + 20), ("ok", NOON + 30)] {
+        store.take_in(batch(NOON, json!([coverage(reading, at, at + 100)])), NOON).unwrap();
+        let since = if at == NOON + 10 { NOON } else { at };
+        assert_eq!(read(at).since_ms, since);
+    }
+    let name = |row: super::CoverageNow| (super::convert::name_of(&row.reading).unwrap(), row.since_ms);
+    assert_eq!(name(read(NOON + 130)), ("ok".to_owned(), NOON + 30));
+    assert_eq!(name(read(NOON + 131)), ("unavailable".to_owned(), NOON + 130));
+}
+
+#[test]
+fn an_average_weighs_cells_by_their_length() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let cpu = |at: i64, step: u32, value: f64| json!({ "type": "metric", "metric": "host.cpu_ratio", "target": "database@r2", "start": iso(at).unwrap(), "stepSec": step, "values": [value], "quality": "measured" });
+    // Five minutes at 0.2 and then one at 0.8.
+    store.take_in(batch(NOON, json!([cpu(NOON, 300, 0.2), cpu(NOON + MINUTE, 60, 0.8)])), NOON).unwrap();
+    let query = MetricQuery { metric: "host.cpu_ratio".into(), target: "database@r2".into(), dims: Labels::new() };
+    let span = Span { agg: Aggregation::Avg, window: 6 * MINUTE, offset: 0, now: NOON + MINUTE, min_known: MIN_KNOWN_RATIO, split: None };
+    let Answer::Known(average) = store.read(|view| view.metric(SERVICE, &query, &span)).unwrap() else { panic!("unknown") };
+    assert!((average - 0.3).abs() < 1e-9, "{average}");
+}
+
+#[test]
+fn half_hours_only_count_where_no_hour_covers_the_time() {
+    const HALF: i64 = 30 * MINUTE;
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let items = json!([requests(NOON, 1800, &[Some(1.0), Some(2.0), Some(4.0), Some(8.0)]), requests(NOON, 3600, &[Some(100.0)])]);
+    store.take_in(batch(NOON, items), NOON).unwrap();
+    assert_eq!(sum(&store, 4 * HALF, NOON + 4 * HALF), Answer::Known(112.0));
+}
+
+#[test]
+fn the_time_of_the_tests_is_what_it_says() {
+    assert_eq!(millis(&IsoTime("2026-12-15T06:00:00Z".to_owned())), Some(NOON));
+}

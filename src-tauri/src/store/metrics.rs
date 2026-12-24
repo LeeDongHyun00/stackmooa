@@ -1,0 +1,263 @@
+//! Reading metrics. Every function means the same as its counterpart in scripts/stage1/lib/world.ts; model.rs compares the two.
+
+use std::collections::BTreeSet;
+
+use super::StoreError;
+use super::cells::{Asked, Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
+use super::convert::{DAY, HOUR, MINUTE};
+use super::snapshot::Snapshot;
+use super::vocabulary::{Kind, kind_of};
+use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
+
+/// How much of a span has to be known, unless the question says otherwise.
+pub const MIN_KNOWN_RATIO: f64 = 0.8;
+/// Without a new value for this long (or for three cells) nothing is known any more.
+const STALE_FLOOR: i64 = 10 * MINUTE;
+const STALE_STEPS: i64 = 3;
+const LEARNING_DAYS: usize = 7;
+const WEEKDAY_DAYS: usize = 28;
+const WEEKDAY_SAMPLES: usize = 4;
+const WEEK: i64 = 7;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetricQuery {
+    pub metric: String,
+    pub target: String,
+    /// Empty: the whole.
+    pub dims: Labels,
+}
+
+/// Which part of the time to look at. All lengths and times in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub agg: Aggregation,
+    pub window: i64,
+    pub offset: i64,
+    pub now: i64,
+    pub min_known: f64,
+    /// Only the time before or after this moment.
+    pub split: Option<(i64, SplitSide)>,
+}
+
+/// A number, or why there is none. Something that wasn't read is never a zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Answer {
+    Known(f64),
+    Unknown(Why),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    NotCheckedYet,
+    NoNewData,
+    /// Too little of the span was read.
+    PartlyRead,
+    /// The cells are too long for the question, for example "in how many minutes".
+    TooCoarse,
+}
+
+/// The share of `part` in `whole` among the last `at_least` that came more than `before` ahead of the end of what was read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShareQuery {
+    pub part: String,
+    pub whole: String,
+    pub target: String,
+    pub dims: Labels,
+    pub before: i64,
+    pub at_least: f64,
+    pub within: i64,
+    pub now: i64,
+}
+
+/// What was read between two moments, and how much of the time that covers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct KnownSum {
+    pub sum: f64,
+    pub known_ms: i64,
+}
+
+impl Snapshot<'_> {
+    pub fn metric(&self, service: &str, query: &MetricQuery, span: &Span) -> Result<Answer, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        let known = whole(&all, kind, &query.dims);
+        let Some(newest) = self.newest(&known, span.now)? else { return Ok(Answer::Unknown(Why::NotCheckedYet)) };
+        if span.agg == Aggregation::Last {
+            let at = if kind.is_count { newest.from } else { newest.to };
+            return Ok(if span.now - at <= span.window { Answer::Known(newest.value) } else { Answer::Unknown(Why::NoNewData) });
+        }
+        if is_stale(&newest, span.now) {
+            return Ok(Answer::Unknown(Why::NoNewData));
+        }
+        let (from, to) = range_of(span, newest.to);
+        if to - from < newest.step {
+            return Ok(if kind.is_count { Answer::Known(0.0) } else { Answer::Unknown(Why::PartlyRead) });
+        }
+        let seen = self.cells(&known, from, to)?;
+        // The split can fall into a cell. That cell belongs to neither side, so one cell may be missing.
+        let spare = if span.split.is_some() { newest.step } else { 0 };
+        if seconds(length(&seen) + spare) < seconds(to - from) * span.min_known {
+            return Ok(Answer::Unknown(Why::PartlyRead));
+        }
+        let chosen = if kind.is_count && !query.dims.is_empty() { self.cells(&part(&all, kind, &query.dims), from, to)? } else { seen };
+        Ok(aggregate(&chosen, span.agg))
+    }
+
+    /// Why the newest value can't be used; None if it can.
+    pub fn why_no_metric(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<Why>, StoreError> {
+        Ok(match self.newest_known(service, query, now)? {
+            None => Some(Why::NotCheckedYet),
+            Some(cell) if is_stale(&cell, now) => Some(Why::NoNewData),
+            Some(_) => None,
+        })
+    }
+
+    pub fn share_before(&self, service: &str, asked: &ShareQuery) -> Result<Answer, StoreError> {
+        let (wholes, whole_kind) = self.asked(service, &asked.whole, &asked.target)?;
+        let Some(newest) = self.newest(&whole(&wholes, whole_kind, &Labels::new()), asked.now)? else {
+            return Ok(Answer::Unknown(Why::NotCheckedYet));
+        };
+        let to = newest.to - asked.before;
+        let (mut sum, mut from) = (0.0, to);
+        for cell in self.ending(&labelled(&wholes, whole_kind, &asked.dims), to - asked.within, to)?.iter().rev() {
+            if sum >= asked.at_least {
+                break;
+            }
+            sum += cell.value;
+            from = cell.from;
+        }
+        if sum < asked.at_least || sum == 0.0 {
+            return Ok(Answer::Unknown(Why::PartlyRead));
+        }
+        let (parts, part_kind) = self.asked(service, &asked.part, &asked.target)?;
+        let failed = sum_of(&self.ending(&labelled(&parts, part_kind, &asked.dims), from, to)?);
+        Ok(Answer::Known(failed / sum))
+    }
+
+    /// The sum of what was read, without asking whether it was enough.
+    pub fn known_sum(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<KnownSum, StoreError> {
+        let cells = self.known_between(service, query, from, to)?;
+        Ok(KnownSum { sum: sum_of(&cells), known_ms: length(&cells) })
+    }
+
+    /// Up to when the metric was read. If nothing came for ten minutes this is `now`.
+    pub fn read_until(&self, service: &str, query: &MetricQuery, now: i64) -> Result<i64, StoreError> {
+        let newest = self.newest_known(service, query, now)?;
+        Ok(newest.filter(|cell| now - cell.to <= STALE_FLOOR).map_or(now, |cell| cell.to))
+    }
+
+    /// From the start of the first to the end of the last cell between two moments that is above zero.
+    pub fn span_seen(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<Option<(i64, i64)>, StoreError> {
+        let cells = self.known_between(service, query, from, to)?;
+        let mut above = cells.iter().filter(|cell| cell.value > 0.0);
+        let first = above.next();
+        Ok(first.map(|first| (first.from, above.next_back().unwrap_or(first).to)))
+    }
+
+    /// The end of the last cell above zero.
+    pub fn last_seen_at(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
+        // Mostly the last hours hold the answer. Only a place that went quiet needs its whole history.
+        for since in [now - 3 * HOUR, now - 2 * DAY, i64::MIN] {
+            let cells = self.known_between(service, query, since, now)?;
+            if let Some(cell) = cells.iter().rfind(|cell| cell.value > 0.0) {
+                return Ok(Some(cell.to));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The usual value of this time of day for a window of this length. None while it is still being learnt.
+    pub fn usual(&self, service: &str, query: &MetricQuery, window: i64, now: i64, pick: UsualPick) -> Result<Option<f64>, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        let slots = self.rows(&labelled(&all, kind, &query.dims), &[USUAL_STEP], i64::MIN, now)?;
+        // The window can touch two half hours. Growth is held against the larger one, a drop against the smaller one.
+        let (Some(first), Some(last)) = (usual_at(&slots, now - window), usual_at(&slots, now - 1000)) else { return Ok(None) };
+        let median = if pick == UsualPick::Max { first.max(last) } else { first.min(last) };
+        Ok(Some(if kind.is_count { median * seconds(window) / seconds(USUAL_STEP) } else { median }))
+    }
+
+    fn asked(&self, service: &str, metric: &str, target: &str) -> Result<(Vec<Series>, &'static Kind), StoreError> {
+        let kind = kind_of(metric)?.ok_or_else(|| StoreError::Other("a metric that is not registered was asked for".to_owned()))?;
+        Ok((self.series(service, metric, target)?, kind))
+    }
+
+    fn newest_known(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<Cell>, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        self.newest(&whole(&all, kind, &query.dims), now)
+    }
+
+    fn known_between(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        self.cells(&whole(&all, kind, &query.dims), from, to)
+    }
+
+    /// Cells that end in (after, to]. The first one may begin earlier.
+    fn ending(&self, asked: &Asked<'_>, after: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
+        let cells = self.cells(asked, after - DAY, to)?;
+        Ok(cells.into_iter().filter(|cell| cell.to > after).collect())
+    }
+}
+
+fn sum_of(cells: &[Cell]) -> f64 {
+    cells.iter().map(|cell| cell.value).sum()
+}
+
+#[expect(clippy::cast_precision_loss, reason = "a span of time in milliseconds is far below 2^53")]
+fn seconds(millis: i64) -> f64 {
+    millis as f64 / 1000.0
+}
+
+fn is_stale(newest: &Cell, now: i64) -> bool {
+    now - newest.to > STALE_FLOOR.max(STALE_STEPS * newest.step)
+}
+
+/// The end is not "now" but the moment up to which the metric was read.
+fn range_of(span: &Span, read_to: i64) -> (i64, i64) {
+    let end = read_to - span.offset;
+    match span.split {
+        Some((at, SplitSide::Before)) => (read_to.min(at) - span.window, read_to.min(at)),
+        Some((at, SplitSide::After)) => ((end - span.window).max(at), end),
+        None => (end - span.window, end),
+    }
+}
+
+fn aggregate(cells: &[Cell], agg: Aggregation) -> Answer {
+    // Nothing with this label although the time was read: it didn't happen.
+    if cells.is_empty() {
+        return Answer::Known(0.0);
+    }
+    let values = cells.iter().map(|cell| cell.value);
+    Answer::Known(match agg {
+        Aggregation::Sum => values.sum(),
+        Aggregation::Avg => cells.iter().map(|cell| cell.value * seconds(cell.step)).sum::<f64>() / seconds(length(cells)),
+        Aggregation::Max => values.fold(f64::NEG_INFINITY, f64::max),
+        Aggregation::Min => values.fold(f64::INFINITY, f64::min),
+        Aggregation::Last => cells.last().map_or(0.0, |cell| cell.value),
+        Aggregation::Minutes if cells.iter().any(|cell| cell.step > MINUTE) => return Answer::Unknown(Why::TooCoarse),
+        Aggregation::Minutes => values.filter(|value| *value > 0.0).map(|_| 1.0).sum(),
+    })
+}
+
+/// The median of the same half hour on earlier days: of the last seven, or of the last four of this weekday once there are 28 days.
+fn usual_at(slots: &[Cell], time: i64) -> Option<f64> {
+    let half_hour = |time: i64| time.rem_euclid(DAY) / USUAL_STEP;
+    let day = |time: i64| time.div_euclid(DAY);
+    let same: Vec<&Cell> = slots.iter().filter(|cell| half_hour(cell.from) == half_hour(time) && day(cell.from) < day(time)).collect();
+    let days = same.iter().map(|cell| day(cell.from)).collect::<BTreeSet<_>>().len();
+    if days < LEARNING_DAYS {
+        return None;
+    }
+    let is_same_weekday = |cell: &Cell| day(cell.from).rem_euclid(WEEK) == day(time).rem_euclid(WEEK);
+    let latest = same.iter().rev();
+    let mut values: Vec<f64> = if days >= WEEKDAY_DAYS {
+        latest.filter(|cell| is_same_weekday(cell)).take(WEEKDAY_SAMPLES).map(|cell| cell.value).collect()
+    } else {
+        latest.take(LEARNING_DAYS).map(|cell| cell.value).collect()
+    };
+    values.sort_by(f64::total_cmp);
+    let half = values.len() / 2;
+    let upper = *values.get(half)?;
+    if values.len() % 2 == 1 {
+        return Some(upper);
+    }
+    values.get(half.checked_sub(1)?).map(|lower| f64::midpoint(*lower, upper))
+}

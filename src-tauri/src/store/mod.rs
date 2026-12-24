@@ -1,21 +1,48 @@
 //! SQLite 저장소. 다른 모듈은 여기 있는 함수로만 읽고 쓴다.
 
+mod awake;
 mod backup;
+mod cells;
+mod convert;
+mod copy;
+mod full;
+mod metrics;
+#[cfg(test)]
+mod model;
+mod removal;
+mod rescue;
 mod settings;
+mod snapshot;
+mod take_in;
+#[cfg(test)]
+mod take_in_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trouble_tests;
+mod vocabulary;
+
+pub use awake::OffTime;
+pub use cells::Labels;
+pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
+pub use removal::SecretRefs;
+pub use rescue::{StartOverError, StartedOver, TableKept};
+pub use snapshot::{CoverageNow, FactNow, Snapshot};
+pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rusqlite::ffi::{SQLITE_IOERR_SHMSIZE, SQLITE_IOERR_TRUNCATE};
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use rusqlite_migration::{M, Migrations, SchemaVersion};
 
 const BUSY_WAIT: Duration = Duration::from_secs(5);
+/// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
+const STATEMENTS: usize = 64;
 
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.
 fn migrations() -> Migrations<'static> {
@@ -73,10 +100,15 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-/// 쓰는 연결은 하나다.
+/// 쓰는 연결은 하나다. 읽는 연결은 따로 있어서 쓰는 동안에도 읽는다.
+///
+/// 잠그는 차례는 `reader`, `held`, `connection`이다. 읽는 연결이 먼저 닫혀야 마지막에 닫는 쪽이 WAL을 정리한다.
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
+    reader: Mutex<Connection>,
+    /// 디스크가 가득 찬 동안에만 있다.
+    held: Mutex<Option<full::Held>>,
     connection: Mutex<Connection>,
 }
 
@@ -89,8 +121,11 @@ impl Store {
     fn open_with(path: &Path, migrations: &Migrations<'_>) -> Result<Self, StoreError> {
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         fs::create_dir_all(&folder)?;
-        let connection = connect(path, migrations).map_err(|error| tell_full(error, || is_full(&folder)))?;
-        Ok(Self { folder, connection: Mutex::new(connection) })
+        rescue::finish(path)?;
+        let told = |error| tell_full(error, || is_full(&folder));
+        let connection = connect(path, migrations).map_err(told)?;
+        let reader = open_reader(path).map_err(told)?;
+        Ok(Self { folder, reader: Mutex::new(reader), held: Mutex::new(None), connection: Mutex::new(connection) })
     }
 
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.
@@ -108,9 +143,13 @@ impl Store {
 
     fn with<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
         // 다른 스레드가 쓰다가 멈췄어도 SQLite의 트랜잭션은 되돌려져 있어 이어서 써도 된다.
-        let mut connection = self.connection.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut connection = locked(&self.connection);
         work(&mut connection).map_err(|error| tell_full(error, || is_full(&self.folder)))
     }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 가득 찬 디스크에서는 WAL의 공유 메모리 파일(32KB)을 늘리지 못해 먼저 실패한다. SQLite는 그것을 디스크 부족이라고 하지 않는다.
@@ -133,6 +172,7 @@ fn is_full(folder: &Path) -> bool {
 fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, StoreError> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_WAIT)?;
+    connection.set_prepared_statement_cache_capacity(STATEMENTS);
     let found = usize::try_from(connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?).unwrap_or(usize::MAX);
     let known = latest_version(migrations)?;
     if found > known {
@@ -146,6 +186,21 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
     // 켜진 채로 부모 표를 다시 만들면 딸린 줄이 말없이 지워진다. 트랜잭션 안에서는 바꿀 수 없어 밖에서 끈다.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     migrations.to_latest(&mut connection)?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(connection)
+}
+
+fn open_reader(path: &Path) -> Result<Connection, StoreError> {
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    reader.busy_timeout(BUSY_WAIT)?;
+    reader.set_prepared_statement_cache_capacity(STATEMENTS);
+    Ok(reader)
+}
+
+/// 지금 판의 빈 DB. 디스크를 쓰지 않는다.
+fn in_memory() -> Result<Connection, StoreError> {
+    let mut connection = Connection::open_in_memory()?;
+    migrations().to_latest(&mut connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
     Ok(connection)
 }
