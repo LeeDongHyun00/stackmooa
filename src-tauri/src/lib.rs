@@ -8,6 +8,7 @@ mod events;
 mod logs;
 mod menu;
 mod place;
+pub mod secrets;
 pub mod settings;
 mod state;
 mod still_open;
