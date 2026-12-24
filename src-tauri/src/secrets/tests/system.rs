@@ -39,9 +39,10 @@ impl Drop for TestVault {
     fn drop(&mut self) {
         // Wait for work that is still in line, so that nothing is written after the cleaning.
         let _ = wait(self.vault.list());
+        let cleaned = self.clean_up();
         // A panic during another panic would end the whole run, and the other tests could not clean up.
-        if let Err(error) = self.clean_up() {
-            eprintln!("entries of {} may still be in the vault: {error}", self.identifier);
+        if !std::thread::panicking() {
+            cleaned.unwrap();
         }
     }
 }
