@@ -1,0 +1,83 @@
+/* 돌의 카드. 판의 틀은 공용(components.css)이고, 여기서는 안쪽만 정한다. */
+.drawer:has(.node-card) { width: min(480px, 100vw); }
+/* 길게 굴려도 이름과 닫기 버튼이 남는다. */
+.drawer:has(.node-card) header { position: sticky; top: calc(-1 * var(--space-5)); z-index: 1; margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) calc(-1 * var(--space-4)); padding: var(--space-4) var(--space-5) var(--space-3); background: var(--surface); }
+.drawer-body:has(.node-card) { scroll-padding-top: 72px; }
+.node-card { display: grid; gap: var(--space-5); min-width: 0; }
+.node-card :is(h3, h4, ul, dl, dd) { margin: 0; padding: 0; }
+.node-card ul { list-style: none; }
+
+/* 첫눈에 보는 곳. 상태의 색은 바탕이 먼저 말한다. */
+.node-now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); align-items: start; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--sheet); }
+.node-now > .puck { width: 48px; height: 48px; border-radius: 16px; }
+.node-now[data-tone="ok"] { background: var(--card-ok); border-color: var(--edge-ok); }
+.node-now[data-tone="info"] { background: var(--card-info); border-color: var(--edge-info); }
+.node-now[data-tone="warning"] { background: var(--card-warning); border-color: var(--edge-warning); }
+.node-now[data-tone="critical"] { background: var(--card-critical); border-color: var(--edge-critical); }
+.node-now[data-tone="unknown"] { background: var(--card-unknown); border-color: var(--edge-unknown); }
+/* 아직 판단하지 못한 곳은 정상처럼 채워 보이지 않는다. */
+.node-now[data-tone="undecided"] > .puck { background: none; box-shadow: inset 0 0 0 2px var(--unknown); color: var(--unknown); }
+.node-title { font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-title); }
+.node-verdict { display: flex; align-items: center; gap: var(--space-2); }
+.node-verdict .mark { width: 22px; height: 22px; }
+.node-now .soft { color: var(--ink); }
+.node-now p + .small { margin-top: 2px; }
+.node-summary:not(.node-title) { font-weight: 600; }
+
+.node-section { display: grid; gap: var(--space-3); min-width: 0; }
+.node-section h3 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); font: 700 15px/1.6 var(--font-family); }
+.node-section + .node-section { padding-top: var(--space-5); border-top: 1px solid var(--line); }
+
+.node-problems { display: grid; gap: var(--space-2); }
+.node-problems li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-card-folded); }
+.node-problems .mark { margin-top: 2px; }
+.node-failed { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-4); border: 1px dashed var(--edge-unknown); border-radius: var(--radius-card-folded); background: var(--card-unknown); }
+
+/* 왼쪽이 값, 오른쪽이 움직임이다. 첫째 값은 그림을 아래에 넓게 둔다. */
+.node-trends { display: grid; }
+.node-trend { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 188px); gap: var(--space-2) var(--space-4); align-items: center; padding: var(--space-4) 0; }
+.node-trend + .node-trend { border-top: 1px solid var(--line); }
+.node-trend:first-child { padding-top: 0; }
+.node-trend[data-wide="true"] { grid-template-columns: minmax(0, 1fr); }
+.node-trend:last-child { padding-bottom: 0; }
+.node-trend h4 { font: var(--font-label) var(--font-family); }
+.node-value { font: var(--font-title) var(--font-family); letter-spacing: var(--tracking-number); }
+.node-trend[data-wide="true"] .node-value { font: var(--font-number) var(--font-family); }
+.node-value[data-unread="true"] { color: var(--unknown); }
+.node-usual::before { content: ""; display: inline-block; width: 14px; margin-right: 6px; border-top: 2px dashed currentColor; vertical-align: middle; }
+
+.node-plot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(56px, max-content); gap: 2px 6px; font: 500 12px/1.4 var(--font-family); color: var(--ink-soft); }
+.node-graph { width: 100%; height: 48px; border-bottom: 1px solid var(--edge); overflow: visible; }
+.node-trend[data-wide="true"] .node-graph { height: 88px; }
+.node-scale { display: flex; flex-direction: column; justify-content: space-between; }
+.node-axis { grid-column: 1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-2); }
+.node-steps { grid-column: 1; }
+.node-graph-bar { fill: var(--water); }
+.node-graph-line { fill: none; stroke: var(--water); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.node-graph-usual { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.node-graph-gap { fill: var(--line); shape-rendering: crispEdges; }
+
+.node-facts { display: grid; gap: var(--space-2); }
+.node-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-3); }
+.node-facts dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+
+.node-groups { display: grid; gap: var(--space-3); }
+.node-groups > li { display: grid; gap: var(--space-2); justify-items: start; }
+.node-level { padding: 1px 8px; border: 1px solid var(--edge); border-radius: 6px; }
+.node-subjects { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.node-subjects li { padding: 2px 8px; border-radius: 6px; background: var(--sheet); font: var(--font-code) var(--font-family); user-select: text; }
+.node-more { min-height: 28px; padding: 2px 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.node-watching summary { cursor: pointer; }
+.node-watching summary h3 { display: inline; margin-right: var(--space-2); }
+.node-watching ul { display: grid; }
+.node-watching li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-3); padding: var(--space-2) 0; }
+.node-watching li + li { border-top: 1px solid var(--line); }
+.node-watching li > .small { grid-column: 1 / -1; }
+.node-word { display: inline-flex; align-items: center; gap: 6px; }
+
+@media (forced-colors: active) {
+  .node-graph-bar { fill: CanvasText; }
+  .node-graph-line, .node-graph-usual { stroke: CanvasText; }
+  .node-graph-gap { fill: GrayText; }
+}

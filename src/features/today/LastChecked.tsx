@@ -1,9 +1,30 @@
-import type { FunctionComponent } from "react";
+import { useState } from "react";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import { useSpeech } from "../../i18n/texts.ts";
+import { StateMark } from "../state/StateMark.tsx";
+import { MonitorDrawer } from "./MonitorDrawer.tsx";
+import { monitorContent } from "./monitorContent.ts";
+import "./last-checked.css";
 
 export interface LastCheckedProps {
   snapshot: HomeSnapshot;
 }
 
-/** 앱 머리에 놓는 "마지막 확인"의 자리(H-4). 아직 아무것도 보이지 않는다. */
-export const LastChecked: FunctionComponent<LastCheckedProps> = () => null;
+/** 앱 머리의 "마지막 확인"(H-4). 다 보고 있으면 조용한 글이고, 못 보는 것이 있을 때만 표시를 단다. 누르면 무엇을 못 보는지 나온다. */
+export function LastChecked({ snapshot }: LastCheckedProps) {
+  const content = monitorContent(snapshot, useSpeech());
+  const [isOpen, setIsOpen] = useState(false);
+  const { isBlind, when, blind, off } = content;
+  return (
+    <>
+      <button type="button" className="last-checked" aria-haspopup="dialog" data-blind={isBlind} onClick={() => setIsOpen(true)}>
+        {/* 시계는 글을 보일 자리가 없을 때만 나온다. */}
+        <StateMark kind={isBlind ? "unknown" : "starting"} />
+        <span className="last-checked-when">{when}</span>
+        {blind && <b>{blind}</b>}
+        {!blind && off && <span className="last-checked-off">{off}</span>}
+      </button>
+      {isOpen && <MonitorDrawer content={content} onClose={() => setIsOpen(false)} />}
+    </>
+  );
+}

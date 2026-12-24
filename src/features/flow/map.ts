@@ -24,13 +24,14 @@ export interface StoneLook {
 }
 
 /** 돌의 모습과 스크린리더가 읽는 이름, 상태, 한 문장. 상태는 앱에 하나뿐인 placeState가 정한다. */
-function stoneOf(id: string, state: TargetState | undefined, folded: ReadonlySet<string>, { nameOf, say, t }: Speech): Pick<Stone, "look" | "label"> {
-  if (!state) return { look: { mark: "unknown", hasTodo: false }, label: `${nameOf(id)}, ${t("health.unknown")}` };
-  const { mark, word } = placeState(state);
+function stoneOf(id: string, kind: string, state: TargetState | undefined, folded: ReadonlySet<string>, { nameOf, say, t }: Speech): Pick<Stone, "look" | "label"> {
+  const { mark, word } = placeState(kind, state);
+  const named = [nameOf(id), ...(word ? [t(word)] : [])];
+  if (!state) return { look: { mark, hasTodo: false }, label: named.join(", ") };
   // 위험, 주의, 정보의 표시는 그 문제를 이미 말한다. 접어 둔 일은 알리지 않는다. 노드 카드가 찾을 수 있게 findingIds에는 남아서 온다.
   const isTold = mark === "critical" || mark === "warning" || mark === "info";
-  const hasTodo = !isTold && state.findingIds.some((finding) => !folded.has(finding));
-  return { look: { mark, hasTodo }, label: `${[nameOf(id), t(word), ...(hasTodo ? [t("ui.todo")] : [])].join(", ")}. ${say(state.summary)}` };
+  const hasTodo = word !== null && !isTold && state.findingIds.some((finding) => !folded.has(finding));
+  return { look: { mark, hasTodo }, label: `${[...named, ...(hasTodo ? [t("ui.todo")] : [])].join(", ")}. ${say(state.summary)}` };
 }
 
 export function volumeText({ perMinute, basis }: EdgeFlow, { t }: Speech): string {
@@ -63,7 +64,7 @@ export function mapOf(snapshot: HomeSnapshot, width: number, height: number, spe
   const { nodes, states, groups, findings } = snapshot;
   const layout = placeStones(width, height, nodes);
   const folded = new Set(findings.filter(({ foldedAt }) => foldedAt !== null).map(({ id }) => id));
-  const stones = drawn(nodes).map(({ id, kind }): Stone => ({ id, kind, box: layout.stones.get(id)!, ...stoneOf(id, states.find(({ target }) => target === id), folded, speech) }));
+  const stones = drawn(nodes).map(({ id, kind }): Stone => ({ id, kind, box: layout.stones.get(id)!, ...stoneOf(id, kind, states.find(({ target }) => target === id), folded, speech) }));
   // 자리를 모르는 공급자의 묶음은 그리지 않는다.
   const zones = groups.filter(({ provider }) => provider in layout.zones).map(({ id, provider }) => ({ id, provider, ...layout.zones[provider] }));
   const ways = waysOf(snapshot);

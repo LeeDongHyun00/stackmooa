@@ -1,0 +1,33 @@
+/* 앱 머리의 "마지막 확인". 평소에는 배경에 묻히고, 못 보는 것이 있을 때만 판이 생긴다. */
+.last-checked { display: inline-flex; align-items: center; gap: 0 var(--space-2); min-height: 32px; padding: 4px 10px; border: 1px solid transparent; border-radius: var(--radius-control); background: none; font: var(--font-small) var(--font-family); white-space: nowrap; cursor: pointer; }
+.last-checked:hover { border-color: var(--edge); }
+.last-checked[data-blind="true"] { background: var(--surface); border-color: var(--edge-unknown); }
+.last-checked .mark { width: 18px; height: 18px; }
+.last-checked[data-blind="false"] .mark { display: none; }
+
+/* 머리에 남은 폭에 맞춰 줄인다. 보이지 않게 된 글도 화면 읽기 프로그램은 읽는다. */
+.home-tools:has(> .last-checked) { flex: 1; min-width: 0; container-type: inline-size; }
+@container (max-width: 560px) {
+  .last-checked[data-blind="true"]:has(b) .last-checked-when, .last-checked-off { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container (max-width: 380px) {
+  .last-checked { position: relative; min-width: 32px; justify-content: center; }
+  .last-checked > :is(span, b) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .last-checked[data-blind="false"] .mark { display: block; }
+}
+/* 200%로 키우면 로고의 글자까지 놓을 자리가 없다. 그림만 남긴다. */
+@container (max-width: 230px) {
+  .home-tools:has(> .last-checked) > .wordmark .logotype { display: none; }
+}
+
+.monitor { display: grid; gap: var(--space-5); }
+.monitor section { display: grid; gap: var(--space-2); }
+.monitor section + section { padding-top: var(--space-5); border-top: 1px solid var(--line); }
+.monitor :is(h3, ul, dl, dd) { margin: 0; padding: 0; }
+.monitor h3 { font: 700 15px/1.6 var(--font-family); }
+.monitor-when { font: var(--font-number) var(--font-family); letter-spacing: var(--tracking-number); }
+.monitor ul { display: grid; gap: var(--space-2); list-style: none; }
+.monitor-places li { display: flex; align-items: center; gap: var(--space-3); }
+.monitor-places li > span:last-child { display: grid; }
+.monitor dl > div { display: flex; justify-content: space-between; padding: 6px 0; }
+.monitor dd { font-weight: 700; }

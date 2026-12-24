@@ -14,7 +14,7 @@ interface PartsProps {
 export function Parts({ snapshot: { nodes, states }, onPick }: PartsProps) {
   const { t, say, nameOf } = useSpeech();
   const kinds = new Map(nodes.filter((one) => one.kind !== "client").map((one) => [one.id, one.kind]));
-  const parts = states.filter((one) => kinds.has(one.target)).map((one) => ({ ...one, kind: kinds.get(one.target)!, ...placeState(one) }))
+  const parts = states.filter((one) => kinds.has(one.target)).map((one) => ({ ...one, kind: kinds.get(one.target)!, ...placeState(kinds.get(one.target), one) }))
     .toSorted((a, b) => Number(b.mark !== null) - Number(a.mark !== null));
   return (
     <ul className="lead-parts" aria-label={t("ui.parts")}>
@@ -22,7 +22,7 @@ export function Parts({ snapshot: { nodes, states }, onPick }: PartsProps) {
         <li key={target}>
           <button type="button" data-health={mark ?? "ok"} onClick={() => onPick(target)}>
             {/* 상태를 먼저 읽는다. 표시가 없는 곳은 보이는 글에 상태가 따로 없다. */}
-            <span className="lead-hidden">{t(word)}. </span>
+            {word && <span className="lead-hidden">{t(word)}. </span>}
             <Puck kind={kind} />
             <span className="lead-part-text"><b>{nameOf(target)}</b><span className="small soft">{say(summary)}</span></span>
             {mark ? <StateMark kind={mark} /> : <Chevron />}

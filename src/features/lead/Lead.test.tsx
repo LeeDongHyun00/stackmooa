@@ -6,6 +6,7 @@ import type { Finding, HomeSnapshot, TargetState } from "../../../docs/stage1/co
 import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
 import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
 import { answer, later, refusal } from "../../test/rust.ts";
+import { FoldedCard } from "./FindingCard.tsx";
 import { Lead } from "./Lead.tsx";
 
 const OPEN_TABLE = homeOf(stepOf("open-table", 1));
@@ -356,6 +357,31 @@ describe("의도한 건가요?", () => {
     await userEvent.click(screen.getByText("접어 둔 일 1개"));
     await userEvent.click(button("되돌리기"));
     expect(asked.at(-1)?.args).toMatchObject({ findingId: group.id, subjectKeys: subjects.map((one) => one.key), answer: null });
+  });
+});
+
+describe("미리 챙길 일이라는 말", () => {
+  const kindOfFolded = (severity: "critical" | "warning" | "info") => {
+    const { unmount } = render(<SpeechContext value={speechFor("ko")}><FoldedCard finding={{ ...PAUSE.findings[0]!, severity, nature: "preventive" }} isHeadline={false} onOpen={() => undefined} /></SpeechContext>);
+    const { textContent } = button(/곧 프로젝트가 잠들/);
+    unmount();
+    return textContent;
+  };
+
+  test("위험이 아닐 때만 접힌 카드의 이름에 있다", () => {
+    expect(kindOfFolded("critical")).toMatch(/^위험\. /);
+    expect(kindOfFolded("warning")).toMatch(/^주의, 미리 챙길 일\. /);
+    expect(kindOfFolded("info")).toMatch(/^정보, 미리 챙길 일\. /);
+  });
+
+  test.each([["critical", false], ["warning", true], ["info", true]] as const)("펼친 %s 카드의 윗줄에 있는지: %s", async (severity, isShown) => {
+    const { container } = render(page(withFinding(PAUSE, 0, { severity, nature: "preventive" })));
+    const title = screen.getAllByRole("button", { expanded: false }).find((one) => one.textContent!.includes("곧 프로젝트가 잠들"));
+    if (title) await userEvent.click(title);
+    const top = [...container.querySelectorAll("article")].find((one) => one.textContent!.includes("곧 프로젝트가 잠들"))!.querySelector(".lead-top")!;
+    expect(top.textContent!.includes("미리 챙길 일")).toBe(isShown);
+    // 앱이 처음 본 때를 문제가 시작한 때처럼 말하지 않는다.
+    expect(top.querySelector("time")).toBeNull();
   });
 });
 

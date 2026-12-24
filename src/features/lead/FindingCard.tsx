@@ -28,6 +28,9 @@ function Since({ startedAt, asOf }: { startedAt: string; asOf: string }) {
   );
 }
 
+/** "위험" 옆에 "미리 챙길 일"을 적으면 급한 정도가 둘인 것처럼 읽힌다. */
+const isAdvance = ({ nature, severity }: Finding): boolean => nature === "preventive" && severity !== "critical";
+
 interface CardProps {
   finding: Finding;
   /** 카드의 제목이 화면의 한 문장을 겸한다(H-1). */
@@ -42,7 +45,7 @@ interface FoldedCardProps extends CardProps {
 export function FoldedCard({ finding, isHeadline, onOpen }: FoldedCardProps) {
   const { t, say } = useSpeech();
   const Heading = isHeadline ? "h1" : "h2";
-  const kind = [t(`severity.${finding.severity}`), ...(finding.nature === "preventive" ? [t("nature.preventive")] : []), ...(finding.unconfirmedSince === null ? [] : [t("card.unconfirmed")])].join(", ");
+  const kind = [t(`severity.${finding.severity}`), ...(isAdvance(finding) ? [t("nature.preventive")] : []), ...(finding.unconfirmedSince === null ? [] : [t("card.unconfirmed")])].join(", ");
   return (
     <div className="lead-folded" data-tone={toneOf(finding)} data-finding={keyOf(finding)}>
       <Heading>
@@ -64,7 +67,9 @@ function Top({ finding, asOf, command, onFold, onCollapse }: { finding: Finding;
     <div className="lead-top">
       <span className="lead-severity"><StateMark kind={toneOf(finding)} />{t(`severity.${finding.severity}`)}</span>
       {finding.confidence === "suspected" && <span className="lead-suspected">{t("confidence.suspected")}</span>}
-      {finding.nature === "preventive" ? <span className="soft">{t("nature.preventive")}</span> : <Since startedAt={finding.startedAt} asOf={asOf} />}
+      {isAdvance(finding) && <span className="soft">{t("nature.preventive")}</span>}
+      {/* 미리 챙길 일은 앱이 처음 본 때밖에 모른다. 그때부터 그랬다고 하지 않는다. */}
+      {finding.nature !== "preventive" && <Since startedAt={finding.startedAt} asOf={asOf} />}
       <span className="lead-controls">
         {canFold(finding) && <button type="button" className="lead-text-button" aria-disabled={command.isBusy} onClick={onFold}>{t("action.fold")}</button>}
         {onCollapse && <button type="button" className="lead-collapse" aria-label={t("action.collapse")} title={t("action.collapse")} onClick={onCollapse}><Chevron isUp /></button>}

@@ -8,6 +8,7 @@ import { mapOf, volumeText, waysOf } from "./map.ts";
 const speech = speechFor("ko");
 const steps = DEMOS.flatMap((demo) => demo.steps.map((step, i) => ({ name: `${demo.id} ${i + 1}`, home: homeOf(step) })));
 const calm = homeOf(stepOf("normal", 0));
+const kindOf = ({ nodes }: typeof calm, target: string): string | undefined => nodes.find(({ id }) => id === target)?.kind;
 
 describe("선의 색과 돌의 글 (1-3)", () => {
   test.each(steps)("$name: 빨간 선의 어느 끝도 문제 없다고 말하지 않고, 어느 한쪽은 표시를 단다", ({ home }) => {
@@ -17,21 +18,21 @@ describe("선의 색과 돌의 글 (1-3)", () => {
     expect(volumes.filter((one) => one.isFailing).every((one) => failing.some(({ edge }) => edge.id === one.edge))).toBe(true);
     const stateOf = (id: string): TargetState => home.states.find((one) => one.target === id)!;
     for (const { from, to } of failing) for (const { id } of [from, to]) expect(speech.say(stateOf(id).summary)).not.toContain("문제 없어요");
-    if (failing.length > 0) expect(failing.some(({ from, to }) => [from, to].some(({ id }) => placeState(stateOf(id)).mark !== null))).toBe(true);
+    if (failing.length > 0) expect(failing.some(({ from, to }) => [from, to].some(({ id }) => placeState(kindOf(home, id), stateOf(id)).mark !== null))).toBe(true);
   });
 
   // 돌의 글은 1시간, 선은 5분의 값이라 실패가 멎으면 선만 먼저 돌아온다.
   test.each(steps)("$name: 실패를 적은 돌에는 표시가 있다", ({ home }) => {
-    for (const one of home.states.filter(({ summary }) => summary.key === "summary.failed")) expect(placeState(one).mark).not.toBeNull();
+    for (const one of home.states.filter(({ summary }) => summary.key === "summary.failed")) expect(placeState(kindOf(home, one.target), one).mark).not.toBeNull();
   });
 });
 
 describe("돌의 모습", () => {
   test.each(steps)("$name: 표시와 말이 앱에 하나뿐인 기준과 같다", ({ home }) => {
-    for (const { id, look, label } of mapOf(home, 784, 598, speech).stones) {
-      const { mark, word } = placeState(home.states.find(({ target }) => target === id)!);
+    for (const { id, kind, look, label } of mapOf(home, 784, 598, speech).stones) {
+      const { mark, word } = placeState(kind, home.states.find(({ target }) => target === id)!);
       expect(look.mark).toBe(mark);
-      expect(label.startsWith(`${speech.nameOf(id)}, ${speech.t(word)}`), label).toBe(true);
+      expect(label.startsWith(word ? `${speech.nameOf(id)}, ${speech.t(word)}` : `${speech.nameOf(id)}. `), label).toBe(true);
     }
   });
 
@@ -44,10 +45,21 @@ describe("돌의 모습", () => {
 
   test("미리 챙길 일의 점은 표시가 그 일을 말하지 않을 때만 단다", () => {
     const [finding] = homeOf(stepOf("pause-risk", 0)).findings;
-    const lookWith = (change: Partial<TargetState>) => mapOf({ ...calm, findings: [finding!], states: calm.states.map((state) => ({ ...state, ...change, findingIds: [finding!.id] })) }, 784, 598, speech).stones[0]!.look;
+    const lookWith = (change: Partial<TargetState>) => mapOf({ ...calm, findings: [finding!], states: calm.states.map((state) => ({ ...state, ...change, findingIds: [finding!.id] })) }, 784, 598, speech).stones.find(({ kind }) => kind !== "client")!.look;
     expect(lookWith({ health: "unknown", verdict: "insufficient" })).toEqual({ mark: "undecided", hasTodo: true });
     expect(lookWith({ health: "unknown", verdict: "unavailable", reason: "timeout" })).toEqual({ mark: "unknown", hasTodo: true });
     expect(lookWith({ health: "warning" })).toEqual({ mark: "warning", hasTodo: false });
+  });
+
+  test("사용자의 돌에는 위험하다고 와도 표시도, 점도, 상태의 말도 없다", () => {
+    const [finding] = homeOf(stepOf("pause-risk", 0)).findings;
+    const states = calm.states.map((state): TargetState => ({ ...state, health: "critical", findingIds: [finding!.id] }));
+    for (const home of [{ ...calm, findings: [finding!], states }, { ...calm, states: [] }]) {
+      const { look, label } = mapOf(home, 784, 598, withNames(speech, calm.nodes)).stones.find(({ kind }) => kind === "client")!;
+      expect(look).toEqual({ mark: null, hasTodo: false });
+      expect(label).toMatch(/^사용자(\.|$)/);
+      expect(label).not.toMatch(/위험|확인 불가|미리 챙길 일/);
+    }
   });
 
   test("접어 둔 일은 점도 달지 않고 읽지도 않는다", () => {
@@ -59,7 +71,7 @@ describe("돌의 모습", () => {
 
   test("상태를 받지 못한 돌은 확인 불가다", () => {
     const { stones } = mapOf({ ...calm, states: [] }, 784, 598, withNames(speech, calm.nodes));
-    expect(stones[0]).toMatchObject({ label: "사용자, 확인 불가", look: { mark: "unknown" } });
+    for (const { kind, label, look } of stones) if (kind !== "client") expect([label.endsWith(", 확인 불가"), look.mark]).toEqual([true, "unknown"]);
   });
 });
 
