@@ -44,6 +44,24 @@ describe("돌", () => {
   });
 });
 
+describe("그림", () => {
+  test.each(DEMOS.flatMap((demo) => demo.steps.map((step, i) => ({ name: `${demo.id} ${i + 1}`, home: homeOf(step) }))))("$name: 실패로 정한 길만 빨갛고, 짐작한 길만 점선이다", ({ home }) => {
+    const { container } = render(page(home));
+    const routes = [...container.querySelectorAll(".flow-route")];
+    expect(routes.map((route) => route.getAttribute("data-failing"))).toEqual(home.edges.map(({ id }) => String(home.flows.find((flow) => flow.edge === id)!.failing)));
+    expect(routes.map((route) => route.getAttribute("data-assumed"))).toEqual(home.edges.map(({ evidence }) => String(evidence === "assumed")));
+    const red = home.flows.filter(({ failing, edge }) => failing && !edge.includes(">database"));
+    expect(container.querySelectorAll('.flow-volume[data-failing="true"]')).toHaveLength(red.length);
+  });
+
+  test("위험은 표시로, 미리 챙길 일은 작은 점으로도 보인다", () => {
+    const { container, rerender } = render(page(broken));
+    expect(container.querySelector('[data-node^="functions"] .mark-critical')).not.toBeNull();
+    rerender(page(homeOf(stepOf("pause-risk", 0))));
+    expect(container.querySelector('[data-node^="database"] .flow-todo')).not.toBeNull();
+  });
+});
+
 describe("그림의 설명", () => {
   test("표에는 모든 단계의 모든 길이 있고, 추정과 짐작을 밝힌다", async () => {
     const user = userEvent.setup();
@@ -103,6 +121,8 @@ describe("흐르는 물", () => {
   let context: Record<string, ReturnType<typeof vi.fn>>;
   let isHidden = false;
   let now = 0;
+  let width = 784;
+  let resized: () => void;
 
   /** 화면이 seconds초 동안 그린다. */
   const pass = (seconds: number): void => {
@@ -124,6 +144,7 @@ describe("흐르는 물", () => {
   beforeEach(() => {
     frames = new Map();
     now = 0;
+    width = 784;
     isHidden = false;
     let id = 0;
     context = Object.fromEntries(["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "closePath", "arc", "fill", "stroke"].map((name) => [name, vi.fn()]));
@@ -131,7 +152,12 @@ describe("흐르는 물", () => {
     vi.stubGlobal("requestAnimationFrame", (work: FrameRequestCallback) => { id += 1; frames.set(id, work); return id; });
     vi.stubGlobal("cancelAnimationFrame", (one: number) => frames.delete(one));
     vi.spyOn(document, "hidden", "get").mockImplementation(() => isHidden);
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(784);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(work: () => void) { resized = work; }
+      observe() { /* 시험이 resized로 알린다 */ }
+      disconnect() { /* 시험이 resized로 알린다 */ }
+    });
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(598);
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
   });
@@ -177,6 +203,34 @@ describe("흐르는 물", () => {
     expect(context["clearRect"]).toHaveBeenCalledTimes(1);
     act(() => { dispatchEvent(new Event("resize")); });
     expect(context["clearRect"]).toHaveBeenCalledTimes(2);
+  });
+
+  test("새 자료가 와도 흐르던 점은 그 자리에서 이어 간다", () => {
+    const { rerender } = render(page(calm));
+    pass(4);
+    context["moveTo"]!.mockClear();
+    rerender(page({ ...calm, flows: calm.flows.map((flow) => ({ ...flow })) }));
+    pass(1 / 60);
+    expect(context["moveTo"]!.mock.calls.length).toBeGreaterThan(3);
+  });
+
+  test("창 크기가 바뀌면 돌을 다시 놓고 캔버스도 맞춘다", () => {
+    const { container } = render(page(calm));
+    const database = screen.getByRole("button", { name: /^데이터베이스/ });
+    const before = parseFloat(database.style.left);
+    width = 1200;
+    act(() => resized());
+    pass(0.1);
+    expect(parseFloat(database.style.left)).toBeGreaterThan(before + 300);
+    expect(container.querySelector("canvas")!.width).toBe(1200);
+  });
+
+  test("화면 배율이 바뀌면 캔버스의 화소를 맞춘다", () => {
+    const { container } = render(page(calm));
+    vi.stubGlobal("devicePixelRatio", 2);
+    pass(0.1);
+    expect(container.querySelector("canvas")!.width).toBe(1568);
+    expect(context["setTransform"]).toHaveBeenLastCalledWith(2, 0, 0, 2, 0, 0);
   });
 
   test("화면에서 사라지면 그리기를 그만둔다", () => {
