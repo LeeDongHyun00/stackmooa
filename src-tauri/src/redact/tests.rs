@@ -1,0 +1,473 @@
+//! Every token, address and id here is made up. The IP addresses are the ones kept for documentation.
+
+use super::{KnownProject, MAX_CHARS, MAX_INPUT, Purpose, clean, redact};
+use crate::contracts::ipc::{MaskCount, MaskKind};
+
+const REF: &str = "abcdefghijklmnopqrst";
+const OTHER_REF: &str = "qrstuvwxyzabcdefghij";
+const KEY: &str = "0a1B2c3D4e5F6g7H8i9J0k1L";
+const PROJECTS: [KnownProject<'_>; 2] = [KnownProject { provider_id: REF, alias: "r1" }, KnownProject { provider_id: "prj_0a1B2c3D4e5F", alias: "r2" }];
+
+fn stored(text: &str) -> String {
+    redact(text, Purpose::Store, &PROJECTS).text.to_string()
+}
+
+fn sent(text: &str) -> String {
+    redact(text, Purpose::Send, &PROJECTS).text.to_string()
+}
+
+fn check(cases: &[(String, &str)]) {
+    for (text, expected) in cases {
+        assert_eq!(stored(text), *expected, "{text:?}");
+        assert_eq!(sent(text), *expected, "sent: {text:?}");
+    }
+}
+
+fn check_unchanged(texts: &[&str]) {
+    for text in texts {
+        for purpose in [Purpose::Store, Purpose::Send] {
+            let masked = redact(text, purpose, &PROJECTS);
+            assert_eq!((masked.text.as_str(), masked.masked), (*text, Vec::new()));
+        }
+    }
+}
+
+#[test]
+fn removes_what_follows_the_question_mark() {
+    check(&[
+        ("GET https://example.com/login?next=/home&code=abc 200".into(), "GET https://example.com/login 200"),
+        ("GET /rest/v1/orders?select=*&id=eq.7 500".into(), "GET /rest/v1/orders 500"),
+        ("https://example.com/#access_token=abc&type=recovery".into(), "https://example.com/"),
+        ("(https://example.com/a?b=c)".into(), "(https://example.com/a"),
+        ("GET /search?이름=홍길동 200".into(), "GET /search 200"),
+        ("callback?code=abc123def failed".into(), "callback failed"),
+        ("got ?code=ab12cd34".into(), "got "),
+        ("code=ab12cd34&state=xyz".into(), ""),
+        // `encodeURIComponent` leaves an apostrophe as it is.
+        ("https://example.com/s?q=O'Brien&code=ab12 ok".into(), "https://example.com/s ok"),
+        ("users?name=eq.'hong' 400".into(), "users 400"),
+        (r#"{"url":"https://example.com/cb?state=x y&code=ab12","n":1}"#.into(), r#"{"url":"https://example.com/cb","n":1}"#),
+        (r#"{\"url\":\"https:\/\/example.com\/cb?code=ab12\",\"n\":1}"#.into(), r#"{\"url\":\"https:\/\/example.com\/cb\",\"n\":1}"#),
+    ]);
+}
+
+#[test]
+fn masks_tokens_of_every_shape() {
+    for prefix in ["sbp_", "sbp_oauth_", "sb_secret_", "sb_publishable_", "vcp_", "vci_", "vca_", "vcr_", "vck_"] {
+        check(&[
+            (format!("key {prefix}{KEY} used"), "key [토큰] used"),
+            // Nothing in front makes a token harmless.
+            (format!("x{prefix}{KEY}"), "x[토큰]"),
+            (format!("키{prefix}{KEY}입니다"), "키[토큰]입니다"),
+        ]);
+    }
+    check(&[
+        ("jwt eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.c2lnbmF0dXJl end".into(), "jwt [토큰] end"),
+        ("half eyJhbGciOiJIUzI1NiJ9.eyJyb2xl".into(), "half [토큰]"),
+        (format!("Authorization: Bearer {KEY}"), "Authorization: Bearer [토큰]"),
+        ("authorization: Basic dXNlcjpwYXNz".into(), "authorization: Basic [토큰]"),
+        ("bearer abc123".into(), "bearer [토큰]"),
+        (format!("got {KEY}."), "got [토큰]."),
+        ("hash 9f86d081-884c7d65-9a2feaa0-c55ad015 end".into(), "hash [토큰] end"),
+        ("jwt eyJhbGciOiJIUzI1NiJ9%2EeyJyb2xlIjoiYW5vbiJ9%2Ec2lnbmF0dXJl".into(), "jwt [토큰]"),
+        ("sk-proj-0a1B2c3D4e5F6g7H8i9J xoxb-1111-2222-abcDEF ghp_0a1B2c3D4e5F6g7H8i9J AKIAIOSFODNN7EXAMPLE".into(), "[토큰] [토큰] [토큰] [토큰]"),
+        ("-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY----- end".into(), "[토큰] end"),
+        ("blob Zm9vYmFy+MTIzNDU2Nzg5MA== end".into(), "blob [토큰] end"),
+    ]);
+}
+
+#[test]
+fn masks_named_secrets_whatever_they_look_like() {
+    check(&[
+        ("login password=hunter failed".into(), "login password=[토큰] failed"),
+        (r#"{"user":"kim","password":"my dog","n":1}"#.into(), r#"{"user":"kim","password":"[토큰]","n":1}"#),
+        (r#"{\"apiKey\":\"short\"}"#.into(), r#"{\"apiKey\":\"[토큰]\"}"#),
+        ("{ password: 'hunter2' }".into(), "{ password: '[토큰]' }"),
+        ("DB_PASSWORD: hunter2".into(), "DB_PASSWORD: [토큰]"),
+        ("x-api-key: s3cretValue9".into(), "x-api-key: [토큰]"),
+        ("[Error] { token: 'v1abc234' }".into(), "[Error] { token: '[토큰]' }"),
+        ("Key (password)=(hunter2) exists".into(), "Key (password)=([토큰]) exists"),
+        ("Key (email, password)=(kim, hun ter) exists".into(), "Key (email, password)=([토큰]) exists"),
+        ("CREATE ROLE app WITH PASSWORD 'hunter'".into(), "CREATE ROLE app WITH PASSWORD '[토큰]'"),
+        ("password%3Dhunter%26x".into(), "password%3D[토큰]"),
+        ("password => 'hunter'".into(), "password => '[토큰]'"),
+        ("password = hunter".into(), "password = [토큰]"),
+        (r#"{"token":12345,"n":1}"#.into(), r#"{"token":[토큰],"n":1}"#),
+    ]);
+}
+
+/// The first quote, comma or bracket inside a value is not its end.
+#[test]
+fn masks_a_secret_to_its_end() {
+    check(&[
+        (r#"{"password":"pa\"ss-rest","n":1}"#.into(), r#"{"password":"[토큰]","n":1}"#),
+        (r#"{\"password\":\"pa\\\"ss-rest\",\"n\":1}"#.into(), r#"{\"password\":\"[토큰]\",\"n\":1}"#),
+        (r#"{"password":"cut off in the mid"#.into(), r#"{"password":"[토큰]"#),
+        ("password=ab)cd;gh,ij ok".into(), "password=[토큰] ok"),
+        ("password=[토큰]hunter ok".into(), "password=[토큰] ok"),
+        (r#"{"password":"[토큰 my real one"}"#.into(), r#"{"password":"[토큰]"}"#),
+    ]);
+}
+
+#[test]
+fn masks_passwords_in_addresses() {
+    for password in ["hunter", "hun#ter", "hun?ter", "hun/ter", "hun@ter", "hun:ter", "12345", "hun ter"] {
+        check(&[(format!("postgres://app:{password}@db.example.com:5432/main"), "postgres://[토큰]@db.example.com:5432/main")]);
+    }
+    check(&[
+        ("redis://:hunter@cache:6379".into(), "redis://[토큰]@cache:6379"),
+        ("https://hunter@example.com/a.git".into(), "https://[토큰]@example.com/a.git"),
+    ]);
+}
+
+/// Whoever knows the address can write into the channel.
+#[test]
+fn masks_webhook_addresses_with_their_path() {
+    check(&[
+        (format!("post https://discord.com/api/webhooks/123456789012345678/{KEY}_-x failed"), "post [토큰] failed"),
+        ("https://discordapp.com/api/v10/webhooks/1/abc".into(), "[토큰]"),
+        ("https://canary.discord.com/api/webhooks/1/abc?wait=true".into(), "[토큰]"),
+        ("to=https%3A%2F%2Fdiscord.com%2Fapi%2Fwebhooks%2F1%2Fabc".into(), "to=[토큰]"),
+        ("\"https://hooks.slack.com/services/T000/B000/abc\"".into(), "\"[토큰]\""),
+        (r"https:\/\/discord.com\/api\/webhooks\/1\/abc".into(), "[토큰]"),
+        ("https://discord.com:443/api/webhooks/1/abc".into(), "[토큰]"),
+        ("https%253A%252F%252Fdiscord.com%252Fapi%252Fwebhooks%252F1%252Fabc".into(), "[토큰]"),
+        ("https://hooks.slack.com:443/services/T000/B000/abc".into(), "[토큰]"),
+        ("POST /api/webhooks/123456789012345678/abcdefghij-klmnopq_rs 404".into(), "POST [토큰] 404"),
+        ("hooks.slack.com/workflows/T000/A000/1/abc".into(), "[토큰]"),
+    ]);
+}
+
+#[test]
+fn masks_emails() {
+    check(&[
+        ("mail to kim.lee+shop@example.co.kr failed".into(), "mail to [이메일] failed"),
+        ("kim@example.com으로 보냈어요".into(), "[이메일]으로 보냈어요"),
+        ("user=kim%40example.com".into(), "user=[이메일]"),
+        ("김철수@예시.한국".into(), "[이메일]"),
+        ("김@example.com으로".into(), "[이메일]으로"),
+        ("김철수%40example.com".into(), "[이메일]"),
+        ("kim%2540example.com".into(), "[이메일]"),
+        (r"kim\u0040example.com".into(), "[이메일]"),
+        ("o’brien@example.com".into(), "[이메일]"),
+        ("kim@163.com".into(), "[이메일]"),
+    ]);
+}
+
+#[test]
+fn shortens_ips() {
+    check(&[
+        ("from 203.0.113.77 port 1".into(), "from 203.0.113.0/24 port 1"),
+        ("from 203.0.113.77.".into(), "from 203.0.113.0/24."),
+        ("203.0.113.77:443".into(), "203.0.113.0/24:443"),
+        ("net 203.0.113.77/32".into(), "net 203.0.113.0/24"),
+        ("from 2001:db8:1:2:3:4:5:6 ok".into(), "from 2001:db8:1::/48 ok"),
+        ("[2001:db8:1:2::9]:443".into(), "[2001:db8:1::/48]:443"),
+        ("ip:2001:db8:1:2::9".into(), "ip:2001:db8:1::/48"),
+        ("::ffff:203.0.113.77".into(), "::ffff:203.0.113.0/24"),
+        ("fe80::1c2:3ff:fe04:506%eth0".into(), "fe80::/48%eth0"),
+        ("addr2001:db8:1:2:3:4:5:6".into(), "addr2001:db8:1::/48"),
+        ("2001%3Adb8%3A1%3A2%3A%3A9 203%2E0%2E113%2E77".into(), "2001:db8:1::/48 203.0.113.0/24"),
+        ("ip-203-0-113-77.ec2.internal".into(), "ip-203.0.113.0/24.ec2.internal"),
+    ]);
+}
+
+#[test]
+fn masks_ids_in_paths() {
+    check(&[
+        ("GET /orders/0f8fad5b-d9cb-469f-a165-70867728950e/items".into(), "GET /orders/[id]/items"),
+        ("GET /users/1234567/orders 404".into(), "GET /users/[id]/orders 404"),
+        ("GET /12345/67890".into(), "GET /[id]/[id]"),
+    ]);
+}
+
+#[test]
+fn a_known_project_gets_its_alias_only_when_sending() {
+    let text = format!("https://{REF}.supabase.co/rest prj_0a1B2c3D4e5F");
+    assert_eq!(stored(&text), "https://[프로젝트].supabase.co/rest [프로젝트]");
+    assert_eq!(sent(&text), "https://r1.supabase.co/rest r2");
+    assert_eq!(sent(&format!("project {REF} is down")), "project r1 is down");
+}
+
+#[test]
+fn an_unknown_project_never_shows() {
+    check(&[
+        (format!("https://{OTHER_REF}.supabase.co/rest"), "https://[프로젝트].supabase.co/rest"),
+        (format!("db.{OTHER_REF}.supabase.co"), "db.[프로젝트].supabase.co"),
+        (format!("키{OTHER_REF}.supabase.co _{OTHER_REF}.supabase.co"), "키[프로젝트].supabase.co _[프로젝트].supabase.co"),
+        (format!(r#"{{"ref":"{OTHER_REF}"}}"#), r#"{"ref":"[프로젝트]"}"#),
+        (format!("project_id={OTHER_REF}, projectId: '{OTHER_REF}'"), "project_id=[프로젝트], projectId: '[프로젝트]'"),
+        (format!("cookie sb-{OTHER_REF}-auth-token"), "cookie sb-[프로젝트]-auth-token"),
+        (format!("user postgres.{OTHER_REF}"), "user postgres.[프로젝트]"),
+        (format!("/v1/projects/{OTHER_REF}/health"), "/v1/projects/[프로젝트]/health"),
+        ("prj_9z8Y7x6W5v dpl_9z8Y7x6W5v team_9z8Y7x6W5v".into(), "[프로젝트] [프로젝트] [프로젝트]"),
+    ]);
+}
+
+#[test]
+fn a_known_id_inside_a_longer_word_is_not_that_project() {
+    let projects = [
+        KnownProject { provider_id: "shop", alias: "r1" },
+        KnownProject { provider_id: "shop-api", alias: "r2" },
+        KnownProject { provider_id: "", alias: "r3" },
+    ];
+    let masked = redact("shopping at shop-api and shop", Purpose::Send, &projects);
+    assert_eq!(masked.text.as_str(), "shopping at r2 and r1");
+}
+
+#[test]
+fn ordinary_sentences_stay() {
+    check_unchanged(&[
+        "",
+        "로그인이 안 돼요. 어제(12월 24일) 10:30부터 그랬어요!",
+        "주문 1,234건 중 5건이 실패했어요 — 0.4%예요.",
+        "이거 왜 이래요? 진짜로요?",
+        "The bearer of bad news said: Basic plans are fine.",
+        "Token: expired. Is the password wrong? Yes/no?",
+        "Authorization: denied for role anon",
+        "permission denied for table user_profiles_2024_backup_archive_v2",
+        "function public.get_monthly_active_users_by_country() does not exist",
+        "select * from team_members join team_permissions using (id)",
+        "duplicate key value violates unique constraint \"orders_customer_id_created_at_idx\"",
+        "error at line 12:34:56, took 1500ms, 10000/20000 rows",
+        "2026-12-24T10:30:00.123Z ERROR std::fmt::Error in crate::store",
+        "version 1.2.3.4.5 of the internationalization package",
+        "GET /rest/v1/orders 500 in 12ms",
+        "see owner/repo#12 and src/app/page.tsx:42",
+        "The basic JavaScript setup and Basic PostgreSQL work",
+        "const token = await getToken(); if (token === undefined) return",
+        "Unexpected token '<', \"<!DOCTYPE \" is not valid JSON",
+        "error token: invalid_grant",
+        "Chrome/120.0.0.0 at http://0.0.0.0:3000 and http://localhost:3000/@kim",
+        "std::a1::b2 a::1 [::1]:3000",
+        "logo@2x.png, react@18.2.0-canary.abc",
+        "my team_Settings and myteam_settings",
+        "{\"token\":null}",
+    ]);
+}
+
+#[test]
+fn removes_what_cannot_be_seen_before_masking() {
+    check(&[
+        ("a\tb\r\nc".into(), "a b  c"),
+        ("\x1b[31mERROR\x1b[0m done\0".into(), "ERROR done"),
+        ("\u{202e}abc\u{2066}def\u{feff}".into(), "abcdef"),
+        (format!("sb\u{200b}p_{KEY}"), "[토큰]"),
+        (format!("sb\u{fe0f}p_{KEY} sb\u{3164}p_{KEY}"), "[토큰] [토큰]"),
+        ("\x1b(Bdone".into(), "done"),
+        ("kim\u{200d}@exam\u{ad}ple.com".into(), "[이메일]"),
+    ]);
+}
+
+/// Cut first, and the first half of a token would no longer look like one.
+#[test]
+fn cuts_only_after_masking() {
+    let text = format!("{} sbp_{KEY}", "가".repeat(MAX_CHARS - 6));
+    let masked = stored(&text);
+    assert_eq!(masked.chars().count(), MAX_CHARS - 1);
+    assert!(masked.ends_with("가 [토큰]"));
+    assert_eq!(stored(&"가 ".repeat(MAX_CHARS)).chars().count(), MAX_CHARS);
+}
+
+/// Half a mask would be masked and counted again.
+#[test]
+fn does_not_cut_a_mask_in_two() {
+    let masked = redact(&format!("{} password=hunter", "가".repeat(MAX_CHARS - 12)), Purpose::Store, &[]);
+    assert!(masked.text.as_str().ends_with("가 password="));
+    assert_eq!(masked.masked, [MaskCount { kind: MaskKind::Token, count: 1 }]);
+}
+
+/// A line can come from anywhere, so no line may keep the app busy.
+#[test]
+fn long_and_odd_lines_take_no_time() {
+    const ENOUGH: std::time::Duration = std::time::Duration::from_secs(20);
+    let start = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        for piece in [":", "1:", "a:", "/22222", "2001:db8::1:", "a@", "://a:", "password=\"", "?a=b&", "eyJ", "\\", "a/", "[", "%40"] {
+            scope.spawn(move || {
+                let masked = stored(&piece.repeat(200_000 / piece.len()));
+                assert!(masked.chars().count() <= MAX_CHARS);
+                assert_eq!(stored(&masked), masked, "{piece}");
+            });
+        }
+    });
+    assert!(start.elapsed() < ENOUGH, "{:?}", start.elapsed());
+}
+
+/// Nobody reads that far. What is left out can't leak, but the last word may be half a token.
+#[test]
+fn leaves_out_the_end_of_an_endless_line_without_halving_a_word() {
+    let long = "가 ".repeat(MAX_INPUT / 2 - 3);
+    assert!(!clean::shorten(format!("{long}sbp_{KEY}")).contains("sbp"));
+    assert_eq!(stored(&"a".repeat(MAX_INPUT + 1)), "[토큰]");
+}
+
+#[test]
+fn counts_every_kind() {
+    let text = format!("a@example.com b@example.com 203.0.113.7 sbp_{KEY} /a?b=c /users/1234567 https://{OTHER_REF}.supabase.co");
+    let count = |kind, count| MaskCount { kind, count };
+    let mut masked = redact(&text, Purpose::Send, &PROJECTS).masked;
+    masked.sort_by_key(|count| format!("{:?}", count.kind));
+    let expected = [
+        count(MaskKind::Email, 2),
+        count(MaskKind::Ip, 1),
+        count(MaskKind::PathId, 1),
+        count(MaskKind::ProjectId, 1),
+        count(MaskKind::Token, 1),
+        count(MaskKind::UrlQuery, 1),
+    ];
+    assert_eq!(masked, expected);
+}
+
+/// The same numbers on every run, so that a failure can be repeated.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 >> 33).unwrap() % sides
+    }
+
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        choices[self.roll(choices.len())]
+    }
+
+    fn letters(&mut self, alphabet: &str, length: usize) -> String {
+        (0..length).map(|_| char::from(alphabet.as_bytes()[self.roll(alphabet.len())])).collect()
+    }
+
+    /// The text to put in, and the part that must not come out.
+    fn secret(&mut self) -> (String, String) {
+        const SMALL: &str = "abcdefghijklmnopqrstuvwxyz";
+        const MIXED: &str = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789";
+        // A digit and a letter are always there; without them a word of twenty letters is a word.
+        let key = format!("{}7x{}", self.letters(MIXED, 12), self.letters(MIXED, 12));
+        let name = format!("{}q{}", self.letters(SMALL, 5), self.letters(SMALL, 5));
+        let id = self.letters(SMALL, 20);
+        let prefix = self.pick(&["sbp_", "sbp_oauth_", "sb_secret_", "vcp_", "vci_", "vca_", "vcr_", "vck_", "Bearer ", "password=", ""]);
+        match self.roll(14) {
+            0 => (format!("eyJ{key}.{key}.{key}"), key),
+            1 => (format!("{name}@example.com"), name),
+            2 => (format!("https://discord.com/api/webhooks/1/{name}"), name),
+            3 => (format!("https://hooks.slack.com/services/{name}"), name),
+            4 => (format!("https://{id}.supabase.co"), id),
+            5 => (format!("https://example.com/a?b={name}"), name),
+            6 => (format!("postgres://app:{name}#{name}@db.example.com/main"), name),
+            7 => (format!(r"https:\/\/hooks.slack.com\/services\/{name}"), name),
+            8 => (format!("{{ password: '{name}' }}"), name),
+            9 => (format!(r#""secret":"{name}\"{name}""#), name),
+            10 => (format!("https://example.com/a?b='{name}'&c={name}"), name),
+            _ => (format!("{prefix}{key}"), key),
+        }
+    }
+}
+
+/// Building without optimization makes the patterns slow, so the rounds are shared out.
+fn roll_in_parallel(rounds: usize, seed: u64, play: impl Fn(&mut Dice, usize) + Sync) {
+    const PLAYERS: usize = 4;
+    std::thread::scope(|scope| {
+        for player in 0..PLAYERS {
+            let play = &play;
+            scope.spawn(move || {
+                let mut dice = Dice(seed + player as u64);
+                (0..rounds / PLAYERS).for_each(|round| play(&mut dice, round));
+            });
+        }
+    });
+}
+
+const WORDS: [&str; 12] = ["주문이", "실패했어요", "error", "at", "orders", "GET", "/api/users", "200", "12:30", "team_members", "가", "https://example.com/a"];
+const BETWEEN: [&str; 10] = [" ", "\n", ", ", " (", "\"", "'", "\t", " = ", ") ", "<"];
+
+#[test]
+fn no_secret_survives_in_random_text() {
+    roll_in_parallel(3_000, 0x5eed, |dice, round| {
+        let mut text = String::new();
+        let mut secrets = Vec::new();
+        for _ in 0..1 + dice.roll(12) {
+            if dice.roll(3) == 0 {
+                let (shape, secret) = dice.secret();
+                text += &shape;
+                secrets.push(secret);
+            } else {
+                text += dice.pick(&WORDS);
+            }
+            text += dice.pick(&BETWEEN);
+        }
+        for purpose in [Purpose::Store, Purpose::Send] {
+            let once = redact(&text, purpose, &PROJECTS).text;
+            for secret in &secrets {
+                assert!(!once.as_str().contains(secret.as_str()), "round {round}: {secret} in {once}\nfrom {text}");
+            }
+            assert_eq!(redact(once.as_str(), purpose, &PROJECTS).text, once, "round {round}: twice is not once, from {text:?}");
+        }
+    });
+}
+
+/// Pieces of every shape in any order, to find texts where one mask makes room for another.
+#[test]
+fn masking_twice_is_masking_once() {
+    const PIECES: [&str; 48] = [
+        "a",
+        "7",
+        "12345",
+        "Zz9",
+        "/",
+        "?",
+        "#",
+        "=",
+        ":",
+        "::",
+        ".",
+        "@",
+        "%40",
+        "%2F",
+        "-",
+        "_",
+        "+",
+        " ",
+        "\"",
+        "'",
+        "\\",
+        "&",
+        "[",
+        "]",
+        "://",
+        "eyJabcdef",
+        "sbp_abcdef",
+        "bearer ",
+        "password",
+        "token=",
+        "example.com",
+        "203.0.113.9",
+        "2001:db8::1",
+        "prj_",
+        "team_a1B2c3D4",
+        "discord.com/api/webhooks/",
+        ".supabase.co",
+        REF,
+        "[토큰]",
+        "가",
+        "password=",
+        ")=(",
+        "{",
+        ",",
+        "ip-203-0-113-9",
+        "%3A",
+        "&a=",
+        "user:x@",
+    ];
+    roll_in_parallel(6_000, 0xd1ce, |dice, round| {
+        let pieces: String = (0..1 + dice.roll(14)).map(|_| dice.pick(&PIECES)).collect();
+        // Now and then the cut goes through the middle.
+        let text = if round % 20 == 0 { "가 ".repeat(MAX_CHARS / 2 - 8) + &pieces } else { pieces };
+        for purpose in [Purpose::Store, Purpose::Send] {
+            let once = redact(&text, purpose, &PROJECTS).text;
+            let twice = redact(once.as_str(), purpose, &PROJECTS);
+            assert_eq!((twice.text.as_str(), twice.masked), (once.as_str(), Vec::new()), "round {round}, from {text:?}");
+            assert!(once.as_str().chars().count() <= MAX_CHARS);
+        }
+    });
+}

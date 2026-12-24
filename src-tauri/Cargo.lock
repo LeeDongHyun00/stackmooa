@@ -3435,6 +3435,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-service-management",
  "quote",
+ "regex",
  "reqwest",
  "rfd",
  "rusqlite",
