@@ -236,7 +236,7 @@ fn room_for_a_part_of_what_waits_is_used_and_the_rest_waits_on() {
 
 #[test]
 fn several_threads_lose_nothing_while_the_disk_fills_up_and_empties() {
-    const EACH: i64 = 40;
+    const EACH: i64 = 60;
     let dir = TempDir::new();
     let store = new_store(&dir);
     std::thread::scope(|scope| {
@@ -245,7 +245,11 @@ fn several_threads_lose_nothing_while_the_disk_fills_up_and_empties() {
             scope.spawn(move || {
                 for index in 0..EACH {
                     let start = NOON + (writer * EACH + index) * 500 * MINUTE;
-                    store.take_in(many(start, 1.0), NOON + index * MINUTE).unwrap();
+                    let place = format!("writer-{writer}");
+                    let progress = Progress { collector_id: "c".into(), target_id: place.clone(), next_ms: index, cursor: Value::Null, failures: 0 };
+                    store.take_in(Incoming { progress: Some(progress), ..many(start, 1.0) }, NOON + index * MINUTE).unwrap();
+                    let last = store.read(|view| view.progress(SERVICE, "c", &place)).unwrap();
+                    assert_eq!(last.map(|progress| progress.next_ms), Some(index), "the cursor is never behind");
                     let known = store.read(|view| view.known_sum(SERVICE, &query(), start - 500 * MINUTE, start)).unwrap();
                     assert_eq!(known.sum, 500.0, "what was taken in is there at once");
                 }
@@ -493,7 +497,7 @@ fn dying_while_starting_over_never_leaves_a_new_file_beside_an_old_wal() {
         drop(source);
         // The app dies after this many of the old files were moved.
         for part in ["-wal", "-shm", ""].into_iter().take(moved) {
-            fs::rename(dir.path().join(format!("stackmooa.db{part}")), fresh.aside_part(&path, part)).unwrap();
+            rescue::move_file(&dir.path().join(format!("stackmooa.db{part}")), &fresh.aside_part(&path, part)).unwrap();
         }
         let store = Store::open(&path).unwrap();
         assert_eq!(count(&store, "channel"), 2);

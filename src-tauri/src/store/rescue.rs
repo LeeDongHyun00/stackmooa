@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -129,8 +130,21 @@ pub(super) fn prepare(source: &Connection, path: &Path, now: i64) -> Result<Fres
     }
     let fresh = Fresh { file: beside(path, &format!(".fresh-{stamp}")), stamp };
     fill(source, &unfinished, &fresh.aside_part(path, ""), now)?;
-    fs::rename(&unfinished, &fresh.file)?;
+    move_file(&unfinished, &fresh.file)?;
     Ok(fresh)
+}
+
+/// On Windows a virus scanner or an indexer can hold a file for a moment after it was closed.
+pub(super) fn move_file(from: &Path, to: &Path) -> Result<(), StoreError> {
+    const TRIES: u32 = 10;
+    const PAUSE: Duration = Duration::from_millis(50);
+    for _ in 1..TRIES {
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(PAUSE);
+    }
+    Ok(fs::rename(from, to)?)
 }
 
 fn remove_if_there(file: &Path) -> Result<(), StoreError> {
@@ -178,9 +192,9 @@ pub(super) fn finish(path: &Path) -> Result<bool, StoreError> {
         if to.try_exists()? {
             return Err(StoreError::Other("a file with the name for the broken one is already there".to_owned()));
         }
-        fs::rename(from, to)?;
+        move_file(&from, &to)?;
     }
-    fs::rename(&fresh.file, path)?;
+    move_file(&fresh.file, path)?;
     Ok(true)
 }
 
@@ -189,7 +203,7 @@ fn undo(path: &Path, fresh: &Fresh) -> Result<(), StoreError> {
     for part in PARTS.iter().rev() {
         let (from, to) = (fresh.aside_part(path, part), beside(path, part));
         if from.try_exists()? && !to.try_exists()? {
-            fs::rename(from, to)?;
+            move_file(&from, &to)?;
         }
     }
     remove_if_there(&fresh.file)

@@ -47,7 +47,7 @@ impl Snapshot<'_> {
         let mut limit = i64::MAX;
         let mut valid = Vec::new();
         for (started, alive) in runs {
-            valid.push((started.min(limit), alive.min(limit)));
+            valid.push((started.min(limit), alive));
             limit = limit.min(started);
         }
         let mut off = Vec::new();
