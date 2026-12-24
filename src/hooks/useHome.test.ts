@@ -48,3 +48,15 @@ test("구독하지 못하면 까닭을 준다", async () => {
   await waitFor(() => expect(result.current.error).toEqual(error));
   expect(result.current.snapshot).toBeNull();
 });
+
+test("볼 서비스가 없으면 Rust에 묻지 않고, 생기면 구독한다", async () => {
+  const feed = homeFeed();
+  const asked = answer(feed.answers);
+  const { result, rerender } = renderHook(({ id }) => useHome(id), { initialProps: { id: null as string | null } });
+  expect(result.current).toEqual({ snapshot: null, error: null });
+  expect(asked).toEqual([]);
+  rerender({ id: "demo" });
+  await feed.send("demo", first);
+  rerender({ id: null });
+  expect(result.current.snapshot).toBeNull();
+});

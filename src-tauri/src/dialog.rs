@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 
 use rfd::{MessageButtons, MessageDialog, MessageLevel};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 
 use crate::contracts::ipc::Locale;
 use crate::texts::text;
@@ -20,7 +20,7 @@ pub fn show(locale: Locale, key: &'static str) {
 }
 
 /// 어느 스레드에서나 부른다.
-pub fn show_from_anywhere(app: &AppHandle, locale: Locale, key: &'static str) {
+pub fn show_from_anywhere<R: Runtime>(app: &AppHandle<R>, locale: Locale, key: &'static str) {
     if cfg!(target_os = "macos") {
         if let Err(error) = app.run_on_main_thread(move || show(locale, key)) {
             log::error!("대화상자를 띄우지 못했다: {error}");

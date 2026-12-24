@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-home-subscribe"
+description = "Enables the home_subscribe command without any pre-configured scope."
+commands.allow = ["home_subscribe"]
+
+[[permission]]
+identifier = "deny-home-subscribe"
+description = "Denies the home_subscribe command without any pre-configured scope."
+commands.deny = ["home_subscribe"]
