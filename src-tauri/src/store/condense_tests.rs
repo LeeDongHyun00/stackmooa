@@ -391,6 +391,20 @@ fn a_disk_that_fills_up_while_tidying_loses_nothing() {
 }
 
 #[test]
+fn a_new_series_doesnt_inherit_how_far_a_removed_one_was() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
+    tidy(&store, START + 30 * DAY);
+    store.remove_service(SERVICE).unwrap();
+    super::take_in_tests::add_service(&store, SERVICE);
+    let now = START + 30 * DAY;
+    take(&store, json!([cpu(START, 60, &[Some(0.5); 10])]), now);
+    tidy(&store, now);
+    assert_eq!(cells(&store, 60), 0, "it is new, so nothing of it is late");
+}
+
+#[test]
 fn a_piece_that_fails_leaves_everything_as_it_was() {
     let dir = TempDir::new();
     let store = new_store(&dir);
