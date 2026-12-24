@@ -28,7 +28,10 @@ describe("what never comes", () => {
 
   const STATE = { id: "normal", playing: true, atMs: 0, caption: stepOf("normal", 0).caption };
   const never = () => new Promise<never>(() => undefined);
-  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  // In small steps: React runs its effects, and with them starts the next timer, only between two of them.
+  const wait = async (ms: number) => {
+    for (let passed = 0; passed <= ms; passed += 100) await act(async () => { await vi.advanceTimersByTimeAsync(passed === 0 ? 0 : 100); });
+  };
   const demo = (answers: Parameters<typeof answer>[0] = {}) => {
     const feed = homeFeed();
     const asked = answer({ ...feed.answers, demo_start: () => STATE, demo_stop: () => null, ...answers });
@@ -43,18 +46,21 @@ describe("what never comes", () => {
     ["the answer to the subscription", { home_subscribe: never }],
   ])("without %s opening ends after 8 seconds, says so and can be tried again", async (_, answers) => {
     useFakeTimers();
-    const { result, times } = demo(answers);
+    const { feed, result, times } = demo(answers);
     act(() => result.current.start());
-    for (let second = 0; second < 7; second += 1) await wait(1000);
+    await wait(7000);
     expect(result.current).toMatchObject({ isOpening: true, problem: null });
-    for (let half = 0; half < 3; half += 1) await wait(500);
+    await wait(1500);
     expect(result.current).toMatchObject({ isOpening: false, snapshot: null, problem: { code: "internal", retryable: true } });
     expect(times("demo_stop")).toBe(1);
     // It stays that way, and the reason with it.
     const subscribed = times("home_subscribe");
-    for (let round = 0; round < 5; round += 1) await wait(3000);
+    await wait(15_000);
     expect(result.current.problem).toMatchObject({ code: "internal", retryable: true });
     expect([times("demo_stop"), times("home_subscribe")]).toEqual([1, subscribed]);
+    // Rust has ended the demo, so a picture that comes now must not open it.
+    if (subscribed > 0 && !("home_subscribe" in answers)) await feed.send("demo", homeOf(stepOf("normal", 0)));
+    expect(result.current.snapshot).toBeNull();
     act(() => result.current.start());
     expect(result.current).toMatchObject({ isOpening: true, problem: null });
   });
@@ -81,7 +87,7 @@ describe("what never comes", () => {
     const [first, second] = [0, 1].map((index) => homeOf(stepOf("normal", index)));
     if (!first || !second) throw new Error("two steps");
     await feed.send("demo", first);
-    await wait(60_000);
+    await wait(10_000);
     expect(times("home_subscribe")).toBe(1);
     await tell("demo-state", { ...STATE, atMs: 8000, caption: stepOf("normal", 1).caption });
     await wait(2600);

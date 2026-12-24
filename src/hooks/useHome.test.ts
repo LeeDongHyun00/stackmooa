@@ -111,5 +111,25 @@ describe("오다가 사라진 화면", () => {
     expect(result.current).toMatchObject({ snapshot: first, error: { code: "internal", retryable: true } });
     await feed.send("demo", second);
     expect(result.current).toEqual({ snapshot: second, error: null });
+    rerender({ news: 2 });
+    await wait(2500);
+    expect(times()).toBe(5);
+    expect(result.current.error).toBeNull();
+  });
+
+  test("늦게 온 화면은 앞의 채널로 와도 받지만, 더 새로운 채널로 온 뒤에는 받지 않는다", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const channels: number[] = [];
+    answer({ home_subscribe: ({ updates }) => { channels.push((updates as unknown as { id: number }).id); return null; } });
+    const { result } = renderHook(() => useHome("demo"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2600); });
+    const [slow, newer] = channels;
+    if (slow === undefined || newer === undefined) throw new Error("두 번 구독한다");
+    const { runCallback } = (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__;
+    act(() => runCallback(slow, { index: 0, message: first }));
+    expect(result.current.snapshot).toEqual(first);
+    act(() => runCallback(newer, { index: 0, message: second }));
+    act(() => runCallback(slow, { index: 1, message: first }));
+    expect(result.current.snapshot).toEqual(second);
   });
 });
