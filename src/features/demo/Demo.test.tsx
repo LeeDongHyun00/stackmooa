@@ -1,19 +1,20 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
-import type { DemoState } from "../../../docs/stage1/contracts/ipc.ts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { DemoState, DemoSummary } from "../../../docs/stage1/contracts/ipc.ts";
 import { App } from "../../App.tsx";
-import { homeOf, stepOf } from "../../test/home.ts";
+import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
 import { answer, homeFeed, later, refusal, SETTINGS, START, tell } from "../../test/rust.ts";
 
 const first = stepOf("normal", 0);
-const STARTED: DemoState = { id: "normal", playing: false, atMs: 0, caption: first.caption };
+const STARTED: DemoState = { id: "normal", playing: true, atMs: 0, caption: first.caption };
+const SCENES: DemoSummary[] = DEMOS.map(({ id, title, summary, durationMs }) => ({ id, title, summary, durationMs }));
 const tryDemo = () => screen.findByRole("button", { name: "데모로 둘러보기" });
 const welcome = "아직 지켜보는 서비스가 없어요";
 
 async function openDemo(more: Parameters<typeof answer>[0] = {}) {
   const feed = homeFeed();
-  const asked = answer({ ...feed.answers, demo_start: () => STARTED, demo_stop: () => null, ...more });
+  const asked = answer({ ...feed.answers, demo_start: () => STARTED, demo_stop: () => null, demo_list: () => SCENES, demo_control: () => STARTED, ...more });
   render(<App />);
   await waitFor(async () => expect((await tryDemo()).closest("[inert]")).toBeNull());
   await userEvent.click(await tryDemo());
@@ -91,5 +92,118 @@ describe("inside the demo", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "End the demo" })).toBeTruthy();
     expect(screen.getByText("Demo data")).toBeTruthy();
+  });
+});
+
+describe("the play bar", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  const bar = () => screen.getByRole("region", { name: "데모 재생" });
+  const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+  const progress = () => screen.findByRole("progressbar", { name: "지난 시간" });
+  const said = (step: number, change: Partial<DemoState> = {}): DemoState => {
+    const { atMs, caption } = stepOf("normal", step);
+    return { id: "normal", playing: true, atMs, caption, ...change };
+  };
+
+  test("follows what Rust says, not what was pressed", async () => {
+    const { feed, asked } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    expect(bar().textContent).toContain("사용자의 요청이 사이트를 지나");
+    await press("잠시 멈추기");
+    expect(asked).toContainEqual({ name: "demo_control", args: { action: "pause" } });
+    expect(screen.getByRole("button", { name: "잠시 멈추기" })).toBe(document.activeElement);
+    await tell("demo-state", said(1, { playing: false, atMs: 9000 }));
+    expect(screen.getByRole("button", { name: "재생하기" })).toBe(document.activeElement);
+    expect(bar().textContent).toContain("새 배포가 연결돼도");
+    expect((await progress()).getAttribute("aria-valuetext")).toBe("0:09 / 0:24");
+    await press("재생하기");
+    await press("처음부터 보기");
+    expect(asked.filter((one) => one.name === "demo_control").map((one) => one.args)).toEqual([{ action: "pause" }, { action: "play" }, { action: "restart" }]);
+  });
+
+  test("time goes on between two words from Rust, stops with a pause and never passes the end", async () => {
+    const { feed } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    await progress();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const at = async (state: DemoState, waitMs: number) => {
+      await tell("demo-state", { ...state, playing: false });
+      await tell("demo-state", state);
+      await act(async () => { vi.advanceTimersByTime(waitMs); });
+      return (await progress()).getAttribute("aria-valuetext");
+    };
+    expect(await at(said(1), 3000)).toBe("0:11 / 0:24");
+    expect(await at(said(1), 90_000)).toBe("0:24 / 0:24");
+    expect(await at(said(1, { playing: false }), 3000)).toBe("0:08 / 0:24");
+  });
+
+  test("a press that Rust refuses says why, and an event about another scene is ignored", async () => {
+    const { feed } = await openDemo({ demo_control: () => { throw refusal("error.not_found", { code: "not_found" }); } });
+    await feed.send("demo", homeOf(first));
+    await press("처음부터 보기");
+    expect(await screen.findByText("찾지 못했어요")).toBeTruthy();
+    await tell("demo-state", { ...said(1), id: "open-table" });
+    expect(bar().textContent).toContain("사용자의 요청이 사이트를 지나");
+  });
+
+  test("an event that comes after the demo ended does not open it again", async () => {
+    const { feed } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    await press("데모 끝내기");
+    await tell("demo-state", said(1));
+    expect(screen.getByText(welcome)).toBeTruthy();
+  });
+});
+
+describe("choosing a scene", () => {
+  const open = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "장면 고르기" }));
+    return screen.findByRole("dialog", { name: "장면 고르기" });
+  };
+
+  test("shows every scene, marks the current one and starts the one that is picked", async () => {
+    const { feed, asked } = await openDemo({ demo_start: ({ scenarioId }) => ({ ...STARTED, id: scenarioId, caption: stepOf(scenarioId, 0).caption }) });
+    await feed.send("demo", homeOf(first));
+    const list = await open();
+    await waitFor(() => expect(list.querySelectorAll("li")).toHaveLength(DEMOS.length));
+    expect(list.querySelector("[aria-current='true']")?.textContent).toContain("평소 모습");
+    await userEvent.click(screen.getByRole("button", { name: /누구나 볼 수 있는 테이블이 있어요/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(asked).toContainEqual({ name: "demo_start", args: { scenarioId: "open-table", recording: false } });
+    await waitFor(() => expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain("겉으로는 아무 문제가"));
+    await feed.send("demo", homeOf(stepOf("open-table", 1)));
+    expect(screen.getByText("데모 데이터")).toBeTruthy();
+  });
+
+  test("only the recording scene asks for its own window size, and the demo badge stays", async () => {
+    const { feed, asked } = await openDemo({ demo_start: ({ scenarioId }) => ({ ...STARTED, id: scenarioId }) });
+    await feed.send("demo", homeOf(first));
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: /녹화용 10초/ }));
+    expect(asked).toContainEqual({ name: "demo_start", args: { scenarioId: "recording", recording: true } });
+    await feed.send("demo", homeOf(stepOf("recording", 1)));
+    expect(screen.getByText("데모 데이터")).toBeTruthy();
+  });
+
+  test("a scene that does not start leaves the running one and says why", async () => {
+    const { feed } = await openDemo({ demo_start: ({ scenarioId }) => { if (scenarioId !== "normal") throw refusal("error.internal"); return STARTED; } });
+    await feed.send("demo", homeOf(first));
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: /요청이 갑자기 몰려요/ }));
+    expect(await screen.findByText("앱 안에서 문제가 생겼어요")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain("평소 모습");
+  });
+
+  test("a list that cannot be read says so and can be read again", async () => {
+    let times = 0;
+    const { feed } = await openDemo({ demo_list: () => { times += 1; if (times === 1) throw refusal("error.internal"); return SCENES; } });
+    await feed.send("demo", homeOf(first));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await open();
+    expect(await screen.findByText("앱 안에서 문제가 생겼어요")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도하기" }));
+    expect(await screen.findByRole("button", { name: /평소 모습/ })).toBeTruthy();
+    expect(screen.queryByText("앱 안에서 문제가 생겼어요")).toBeNull();
   });
 });

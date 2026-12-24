@@ -198,7 +198,7 @@ fn notices_every_kind_of_mismatch() {
         // FindingRef를 펼친 칸의 이름, 타입, 빠진 것
         ("findings.rs", "finding_id: String", "id: String"),
         ("findings.rs", "opened_at: IsoTime", "opened_at: String"),
-        ("findings.rs", "(service_id: String, ", "("),
+        ("findings.rs", "service_id: String, ", ""),
         ("findings.rs", "folded: bool", "folded: Option<bool>"),
         ("ai.rs", "use crate::contracts::common::IsoTime;", "use crate::contracts::screen::IsoTime;"),
     ] {

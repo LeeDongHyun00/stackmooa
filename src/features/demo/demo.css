@@ -1,0 +1,14 @@
+/* The home screen keeps its own layout and only gets a little shorter. */
+.demo { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
+
+.play-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); min-height: 64px; padding: var(--space-2) var(--layout-pad); border-top: 1px solid var(--line); background: var(--surface); }
+.play-buttons { display: flex; gap: var(--space-2); }
+.play-caption { font: var(--font-label) var(--font-family); text-wrap: balance; }
+.play-time { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.play-time progress { width: 160px; height: 8px; accent-color: var(--brand); }
+
+.scenes { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.scene { display: grid; gap: var(--space-1); width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+.scene:hover { border-color: var(--ink); }
+.scene[aria-current="true"] { border: 2px solid var(--brand); }
+.scene-title { font: var(--font-label) var(--font-family); }

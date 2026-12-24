@@ -33,7 +33,7 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   }, [forgetProblem]);
   useRescueFocus(stillOpen.isShown, focusMain);
   useRescueFocus(updates.ready !== null, focusMain);
-  useRescueFocus(demo.look === "open", focusMain);
+  useRescueFocus(demo.playhead !== null, focusMain);
 
   const tools = <Button onPress={() => setIsSettingsOpen(true)}>{t("action.settings")}</Button>;
   const notices = (
@@ -49,9 +49,9 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   );
   return (
     <>
-      {demo.look === "open"
-        ? <DemoHome tools={tools} notices={notices} onStop={demo.stop} focusMain={focusMain} />
-        : <Welcome version={start.version} tools={tools} notices={notices} isDemoStarting={demo.look === "starting"} onTryDemo={demo.start} />}
+      {demo.playhead
+        ? <DemoHome playhead={demo.playhead} demo={demo} tools={tools} notices={notices} focusMain={focusMain} />
+        : <Welcome version={start.version} tools={tools} notices={notices} isDemoStarting={demo.isStarting} onTryDemo={() => demo.start()} />}
       {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} />}
     </>
   );

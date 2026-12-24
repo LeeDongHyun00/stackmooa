@@ -9,11 +9,12 @@ use tauri::window::Color;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, Url, Webview, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::contracts::demo::RecordingSize;
 use crate::contracts::ipc::{StillOpen, Theme};
 use crate::place::{Change, Place};
 use crate::state::AppState;
 use crate::texts::text;
-use crate::{dialog, events, still_open};
+use crate::{demo, dialog, events, still_open};
 
 pub const LABEL: &str = "main";
 pub const STILL_OPEN_TITLE: &str = "notice.still_open.title";
@@ -23,6 +24,8 @@ pub const STILL_OPEN_BODY: &str = "notice.still_open.body";
 const KEEP_HIDDEN: Duration = Duration::from_secs(10 * 60);
 const DROP_AT_MOST: Duration = Duration::from_secs(5);
 const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// 창이 녹화할 크기가 되는지 이만큼까지 본다.
+const FIT_AT_MOST: u32 = 30;
 const SIZE: (f64, f64) = (1280.0, 800.0);
 const MIN_SIZE: (f64, f64) = (960.0, 640.0);
 /// Windows의 창에는 보이지 않는 테두리가 왼쪽, 오른쪽, 아래에 8px, 위에 1px 있다. 그만큼 비워야 창 버튼이 잘리지 않는다.
@@ -52,6 +55,8 @@ pub struct Visits {
     is_resting: AtomicBool,
     /// 창을 두었던 크기와 자리. 없앤 창을 다시 만들 때 쓴다.
     place: Mutex<Option<Place>>,
+    /// 녹화 장면이 창의 크기를 정해 두었으면 참. 그동안의 크기와 자리는 사용자가 둔 것이 아니다.
+    is_recording: AtomicBool,
 }
 
 impl Visits {
@@ -205,6 +210,9 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
 }
 
 fn remember_place(window: &Window, change: Change) {
+    if window.state::<Visits>().is_recording.load(Ordering::SeqCst) {
+        return;
+    }
     // 잠근 채로 창에 묻지 않는다. 묻는 동안 창의 이벤트가 이 함수를 또 부를 수 있다.
     let Some(now) = Place::of(window) else { return };
     let visits = window.state::<Visits>();
@@ -230,6 +238,7 @@ fn hide(window: &Window) {
         return;
     }
     let app = window.app_handle();
+    demo::pause(app);
     set_resting(app, true);
     tell_still_open(app);
     drop_later(app);
@@ -238,6 +247,9 @@ fn hide(window: &Window) {
 /// 최소화하고 되돌릴 때 크기 이벤트가 온다. 숨긴 창을 깨우는 것은 open이 한다.
 fn rest_while_minimized(window: &Window) {
     let is_minimized = window.is_minimized().unwrap_or(false);
+    if is_minimized {
+        demo::pause(window.app_handle());
+    }
     if is_minimized || window.is_visible().unwrap_or(true) {
         set_resting(window.app_handle(), is_minimized);
     }
@@ -355,6 +367,58 @@ fn drop_hidden(app: &AppHandle, visit: u64) {
     while app.get_webview_window(LABEL).is_some() && Instant::now() < until {
         std::thread::sleep(LOOK_EVERY);
     }
+    // 다시 열면 첫 화면이다. 열기는 이 함수가 끝날 때까지 기다린다.
+    demo::stop(app);
+    end_recording(app);
+}
+
+/// 창을 녹화할 크기로 맞춘다. 최대화나 전체 화면은 푼다. macOS에서는 푸는 데 시간이 걸려, 크기가 맞을 때까지 되풀이한다.
+pub fn start_recording(app: &AppHandle, size: &RecordingSize) {
+    app.state::<Visits>().is_recording.store(true, Ordering::SeqCst);
+    let (app, size) = (app.clone(), LogicalSize::new(size.width, size.height));
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..FIT_AT_MOST {
+            if !app.state::<Visits>().is_recording.load(Ordering::SeqCst) {
+                return;
+            }
+            match app.get_webview_window(LABEL).map(|window| fit(&window, size)) {
+                Some(Ok(false)) => tokio::time::sleep(LOOK_EVERY).await,
+                Some(Err(error)) => return log::warn!("창을 녹화할 크기로 바꾸지 못했다: {error}"),
+                Some(Ok(true)) | None => return,
+            }
+        }
+        log::warn!("창이 녹화할 크기가 되지 않았다. 화면이 더 작을 수 있다");
+    });
+}
+
+/// 이미 맞으면 참
+fn fit(window: &tauri::WebviewWindow, size: LogicalSize<u32>) -> tauri::Result<bool> {
+    if window.is_fullscreen()? {
+        window.set_fullscreen(false)?;
+    } else if window.is_maximized()? {
+        window.unmaximize()?;
+    } else if window.inner_size()? == size.to_physical::<u32>(window.scale_factor()?) {
+        return Ok(true);
+    } else {
+        window.set_size(size)?;
+        window.center()?;
+    }
+    Ok(false)
+}
+
+/// 녹화하기 전의 크기와 자리로 되돌린다. 녹화 중이 아니었으면 아무것도 하지 않는다.
+pub fn end_recording(app: &AppHandle) {
+    let visits = app.state::<Visits>();
+    if !visits.is_recording.load(Ordering::SeqCst) {
+        return;
+    }
+    let place = *visits.place();
+    if let (Some(place), Some(window)) = (place, app.get_webview_window(LABEL))
+        && let Err(error) = place.restore(&window)
+    {
+        log::warn!("녹화하기 전의 창으로 되돌리지 못했다: {error}");
+    }
+    visits.is_recording.store(false, Ordering::SeqCst);
 }
 
 #[cfg(test)]

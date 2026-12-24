@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Manager, RunEvent};
 
+use crate::demo::Demo;
 use crate::home::Feed;
 use crate::state::{AppState, system_locale};
 use crate::updates::Updates;
@@ -22,6 +23,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(Visits::default())
         .manage(Updates::default())
         .manage(Feed::default())
+        .manage(Demo::default())
         // 가장 먼저 넣어야 두 번째로 켠 앱이 아무것도 하지 않고 끝난다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !is_hidden(&args) {

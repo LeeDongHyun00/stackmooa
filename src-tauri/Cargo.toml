@@ -17,6 +17,8 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 dirs = "7.0.0"
 log = { version = "0.4.35", features = ["std"] }
+# 기본 브라우저로 링크를 연다. Windows에서 cmd를 거치지 않게 ShellExecute를 쓴다.
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 # 업데이트 서버가 답한 상태 코드를 로그에 적을 때만 쓴다. TLS는 업데이트 플러그인이 고른 것을 함께 쓴다.
 reqwest = { version = "0.13.5", default-features = false }
 rfd = { version = "0.18.0", default-features = false }
@@ -33,7 +35,8 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting"] }
+# local-offset: 데모의 "AI용으로 복사" 글에 이 컴퓨터의 시각을 적는다.
+time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
 tokio = { version = "1.55.0", features = ["time"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 

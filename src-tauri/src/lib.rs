@@ -1,3 +1,4 @@
+mod ai;
 mod app;
 mod autostart;
 mod commands;
@@ -7,6 +8,7 @@ mod dialog;
 mod errors;
 mod events;
 mod home;
+mod link;
 mod logs;
 mod menu;
 mod place;

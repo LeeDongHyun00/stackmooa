@@ -1,24 +1,25 @@
-//! What the user says about one finding
+//! What the user says about one finding. Not async on purpose: two quick presses keep their order.
+
+use tauri::AppHandle;
 
 use crate::contracts::common::IsoTime;
-use crate::contracts::ipc::AppError;
+use crate::contracts::ipc::{AppError, FindingRef};
 use crate::contracts::screen::{Answer, Finding};
-use crate::errors;
+use crate::demo;
 
 #[tauri::command]
-pub async fn finding_fold(service_id: String, finding_id: String, opened_at: IsoTime, folded: bool) -> Result<Finding, AppError> {
-    let _ = (service_id, finding_id, opened_at, folded);
-    Err(errors::not_built("finding_fold"))
+pub fn finding_fold(app: AppHandle, service_id: String, finding_id: String, opened_at: IsoTime, folded: bool) -> Result<Finding, AppError> {
+    demo::fold(&app, &FindingRef { service_id, finding_id, opened_at }, folded)
 }
 
 #[tauri::command]
-pub async fn intent_answer(
+pub fn intent_answer(
+    app: AppHandle,
     service_id: String,
     finding_id: String,
     opened_at: IsoTime,
     subject_keys: Vec<String>,
     answer: Option<Answer>,
 ) -> Result<Finding, AppError> {
-    let _ = (service_id, finding_id, opened_at, subject_keys, answer);
-    Err(errors::not_built("intent_answer"))
+    demo::answer(&app, &FindingRef { service_id, finding_id, opened_at }, &subject_keys, answer)
 }
