@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Manager, RunEvent};
 
+use crate::home::Feed;
 use crate::state::{AppState, system_locale};
 use crate::updates::Updates;
 use crate::window::Visits;
@@ -20,6 +21,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
         .manage(Visits::default())
         .manage(Updates::default())
+        .manage(Feed::default())
         // 가장 먼저 넣어야 두 번째로 켠 앱이 아무것도 하지 않고 끝난다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !is_hidden(&args) {
@@ -30,11 +32,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            commands::app_start,
-            commands::settings_set,
-            commands::update_check,
-            commands::update_install,
-            commands::still_open_seen
+            commands::start::app_start,
+            commands::settings::settings_set,
+            commands::updates::update_check,
+            commands::updates::update_install,
+            commands::start::still_open_seen,
+            commands::demo::demo_list,
+            commands::demo::demo_start,
+            commands::demo::demo_control,
+            commands::demo::demo_stop,
+            commands::home::home_subscribe,
+            commands::home::target_detail,
+            commands::findings::finding_fold,
+            commands::findings::intent_answer,
+            commands::ai::ai_preview,
+            commands::links::link_open
         ])
         .on_window_event(window::on_event)
         .setup(|app| {

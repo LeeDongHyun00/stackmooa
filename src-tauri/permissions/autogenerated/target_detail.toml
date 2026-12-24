@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-target-detail"
+description = "Enables the target_detail command without any pre-configured scope."
+commands.allow = ["target_detail"]
+
+[[permission]]
+identifier = "deny-target-detail"
+description = "Denies the target_detail command without any pre-configured scope."
+commands.deny = ["target_detail"]
