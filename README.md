@@ -74,6 +74,8 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 
 **One complete run per piece, on GitHub,** for the commit that is submitted. It takes about 12 minutes and costs the PC nothing; on the PC, with its owner and three sessions using it, the same run took 85. Nobody repeats it: not the builder, not the verifier, not the coordinator.
 
+**The breaks on purpose** (the second workflow, `mutants.yml`) belong to that run only if the piece changes what they break or the tests that should notice: rules, registry, collectors, `scripts/stage1/lib/`, the scene tests. For every other piece they can find nothing, and no verdict waits for them, even where GitHub starts them.
+
 **On the PC only what the change can have broken:** type check, lint, and the tests of the files it touches. No complete run, no scenes, timing, random or breaks on purpose, no installer, unless GitHub has shown a fault that has to be hunted down here.
 
 **The depth follows the risk.**
