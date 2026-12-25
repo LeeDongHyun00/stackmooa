@@ -213,7 +213,10 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
 }
 
 /** Everything that could be read is fine. That is worth saying, but not as "fine": the rest is named, with the reason. */
-function partlyFine(input: HomeInput, states: TargetState[]): Headline | null {
+function partlyFine(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
+  // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see, contradicts it.
+  const others = open.filter((finding) => finding.source !== "A-6");
+  if (others.some(isAlarm) || visibleHeadline(input, states, others, null)) return null;
   const unread = unreadPlaces(input, states);
   const [first] = unread;
   const read = watchedPlaces(input, states).filter(({ target }) => !unread.some((one) => one.place === target));
@@ -321,10 +324,10 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
   const visible = visibleHeadline(input, states, open, later);
-  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states) ?? unread);
+  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states, open) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
   if (visible) return visible;
-  if (unknownPlaces) return partlyFine(input, states) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
+  if (unknownPlaces) return partlyFine(input, states, open) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
   const known = open.find((finding) => finding.acknowledgedAt !== null && isAlarm(finding));
   if (known) return { tone: "change", message: { key: "headline.acknowledged" }, detail: known.title, link: linkTo(known) };
   const few = fewHeadline(input, states);

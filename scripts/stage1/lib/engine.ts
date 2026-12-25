@@ -6,7 +6,7 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { MessageDef, ParamDef, Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Counts, Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
 import {
-  answerFor, evaluate, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type Answers, type RuleContext, type Values,
+  answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type Answers, type RuleContext, type Values,
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
@@ -101,7 +101,11 @@ function judge(context: RuleContext, open: boolean): Judgement {
     if (verdict === "not_applicable") return rule.notApplicableReason ?? "not_checked_yet";
     return verdict === "unavailable" ? whyUnknown(context) : null;
   };
-  const result = (verdict: Verdict, hits: Level[] = []): Judgement => ({ verdict, reason: reasonFor(verdict), hits, values, learning });
+  const result = (known: Verdict, hits: Level[] = []): Judgement => {
+    // Right after a deploy too little has been seen, which is not the same as being unable to read. An open problem stays confirmed, so its end is told.
+    const verdict = known === "unavailable" && whyUnknown(context) === "warming_up" && isJustSplit(context, values) ? "insufficient" : known;
+    return { verdict, reason: reasonFor(verdict), hits, values, learning };
+  };
 
   // 한 번 열린 문제는 배포 30분이 지났다는 이유로 닫히지 않는다.
   const applies = open || !rule.appliesWhen ? true : evaluate(rule.appliesWhen, values);
@@ -279,7 +283,8 @@ export function keepAcks(acks: Acks, state: EngineState, now: number): Acks {
 function titleOf(context: RuleContext, { values, learning }: Judgement, previous: Finding | null): Message {
   const { rule } = context;
   const fresh = message(learning && rule.learningTitle ? rule.learningTitle : rule.title, context, values);
-  if (!previous || previous.title.key !== fresh.key) return fresh;
+  // A problem that comes back has a deploy of its own.
+  if (!previous || previous.status !== "open" || previous.title.key !== fresh.key) return fresh;
   const times = Object.fromEntries(Object.entries(previous.title.params ?? {}).filter(([, param]) => param.type === "time"));
   return Object.keys(times).length ? { ...fresh, params: { ...fresh.params, ...times } } : fresh;
 }

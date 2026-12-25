@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { STATUS_REASONS, type StatusReason } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
@@ -324,4 +325,83 @@ test("one failure is told, also where there are too few requests to judge", () =
   const undecided = stateOf(last(steady({ from: -20, functions: few })), FUNCTIONS);
   assert.deepEqual([undecided[0], undecided[2] !== "clear"], ["summary.requests_failed", true]);
   assert.notEqual(health, "critical");
+});
+
+// ── What the first review made happen ───────────────────────────────
+
+const REASONS_THAT_ARE_NO_LOST_READ: StatusReason[] = ["app_was_off", "pc_sleep", "retention_expired", "stream_gap", "log_line_limit", "low_traffic", "warming_up", "no_history",
+  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy", "not_checked_yet"];
+const allUnread = (world: World, reason: StatusReason, at: number, only: string[] | null = null): World => addItems(world, world.coverage
+  .filter((row) => row.capability === "on" && (!only || only.includes(row.itemId)))
+  .map(({ since: _, ...row }) => ({ ...row, reading: "unavailable" as const, reason, lastSuccessAt: stamp(at - 1), lastAttemptAt: stamp(at) })));
+
+test("every reason a read can be lost for keeps the problem about lost reads open", () => {
+  const lost = STATUS_REASONS.filter((reason) => !REASONS_THAT_ARE_NO_LOST_READ.includes(reason)).toSorted();
+  const listed = (id: string, name: string) => (design.rules.find((rule) => rule.id === id)!.values[name] as { coverage: StatusReason[] }).coverage.toSorted();
+  for (const id of ["a-6.reconnect", "a-6.no-data", "a-6.permission-lost"]) assert.deepEqual(listed(id, "blocked"), lost, id);
+  const elsewhere = ["missing_permission", "token_expired", "token_invalid", "network_down"];
+  for (const name of ["since", "items"]) assert.deepEqual(listed("a-6.no-data", name), lost.filter((reason) => !elsewhere.includes(reason)), name);
+});
+
+test("a refusal on the way is told like any other lost read, and is no recovery", () => {
+  const refused = play(allUnread(steady(), "blocked_on_the_way", 0), 0, 60).moments;
+  assert.ok(refused.at(-1)!.open.includes("a-6.no-data"));
+  const before = play(allUnread(steady(), "token_invalid", 0), 0, 40);
+  assert.ok(before.moments.at(-1)!.open.includes("a-6.reconnect"));
+  const after = play(allUnread(steady(), "blocked_on_the_way", 41), 41, 90, { before: before.state, log: before.log });
+  assert.deepEqual(after.moments.flatMap((one) => one.closed), []);
+});
+
+test("a new deploy that repairs the failures ends the problem, and the user hears it", () => {
+  const broken: Traffic = (minute) => traffic(720, { ratio: 1 / 3, from: 0, until: 20 })(minute);
+  const { moments } = play(steady({ functions: broken, more: [deploy(0), deploy(20)] }), 0, 60);
+  const told = moments.flatMap((one) => one.open);
+  assert.deepEqual([...new Set(told)], ["pc-7.deploy-regression"], "one trouble has one name");
+  assert.ok(moments.every((one) => one.headlineKey !== "headline.unconfirmed"));
+  const isOver = moments.flatMap((one) => one.notices.filter((notice) => notice.kind === "recovered").map(() => one.minute));
+  assert.deepEqual(isOver, [31]);
+});
+
+test("a deploy does not confirm what can't be read at all", () => {
+  const broken = steady({ functions: (minute) => (minute < 10 ? traffic(720, { ratio: 1 / 3, from: 0 })(minute) : null), more: [deploy(0), deploy(10)] });
+  const finding = play(broken, 0, 40).moments.at(-1)!.findings.find((one) => one.ruleId === "pc-7.deploy-regression")!;
+  assert.deepEqual([finding.status, finding.unconfirmedSince !== null], ["open", true]);
+});
+
+const supabaseIncident: IngestItem = { type: "event", kind: "provider.incident", id: "provider.incident:i1", sourceId: "i1", at: stamp(0), endAt: null, target: SUPABASE, itemId: "SB-7", severity: "warning", confidence: "confirmed",
+  message: { key: "event.provider.incident", params: { node: { type: "node", value: SUPABASE } } } };
+
+test("what could be checked is not called fine while a problem is open, seen by the user or not", () => {
+  const world = allUnread(steady({ more: [supabaseIncident] }), "provider_error", 0, ["SB-1"]);
+  for (const acknowledgeAt of [undefined, 20]) {
+    const { moments } = play(world, 0, 60, { acknowledgeAt });
+    assert.ok(moments.at(-1)!.open.includes("sb-7.provider-incident"));
+    assert.deepEqual(moments.filter((one) => one.open.includes("sb-7.provider-incident") && one.headlineKey === "headline.partly_fine").map((one) => one.minute), []);
+  }
+  const alone = play(allUnread(steady(), "provider_error", 0, ["SB-1"]), 0, 60).moments.at(-1)!;
+  assert.equal(alone.headlineKey, "headline.partly_fine", "the lost read itself is what the sentence says");
+});
+
+test("a problem that comes back names the deploy it came back with", () => {
+  const twice: Traffic = (minute) => traffic(720, { ratio: (minute >= 0 && minute < 12) || minute >= 60 ? 1 / 3 : 0 })(minute);
+  const { moments } = play(steady({ functions: twice, more: [deploy(0), deploy(60)] }), 0, 85);
+  const times = moments.flatMap((one) => one.findings.filter(({ ruleId, status }) => ruleId === "pc-7.deploy-regression" && status === "open").map(({ title, reopened }) => [title.params!["time"]!.value, reopened].join(" ")));
+  assert.deepEqual([...new Set(times)], [`${stamp(0)} 0`, `${stamp(60)} 1`]);
+});
+
+test("the hour is right when its cells have two lengths or its failures were not read", () => {
+  const api = NODE.api;
+  const cellsOf = (metric: string, from: number, stepSec: number, values: number[]): IngestItem => ({ type: "metric", metric, target: api, start: stamp(from), stepSec, values, quality: "measured" });
+  const only = (more: IngestItem[]) => glanceAt(addItems(worldOf({ from: -60, to: 60, functions: quiet, auth: quiet, api: () => null }), more)).hour!;
+  const pieces = (metric: string, value: number) => [cellsOf(metric, 0, 300, Array.from({ length: 10 }, () => value * 5)), cellsOf(metric, 50, 60, Array.from({ length: 10 }, () => value))];
+  const mixed = only([...pieces("http.requests", 2), ...pieces("http.server_errors", 1)]);
+  assert.deepEqual([mixed.stepSec, mixed.requests, mixed.failures], [300, Array.from({ length: 12 }, () => 10), 60]);
+  const unread = only([cellsOf("http.requests", 0, 60, Array.from({ length: 60 }, () => 5)), cellsOf("http.server_errors", 59, 60, [0])]);
+  assert.deepEqual([unread.requests.includes(null), unread.failures], [false, null]);
+});
+
+test("nothing is as usual where usually nobody comes", () => {
+  const never: IngestItem = { type: "metric", metric: "http.requests", target: DATA_API, start: stamp(-DAYS * 24 * 60), stepSec: 1800, quality: "measured", values: Array.from({ length: DAYS * 48 }, () => 0) };
+  const hour = glanceAt(steady({ api: (minute) => traffic(minute >= 0 ? 5040 : 0)(minute), more: [never] }), 60, []).hour!;
+  assert.deepEqual([hour.usualPerMinute, hour.isAsUsual], [0, false]);
 });

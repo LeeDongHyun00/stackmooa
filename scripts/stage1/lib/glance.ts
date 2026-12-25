@@ -6,7 +6,7 @@ import type { Finding, Glance, PlaceHour, TargetState, UnreadPlace } from "../..
 import { evaluate, readValues } from "./conditions.ts";
 import { flowOf } from "./flow.ts";
 import { isUnknownPlace, unreadable, type VerdictInput } from "./verdict.ts";
-import { expireCoverage, readKnown, readUntil, readUsual, stepOf } from "./world.ts";
+import { expireCoverage, longestStep, readKnown, readUntil, readUsual } from "./world.ts";
 
 const HOUR = 3600;
 const HALF_HOUR = 1800;
@@ -42,7 +42,7 @@ function isUsual(input: VerdictInput, target: string, kind: NodeKind, now: numbe
     const rule = input.rules.find((one) => one.id === id);
     if (!rule) return false;
     const { values, learning } = readValues({ world: input.world, vocabulary: input.vocabulary, texts: input.texts, rule, kind, target, group: null, now });
-    const isEnough = [values["requests"], values["usualRequests"]].some((value) => typeof value === "number" && value >= ENOUGH_TO_COMPARE);
+    const isEnough = [values["requests"], values["usualRequests"]].every((value) => typeof value === "number" && value >= ENOUGH_TO_COMPARE);
     return !learning && isEnough && rule.levels.every((level) => evaluate(level.when, values) === false);
   });
 }
@@ -52,20 +52,24 @@ function hourOf(input: VerdictInput, findings: Finding[]): PlaceHour | null {
   const node = HOUR_OF.flatMap((kind) => nodes.filter((one) => one.kind === kind && one.presence === "present")).find((one) => unreadable(input, one.id, one.kind) === null);
   if (!node) return null;
   const asked = { metric: "http.requests", target: node.id };
-  const end = readUntil(input.world, input.vocabulary, asked, input.now);
-  const stepSec = Math.max(MINUTE, stepOf(input.world, input.vocabulary, asked, input.now) ?? MINUTE);
+  const newest = readUntil(input.world, input.vocabulary, asked, input.now);
+  // After a look back in time the hour holds longer cells beside the minutes. They can't be cut, so all are as long as the longest.
+  const stepSec = Math.min(HOUR, Math.max(MINUTE, longestStep(input.world, input.vocabulary, asked, newest - HOUR, newest) ?? MINUTE));
+  const end = Math.floor(newest / stepSec) * stepSec;
   const start = end - HOUR;
-  const requests = Array.from({ length: Math.floor(HOUR / stepSec) }, (_, i): number | null => {
-    const { sum, knownSec } = readKnown(input.world, input.vocabulary, asked, start + i * stepSec, start + (i + 1) * stepSec);
+  const cellsOf = (metric: string) => Array.from({ length: Math.floor(HOUR / stepSec) }, (_, i): number | null => {
+    const { sum, knownSec } = readKnown(input.world, input.vocabulary, { metric, target: node.id }, start + i * stepSec, start + (i + 1) * stepSec);
     return knownSec >= stepSec ? Math.round(sum) : null;
   });
+  const requests = cellsOf("http.requests");
   if (requests.every((value) => value === null)) return null;
-  const failures = readKnown(input.world, input.vocabulary, { metric: "http.server_errors", target: node.id }, start, end);
+  // Requests and failures can come from different reads. A number of failures belongs beside the requests only if it was read for the same time.
+  const failed = cellsOf("http.server_errors").filter((_, i) => requests[i] !== null);
   const usual = readUsual(input.world, input.vocabulary, asked, { windowSec: HALF_HOUR, now: end });
   const isTold = findings.some((one) => one.status === "open" && USUAL_RULES.includes(one.ruleId) && one.targets.includes(node.id));
   return {
     place: node.id, start: new Date(start * 1000).toISOString().replace(".000Z", "Z"), stepSec, requests,
-    failures: failures.knownSec > 0 ? Math.round(failures.sum) : null,
+    failures: failed.includes(null) ? null : failed.reduce<number>((sum, one) => sum + one!, 0),
     usualPerMinute: usual === "learning" ? null : Math.round((usual.value * 10 * MINUTE) / HALF_HOUR) / 10,
     isAsUsual: !isTold && !requests.includes(null) && [end, end - HALF_HOUR].every((time) => isUsual(input, node.id, node.kind, time)),
   };

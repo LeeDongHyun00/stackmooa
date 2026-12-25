@@ -186,7 +186,7 @@ const MUTANTS: Mutant[] = [
   { name: "an unknown place is counted in its project", file: `${LIB}home.ts`, from: "!isUnknownPlace(input, part.target));", to: "part.target);" },
   { name: "the headline is calm beside an unknown place", file: `${LIB}home.ts`, from: "if (unknownPlaces) return", to: "if (unknownPlaces < 0) return" },
   { name: "one failure among few requests is kept quiet", file: `${LIB}home.ts`, from: "  if (failed > 0) return", to: "  if (failed > 0 && judged.verdict === \"clear\") return" },
-  { name: "what is fine is not said beside a place that was not read", file: `${LIB}home.ts`, from: "(partlyFine(input, states) ?? unread)", to: "unread" },
+  { name: "what is fine is not said beside a place that was not read", file: `${LIB}home.ts`, from: "(partlyFine(input, states, open) ?? unread)", to: "unread" },
   { name: "a new place never says when its first request came", file: `${LIB}home.ts`, from: "isJudgedByRequests(input, kind) ? null : firstRequest(input, target);", to: "isJudgedByRequests(input, kind) ? null : null;" },
   { name: "a place that may not exist gets the requests without a label", file: `${LIB}map.ts`, from: "programs[0]!.presence === \"present\" ?", to: "programs[0]!.presence !== \"absent\" ?" },
   { name: "not in use is believed for ever", file: `${LIB}world.ts`, from: "isMapOld(world.memory, now) ?", to: "!world.memory ?" },
@@ -256,6 +256,13 @@ const MUTANTS: Mutant[] = [
   { name: "any hour is as usual", file: `${LIB}glance.ts`, from: "evaluate(level.when, values) === false)", to: "evaluate(level.when, values) !== null)" },
   { name: "places of one project are counted without its name", file: `${LIB}unread.ts`, from: "return group && !others.length", to: "return group && others.length" },
   { name: "a time that was not read is zero", file: `${LIB}world.ts`, from: "  if (to - from < newest.step) return undefined;", to: "  if (to - from < newest.step) return 0;" },
+  { name: "a refusal on the way is no lost read", file: "docs/stage1/rules/system.json", from: `"since": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way",`, to: `"since": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed",` },
+  { name: "the end of a problem that a new deploy repaired is kept quiet", file: `${LIB}engine.ts`, from: "isJustSplit(context, values) ? \"insufficient\" : known", to: "isJustSplit(context, values) ? known : known" },
+  { name: "an unread place hides an open problem", file: `${LIB}home.ts`, from: "  if (others.some(isAlarm) || visibleHeadline(input, states, others, null)) return null;\n", to: "" },
+  { name: "a problem that comes back names the old deploy", file: `${LIB}engine.ts`, from: "!previous || previous.status !== \"open\" ||", to: "!previous ||" },
+  { name: "failures nobody read are none", file: `${LIB}glance.ts`, from: "failures: failed.includes(null) ? null :", to: "failures:" },
+  { name: "longer cells beside minutes are lost", file: `${LIB}glance.ts`, from: "Math.min(HOUR, Math.max(MINUTE, longestStep(input.world, input.vocabulary, asked, newest - HOUR, newest) ?? MINUTE))", to: "MINUTE" },
+  { name: "many requests are as usual where usually nobody comes", file: `${LIB}glance.ts`, from: "values[\"usualRequests\"]].every(", to: "values[\"usualRequests\"]].some(" },
 ];
 
 /** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */

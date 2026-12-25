@@ -6,7 +6,7 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Answer } from "../../../docs/stage1/contracts/screen.ts";
 import type { Compare, Condition, Rule, TargetKind, TargetRef, ValueDef } from "../../../docs/stage1/contracts/rules.ts";
 import type { Texts } from "./format.ts";
-import { nearest, readEvents, readFact, readMetric, readObjects, readShareBefore, readUsual, related, seconds, targetsOf, whyNoMetric, type Value, type World } from "./world.ts";
+import { isTooSoonAfter, nearest, readEvents, readFact, readMetric, readObjects, readShareBefore, readUsual, related, seconds, targetsOf, whyNoMetric, type Value, type World } from "./world.ts";
 
 export type Truth = boolean | undefined;
 export type Values = Record<string, Value>;
@@ -162,6 +162,17 @@ export function whyUnknown(context: RuleContext): StatusReason {
     return target ? whyNoMetric(context.world, context.vocabulary, { metric: def.metric, target, dims: def.dims }, context.now) : "not_checked_yet";
   });
   return reasons.find((reason) => reason === "no_new_data") ?? reasons.find((reason) => reason !== null) ?? (defs.length ? "warming_up" : "not_checked_yet");
+}
+
+/** Did the deploy that splits the time go live only moments ago? Then nothing is known about the time after it, though everything is being read. */
+export function isJustSplit(context: RuleContext, values: Values): boolean {
+  return Object.values(context.rule.values).some((def) => {
+    if (!("metric" in def) || def.split?.side !== "after") return false;
+    const age = values[def.split.at];
+    const target = targetFor(context, def.on);
+    return typeof age === "number" && target !== undefined && target !== null
+      && isTooSoonAfter(context.world, context.vocabulary, { metric: def.metric, target, dims: def.dims }, context.now - age, context.now);
+  });
 }
 
 function readSource(context: RuleContext, def: Extract<ValueDef, { fact: string } | { event: string }> | MetricDef, values: Values): Value {

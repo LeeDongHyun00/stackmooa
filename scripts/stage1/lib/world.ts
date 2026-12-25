@@ -314,6 +314,19 @@ export function stepOf(world: World, vocabulary: Vocabulary, query: MetricQuery,
   return known[countUntil(known, now) - 1]?.step ?? null;
 }
 
+/** The longest cell that was read in this span. Whoever draws the span cell by cell must not cut a longer one. */
+export function longestStep(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): number | null {
+  const steps = knownCells(world, vocabulary, query).filter((cell) => cell.to > from && cell.to <= to).map((cell) => cell.step);
+  return steps.length ? Math.max(...steps) : null;
+}
+
+/** Values keep coming, but not one whole cell of them lies after this time yet. */
+export function isTooSoonAfter(world: World, vocabulary: Vocabulary, query: MetricQuery, at: number, now: number): boolean {
+  const known = knownCells(world, vocabulary, query);
+  const newest = known[countUntil(known, now) - 1];
+  return newest !== undefined && whyNoMetric(world, vocabulary, query, now) === null && newest.to - at < newest.step;
+}
+
 /** 어디까지 읽었는가. 이보다 뒤의 빈 시간을 "실패가 없던 시간"으로 세지 않으려고 본다. 새 값이 10분 넘게 오지 않았으면 지금으로 본다. */
 export function readUntil(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): number {
   const known = knownCells(world, vocabulary, query);
