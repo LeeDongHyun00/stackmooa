@@ -19,6 +19,11 @@ test("room for the count is kept as soon as something is hidden", () => {
   expect(shown(449)).toEqual(["0", "1", "3"]);
 });
 
+test("room for the count is also kept when events were left out before anything was measured", () => {
+  expect([...fitting(events, () => 100, 549, 50, 3)]).toHaveLength(4);
+  expect([...fitting(events, () => 100, 550, 50, 3)]).toHaveLength(5);
+});
+
 test("the newest event stays, however little room there is", () => {
   expect(shown(10)).toEqual(["0"]);
 });

@@ -8,10 +8,10 @@ export function leavingOrder(events: readonly TimelineEntry[]): string[] {
   return newest ? [...rest.toReversed().toSorted((a, b) => WEIGHT[a.severity] - WEIGHT[b.severity]).map((one) => one.id), newest.id] : [];
 }
 
-/** Which events stay in a line of this width. `restWidth` is kept free for the count as soon as one has to go. */
-export function fitting(events: readonly TimelineEntry[], widthOf: (id: string) => number, room: number, restWidth: number): Set<string> {
+/** Which events stay in a line of this width. `restWidth` is kept free for the count as soon as one has to go, or when others were `leftOut` before. */
+export function fitting(events: readonly TimelineEntry[], widthOf: (id: string) => number, room: number, restWidth: number, leftOut = 0): Set<string> {
   const stay = new Set(events.map((one) => one.id));
-  const total = (): number => [...stay].reduce((sum, id) => sum + widthOf(id), stay.size < events.length ? restWidth : 0);
+  const total = (): number => [...stay].reduce((sum, id) => sum + widthOf(id), leftOut > 0 || stay.size < events.length ? restWidth : 0);
   for (const id of leavingOrder(events)) {
     if (stay.size <= 1 || total() <= room) break;
     stay.delete(id);

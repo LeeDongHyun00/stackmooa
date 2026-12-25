@@ -13,7 +13,7 @@ const MOST_DRAWN = 10;
 const FIRST = { width: 1200, height: 56 };
 
 /** The line of today: what fits stands in it, the rest is counted. */
-function useFitting(line: RefObject<HTMLElement | null>, drawn: TimelineEntry[], ...changes: unknown[]): Set<string> {
+function useFitting(line: RefObject<HTMLElement | null>, drawn: TimelineEntry[], leftOut: number, ...changes: unknown[]): Set<string> {
   const [shown, setShown] = useState<Set<string>>(() => new Set(drawn.map((one) => one.id)));
   useLayoutEffect(() => {
     const element = line.current;
@@ -26,7 +26,7 @@ function useFitting(line: RefObject<HTMLElement | null>, drawn: TimelineEntry[],
       element.setAttribute("data-tight", "false");
       const widths = new Map([...element.querySelectorAll<HTMLElement>("[data-event]")].map((one) => [one.dataset["event"], one.offsetWidth]));
       const widthOf = (id: string): number => widths.get(id) ?? 0;
-      const fitted = (): Set<string> => fitting(drawn, widthOf, events.clientWidth, width(".rest"));
+      const fitted = (): Set<string> => fitting(drawn, widthOf, events.clientWidth, width(".rest"), leftOut);
       const isShort = (stay: Set<string>): boolean => [...stay].reduce((sum, id) => sum + widthOf(id), width(".rest")) > events.clientWidth;
       let stay = fitted();
       if (stay.size <= 1 && isShort(stay)) {
@@ -67,7 +67,7 @@ export function Today({ snapshot, onEvent, onAll, isGuide, onGuide, isTable, onT
   const { timeline } = snapshot;
   const strongest = new Set(leavingOrder(timeline).slice(-MOST_DRAWN));
   const drawn = timeline.filter((one) => strongest.has(one.id));
-  const shown = useFitting(line, drawn, speech, snapshot, size, isStopped);
+  const shown = useFitting(line, drawn, timeline.length - drawn.length, speech, snapshot, size, isStopped);
   const left = timeline.length - drawn.filter((one) => shown.has(one.id)).length;
   const motion = isStopped ? t("home.play_arrows") : t("home.stop_arrows");
   return (

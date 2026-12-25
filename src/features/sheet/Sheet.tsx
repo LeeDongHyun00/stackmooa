@@ -27,7 +27,12 @@ export function Sheet({ title, onClose, children }: SheetProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const box = useRef<HTMLElement>(null);
   const isMore = useFollows(box);
-  useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    // In a very small window it stands below the map, where nobody would see that it has opened.
+    const [sheet, frame] = [heading.current?.closest(".sheet"), heading.current?.closest(".home-frame")];
+    if (sheet && frame && sheet.getBoundingClientRect().bottom > frame.getBoundingClientRect().bottom + 1) sheet.scrollIntoView({ block: "start" });
+  }, []);
   return (
     <aside className="sheet" aria-labelledby="sheet-title" data-more={isMore}>
       {/* It scrolls, so the keyboard must be able to reach it. */}

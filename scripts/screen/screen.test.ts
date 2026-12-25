@@ -115,5 +115,11 @@ test("at 200 % nothing is wider than the window, and all of it can be reached by
     assert.deepEqual(reach, [true, true]);
     assert.ok(parts);
     assert.ok(labels >= signs, `${demo}: a road in trouble has lost its words`);
+    for (const key of ["monitor", "place database"]) {
+      await page.run((start) => { [...document.querySelectorAll<HTMLElement>("[data-focus]")].find((one) => one.dataset["focus"]!.startsWith(start))!.click(); }, key);
+      await settle();
+      const [top, bottom] = await page.run(() => { const box = document.querySelector("#sheet-title")!.getBoundingClientRect(); return [box.top, box.bottom]; });
+      assert.ok(top! >= 0 && bottom! <= 400, `${demo}: ${key} opens where nobody sees it`);
+    }
   }
 });
