@@ -153,6 +153,24 @@
       ],
       "type": "string"
     },
+    "Counts": {
+      "additionalProperties": false,
+      "properties": {
+        "of": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "part",
+        "of"
+      ],
+      "type": "object"
+    },
     "CoverageCounts": {
       "additionalProperties": false,
       "properties": {
@@ -269,6 +287,10 @@
         "basis": {
           "$ref": "#/$defs/FlowBasis"
         },
+        "counts": {
+          "$ref": "#/$defs/Counts",
+          "description": "errorRatio의 건수. errorRatio를 알 때만 있다."
+        },
         "edge": {
           "$ref": "common.schema.json#/$defs/EdgeId"
         },
@@ -316,6 +338,10 @@
           ],
           "description": "windowSec 동안의 분당 요청 수. 0은 \"아무도 오지 않았다\", null은 \"알 수 없다\"다. 화면은 둘을 다르게 보인다."
         },
+        "problem": {
+          "$ref": "#/$defs/RoadProblem",
+          "description": "실패하거나 느린 길에, 그 값을 잰 곳에 열린 문제가 있으면 그 문제의 숫자. 화면은 이 길의 5분 값 대신 이것을 적는다. 같은 고장을 27%와 24%로 다르게 말하지 않는다."
+        },
         "slow": {
           "description": "느린가. 도착하는 곳에 `sb-4.slow` 문제가 열려 있고, 이 길의 응답이 아직 그 규칙이 이어진다고 보는 기준(`holdWhen`)을 넘을 때만 참이다. 느리면 점이 천천히 간다. 504는 실패이지 느린 것이 아니다.",
           "type": "boolean"
@@ -350,6 +376,10 @@
         "compare": {
           "$ref": "#/$defs/EvidenceCompare",
           "description": "비교할 값. 예: \"배포 전 0.3%\""
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts",
+          "description": "요청 가운데의 비율이면 그 건수. 예: \"124건 가운데 30건\". 비율만 적으면 2건 가운데 1건과 200건 가운데 100건이 같아 보인다."
         },
         "label": {
           "$ref": "common.schema.json#/$defs/Message"
@@ -387,6 +417,9 @@
     "EvidenceCompare": {
       "additionalProperties": false,
       "properties": {
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
         "label": {
           "$ref": "common.schema.json#/$defs/Message"
         },
@@ -426,6 +459,17 @@
           ],
           "description": "\"확인했어요\"(9-3). 다시 알리지 않고 홈의 문장에서 경고로 말하지 않는다. 더 나빠지면 null로 돌아간다."
         },
+        "beganAt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "문제가 시작한 때. 자료가 알려 줄 때만 있다. 예: 공급자가 적은 장애의 시작"
+        },
         "confidence": {
           "$ref": "common.schema.json#/$defs/Confidence"
         },
@@ -437,8 +481,19 @@
           "minItems": 1,
           "type": "array"
         },
+        "doubt": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "무엇이 의심인가. 의심(suspected)일 때만 있다. 예: \"배포 때문인지는 아직 몰라요\". 잰 값은 의심하지 않는다."
+        },
         "evidence": {
-          "description": "어떤 숫자를 보고 판단했는지. 비교값은 문제가 열린 순간의 값을 그대로 둔다.",
+          "description": "어떤 숫자를 보고 판단했는지. 첫 번째가 이 문제의 숫자다. 첫 문장, 길, 누른 카드가 모두 이것을 말한다. 비교값은 문제가 열린 순간의 값을 그대로 둔다.",
           "items": {
             "$ref": "#/$defs/Evidence"
           },
@@ -525,7 +580,8 @@
           "$ref": "rules.schema.json#/$defs/SourceId"
         },
         "startedAt": {
-          "$ref": "common.schema.json#/$defs/IsoTime"
+          "$ref": "common.schema.json#/$defs/IsoTime",
+          "description": "앱이 알아챈 때(조건이 처음 참인 것을 본 때). 문제가 시작한 때가 아니다. 화면은 \"오후 3:04에 알아챘어요\"라고 적는다."
         },
         "status": {
           "$ref": "#/$defs/FindingStatus"
@@ -570,11 +626,13 @@
         "title",
         "recovery",
         "impact",
+        "doubt",
         "evidence",
         "docs",
         "question",
         "relatedEventIds",
         "startedAt",
+        "beganAt",
         "updatedAt",
         "resolvedAt",
         "foldedAt",
@@ -608,6 +666,55 @@
         "unknown"
       ],
       "type": "string"
+    },
+    "Glance": {
+      "additionalProperties": false,
+      "description": "홈의 문장 옆에 적을 수 있는 것. 여기 없는 것은 화면이 스스로 셈하지 않는다.",
+      "properties": {
+        "fine": {
+          "description": "판단을 마쳤고 이상이 없는 곳. \"잘 되고 있어요\"라고 부를 수 있는 것은 이뿐이다.",
+          "items": {
+            "$ref": "common.schema.json#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "hour": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaceHour"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opens": {
+          "description": "열리기는 하지만 들어온 요청의 일부가 뒤에서 실패하는 사이트. \"문제 없어요\"가 아니라 \"열려요\"라고만 한다.",
+          "items": {
+            "$ref": "common.schema.json#/$defs/NodeId"
+          },
+          "type": "array"
+        },
+        "unread": {
+          "items": {
+            "$ref": "#/$defs/UnreadPlace"
+          },
+          "type": "array"
+        },
+        "watched": {
+          "description": "살펴보는 곳(판단하는 규칙이 있는 곳)의 수. fine과 opens를 더한 수와 같을 때만 \"모두 이상 없어요\"라고 한다.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "watched",
+        "fine",
+        "opens",
+        "unread",
+        "hour"
+      ],
+      "type": "object"
     },
     "Headline": {
       "additionalProperties": false,
@@ -735,6 +842,9 @@
           },
           "type": "array"
         },
+        "glance": {
+          "$ref": "#/$defs/Glance"
+        },
         "groups": {
           "items": {
             "$ref": "ingest.schema.json#/$defs/FlowGroup"
@@ -786,6 +896,7 @@
         "states",
         "findings",
         "timeline",
+        "glance",
         "monitor"
       ],
       "type": "object"
@@ -920,6 +1031,75 @@
       ],
       "type": "object"
     },
+    "PlaceHour": {
+      "additionalProperties": false,
+      "description": "한 곳의 지난 1시간. 조용한 날에 무엇을 보고 괜찮다고 하는지 보여 준다. 곳을 더한 합계는 없다. 한 번 누른 것을 여러 번 세게 된다.",
+      "properties": {
+        "failures": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "읽은 칸에서 실패(500~599)한 수. 모르면 null"
+        },
+        "isAsUsual": {
+          "description": "1시간을 다 읽었고 급증과 급감 규칙의 기준 안일 때만 참이다. 거짓이면 화면은 평소와 견준 말을 하지 않는다.",
+          "type": "boolean"
+        },
+        "place": {
+          "$ref": "common.schema.json#/$defs/NodeId"
+        },
+        "requests": {
+          "description": "칸마다의 요청 수. 읽지 못한 칸은 null이고 0으로 치지 않는다.",
+          "items": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "start": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "stepSec": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usualPerMinute": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "평소의 분당 요청 수. 평소를 배우는 중이면 null"
+        }
+      },
+      "required": [
+        "place",
+        "start",
+        "stepSec",
+        "requests",
+        "failures",
+        "usualPerMinute",
+        "isAsUsual"
+      ],
+      "type": "object"
+    },
     "QuestionMode": {
       "description": "group: 남은 대상 전체에 한 번에 답할 수 있다(WARN). each: 하나씩만 답한다(ERROR).",
       "enum": [
@@ -964,6 +1144,38 @@
         "label",
         "answer",
         "answeredAt"
+      ],
+      "type": "object"
+    },
+    "RoadProblem": {
+      "additionalProperties": false,
+      "description": "이 길을 물들인 문제의 숫자. Finding의 첫 근거와 같다.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
+        "findingId": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "common.schema.json#/$defs/MessageParam"
+        },
+        "windowSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "findingId",
+        "value",
+        "windowSec"
       ],
       "type": "object"
     },
@@ -1252,7 +1464,7 @@
               "type": "null"
             }
           ],
-          "description": "current가 몇 초 동안의 값인가. 한순간의 값이면 null"
+          "description": "current가 몇 초 동안의 값인가. 한순간의 값이면 null. 이곳에 같은 지표를 말하는 문제가 열려 있으면 current와 windowSec은 그 문제의 것이다."
         }
       },
       "required": [
@@ -1266,6 +1478,23 @@
         "values",
         "perDay",
         "quality"
+      ],
+      "type": "object"
+    },
+    "UnreadPlace": {
+      "additionalProperties": false,
+      "description": "확인하지 못한 곳 하나와 그 까닭",
+      "properties": {
+        "place": {
+          "$ref": "common.schema.json#/$defs/NodeId"
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/StatusReason"
+        }
+      },
+      "required": [
+        "place",
+        "reason"
       ],
       "type": "object"
     }

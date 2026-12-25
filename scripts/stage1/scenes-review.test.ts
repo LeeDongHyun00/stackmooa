@@ -448,10 +448,10 @@ test("1-5 인터넷이 끊기면 사이트를 정상이라고 하지 않고, 돌
 test("1-5 DB의 값을 읽지 못하면 DB를 정상이라고 하지 않는다", () => {
   const connections: IngestItem = { type: "metric", metric: "db.connection_ratio", target: DATABASE, start: stamp(-240), stepSec: 60, quality: "measured", values: Array.from({ length: 260 }, () => 0.2) };
   const { moments } = play(steadyWorld({ more: [connections] }), 0, 60);
-  assert.deepEqual(stateOf(moments[10]!, DATABASE), ["summary.database", "ok", "not_applicable", "no_rule"]);
+  assert.deepEqual(stateOf(moments[10]!, DATABASE), ["summary.database", "ok", "clear", null]);
   // 19분까지 읽고 끊겼다. 10분이 지나면 옛 값으로 본다.
-  assert.deepEqual(stateOf(moments[40]!, DATABASE), ["summary.unavailable", "unknown", "not_applicable", "no_rule"]);
-  assert.ok(moments.every((one) => one.headlineKey === "headline.calm"), "첫 문장은 이 고침으로 바뀌지 않는다");
+  assert.deepEqual(stateOf(moments[40]!, DATABASE), ["summary.unavailable", "unknown", "unavailable", "no_new_data"]);
+  assert.deepEqual([moments[10]!.headlineKey, moments[40]!.headlineKey], ["headline.calm", "headline.unknown"], "읽지 못한 곳이 있으면 다 괜찮다고 하지 않는다");
 });
 
 test("1-5 확인하지 못했다면서 괜찮다고 하는 상태를 잡아낸다", () => {

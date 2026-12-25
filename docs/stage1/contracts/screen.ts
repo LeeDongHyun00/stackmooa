@@ -1,11 +1,18 @@
 // StackMooa 공통 데이터 형식 v1 · 화면이 받는 것. 화면은 이 형식만 알고, 공급자 API의 모양은 모른다.
 // src-tauri/src/contracts/screen.rs에서 만든 파일. 직접 고치지 않는다. 다시 만들기: npm run contracts
 
-import type { IsoTime, ItemId, EdgeId, TargetId, Capability, Reading, Verdict, Severity, Confidence, Nature, StatusReason, MessageParam, Message, Label, DocLink } from "./common.ts";
+import type { IsoTime, ItemId, NodeId, EdgeId, TargetId, Capability, Reading, Verdict, Severity, Confidence, Nature, StatusReason, MessageParam, Message, Label, DocLink } from "./common.ts";
 import type { SourceKind, FlowGroup, FlowNode, FlowEdge, Quality, EventKind, ObjectLevel } from "./ingest.ts";
 import type { SourceId } from "./rules.ts";
 
-export type EvidenceCompare = { label: Message; value: MessageParam; windowSec: number | null };
+export type Counts = { part: number; of: number };
+
+export interface EvidenceCompare {
+  label: Message;
+  value: MessageParam;
+  windowSec: number | null;
+  counts?: Counts;
+}
 
 export interface Evidence {
   label: Message;
@@ -14,6 +21,8 @@ export interface Evidence {
   windowSec: number | null;
   /** 비교할 값. 예: "배포 전 0.3%" */
   compare?: EvidenceCompare;
+  /** 요청 가운데의 비율이면 그 건수. 예: "124건 가운데 30건". 비율만 적으면 2건 가운데 1건과 200건 가운데 100건이 같아 보인다. */
+  counts?: Counts;
   /** 누르면 추세를 보여 줄 지표 */
   metric?: string;
   target?: TargetId;
@@ -62,14 +71,22 @@ export interface Finding {
   recovery: Message | null;
   /** 영향 */
   impact: Message;
-  /** 어떤 숫자를 보고 판단했는지. 비교값은 문제가 열린 순간의 값을 그대로 둔다. */
+  /** 무엇이 의심인가. 의심(suspected)일 때만 있다. 예: "배포 때문인지는 아직 몰라요". 잰 값은 의심하지 않는다. */
+  doubt: Message | null;
+  /**
+   * 어떤 숫자를 보고 판단했는지. 첫 번째가 이 문제의 숫자다. 첫 문장, 길, 누른 카드가 모두 이것을 말한다.
+   * 비교값은 문제가 열린 순간의 값을 그대로 둔다.
+   */
   evidence: Evidence[];
   /** "공식 문서 열기" */
   docs: DocLink[];
   question: IntentQuestion | null;
   /** 함께 볼 이벤트 ID(예: 직전 배포) */
   relatedEventIds: string[];
+  /** 앱이 알아챈 때(조건이 처음 참인 것을 본 때). 문제가 시작한 때가 아니다. 화면은 "오후 3:04에 알아챘어요"라고 적는다. */
   startedAt: IsoTime;
+  /** 문제가 시작한 때. 자료가 알려 줄 때만 있다. 예: 공급자가 적은 장애의 시작 */
+  beganAt: IsoTime | null;
   updatedAt: IsoTime;
   resolvedAt: IsoTime | null;
   /**
@@ -88,12 +105,22 @@ export interface Finding {
 /** measured: 잰 값, estimated: 나눠 짐작한 값, unknown: 이 플랜·구성에서는 셀 수 없음 */
 export type FlowBasis = "measured" | "estimated" | "unknown";
 
+/** 이 길을 물들인 문제의 숫자. Finding의 첫 근거와 같다. */
+export interface RoadProblem {
+  findingId: string;
+  value: MessageParam;
+  windowSec: number | null;
+  counts?: Counts;
+}
+
 export interface EdgeFlow {
   edge: EdgeId;
   /** windowSec 동안의 분당 요청 수. 0은 "아무도 오지 않았다", null은 "알 수 없다"다. 화면은 둘을 다르게 보인다. */
   perMinute: number | null;
   /** 실패(500~599)한 몫. 0~1. 모르면 null이고 0%로 보이지 않는다. 거절한 요청(400~499)은 보통의 답이라 넣지 않는다. */
   errorRatio: number | null;
+  /** errorRatio의 건수. errorRatio를 알 때만 있다. */
+  counts?: Counts;
   latencyMs: number | null;
   /** 답이 오지 않아 끊긴(504) 몫. errorRatio에 이미 들어 있다. 셀 수 있는 길(사이트 → 함수)에만 있다. */
   timeoutRatio?: number;
@@ -108,6 +135,11 @@ export interface EdgeFlow {
   /** 느린가. 도착하는 곳에 `sb-4.slow` 문제가 열려 있고, 이 길의 응답이 아직 그 규칙이 이어진다고 보는 기준(`holdWhen`)을 넘을 때만 참이다. 느리면 점이 천천히 간다. 504는 실패이지 느린 것이 아니다. */
   slow: boolean;
   basis: FlowBasis;
+  /**
+   * 실패하거나 느린 길에, 그 값을 잰 곳에 열린 문제가 있으면 그 문제의 숫자. 화면은 이 길의 5분 값 대신 이것을 적는다.
+   * 같은 고장을 27%와 24%로 다르게 말하지 않는다.
+   */
+  problem?: RoadProblem;
   /** 한 번 열어 두고 오래 쓰는 길(실시간). 요청 수를 길에 적지 않으므로 perMinute이 null이어도 "알 수 없다"가 아니다. */
   lasting?: boolean;
 }
@@ -203,6 +235,36 @@ export interface MonitorStatus {
   counts: CoverageCounts;
 }
 
+/** 한 곳의 지난 1시간. 조용한 날에 무엇을 보고 괜찮다고 하는지 보여 준다. 곳을 더한 합계는 없다. 한 번 누른 것을 여러 번 세게 된다. */
+export interface PlaceHour {
+  place: NodeId;
+  start: IsoTime;
+  stepSec: number;
+  /** 칸마다의 요청 수. 읽지 못한 칸은 null이고 0으로 치지 않는다. */
+  requests: (number | null)[];
+  /** 읽은 칸에서 실패(500~599)한 수. 모르면 null */
+  failures: number | null;
+  /** 평소의 분당 요청 수. 평소를 배우는 중이면 null */
+  usualPerMinute: number | null;
+  /** 1시간을 다 읽었고 급증과 급감 규칙의 기준 안일 때만 참이다. 거짓이면 화면은 평소와 견준 말을 하지 않는다. */
+  isAsUsual: boolean;
+}
+
+/** 확인하지 못한 곳 하나와 그 까닭 */
+export type UnreadPlace = { place: NodeId; reason: StatusReason };
+
+/** 홈의 문장 옆에 적을 수 있는 것. 여기 없는 것은 화면이 스스로 셈하지 않는다. */
+export interface Glance {
+  /** 살펴보는 곳(판단하는 규칙이 있는 곳)의 수. fine과 opens를 더한 수와 같을 때만 "모두 이상 없어요"라고 한다. */
+  watched: number;
+  /** 판단을 마쳤고 이상이 없는 곳. "잘 되고 있어요"라고 부를 수 있는 것은 이뿐이다. */
+  fine: NodeId[];
+  /** 열리기는 하지만 들어온 요청의 일부가 뒤에서 실패하는 사이트. "문제 없어요"가 아니라 "열려요"라고만 한다. */
+  opens: NodeId[];
+  unread: UnreadPlace[];
+  hour: PlaceHour | null;
+}
+
 export interface HomeSnapshot {
   schemaVersion: 1;
   mode: SourceKind;
@@ -216,6 +278,7 @@ export interface HomeSnapshot {
   states: TargetState[];
   findings: Finding[];
   timeline: TimelineEntry[];
+  glance: Glance;
   monitor: MonitorStatus;
 }
 
@@ -223,7 +286,7 @@ export interface Trend {
   metric: string;
   label: Message;
   current: MessageParam | null;
-  /** current가 몇 초 동안의 값인가. 한순간의 값이면 null */
+  /** current가 몇 초 동안의 값인가. 한순간의 값이면 null. 이곳에 같은 지표를 말하는 문제가 열려 있으면 current와 windowSec은 그 문제의 것이다. */
   windowSec: number | null;
   usual: MessageParam | null;
   start: IsoTime;

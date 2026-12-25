@@ -68,9 +68,9 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             file: "screen",
             about: "화면이 받는 것. 화면은 이 형식만 알고, 공급자 API의 모양은 모른다.",
             types: types!(cfg, screen:
-                EvidenceCompare, Evidence, Answer = "ANSWERS", QuestionSubject, QuestionMode, IntentQuestion, FindingStatus, Finding, FlowBasis,
+                Counts, EvidenceCompare, Evidence, Answer = "ANSWERS", QuestionSubject, QuestionMode, IntentQuestion, FindingStatus, Finding, FlowBasis, RoadProblem,
                 EdgeFlow, Health = "HEALTHS", TargetState, Tone = "TONES", HeadlineLink, Headline, FindingEventKind, TimelineKind, TimelineEntry,
-                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
+                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, PlaceHour, UnreadPlace, Glance, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
                 CardList, TargetDetail),
         },
         Module {
@@ -92,7 +92,7 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             file: "registry",
             about: "이름 목록(registry/*.json). 수집 정의, 규칙, 화면이 함께 쓰는 이름을 한곳에 모은다.",
             types: types!(cfg, registry:
-                Vocabulary, Use, MetricKind, Unit, MetricEntry, FactType, FactEntry, ObjectSetEntry, Budgets, ResetHeader, Budget,
+                Vocabulary, Use, MetricKind, Unit, MetricEntry, FactType, FactEntry, ObjectSetEntry, Budgets, ResetHeader, LimitPer, Budget,
                 ScreenName = "SCREENS", BlindSpotEntry, ScreenNotes, ItemRegistry, OutsidePromises, PromiseRegistry, EmptyPromise, PromiseEntry,
                 ItemEntry, CheckEntry, RoadRegistry, DecidedBy, PlaceEntry, CallerEntry, RoadWhen, RoadSource, RoadFailures, RoadEntry, NotDrawn,
                 NotDrawnEntry, OwnCheckEntry),

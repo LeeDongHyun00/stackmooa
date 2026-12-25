@@ -82,12 +82,29 @@ export function probe(from: number, to: number, isUp: When, isOn: When): IngestI
   return [count("probe.ok", SITE, from + 1, measured((minute) => (isUp(minute) ? 1 : 0))), count("probe.control_ok", CLIENT, from + 1, measured(() => 1))];
 }
 
+const HEALTH_MINUTES = 5;
+/** What is read of the places nobody counts requests for: do they answer (every 5 minutes), and how full is the database (every minute). */
+export function answers(from: number, to: number, isOn: When = always, isAnswering: When = always): IngestItem[] {
+  const checks = Array.from({ length: Math.ceil((to - from) / HEALTH_MINUTES) }, (_, i) => from + i * HEALTH_MINUTES);
+  const values = checks.map((minute) => (isOn(minute) ? Number(isAnswering(minute)) : null));
+  return [DATA_API, AUTH, STORAGE, DATABASE].map((target): IngestItem =>
+    ({ type: "metric", metric: "service.healthy", target, start: stamp(from), stepSec: HEALTH_MINUTES * 60, values, quality: "measured" }));
+}
+export function databaseUse(from: number, to: number, isOn: When = always): IngestItem[] {
+  return [
+    count("db.connection_ratio", DATABASE, from, Array.from({ length: to - from }, (_, i) => (isOn(from + i) ? 0.2 : null))),
+    { type: "metric", metric: "disk.used_ratio", target: DATABASE, start: stamp(from), stepSec: 6 * HOUR * 60, values: Array.from({ length: Math.ceil((to - from) / (6 * HOUR)) }, () => 0.19), quality: "measured" },
+  ];
+}
+
 export const deploy = (minute: number): IngestItem => deployed(`review-${minute}`, timeOf(minute));
 
 export interface Setup { from: number; to: number; functions?: Traffic; api?: Traffic; auth?: Traffic; isUp?: When; isOn?: When; more?: IngestItem[] }
 export function worldOf({ from, to, functions = quiet, api = quiet, auth = quiet, isUp = always, isOn = always, more = [] }: Setup): World {
+  const given = new Set(more.flatMap((item) => (item.type === "metric" ? [`${item.metric}|${item.target}`] : [])));
+  const usual = [...answers(from, to, isOn), ...databaseUse(from, to, isOn)].filter((item) => item.type !== "metric" || !given.has(`${item.metric}|${item.target}`));
   return addItems(EMPTY, [
-    ...baseline(design.registry, timeOf(from), false), ...http(FUNCTIONS, from, to, functions), ...http(DATA_API, from, to, api),
+    ...baseline(design.registry, timeOf(from), false), ...usual, ...http(FUNCTIONS, from, to, functions), ...http(DATA_API, from, to, api),
     ...http(AUTH, from, to, auth), ...http(STORAGE, from, to, quiet), ...probe(from, to, isUp, isOn), ...more,
   ]);
 }

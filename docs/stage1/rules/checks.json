@@ -112,7 +112,7 @@
       "worseBy": "ratio",
       "recoverSec": 600,
       "covers": ["a-10.errors-up", "a-10.failing-now", "sb-3.health"],
-      "title": { "key": "rule.pc-7.deploy-regression.title" },
+      "title": { "key": "rule.pc-7.deploy-regression.title", "params": {"time": {"type": "time", "value": "$deploy"}} },
       "impact": { "key": "rule.pc-7.deploy-regression.impact", "params": {"node": {"type": "node", "value": "$self"}} },
       "evidence": [
         {

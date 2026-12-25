@@ -112,9 +112,17 @@ export function partlyUnread(input: VerdictInput): Message | null {
 
 const iso = (time: number): string => new Date(time * 1000).toISOString().replace(".000Z", "Z");
 
-function messageFor(places: Unread[], sec: number, isOver: boolean, filled = 0): Message {
-  const what = places.length > 1 ? { count: { type: "count" as const, value: places.length } } : { node: { type: "node" as const, value: places[0]!.target } };
-  const key = `event.unread${isOver ? "" : "_now"}${places.length > 1 ? "_many" : ""}`;
+/** Two entries can count places at the same time. Where all of them belong to one project the entry names it, so nobody has to guess which ones. */
+function placesIn({ world }: ReadInput, places: Unread[]): { ending: string; params: NonNullable<Message["params"]> } {
+  if (places.length === 1) return { ending: "", params: { node: { type: "node", value: places[0]!.target } } };
+  const count = { type: "count" as const, value: places.length };
+  const [group, ...others] = new Set(places.map(({ target }) => world.topology.nodes.find((node) => node.id === target)?.groupId ?? null));
+  return group && !others.length ? { ending: "_many_in", params: { group: { type: "node", value: group }, count } } : { ending: "_many", params: { count } };
+}
+
+function messageFor(input: ReadInput, places: Unread[], sec: number, isOver: boolean, filled = 0): Message {
+  const { ending, params: what } = placesIn(input, places);
+  const key = `event.unread${isOver ? "" : "_now"}${ending}`;
   if (!isOver) return { key, params: what };
   return filled ? { key: `${key}_rest_filled`, params: { duration: duration(sec), ...what, filled: { type: "count", value: filled } } } : { key, params: { duration: duration(sec), ...what } };
 }
@@ -151,13 +159,13 @@ export function unreadEntries(input: VerdictInput, outages: Unread[] = []): Time
     const to = places[0]!.to === null ? null : Math.max(...places.map((one) => one.to!));
     return {
       id: `unread:${target}@${iso(from)}`, kind: "stream.gap", at: iso(from), endAt: to === null ? null : iso(to), target, severity: "info",
-      message: messageFor(places, (to ?? input.now) - from, to !== null, filledWith(places).length), findingId: null, openedAt: null,
+      message: messageFor(input, places, (to ?? input.now) - from, to !== null, filledWith(places).length), findingId: null, openedAt: null,
     };
   }), ...alone.map((places): TimelineEntry => {
     const { target } = places[0]!;
     const [from, to] = [Math.min(...places.map((one) => one.from)), Math.max(...places.map((one) => one.to!))];
-    const message: Message = places.length > 1
-      ? { key: "event.unread_filled_many", params: { count: { type: "count", value: places.length } } } : { key: "event.unread_filled", params: { node: { type: "node", value: target } } };
+    const { ending, params } = placesIn(input, places);
+    const message: Message = { key: `event.unread_filled${ending}`, params };
     return { id: `unread:${target}@${iso(from)}`, kind: "stream.gap", at: iso(from), endAt: iso(to), target, severity: "info", message, findingId: null, openedAt: null };
   })];
 }

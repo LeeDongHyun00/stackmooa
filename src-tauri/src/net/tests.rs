@@ -448,9 +448,12 @@ fn every_status_has_its_reason() {
         assert_eq!(reason(supabase, 403, body), StatusReason::MissingPermission, "{body}");
     }
     assert_eq!(reason(supabase, 429, ""), StatusReason::RateLimited);
-    // Not in the file
-    assert!(!collector(supabase).on_status.unwrap().contains_key("404"));
     assert_eq!(reason(supabase, 404, ""), StatusReason::MissingPermission);
+    // Not in the file
+    let mut unlisted = collector(supabase);
+    unlisted.on_status.as_mut().unwrap().remove("404").unwrap();
+    let server = Server::answering(404, "");
+    assert_eq!(Setup::online(&server).fail(&unlisted).reason, StatusReason::MissingPermission);
     assert_eq!(reason(supabase, 400, ""), StatusReason::ProviderError);
     assert_eq!(reason(supabase, 418, ""), StatusReason::ProviderError);
     assert_eq!(reason(supabase, 304, ""), StatusReason::ProviderError);
@@ -469,7 +472,7 @@ fn a_403_that_is_not_from_the_api_blames_neither_the_token_nor_the_provider() {
         let foreign = ["\"Forbidden\"", "[]", "{}", "{\"cut", r#"{"blocked":true}"#, r#"{"error":true,"message":null}"#, r#"{"invalidToken":true}"#];
         for body in pages.into_iter().chain(foreign) {
             let failed = Setup::online(&Server::answering(403, body)).fail(&collector(id));
-            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::FormatChanged, Some(403), 1), "{id}: {body}");
+            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::BlockedOnTheWay, Some(403), 1), "{id}: {body}");
             assert!(failed.missing_permissions.is_empty());
         }
     }

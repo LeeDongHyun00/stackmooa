@@ -220,10 +220,11 @@
         {"target":"functions@r1","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"data_api@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":3}}},"findingIds":[]},
         {"target":"auth@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.221}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.221}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:00:00Z","stepSec":60,"requests":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -336,7 +337,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":0.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":1,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":1,"counts":{"part":1,"of":1},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
         {"edge":"functions@r1>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>auth@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -355,10 +356,11 @@
         {"target":"functions@r1","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.failed","params":{"count":{"type":"count","value":2},"failed":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"data_api@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":3}}},"findingIds":[]},
         {"target":"auth@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.21}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.21}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:15:00Z","stepSec":60,"requests":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -471,7 +473,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":0.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":0,"counts":{"part":0,"of":1},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
         {"edge":"functions@r1>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>auth@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -490,10 +492,11 @@
         {"target":"functions@r1","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.failed","params":{"count":{"type":"count","value":2},"failed":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"data_api@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"auth@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.undecided","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.218}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.218}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:25:00Z","stepSec":60,"requests":[0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [

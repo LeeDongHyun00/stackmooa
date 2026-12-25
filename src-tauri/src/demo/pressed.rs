@@ -10,7 +10,7 @@ use crate::contracts::common::{IsoTime, TargetId};
 use crate::contracts::demo::{DemoStep, DemoTouched};
 use crate::contracts::ingest::SourceKind;
 use crate::contracts::ipc::{AppError, FindingRef};
-use crate::contracts::screen::{Answer, Finding, Headline, HomeSnapshot, QuestionMode, TargetDetail, TargetState, TimelineEntry};
+use crate::contracts::screen::{Answer, Finding, Glance, Headline, HomeSnapshot, QuestionMode, TargetDetail, TargetState, TimelineEntry};
 use crate::errors;
 
 /// Kept in memory only, with the virtual time of each press.
@@ -27,6 +27,7 @@ struct Shown {
     states: Vec<TargetState>,
     findings: Vec<Finding>,
     timeline: Vec<TimelineEntry>,
+    glance: Glance,
 }
 
 impl Pressed {
@@ -71,7 +72,7 @@ impl Pressed {
     }
 
     pub fn screen_of(&self, step: &DemoStep) -> HomeSnapshot {
-        let Shown { headline, states, findings, timeline } = self.shown(step);
+        let Shown { headline, states, findings, timeline, glance } = self.shown(step);
         let same = &step.expected;
         HomeSnapshot {
             schema_version: SchemaVersion,
@@ -85,6 +86,7 @@ impl Pressed {
             states,
             findings,
             timeline,
+            glance,
             monitor: same.monitor.clone(),
         }
     }
@@ -152,13 +154,19 @@ fn is_same(written: &[String], pressed: &BTreeSet<&str>) -> bool {
 }
 
 fn copy(touched: &DemoTouched) -> Shown {
-    let DemoTouched { headline, states, findings, timeline, .. } = touched.clone();
-    Shown { headline, states, findings, timeline }
+    let DemoTouched { headline, states, findings, timeline, glance, .. } = touched.clone();
+    Shown { headline, states, findings, timeline, glance }
 }
 
 fn untouched(step: &DemoStep) -> Shown {
     let same = &step.expected;
-    Shown { headline: same.headline.clone(), states: same.states.clone(), findings: same.findings.clone(), timeline: same.timeline.clone() }
+    Shown {
+        headline: same.headline.clone(),
+        states: same.states.clone(),
+        findings: same.findings.clone(),
+        timeline: same.timeline.clone(),
+        glance: same.glance.clone(),
+    }
 }
 
 #[cfg(test)]
@@ -212,7 +220,7 @@ mod tests {
     }
 
     fn assert_is(shown: &HomeSnapshot, step: &DemoStep, file: &Shown, at: &str) {
-        assert_eq!((&shown.headline, &shown.states, &shown.timeline), (&file.headline, &file.states, &file.timeline), "{at}");
+        assert_eq!((&shown.headline, &shown.states, &shown.timeline, &shown.glance), (&file.headline, &file.states, &file.timeline, &file.glance), "{at}");
         assert_eq!(without_presses(shown.findings.clone()), without_presses(file.findings.clone()), "{at}");
         let folded = |all: &[Finding]| all.iter().map(|one| one.folded_at.is_some()).collect::<Vec<_>>();
         assert_eq!(folded(&shown.findings), folded(&file.findings), "{at}");

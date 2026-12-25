@@ -96,7 +96,7 @@ export interface TopologyUpdate {
   /** 공급자에게 물은 때 */
   asOf: IsoTime;
   /**
-   * true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다.
+   * true: 목록을 끝까지 읽었거나, 되짚기로 한 기간을 빠짐없이 읽었다.
    * false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.
    */
   complete: boolean;
@@ -143,7 +143,7 @@ export interface MonitorEvent {
    */
   id: string;
   kind: EventKind;
-  /** 출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다. */
+  /** 출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다. 표에는 event.source_id로 남는다. */
   sourceId: string;
   at: IsoTime;
   /** 끝나지 않았으면 null, 한순간의 일이면 at과 같다. */

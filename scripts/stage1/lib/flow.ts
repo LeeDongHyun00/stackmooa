@@ -2,11 +2,12 @@
 
 import type { Caller, FlowEdge, FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
-import type { EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { EdgeFlow, Finding, RoadProblem, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import { evaluate, readValues } from "./conditions.ts";
 import { callersFrom, hasTwin, programsFor, ROADS, roadEntry } from "./map.ts";
 import { looksBad } from "./seen.ts";
 import { unreadable, type VerdictInput } from "./verdict.ts";
+import type { Rule, ValueDef } from "../../../docs/stage1/contracts/rules.ts";
 import { expireCoverage, readMetric, stepOf, type MetricQuery } from "./world.ts";
 
 export const FLOW_WINDOW_SEC = 300;
@@ -111,10 +112,30 @@ function timeOf(input: FlowInput, edge: FlowEdge, states: TargetState[], windowS
   return { latency: parts.reduce((sum, one) => sum + one.ms * one.requests, 0) / all, slow: parts.some(({ caller, ms }) => isStillSlow(ms, { caller })) };
 }
 
+const FAILURE_METRICS = ["http.server_errors", "http.timeouts"];
+
+/** What the number of a problem (its first evidence) counts: failures, time or something else. */
+function measuresOf({ values, evidence }: Rule): string | null {
+  const nameOf = (value: unknown) => String(value).slice(1);
+  const read = (def: ValueDef | undefined): string | null => (!def ? null : "metric" in def ? def.metric : "divide" in def ? read(values[def.divide[0]]) : null);
+  return read(values[nameOf(evidence[0]!.value.value)]);
+}
+
+/** The road says the number of the problem that paints it, not one of its own. Two numbers for one trouble look like two troubles. */
+function problemOn(input: FlowInput, place: string, metrics: string[], findings: Finding[]): RoadProblem | null {
+  const finding = findings.find((one) => {
+    const rule = input.rules.find(({ id }) => id === one.ruleId);
+    return one.status === "open" && one.unconfirmedSince === null && one.nature === "incident" && one.id.split("|")[1] === place && rule && metrics.includes(measuresOf(rule) ?? "");
+  });
+  if (!finding) return null;
+  const { value, windowSec, counts } = finding.evidence[0]!;
+  return { findingId: finding.id, value, windowSec, ...(counts ? { counts } : {}) };
+}
+
 const thousandth = (value: number): number => Math.round(value * 1000) / 1000;
 
 /** states: what was decided about each place. If the place that gave the values has a problem going on, one or two failures paint the road too. */
-export function flowOf(given: FlowInput, edge: FlowEdge, states: TargetState[]): EdgeFlow {
+export function flowOf(given: FlowInput, edge: FlowEdge, states: TargetState[], findings: Finding[] = []): EdgeFlow {
   const input = { ...given, world: expireCoverage(given.world, given.now) };
   const road = roadEntry(input.world.topology.nodes, edge);
   const none: EdgeFlow = { edge: edge.id, ...UNKNOWN_VALUES, ...(road?.lasting ? { lasting: true } : {}) };
@@ -126,18 +147,22 @@ export function flowOf(given: FlowInput, edge: FlowEdge, states: TargetState[]):
   const { requests, errors, isGuessed } = counted;
   const isFiring = states.some((state) => state.target === place && state.verdict === "firing");
   const failing = road.failures !== "unknown" && errors !== null && looksBad(requests, errors) && (errors >= FAILURES_TO_PAINT || isFiring);
+  const failure = failing && road.failures === "counted" ? problemOn(input, place, FAILURE_METRICS, findings) : null;
   if (road.lasting) return { ...none, windowSec, failing, basis: "measured" };
   // Without requests there is nothing to measure. "0%" or a time from before would say that all is fine.
   const hasShare = road.failures === "counted" && errors !== null && requests > 0;
   const timeouts = road.failures === "counted" && requests > 0 ? read(input, "http.timeouts", place, windowSec) : null;
   const time = road.hasTime && requests > 0 && isReadable(input, edge.to) ? timeOf(input, edge, states, windowSec) : { latency: null, slow: false };
+  const problem = failure ?? (time.slow && !failing ? problemOn(input, edge.to, ["http.latency_ms"], findings) : null);
   return {
     edge: edge.id,
     perMinute: Math.round((requests * 600) / windowSec) / 10,
     errorRatio: hasShare ? thousandth(errors / requests) : null,
+    ...(hasShare ? { counts: { part: errors, of: requests } } : {}),
     latencyMs: time.latency === null ? null : Math.round(time.latency),
     windowSec, failing, slow: time.slow,
     basis: road.measured && !isGuessed ? "measured" : "estimated",
+    ...(problem ? { problem } : {}),
     ...(timeouts === null ? {} : { timeoutRatio: thousandth(timeouts / requests) }),
   };
 }

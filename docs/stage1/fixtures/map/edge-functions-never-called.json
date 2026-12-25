@@ -50,6 +50,7 @@
         {"type":"metric","metric":"service.healthy","target":"auth@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"storage@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
+        {"type":"metric","metric":"service.healthy","target":"realtime@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"disk.used_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19],"quality":"measured"},
         {"type":"metric","metric":"db.connection_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],"quality":"measured"},
         {"type":"metric","metric":"host.cpu_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1],"quality":"measured"},
@@ -98,7 +99,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
-        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"counts":{"part":0,"of":40},"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>edge_functions@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"data_api@r2>database@r2","perMinute":8,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
@@ -111,9 +112,10 @@
         {"target":"site@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.site","params":{"load":{"type":"ms","value":130}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":480}}},"findingIds":[]},
         {"target":"edge_functions@r2","health":"unknown","verdict":"insufficient","reason":"low_traffic","confidence":"confirmed","summary":{"key":"summary.quiet"},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":4,"fine":["site@r1","data_api@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[40,40,40,40,40,40,40,40,40,40,40,40],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
       "timeline": [
         {"id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

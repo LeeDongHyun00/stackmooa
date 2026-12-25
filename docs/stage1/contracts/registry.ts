@@ -50,12 +50,16 @@ export type Budgets = { schemaVersion: 1; note: string; budgets: Budget[] };
 /** 남은 시간을 알려 주는 방식. Supabase는 남은 초, Vercel은 유닉스 초다. */
 export type ResetHeader = "seconds_left" | "unix_seconds" | "none";
 
+/** 공급자가 한도를 세는 단위. route: 경로마다 따로. budget: 이 묶음의 요청을 모두 더해서 */
+export type LimitPer = "route" | "budget";
+
 /** 요청 한도를 함께 쓰는 묶음 하나 */
 export interface Budget {
   name: string;
   /** 공급자의 한도. 모르면 null */
   limitPerMin: number | null;
-  /** 앱이 스스로 지키는 상한 */
+  limitPer: LimitPer;
+  /** 앱이 스스로 지키는 상한. limitPer가 route여도 묶음 전체를 더해서 센다. 그러면 어느 경로도 한도를 넘지 않는다. */
   capPerMin: number;
   resetHeader: ResetHeader;
   scope: string;
