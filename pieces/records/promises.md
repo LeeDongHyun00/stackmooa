@@ -14,8 +14,10 @@ The local records, first half (`src-tauri/src/store/`): taking in what the colle
 **Reading**
 
 7. Every answer is a value or the reason why there is none. Time that was not read is unknown, never 0, also for a split by label.
-8. For all demo scenes and for random batches (late, twice, in any order) the store answers like the reference model in `scripts/stage1/lib/`, with these three differences and no other:
+8. For all demo scenes and for random batches (late, twice, in any order) the store answers like the reference model in `scripts/stage1/lib/`, with these five differences and no other:
    - Split by label, a time of which nothing was read is unknown. The model forgives one missing cell even if it is the only one, and says 0.
+   - A span shorter than the newest cell is unknown. The model in `main` says 0 for a count; the one of `home-data` says unknown too.
+   - A share before a deployment is unknown unless its failures were read for at least 80 % of the time in which the requests were read. The model says 0 for failures nobody has read.
    - An average over cells of different length is weighted by time. The model gives every cell the same weight.
    - Where a half hour and an hour cover the same time, the hour counts. In the model the half hour hides it.
 9. Facts go by their own time. Asked for a moment before the latest one, the answer is unknown.
