@@ -8,11 +8,11 @@
 
 | 기준 | 결과 |
 |---|---|
-| 계약에서 만든 파일이 Rust 타입과 같은지 | 이 PC에서 통과. Windows와 macOS의 CI 결과는 [Actions](https://github.com/LeeDongHyun00/stackmooa/actions)에 있다 |
+| 계약에서 만든 파일이 Rust 타입과 같은지 | 이 PC에서 통과. CI 결과는 [Actions](https://github.com/LeeDongHyun00/stackmooa/actions)에 있다. macOS는 Windows판을 완성한 뒤에 CI에 다시 넣는다(2026-12-25에 정함) |
 | 1.5단계의 장면과 검사 | 위와 같다 |
 | 0.0.1 → 0.0.2 자동 업데이트, 0.0.1의 값을 읽기 | Windows 통과. macOS는 **아직 돌려 보지 못했다** |
 | 시험 키를 새 키로 바꾼 뒤의 업데이트 | Windows 통과. macOS는 **아직 돌려 보지 못했다** |
-| macOS 판의 임시 서명 | 설정과 CI 검사만 있다. 이 PC에서 볼 수 없다 |
+| macOS 판의 임시 서명 | 설정만 있다. 이 PC에서 볼 수 없고, CI 검사는 Windows판을 완성한 뒤에 다시 넣는다 |
 | 창을 닫아도 살아 있기 | Windows 통과. macOS는 볼 수 없다 |
 | 화면: 시작 화면, 언어 전환, 설정 | Windows의 배포 빌드에서 직접 눌러 봤다(3장). macOS는 볼 수 없다 |
 | 다시 로그인하면 켜지기 | Windows에서 등록되고 다시 등록되는 것까지 봤다. **실제로 다시 로그인해 보지는 않았다** |

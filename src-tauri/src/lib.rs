@@ -1,5 +1,6 @@
 mod app;
 mod autostart;
+pub mod budget;
 mod commands;
 pub mod contracts;
 mod demo;
@@ -9,7 +10,9 @@ mod events;
 mod home;
 mod logs;
 mod menu;
+pub mod net;
 mod place;
+pub mod secrets;
 pub mod settings;
 mod state;
 mod still_open;

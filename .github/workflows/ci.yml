@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -36,9 +36,6 @@ jobs:
       # src-tauri/rust-toolchain.toml에 적은 판을 깐다.
       - run: rustup toolchain install
         working-directory: src-tauri
-      - run: rustup target add x86_64-apple-darwin
-        working-directory: src-tauri
-        if: runner.os == 'macOS'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: src-tauri }
       - run: cargo fmt --check
@@ -49,21 +46,14 @@ jobs:
       - run: cargo test --locked
         working-directory: src-tauri
       - name: 설치 파일 (Windows)
-        if: runner.os == 'Windows'
         run: npm run tauri -- build --bundles nsis
-      - name: 설치 파일 (macOS, 임시 서명)
-        if: runner.os == 'macOS'
-        run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
-      - name: 임시 서명 확인
-        if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict --verbose=2 src-tauri/target/universal-apple-darwin/release/bundle/macos/StackMooa.app
 
   design:
     name: 장면과 검사 (${{ matrix.os }}, ${{ matrix.part.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
         part:
           - { name: 형식과 문구, run: node validate.ts && node --test selftest.ts }
           - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts map.test.ts }
