@@ -1,6 +1,7 @@
 // The answer takes the largest letters that fit, and gives way in a fixed order. Nothing disappears without the button that leads to it.
 
 import { type RefObject, useLayoutEffect } from "react";
+import { whenFontsCome } from "../../hooks/whenFontsCome.ts";
 
 const SIZES = [1, 0.88, 0.76, 0.68, 0.6];
 const TWO_LINES = 0.68;
@@ -47,11 +48,9 @@ export function useFit(band: RefObject<HTMLElement | null>, ...changes: unknown[
     const watch = new ResizeObserver(fit);
     const numbers = element.querySelector(".numbers");
     if (numbers) watch.observe(numbers);
-    let isOn = true;
-    // The letters of the app may come after the first picture. The old ones were narrower.
-    void document.fonts?.ready.then(() => { if (isOn) fit(); });
+    const stopWaiting = whenFontsCome(fit);
     return () => {
-      isOn = false;
+      stopWaiting();
       watch.disconnect();
     };
     // oxlint-disable-next-line react/exhaustive-deps

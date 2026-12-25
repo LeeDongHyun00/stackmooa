@@ -17,6 +17,8 @@ type Reply = { id?: number; method?: string; params?: Record<string, unknown>; r
 
 export interface Page {
   size: (width: number, height: number) => Promise<void>;
+  /** Holds for what is opened after it */
+  zone: (name: string) => Promise<void>;
   open: (query: string) => Promise<void>;
   /** Runs a function of the page. It must not use anything from outside itself. */
   run: <Args extends unknown[], Value>(work: (...args: Args) => Value | Promise<Value>, ...args: Args) => Promise<Value>;
@@ -73,6 +75,8 @@ export async function openPage(): Promise<Page> {
     if (method === "Runtime.consoleAPICalled" && ["error", "warning", "assert"].includes(String(params?.["type"]))) heard.push(JSON.stringify(params?.["args"]).slice(0, 400));
   });
   await Promise.all([send("Page.enable"), send("Runtime.enable")]);
+  // A Windows Server has its animations switched off, and then the page rightly stands still.
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const run: Page["run"] = async (work, ...args) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: `(${work.toString()})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true }) as { result: { value: never }; exceptionDetails?: unknown };
     if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails).slice(0, 600));
@@ -80,6 +84,7 @@ export async function openPage(): Promise<Page> {
   };
   return {
     size: async (width, height) => { await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }); },
+    zone: async (timezoneId) => { await send("Emulation.setTimezoneOverride", { timezoneId }); },
     open: async (query) => {
       const loaded = new Promise<void>((done) => { const hear = ({ method }: Reply): void => { if (method === "Page.loadEventFired") done(); }; onEvent(hear); });
       await send("Page.navigate", { url: `http://localhost:${PORT}/preview.html?${query}` });

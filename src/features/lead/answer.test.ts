@@ -49,7 +49,9 @@ describe("a problem", () => {
 
   test("the time of the deploy is said where the value before it is given", () => {
     const { number } = problemContent(deploy, deploy.findings[0]!, named(deploy));
-    expect(number?.compare?.label).toBe("배포(오후 3:01) 전");
+    // The time of the computer that runs the test
+    const time = new Intl.DateTimeFormat("ko", { hour: "numeric", minute: "2-digit" }).format(new Date("2026-12-15T06:01:00Z"));
+    expect(number?.compare?.label).toBe(`배포(${time}) 전`);
     expect(number?.label).toBe("에러 비율 · 10분 동안");
   });
 

@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import type { HomeSnapshot, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { useSize } from "../../hooks/useSize.ts";
+import { whenFontsCome } from "../../hooks/whenFontsCome.ts";
 import { type Speech, useSpeech } from "../../i18n/texts.ts";
 import { Icon } from "../sheet/Icon.tsx";
 import { StateMark } from "../state/StateMark.tsx";
@@ -21,12 +22,12 @@ function useFitting(line: RefObject<HTMLElement | null>, drawn: TimelineEntry[],
       const width = (selector: string): number => element.querySelector<HTMLElement>(selector)?.offsetWidth ?? 0;
       const events = element.querySelector<HTMLElement>(".events");
       if (!events) return;
+      // The words of the switch give way before the newest event is cut. Loosened first: a shortened event would be measured too short.
+      element.setAttribute("data-tight", "false");
       const widths = new Map([...element.querySelectorAll<HTMLElement>("[data-event]")].map((one) => [one.dataset["event"], one.offsetWidth]));
       const widthOf = (id: string): number => widths.get(id) ?? 0;
       const fitted = (): Set<string> => fitting(drawn, widthOf, events.clientWidth, width(".rest"));
       const isShort = (stay: Set<string>): boolean => [...stay].reduce((sum, id) => sum + widthOf(id), width(".rest")) > events.clientWidth;
-      // The words of the switch give way before the newest event is cut.
-      element.setAttribute("data-tight", "false");
       let stay = fitted();
       if (stay.size <= 1 && isShort(stay)) {
         element.setAttribute("data-tight", "true");
@@ -35,9 +36,7 @@ function useFitting(line: RefObject<HTMLElement | null>, drawn: TimelineEntry[],
       setShown((before) => (before.size === stay.size && [...stay].every((id) => before.has(id)) ? before : stay));
     };
     fit();
-    let isOn = true;
-    void document.fonts?.ready.then(() => { if (isOn) fit(); });
-    return () => { isOn = false; };
+    return whenFontsCome(fit);
     // oxlint-disable-next-line react/exhaustive-deps
   }, changes);
   return shown;

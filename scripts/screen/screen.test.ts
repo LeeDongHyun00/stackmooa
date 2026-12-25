@@ -7,11 +7,13 @@ import { type Page, openPage } from "./browser.ts";
 import { measure } from "./measure.ts";
 import { scenes } from "./scenes.ts";
 
-/** Smallest window, a middle one, the usual one, the largest one. Each with the play bar of the demo, as the app shows it, and without. */
+/** Smallest window, a middle one, the usual one, the largest one. Each with the play bar of the demo, as the app shows it, and without it, then also with less motion. */
 const SIZES = [[960, 640], [1100, 700], [1280, 800], [2560, 1440]] as const;
 const BARS = ["play", "off"] as const;
 const LOCALES = ["ko", "en"] as const;
-const query = (demo: string, step: number, locale: string, bar = "off"): string => `demo=${demo}&step=${step}&locale=${locale}&theme=light&bar=${bar}`;
+/** Not the zone of the computer that runs this. In the second one the hours of the scenes have two digits, so the times are at their widest. */
+const ZONES = { ko: "Asia/Seoul", en: "UTC" } as const;
+const query = (demo: string, step: number, locale: string, bar = "off"): string => `demo=${demo}&step=${step}&locale=${locale}&theme=light&bar=${bar}&motion=${bar === "off" ? "reduced" : "system"}`;
 
 let page: Page;
 before(async () => { page = await openPage(); });
@@ -23,6 +25,7 @@ const settle = (): Promise<void> => page.run(() => new Promise<void>((done) => {
 test("in every scene, language and size nothing is cut, covered or uncounted, and the console is quiet", async () => {
   const faults: string[] = [];
   for (const { demo, step } of scenes()) for (const locale of LOCALES) for (const bar of BARS) {
+    await page.zone(ZONES[locale]);
     await page.open(query(demo, step, locale, bar));
     for (const [width, height] of SIZES) {
       await page.size(width, height);
@@ -39,6 +42,7 @@ test("whatever is opened fits, and fades only while something follows", async ()
   const lasts = new Map(scenes().map((one) => [one.demo, one]));
   for (const { demo, step } of lasts.values()) for (const [locale, width, height] of [["ko", 960, 640], ["en", 1280, 800]] as const) {
     await page.size(width, height);
+    await page.zone(ZONES[locale]);
     await page.open(query(demo, step, locale, "play"));
     const keys = await page.run(() => ["guide", "table", "earlier", "monitor", ...[...document.querySelectorAll<HTMLElement>(".flow-place, .flow-group")].map((one) => one.dataset["focus"]!), document.querySelector<SVGElement>(".flow-roads path")!.dataset["focus"]!]);
     const press = (key: string): boolean => {
@@ -85,7 +89,7 @@ test("a place is opened, scrolled and closed with the keyboard, and the focus co
 test("in six still pictures every road with traffic shows its dot, at least 6 px wide", async () => {
   await page.size(1280, 800);
   for (const { demo, step } of [{ demo: "deploy-regression", step: 4 }, { demo: "traffic-surge", step: 3 }, { demo: "all-places", step: 1 }]) {
-    await page.open(query(demo, step, "ko"));
+    await page.open(query(demo, step, "ko", "play"));
     const signs = await page.run(() => document.querySelectorAll(".road-sign:not([data-shared]):not([data-sign='unknown'])").length);
     for (let still = 0; still < 6; still += 1) {
       const seen = await page.run(() => [...document.querySelectorAll<HTMLElement>(".bead")].filter((one) => one.offsetWidth >= 6 && Number(getComputedStyle(one).opacity) > 0.5).length);

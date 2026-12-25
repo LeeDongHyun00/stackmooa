@@ -75,7 +75,7 @@ export function AiPreviewDialog({ kind, mode, about, onClose }: AiPreviewDialogP
       {!preview && !error && <p className="ai-waiting soft">{t("preview.making")}</p>}
       {error && <div className="ai-problem"><p role="alert">{say(error.message)}</p><button type="button" className="button" onClick={tryAgain}>{t("action.retry")}</button></div>}
       <p className="small soft">{t("preview.names")}</p>
-      <p className="small soft">{t("ui.ai_note")}</p>
+      <p className="small soft">{kind === "ask" && `${t("ui.ai_unchanged")}. `}{t("ui.ai_note")}</p>
       <div className="ai-actions">
         {kind === "ask" && <button type="button" className="button main" aria-disabled="true" aria-describedby={`${id}-why`}>{t("preview.send")}</button>}
         <button ref={copyButton} type="button" className={kind === "copy" ? "button main" : "button"} aria-disabled={!preview} onClick={copy}>{t("action.copy_for_ai")}</button>
