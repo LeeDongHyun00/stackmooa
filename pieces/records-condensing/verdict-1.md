@@ -2,6 +2,8 @@
 
 **FAIL** for commit `5f96c5482041470b66b3c95e91c24db9c620d6a6`.
 
+**It holds for submission 2 as well** (`e9eb9ae6bfa8c2496b4731fbba0bb08ef5919ff9`), which crossed this paper on the way: `tidy.rs`, `objects.rs` and `take_in.rs` are the same there. That submission gets no verdict of its own and does not count as a second failure.
+
 GitHub was still running when this was written: every job that had finished was green. One reviewer (AI, Claude Opus 5.6) read the code against the promises, without the submission. The verifier (the same model) made each point below happen with the submitted code, in a build of its own with made-up values.
 
 ## What stopped it
