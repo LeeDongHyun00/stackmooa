@@ -21,7 +21,7 @@ fn hands_the_token_and_its_provider_over_for_one_successful_save() {
     let taken = held.take(&check_id, NOW + 1).unwrap();
     assert_eq!((taken.provider(), shown(taken.secret().value())), (Provider::Vercel, made_up_token().as_str()));
     taken.saved();
-    assert_eq!(failure(&held, &check_id, NOW + 2), SecretError::Expired);
+    assert_eq!(failure(&held, &check_id, NOW + 2), SecretError::Saved);
 }
 
 #[test]
@@ -50,8 +50,10 @@ fn a_failed_save_gives_no_new_ten_minutes() {
 #[test]
 fn nobody_else_gets_the_token_while_it_is_being_saved() {
     let (held, check_id) = held_token();
-    let _taken = held.take(&check_id, NOW).unwrap();
-    assert_eq!(failure(&held, &check_id, NOW), SecretError::Expired);
+    let taken = held.take(&check_id, NOW).unwrap();
+    assert_eq!(failure(&held, &check_id, NOW), SecretError::BeingSaved);
+    drop(taken);
+    assert!(held.take(&check_id, NOW).is_ok());
 }
 
 #[test]
@@ -64,9 +66,11 @@ fn is_over_after_ten_minutes() {
 }
 
 #[test]
-fn is_over_when_the_clock_goes_back() {
+fn is_over_when_the_clock_goes_far_back() {
+    const FEW_SECONDS: i64 = 5_000;
     let (held, check_id) = held_token();
-    assert_eq!(failure(&held, &check_id, NOW - 1), SecretError::Expired);
+    assert!(held.take(&check_id, NOW - FEW_SECONDS).is_ok());
+    assert_eq!(failure(&held, &check_id, NOW - FEW_SECONDS - 1), SecretError::Expired);
 }
 
 #[test]
@@ -75,7 +79,7 @@ fn the_token_itself_is_gone_when_the_time_is_over() {
     assert!(format!("{held:?}").contains("Waiting"));
     held.drop_expired(NOW + TEN_MINUTES);
     let text = format!("{held:?}");
-    assert!(!text.contains("Waiting") && text.contains("Over"), "{text}");
+    assert!(!text.contains("Waiting") && text.contains("Expired"), "{text}");
 }
 
 #[test]

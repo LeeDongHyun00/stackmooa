@@ -102,6 +102,7 @@ fn a_token_leaves_no_trace() {
         let mut files = files_in(dir.path());
         assert!(text_of(&files, TOLD).ends_with(DONE), "the test in the other process didn't run");
         assert!(text_of(&files, ".log").contains("the secure storage can't be used"));
+        assert!(names_only_the_start_of_each_entry(&text_of(&files, ".log")));
         assert!(files.iter().any(|(path, _)| path.ends_with(".db")));
         files.extend([("stdout".to_owned(), output.stdout), ("stderr".to_owned(), output.stderr)]);
         for token in tokens() {
@@ -109,6 +110,16 @@ fn a_token_leaves_no_trace() {
             assert!(found.is_empty(), "{logger}: {found:?}");
         }
     }
+}
+
+/// Without this line nobody could ever find an AI key that stayed.
+fn names_only_the_start_of_each_entry(log: &str) -> bool {
+    let mut told = log.lines().filter_map(|line| line.split_once("the entry of a failed save may still be there, ")).map(|(_, rest)| rest).peekable();
+    told.peek().is_some()
+        && told.all(|rest| {
+            let id = rest.strip_prefix("vercel/").and_then(|rest| rest.split_once('…'));
+            id.is_some_and(|(start, rest)| start.len() == 8 && !rest.contains("vercel/") && !rest.contains("StackMooa/"))
+        })
 }
 
 /// One that is accepted, and one for every reason to refuse.
