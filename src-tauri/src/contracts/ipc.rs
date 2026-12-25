@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::common::{IsoTime, Message, StatusReason, TargetId};
+use super::demo::RecordingSize;
 use super::ingest::Provider;
-use super::screen::ChannelKind;
+use super::screen::{ChannelKind, HomeSnapshot};
 
 // ── 오류 ─────────────────────────────────────────────────
 
@@ -368,6 +369,16 @@ pub struct UpdateWithdrawn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct StillOpen {}
 
+// ── 홈 화면 ───────────────────────────────────────────────
+
+/// 창으로 가는 홈 화면. 번호는 새 그림마다 늘고, 앱을 켜 둔 동안 되돌아가지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeUpdate {
+    pub picture: u32,
+    pub snapshot: HomeSnapshot,
+}
+
 // ── 데모 (DM-1 ~ DM-5) ──────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -377,15 +388,25 @@ pub struct DemoSummary {
     pub title: Message,
     pub summary: Message,
     pub duration_ms: u32,
+    /// 녹화용 장면이 창에 바라는 크기. 다른 장면은 null
+    pub recording: Option<RecordingSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DemoState {
+    /// 시작하거나 멈추거나 다시 재생할 때마다 는다. 더 작은 run의 소식은 늦게 온 옛것이다.
+    pub run: u32,
+    /// 이 소식과 함께 보일 그림. 같은 번호의 HomeUpdate가 와야 보인다.
+    pub picture: u32,
     pub id: String,
+    pub title: Message,
+    pub duration_ms: u32,
     pub playing: bool,
     pub at_ms: u32,
     pub caption: Message,
+    /// 화면이 작아 창을 이 크기로 바꾸지 못했다. 창은 그대로 두었다. 바꿨거나 바랄 크기가 없으면 null
+    pub too_small_for: Option<RecordingSize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
