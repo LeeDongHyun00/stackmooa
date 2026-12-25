@@ -589,6 +589,7 @@ mod tests {
 
     use super::*;
     use crate::contracts::ipc::DemoAction;
+    use crate::testing::TempDir;
 
     #[test]
     fn the_least_size_never_exceeds_the_screen() {
@@ -668,19 +669,20 @@ mod tests {
         assert_eq!(centred(second, WANTED, PhysicalSize::new(1016, 709), PhysicalSize::new(1000, 700)), PhysicalPosition::new(2872, 211));
     }
 
-    fn app() -> tauri::App<MockRuntime> {
+    fn app(dir: &TempDir) -> tauri::App<MockRuntime> {
         let app = mock_app();
         app.manage(Feed::default());
         app.manage(demo::Demo::default());
         app.manage(Visits::default());
-        app.manage(AppState::new(":memory:".into()));
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
         WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::default()).build().unwrap();
         app
     }
 
     #[test]
     fn the_size_of_a_recording_is_not_remembered_as_the_place_of_the_person() {
-        let app = app();
+        let dir = TempDir::new();
+        let app = app(&dir);
         let window = app.get_webview_window(LABEL).unwrap();
         let visits = app.state::<Visits>();
         // It has the size and the place already, so nothing changes it in the background.
@@ -701,7 +703,8 @@ mod tests {
 
     #[test]
     fn hiding_or_minimizing_the_window_pauses_the_demo() {
-        let app = app();
+        let dir = TempDir::new();
+        let app = app(&dir);
         let window = app.get_webview_window(LABEL).unwrap().as_ref().window();
         // The app has said before that it stays open, so closing does not send a notification of the operating system.
         still_open::first_close(&app.state::<AppState>().store().unwrap()).unwrap();
