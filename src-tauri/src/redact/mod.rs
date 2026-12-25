@@ -6,6 +6,7 @@
 
 mod address;
 mod clean;
+mod cookies;
 mod ids;
 mod named;
 mod phones;
@@ -64,28 +65,34 @@ impl fmt::Display for Redacted {
 }
 
 /// `masked` says how many of each kind were hidden, for the preview. It also counts what was cut off afterwards.
-/// Kinds that didn't occur are left out.
+/// Kinds that didn't occur are left out. `is_cut`: the end is missing, and nothing was counted there that was never read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Masked {
     pub text: Redacted,
     pub masked: Vec<MaskCount>,
+    pub is_cut: bool,
 }
 
 /// One line at a time: line breaks become spaces, and what is longer than [`MAX_CHARS`] is cut after masking.
 pub fn redact(text: &str, purpose: Purpose, projects: &[KnownProject<'_>]) -> Masked {
-    let Some(text) = clean::shorten(clean::clean(text)) else { return hidden(Counts::default()) };
-    settle(text, |text, counts| mask(text, purpose, projects, counts))
+    let whole = clean::clean(text);
+    let length = whole.len();
+    let Some(text) = clean::shorten(whole) else { return Masked { is_cut: true, ..hidden(Counts::default()) } };
+    let is_shortened = text.len() < length;
+    let masked = settle(text, |text, counts| mask(text, purpose, projects, counts));
+    Masked { is_cut: is_shortened || masked.is_cut, ..masked }
 }
 
 /// Masks until nothing changes any more.
 fn settle(mut text: String, mask: impl Fn(&str, &mut Counts) -> String) -> Masked {
-    let mut counts = Counts::default();
+    let (mut counts, mut is_cut) = (Counts::default(), false);
     for _ in 0..MAX_ROUNDS {
         let mut found = counts.clone();
         let masked = mask(&text, &mut found);
         let next = clean::cut(&masked);
+        is_cut |= next.len() < masked.len();
         if next == text {
-            return Masked { text: Redacted(text), masked: counts.0 };
+            return Masked { text: Redacted(text), masked: counts.0, is_cut };
         }
         (text, counts) = (next.to_owned(), found);
     }
@@ -95,14 +102,15 @@ fn settle(mut text: String, mask: impl Fn(&str, &mut Counts) -> String) -> Maske
 /// Nobody knows what is in this line.
 fn hidden(mut counts: Counts) -> Masked {
     counts.add(MaskKind::Token);
-    Masked { text: Redacted(tokens::TOKEN.to_owned()), masked: counts.0 }
+    Masked { text: Redacted(tokens::TOKEN.to_owned()), masked: counts.0, is_cut: false }
 }
 
-/// The order matters. Webhooks go first as a whole. A query could take the `@host` of a password or the name of a
+/// The order matters. Private keys and webhooks go first as a whole. A query could take the `@host` of a password or the name of a
 /// secret or a project with it, so it comes after them. Shapes with a name go before "long and random". Phone numbers
 /// go last, because base64 can contain `+` and digits.
 fn mask(text: &str, purpose: Purpose, projects: &[KnownProject<'_>], counts: &mut Counts) -> String {
-    let text = tokens::webhooks(text, counts);
+    let text = tokens::private_keys(text, counts);
+    let text = tokens::webhooks(&text, counts);
     let text = address::passwords(&text, counts);
     let text = named::named(&text, counts);
     let text = tokens::shapes(&text, counts);

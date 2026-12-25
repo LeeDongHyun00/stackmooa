@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::tokens::{TOKEN, replace_kind};
+use super::tokens::{TOKEN, replace, replace_kind};
 use super::{Counts, pattern};
 use crate::contracts::ipc::MaskKind;
 
@@ -16,10 +16,20 @@ const V6_PREFIX: u8 = 48;
 /// The start of an address, up to the slashes
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| pattern(r"([A-Za-z][A-Za-z0-9+.-]*)?:(?:\\*/){2}"));
 /// `user:password@`. People don't encode their passwords, so it can hold `#`, `?`, `/`, `@` and even up to six spaces. The last `@`
-/// of the word ends it. A quote inside goes on with a letter.
-static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#]*):((?:[^\s"'<>`]|["'`]\w)*|(?:[^\s"'<>`]+ ){1,6}[^\s"'<>`]*)@"#));
+/// of the word ends it. A quote inside goes on with something that can't stand behind the end of a text.
+static PASSWORD: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"^([^\s"'<>`/:?#]*):({WITH_SIGNS}*|(?:[^\s"'<>`]+ ){{1,6}}[^\s"'<>`]*)@"#)));
+const WITH_SIGNS: &str = r#"(?:[^\s"'`]|["'`]+[^\s"'`,:;)}\]>])"#;
 /// `user:password` where the line was cut off before the host
-static HALF: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:?#@]*:)([^\s"'<>`/@][^\s"'<>`@]*)"#));
+static HALF: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r#"^([^\s"'<>`/:?#@]*:)([^\s"'<>`/@]{WITH_SIGNS}*)"#)));
+/// The same with `:`, `/` and `@` encoded, also twice
+static ENCODED: LazyLock<Regex> = LazyLock::new(|| {
+    const COLON: &str = "%(?:25)*3a";
+    const NAME: &str = r#"(?:[^\s"'<>`&%/?]|%(?:25)*(?:[014-9a-f][0-9a-f]|2[01246-9a-e]|3[0-9b-e]))*"#;
+    pattern(&format!(r#"(?i)([a-z][a-z0-9+.-]*)({COLON}(?:%(?:25)*2f){{2}})({NAME}{COLON}[^\s"'<>`&]*?)(%(?:25)*40)"#))
+});
+static ENCODED_PORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)3a[0-9]{1,5}%"));
+/// How Go writes it: `app:password@tcp(db:3306)/main`
+static OF_GO: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([^\s"'`:/=,\[\]]+:[^\s:]\S*)(@(?:(?:tcp[46]?|udp|unix)?\(|/\w))"#));
 /// `token@`
 static USER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^([^\s"'<>`/:@?#]+)@"#));
 /// `http://localhost:3000/@kim` has a port there, not a password.
@@ -97,7 +107,12 @@ pub fn passwords(text: &str, counts: &mut Counts) -> String {
             counts.add(MaskKind::Token);
         }
     }
-    masked + &text[copied..]
+    let text = masked + &text[copied..];
+    let text = replace(&ENCODED, &text, counts, |found| {
+        let is_port = !WITH_LOGIN.is_match(&found[1]) && ENCODED_PORT.is_match(&found[3]);
+        (!is_port).then(|| format!("{}{}{TOKEN}{}", &found[1], &found[2], &found[4]))
+    });
+    replace(&OF_GO, &text, counts, |found| Some(format!("{TOKEN}{}", &found[2])))
 }
 
 /// The length of the name and password at the start, and what to show for them

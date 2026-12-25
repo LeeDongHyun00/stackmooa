@@ -329,56 +329,87 @@ fn does_not_cut_a_mask_in_two() {
     assert_eq!(masked.masked, [MaskCount { kind: MaskKind::Token, count: 1 }]);
 }
 
+const ODD_PIECES: [&str; 47] = [
+    ":",
+    "1:",
+    "a:",
+    "/22222",
+    "2001:db8::1:",
+    "a@",
+    "://a:",
+    "password=\"",
+    "?a=b&",
+    "eyJ",
+    "\\",
+    "a/",
+    "[",
+    "%40",
+    // Each of these was refused once, and what stands behind it was read again.
+    "pwd=[토큰];uid=",
+    "password=new.",
+    "password=req.",
+    "password:new.",
+    "password: ",
+    "token:to-",
+    "token:'a=",
+    "secret=f(",
+    "pwd=a&pwd=",
+    "bearer%20realm=",
+    "'pgp_x(",
+    "VALUES (",
+    "password)(",
+    "a:1:b:c:",
+    "cookie:a=b;",
+    "params: [",
+    "failed query: ",
+    "weak_password:[",
+    "+1 ",
+    "010-1234-",
+    "phone:1 ",
+    "phone ",
+    "weak_password:['a",
+    "cookie:a=b,",
+    "cookie: a ",
+    "cookie:{",
+    "password: a ",
+    "password[0]=1",
+    "value:'a',",
+    "key:'token',",
+    "a:b@",
+    "a%3A%2F%2Fa%3A",
+    "-----BEGIN PRIVATE KEY-----",
+];
+
+/// Without a space nothing would be masked at all, only hidden.
+fn odd_line(piece: &str) -> String {
+    format!("start {}", piece.repeat(MAX_INPUT / piece.chars().count())).chars().take(MAX_INPUT).collect()
+}
+
+/// `cargo test --release --lib redact -- --ignored --nocapture`, with nothing else running
+#[test]
+#[ignore = "the time of one line counts only in a release build"]
+fn no_line_takes_a_second() {
+    let times = ODD_PIECES.map(|piece| {
+        let line = odd_line(piece);
+        let start = std::time::Instant::now();
+        stored(&line);
+        (start.elapsed(), piece)
+    });
+    println!("{:?}", times.iter().max());
+    for (time, piece) in times {
+        assert!(time.as_secs() < 1, "{piece}: {time:?}");
+    }
+}
+
 /// A line can come from anywhere, so no line may keep the app busy.
 #[test]
 fn long_and_odd_lines_take_no_time() {
     const ENOUGH: std::time::Duration = std::time::Duration::from_secs(20);
-    const PIECES: [&str; 36] = [
-        ":",
-        "1:",
-        "a:",
-        "/22222",
-        "2001:db8::1:",
-        "a@",
-        "://a:",
-        "password=\"",
-        "?a=b&",
-        "eyJ",
-        "\\",
-        "a/",
-        "[",
-        "%40",
-        // Each of these was refused once, and what stands behind it was read again.
-        "pwd=[토큰];uid=",
-        "password=new.",
-        "password=req.",
-        "password:new.",
-        "password: ",
-        "token:to-",
-        "token:'a=",
-        "secret=f(",
-        "pwd=a&pwd=",
-        "bearer%20realm=",
-        "'pgp_x(",
-        "VALUES (",
-        "password)(",
-        "a:1:b:c:",
-        "cookie:a=b;",
-        "params: [",
-        "failed query: ",
-        "weak_password:[",
-        "+1 ",
-        "010-1234-",
-        "phone:1 ",
-        "phone ",
-    ];
     let start = std::time::Instant::now();
     std::thread::scope(|scope| {
-        for (number, piece) in PIECES.into_iter().enumerate() {
+        for (number, piece) in ODD_PIECES.into_iter().enumerate() {
             scope.spawn(move || {
-                // Without a space nothing would be masked at all, only hidden.
-                let line = format!("start {}", piece.repeat(MAX_INPUT / piece.chars().count()));
-                let line: String = line.chars().take(MAX_INPUT).collect();
+                let line = odd_line(piece);
                 assert!(clean::shorten(line.clone()).is_some(), "{piece}");
                 let masked = stored(&line);
                 assert!(masked.starts_with("start ") && masked.chars().count() <= MAX_CHARS, "{piece} {number}: {masked}");
@@ -451,7 +482,7 @@ impl Dice {
         let id = self.letters(SMALL, 20);
         let prefix =
             self.pick(&["sbp_", "sbp_oauth_", "sb_secret_", "vcp_", "vci_", "vca_", "vcr_", "vck_", "Bearer ", "password=", "DB_PASS=", "Cookie: session="]);
-        match self.roll(26) {
+        match self.roll(34) {
             0 => (format!("eyJ{key}.{key}.{key}"), key),
             1 => (format!("{name}@example.com"), name),
             2 => (format!("https://discord.com/api/webhooks/1/{name}"), name),
@@ -479,6 +510,14 @@ impl Dice {
             }
             18 => (format!("prj_{key}"), key),
             19 => (format!("{}{id}", self.pick(&[" project_ref=", " \"ref\":\"", " Project ", " --project-ref ", " postgres."])), id),
+            20 => (format!("{}{id}", self.pick(&[" tenant_id=", " \"external_id\":\"", " SUPABASE_REF=", " tenant ", " db-"])), id),
+            21 => (format!("set-cookie: a=1; Path=/; HttpOnly, session={name}; Secure"), name),
+            22 => (format!(r#"Cookie: prefs={{"theme":"dark"}}; flag; session={name}"#), name),
+            23 => (format!("PRIVATE_KEY=-----BEGIN PRIVATE KEY----- {key} {name} -----END PRIVATE KEY-----"), name),
+            24 => (format!(" app:{name}<{name}@tcp(db:3306)/main"), name),
+            25 => (format!(" postgres%3A%2F%2Fapp%3A{name}%40db"), name),
+            26 => (format!(" JWT_SECRET: my-{name}-key"), name),
+            27 => (format!(r#"{{"key":"DB_PASSWORD","type":"plain","value":"{name}"}}"#), name),
             _ => (format!("{prefix}{key}"), key),
         }
     }
@@ -736,7 +775,7 @@ fn masks_secrets_behind_less_usual_names() {
         ("비밀번호는 Qw3rty9".into(), "비밀번호는 [토큰]"),
         ("the password is Qw3rty9".into(), "the password is [토큰]"),
         ("Cookie: session=abc123def; theme=dark".into(), "Cookie: [토큰]"),
-        ("Set-Cookie: sid=abc123def; Path=/; HttpOnly; SameSite=Lax -- called outside".into(), "Set-Cookie: [토큰]; HttpOnly; SameSite=Lax -- called outside"),
+        ("Set-Cookie: sid=abc123def; Path=/; HttpOnly; SameSite=Lax -- called outside".into(), "Set-Cookie: [토큰] -- called outside"),
         (r#"{"cookie":"session=abc"}"#.into(), r#"{"cookie":"[토큰]"}"#),
         ("code=ab12cd34".into(), "code=[토큰]"),
         ("password%22%3A%22hunter%22".into(), "password%22%3A%22[토큰]%22"),
@@ -762,8 +801,8 @@ fn masks_secrets_behind_less_usual_names() {
         ("resetPassword: hunter2".into(), "resetPassword: [토큰]"),
         ("command: { name: 'auth', args: [ 'default', 'hunter' ] }".into(), "command: { name: 'auth', args: [토큰] }"),
         (r"_header: 'GET / HTTP/1.1\r\nCookie: a=1111aaaa; b=2222bbbb'".into(), r"_header: 'GET / HTTP/1.1\r\nCookie: [토큰]'"),
-        ("set-cookie: [ 'token=s3; Path=/', 'session=zz11; Path=/' ]".into(), "set-cookie: [ '[토큰]' ]"),
-        ("set-cookie: a=1; Path=/, session=zz11; Path=/; HttpOnly".into(), "set-cookie: [토큰]; HttpOnly"),
+        ("set-cookie: [ 'token=s3; Path=/', 'session=zz11; Path=/' ]".into(), "set-cookie: [토큰]"),
+        ("set-cookie: a=1; Path=/, session=zz11; Path=/; HttpOnly".into(), "set-cookie: [토큰]"),
         ("CREATE ROLE x PASSWORD E'hunter' LOGIN".into(), "CREATE ROLE x PASSWORD E'[토큰]' LOGIN"),
         ("CREATE USER x IDENTIFIED BY 'hunter'".into(), "CREATE USER x IDENTIFIED BY '[토큰]'"),
         ("Authorization: ApiKey 9a8b7c6d5e4f".into(), "Authorization: ApiKey [토큰]"),
@@ -908,4 +947,165 @@ fn numbers_that_are_no_phone_numbers_stay() {
         "mobile: 1250ms mobile: 0.1234 mobile: 120.0.6099.230 mobile: 375x812 isMobile=1 mobile 1250 users",
         "hotel: 12345678 telemetry: 12345678 phone: null",
     ]);
+}
+
+#[test]
+fn hides_every_cookie_of_a_list() {
+    check(&[
+        ("set-cookie: a=1; Path=/; HttpOnly, session=zz11; Path=/ end".into(), "set-cookie: [토큰] end"),
+        ("set-cookie: a=1; Path=/; Secure, session=zz11".into(), "set-cookie: [토큰]"),
+        ("set-cookie: a=1; expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure, b=2; Expires=Wed, 21 Oct 2026 07:28:00 GMT end".into(), "set-cookie: [토큰] end"),
+        ("'set-cookie': [ 'a=1; HttpOnly', 'session=zz11' ]".into(), "'set-cookie': [토큰]"),
+        (r#"Cookie: prefs={"theme":"dark"}; session=abc123def"#.into(), "Cookie: [토큰]"),
+        ("Cookie: a=1; flag; session=abc123def".into(), "Cookie: [토큰]"),
+        ("Cookie: theme=dark mode; session=abc123def".into(), "Cookie: [토큰]"),
+        ("Cookie: theme=dark session=abc123def failed".into(), "Cookie: [토큰] failed"),
+        ("curl -b 'theme=dark; session=abc' https://shop".into(), "curl -b '[토큰]' https://shop"),
+        ("rawHeaders: [ 'Cookie', 'session=abc' ]".into(), "rawHeaders: [ 'Cookie', '[토큰]' ]"),
+        (r#"{"cookies":{"session":"abc"}}"#.into(), r#"{"cookies":[토큰]}"#),
+        (r#"{\"cookies\":{\"session\":\"abc\"},\"n\":1}"#.into(), r#"{\"cookies\":[토큰],\"n\":1}"#),
+        ("{ name: 'cookie', value: 'session=abc' }".into(), "{ name: 'cookie', value: '[토큰]' }"),
+        (r#"{"headers":{"cookie":"a=1; session=abc","host":"shop"}}"#.into(), r#"{"headers":{"cookie":"[토큰]","host":"shop"}}"#),
+        (format!("Cookie: a=1, --project-ref {OTHER_REF} end"), "Cookie: [토큰], --project-ref [프로젝트] end"),
+        ("Cookie: a=1; session=abc Host: shop; q=1".into(), "Cookie: [토큰] Host: shop; q=1"),
+    ]);
+    check_unchanged(&["Cookie: missing", "cookies: 3 of 4 set", "no cookie; try again", "headers: [ 'cookie', 'host' ]"]);
+}
+
+#[test]
+fn hides_a_private_key_behind_a_name() {
+    const LINES: &str = "MIIEabc+/9 Zz01xx== kQ9=";
+    for kind in ["", "RSA ", "OPENSSH "] {
+        for (before, after) in [("PRIVATE_KEY=", ""), ("PRIVATE_KEY=\"", "\""), ("private_key: ", ""), ("secret=", "")] {
+            let whole = format!("{before}-----BEGIN {kind}PRIVATE KEY----- {LINES} -----END {kind}PRIVATE KEY-----{after} end");
+            check(&[(whole, &format!("{before}[토큰]{after} end"))]);
+            check(&[(format!("{before}-----BEGIN {kind}PRIVATE KEY----- {LINES}"), &format!("{before}[토큰]"))]);
+        }
+    }
+    check(&[(format!("-----BEGIN PGP PRIVATE KEY BLOCK----- {LINES} -----END PGP PRIVATE KEY BLOCK----- end"), "[토큰] end")]);
+}
+
+#[test]
+fn hides_a_password_with_odd_signs_in_an_address() {
+    for password in ["Qw3<rty9!", "Qw3>rty9", "Qw3\"!rty9", "Qw3'!rty9", "Qw3`#rty9"] {
+        check(&[(format!("postgres://app:{password}@db/main"), "postgres://[토큰]@db/main"), (format!("postgres://app:{password}"), "postgres://app:[토큰]")]);
+    }
+    check(&[
+        ("postgres%3A%2F%2Fapp%3Ahunter%40db.example.com%2Fmain".into(), "postgres%3A%2F%2F[토큰]%40db.example.com%2Fmain"),
+        ("postgres%253A%252F%252Fapp%253Ahunter%2540db%252Fmain".into(), "postgres%253A%252F%252F[토큰]%2540db%252Fmain"),
+        ("app:hunter@tcp(db:3306)/main".into(), "[토큰]@tcp(db:3306)/main"),
+        ("app:hunter@(db:3306)/main or app:hunter@/main".into(), "[토큰]@(db:3306)/main or [토큰]@/main"),
+        ("dsn 'app:hun@ter@unix(/tmp/mysql.sock)/main'".into(), "dsn '[토큰]@unix(/tmp/mysql.sock)/main'"),
+        (r#"["postgres://app:hunter@db/main","ok"]"#.into(), r#"["postgres://[토큰]@db/main","ok"]"#),
+    ]);
+    check_unchanged(&["https%3A%2F%2Fexample.com%3A3000%2Fhome", "<a>http://localhost:3000</a>"]);
+}
+
+#[test]
+fn hides_one_time_codes_under_their_usual_names() {
+    check(&[
+        ("OTP is 482913".into(), "OTP is [토큰]"),
+        ("OTP 482913".into(), "OTP [토큰]"),
+        ("2FA code: 482913".into(), "2FA code: [토큰]"),
+        ("Use 482913 as your one-time password".into(), "Use [토큰] as your one-time password"),
+        ("OTP code: 482913 sent".into(), "OTP code: [토큰] sent"),
+        (r#"{"verification_code":"482913"}"#.into(), r#"{"verification_code":"[토큰]"}"#),
+        (r#"{"verificationCode":482913}"#.into(), r#"{"verificationCode":[토큰]}"#),
+        (r#"{"otp_code":"482913"}"#.into(), r#"{"otp_code":"[토큰]"}"#),
+        ("482913 is your verification code".into(), "[토큰] is your verification code"),
+        ("482913 is your Shop login code.".into(), "[토큰] is your Shop login code."),
+    ]);
+    check_unchanged(&["OTP expired", "verification_code: expired", "482913 is your order", "OTP is wrong"]);
+}
+
+#[test]
+fn hides_an_unknown_project_behind_other_names() {
+    for before in [
+        "tenant_id=",
+        "tenantId: '",
+        "\"external_id\":\"",
+        "\"identifier\": \"",
+        "\"id\":\"",
+        "SUPABASE_REF=",
+        "SUPABASE_PROJECT_REF=",
+        "supabase_project_id: ",
+        "tenant ",
+        "tenant '",
+        "ref ",
+        "project_ref => ",
+        "project ref ",
+        "project '",
+        "db-",
+    ] {
+        check(&[(format!("{before}{OTHER_REF} not found"), &format!("{before}[프로젝트] not found"))]);
+    }
+    check_unchanged(&["Tenant or user not found", "the tenant internationalizations", "identifier: orders"]);
+}
+
+#[test]
+fn hides_a_secret_made_of_words() {
+    check(&[
+        ("JWT_SECRET: my-super-secret-key".into(), "JWT_SECRET: [토큰]"),
+        ("JWT_SECRET: my_super_secret_key".into(), "JWT_SECRET: [토큰]"),
+        ("x-api-key: my-internal-key".into(), "x-api-key: [토큰]"),
+        ("JWT_SECRET: my-secret-key<failed".into(), "JWT_SECRET: [토큰]"),
+        ("x-api-key: internal".into(), "x-api-key: [토큰]"),
+        ("API_KEY: internal".into(), "API_KEY: [토큰]"),
+        ("api_key: my_internal_key".into(), "api_key: [토큰]"),
+        ("password = correct horse battery".into(), "password = [토큰]"),
+        ("Authorization: my-cron-secret".into(), "Authorization: [토큰]"),
+        ("password: correct horse battery".into(), "password: [토큰]"),
+        ("password: correct horse battery, user: kim".into(), "password: [토큰], user: kim"),
+        ("password: correct horse user=kim".into(), "password: [토큰] user=kim"),
+        ("비번: hunter".into(), "비번: [토큰]"),
+        ("Bearer: abcdefghijkl".into(), "Bearer: [토큰]"),
+        ("Bearer: abc123".into(), "Bearer: [토큰]"),
+        ("Bearer <abc123def>".into(), "Bearer <[토큰]>"),
+        ("Authorization: Bearer <hunter>".into(), "Authorization: Bearer <[토큰]>"),
+    ]);
+    check_unchanged(&[
+        "JWT_SECRET: missing",
+        "SUPABASE_SERVICE_ROLE_KEY: present",
+        "MAX_TOKENS: 4096",
+        "secret: read-only access",
+        "ACCESS_TOKEN: loaded from env",
+        "INVALID_TOKEN: jwt",
+        "token: refresh_token_not_found",
+        "x-api-key: not-found-here",
+        "Authorization: missing-or-invalid-header",
+        "Bearer <token>",
+        "Bearer: missing",
+    ]);
+}
+
+#[test]
+fn hides_secrets_whose_name_stands_in_brackets_or_for_many() {
+    check(&[
+        (r#"{"tokens":["abc"]}"#.into(), r#"{"tokens":[토큰]}"#),
+        (r#"{"passwords":["abc","def"]}"#.into(), r#"{"passwords":[토큰]}"#),
+        ("secrets=hunter".into(), "secrets=[토큰]"),
+        ("user[password]=hunter".into(), "user[password]=[토큰]"),
+        ("user%5Bpassword%5D=hunter".into(), "user%5Bpassword%5D=[토큰]"),
+        ("user['password'] = 'hunter'".into(), "user['password'] = '[토큰]'"),
+        (r#"{"key":"DB_PASSWORD","type":"plain","value":"hunter"}"#.into(), r#"{"key":"DB_PASSWORD","type":"plain","value":"[토큰]"}"#),
+        (r#"{"type":"plain","value":"hunter","key":"DB_PASSWORD"}"#.into(), r#"{"type":"plain","value":"[토큰]","key":"DB_PASSWORD"}"#),
+    ]);
+    // What a language model used up is no secret.
+    check_unchanged(&[
+        r#"{"usage":{"total_tokens":1500,"max_tokens": 4096}}"#,
+        r#"{"tokens":{"input":1500,"output":20}}"#,
+        "max_tokens=4096 tokens: 1500",
+        r#"{"key":"REGION","type":"plain","value":"icn1"}"#,
+        r#"{"passwords":["must match"]}"#,
+    ]);
+}
+
+/// Whoever shows the line has to say that it is not the whole one.
+#[test]
+fn says_when_something_was_left_out() {
+    assert!(!redact("start", Purpose::Store, &[]).is_cut);
+    let endless = "a".repeat(MAX_INPUT + 10);
+    for text in [format!("start {endless}"), format!(" {endless}"), endless.clone(), "가 ".repeat(MAX_CHARS)] {
+        assert!(redact(&text, Purpose::Store, &[]).is_cut);
+    }
 }
