@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Store, StoreError, locked};
+use super::{Store, StoreError, Stored, locked};
 
 /// Set when rows with names of secrets may have been lost. It is never taken back.
 pub(super) const SECRETS_LOST: &str = "records.secrets_lost";
@@ -18,7 +18,8 @@ pub enum SecretRefs {
 
 impl Store {
     pub fn secret_refs(&self) -> Result<SecretRefs, StoreError> {
-        if self.setting::<bool>(SECRETS_LOST)?.unwrap_or(false) {
+        // A mark that can't be understood counts as set: a token too many is harmless, one too few isn't.
+        if !matches!(self.stored(SECRETS_LOST)?, Stored::Never | Stored::Value(false)) {
             return Ok(SecretRefs::NotKnown);
         }
         self.with(|connection| {

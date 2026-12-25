@@ -17,7 +17,7 @@ use super::copy::copy_table;
 use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
 use super::take_in::{Incoming, TakeInError};
-use super::{Store, StoreError, keep_wal, latest_version, locked, migrations};
+use super::{Store, StoreError, is_empty, keep_wal, latest_version, locked, migrations};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
 const CARRIED: [&str; 8] = ["service", "connection", "resource", "channel", "setting", "intent_answer", "rule_off", "finding_ack"];
@@ -211,7 +211,7 @@ impl Fresh {
     }
 }
 
-fn beside(path: &Path, ending: &str) -> PathBuf {
+pub(super) fn beside(path: &Path, ending: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(ending);
     PathBuf::from(name)
@@ -261,8 +261,16 @@ fn open_copy(path: &Path) -> Result<Source, StoreError> {
     Ok(Source { connection: Connection::open(&copy.0)?, _copy: Some(copy) })
 }
 
+/// An empty source for a file of no bytes. SQLite takes that for a sound new database, and deletes a `-wal` beside it.
+fn nothing_left() -> Result<Source, StoreError> {
+    Ok(Source { connection: Connection::open_in_memory()?, _copy: None })
+}
+
 /// Opened for reading only, so that nothing is written into the broken file or its `-wal`. The `-shm` holds no data, only an index that SQLite renews.
 pub(super) fn open_broken(path: &Path) -> Result<Source, StartOverError> {
+    if is_empty(path)? {
+        return Ok(nothing_left()?);
+    }
     let mut source = Source { connection: Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(StoreError::from)?, _copy: None };
     let read_version = |source: &Source| source.connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0));
     let mut version = read_version(&source);
@@ -312,7 +320,7 @@ pub(super) fn move_file(from: &Path, to: &Path) -> Result<(), StoreError> {
     Ok(fs::rename(from, to)?)
 }
 
-fn remove_if_there(file: &Path) -> Result<(), StoreError> {
+pub(super) fn remove_if_there(file: &Path) -> Result<(), StoreError> {
     match fs::remove_file(file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
@@ -326,7 +334,7 @@ fn fill(source: &Connection, target: &Path, aside: &Path, now: i64) -> Result<()
     let transaction = new.transaction()?;
     let tables = CARRIED.iter().map(|table| carry_over(source, &transaction, table)).collect::<Result<Vec<_>, _>>()?;
     let was_lost =
-        transaction.query_row("SELECT count(*) FROM setting WHERE name = ?1 AND value_json = 'true'", [SECRETS_LOST], |row| row.get::<_, i64>(0))? > 0;
+        transaction.query_row("SELECT count(*) FROM setting WHERE name = ?1 AND value_json <> 'false'", [SECRETS_LOST], |row| row.get::<_, i64>(0))? > 0;
     let is_lost = was_lost || tables.iter().any(|kept| !kept.is_complete && NAMES_SECRETS.contains(&kept.table.as_str()));
     let aside = aside.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let report =

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::contracts::ipc::{Locale, Motion, Settings, SettingsChange, Theme};
-use crate::store::{Store, StoreError};
+use crate::store::{Store, StoreError, Stored};
 
 const LOCALE: &str = "locale";
 const THEME: &str = "theme";
@@ -32,6 +32,15 @@ pub fn load(store: &Store, system_locale: Option<&str>) -> Result<Settings, Stor
     })
 }
 
+/// 로그인할 때 켜기를 바라는가. 고른 적이 없으면 바란다. 읽을 수 없는 값이면 껐을 수도 있어 바라지 않는 것으로 본다.
+pub fn wants_autostart(store: &Store) -> Result<bool, StoreError> {
+    Ok(match store.stored(AUTOSTART)? {
+        Stored::Never => true,
+        Stored::Unclear => false,
+        Stored::Value(wanted) => wanted,
+    })
+}
+
 /// 사용자가 바꾼 칸만 적는다.
 pub fn save(store: &Store, change: &SettingsChange) -> Result<(), StoreError> {
     let values: Vec<(&str, Value)> = [
@@ -49,7 +58,9 @@ pub fn save(store: &Store, change: &SettingsChange) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, locale_from, save};
+    use serde_json::json;
+
+    use super::{load, locale_from, save, wants_autostart};
     use crate::contracts::ipc::{Locale, SettingsChange, Theme};
     use crate::store::Store;
     use crate::testing::TempDir;
@@ -75,5 +86,27 @@ mod tests {
         let next = load(&store, Some("en-US")).unwrap();
         assert_eq!(next.theme, Theme::Dark);
         assert_eq!(next.locale, Locale::En, "고르지 않은 언어는 운영체제를 따른다");
+    }
+
+    #[test]
+    fn one_setting_that_cannot_be_understood_leaves_the_others_alone() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        save(&store, &SettingsChange { theme: Some(Theme::Dark), os_notifications: Some(false), ..SettingsChange::default() }).unwrap();
+        store.save_setting("locale", &"a language of a later version").unwrap();
+        let settings = load(&store, Some("ko-KR")).unwrap();
+        assert_eq!((settings.theme, settings.os_notifications, settings.locale), (Theme::Dark, false, Locale::Ko));
+    }
+
+    /// The person may have switched it off.
+    #[test]
+    fn registers_at_login_only_if_the_stored_wish_is_understood() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        assert!(wants_autostart(&store).unwrap(), "never chosen");
+        for (stored, wanted) in [(json!(true), true), (json!(false), false), (json!("off"), false), (json!(0), false), (json!(null), false)] {
+            store.save_setting("autostart", &stored).unwrap();
+            assert_eq!(wants_autostart(&store).unwrap(), wanted, "{stored}");
+        }
     }
 }

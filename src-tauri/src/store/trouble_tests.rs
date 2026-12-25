@@ -878,6 +878,23 @@ fn secrets_stay_unknown_for_good_once_their_rows_were_lost() {
     }
 }
 
+/// Otherwise a cleaning could remove tokens that are still needed.
+#[test]
+fn a_mark_about_lost_secrets_that_cannot_be_understood_counts_as_set() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let store = Store::open(&path).unwrap();
+    assert_ne!(store.secret_refs().unwrap(), SecretRefs::NotKnown);
+    for odd in [json!("yes"), json!(1), json!(null)] {
+        store.save_setting(super::removal::SECRETS_LOST, &odd).unwrap();
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{odd}");
+    }
+    drop(store);
+    damage(&path, "metric_point");
+    let (store, _) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "also after starting over");
+}
+
 #[test]
 fn a_file_that_is_no_database_goes_aside_with_everything_beside_it() {
     let dir = TempDir::new();

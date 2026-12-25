@@ -37,6 +37,11 @@ impl AppState {
         settings::load(&*self.store()?, system_locale().as_deref())
     }
 
+    /// 저장된 뜻을 읽지 못했으면 껐을 수도 있어 거짓이다.
+    pub fn wants_autostart(&self) -> bool {
+        self.store().and_then(|store| settings::wants_autostart(&store)).unwrap_or(false)
+    }
+
     /// 저장소를 열 수 없어도 트레이와 창은 떠야 한다.
     pub fn settings_or_default(&self) -> Settings {
         self.settings().unwrap_or_else(|_| settings::defaults(system_locale().as_deref()))

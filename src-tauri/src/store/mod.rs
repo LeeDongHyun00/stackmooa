@@ -30,6 +30,7 @@ pub use full::GivenUp;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
 pub use removal::SecretRefs;
 pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
+pub use settings::Stored;
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
@@ -142,6 +143,7 @@ impl Store {
         fs::create_dir_all(&folder)?;
         rescue::finish(path)?;
         let told = |error| tell_full(error, || is_full(&folder));
+        create_if_missing(path, migrations).map_err(told)?;
         let connection = connect(path, migrations).map_err(told)?;
         let reader = open_reader(path).map_err(told)?;
         Ok(Self {
@@ -194,6 +196,27 @@ fn is_full(folder: &Path) -> bool {
     // 지우지 못해도 다음에 같은 이름으로 덮어쓴다.
     let _ = fs::remove_file(&probe);
     written.is_err_and(|error| error.kind() == ErrorKind::StorageFull)
+}
+
+/// 새 파일은 다른 이름으로 다 만든 다음에 옮긴다. 만들다 죽어도 빈 파일이 남지 않아, 0바이트인 파일은 언제나 깨진 것이다.
+fn create_if_missing(path: &Path, migrations: &Migrations<'_>) -> Result<(), StoreError> {
+    if path.try_exists()? {
+        return if is_empty(path)? { Err(StoreError::Corrupt("the file is empty".to_owned())) } else { Ok(()) };
+    }
+    let unfinished = rescue::beside(path, ".new");
+    let remove = |file: &Path| ["-wal", "-journal", "-shm", ""].iter().try_for_each(|part| rescue::remove_if_there(&rescue::beside(file, part)));
+    remove(&unfinished)?;
+    let mut new = Connection::open(&unfinished)?;
+    migrations.to_latest(&mut new)?;
+    new.close().map_err(|(_, error)| error)?;
+    // 사라진 파일이 남긴 WAL을 SQLite가 새 파일에 섞지 못하게 한다. 파일 없이는 읽을 수도 없다.
+    remove(path)?;
+    rescue::move_file(&unfinished, path)
+}
+
+fn is_empty(path: &Path) -> Result<bool, StoreError> {
+    let file = fs::metadata(path)?;
+    Ok(file.is_file() && file.len() == 0)
 }
 
 fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, StoreError> {
