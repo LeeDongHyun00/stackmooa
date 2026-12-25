@@ -444,7 +444,9 @@ fn every_status_has_its_reason() {
     let (supabase, vercel) = ("supabase.projects", "vercel.projects");
     assert_eq!(reason(supabase, 401, ""), StatusReason::TokenInvalid);
     assert_eq!(reason(supabase, 402, ""), StatusReason::QuotaExceeded);
-    assert_eq!(reason(supabase, 403, ""), StatusReason::MissingPermission);
+    for body in [r#"{"message":"Forbidden"}"#, r#"{"error":{"message":"no"}}"#, r#"{"missing_permissions":["a"]}"#] {
+        assert_eq!(reason(supabase, 403, body), StatusReason::MissingPermission, "{body}");
+    }
     assert_eq!(reason(supabase, 429, ""), StatusReason::RateLimited);
     // Not in the file
     assert!(!collector(supabase).on_status.unwrap().contains_key("404"));
@@ -454,18 +456,20 @@ fn every_status_has_its_reason() {
     assert_eq!(reason(supabase, 304, ""), StatusReason::ProviderError);
     // onBody comes before onStatus, and only when the field is really true.
     assert_eq!(reason(vercel, 403, r#"{"error":{"invalidToken":true}}"#), StatusReason::TokenInvalid);
-    for body in [r#"{"error":{"invalidToken":false}}"#, r#"{"error":{"invalidToken":"true"}}"#, r#"{"invalidToken":true}"#, ""] {
+    for body in [r#"{"error":{"invalidToken":false}}"#, r#"{"error":{"invalidToken":"true"}}"#, r#"{"invalidToken":true,"message":"no"}"#] {
         assert_eq!(reason(vercel, 403, body), StatusReason::MissingPermission, "{body}");
     }
 }
 
-/// A new token would change nothing there: something in front of the API refused the request.
+/// Something on the way refused the request. Neither a new token nor the provider would change that.
 #[test]
-fn a_403_that_is_not_from_the_api_blames_no_permission() {
+fn a_403_that_is_not_from_the_api_blames_neither_the_token_nor_the_provider() {
     for id in ["supabase.projects", "supabase.organization", "vercel.projects"] {
-        for body in ["<!DOCTYPE html><title>Attention Required!</title>", "Forbidden", "\"Forbidden\"", "[]", "{\"cut"] {
+        let pages = ["<!DOCTYPE html><title>Attention Required!</title>", "Forbidden", ""];
+        let foreign = ["\"Forbidden\"", "[]", "{}", "{\"cut", r#"{"blocked":true}"#, r#"{"error":true,"message":null}"#, r#"{"invalidToken":true}"#];
+        for body in pages.into_iter().chain(foreign) {
             let failed = Setup::online(&Server::answering(403, body)).fail(&collector(id));
-            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(403), 1), "{id}: {body}");
+            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::FormatChanged, Some(403), 1), "{id}: {body}");
             assert!(failed.missing_permissions.is_empty());
         }
     }
@@ -567,8 +571,8 @@ fn an_error_keeps_its_status_when_its_body_cannot_be_read() {
     for (number, answer) in answers.into_iter().enumerate() {
         let server = Server::start(move |_, _| answer());
         let failed = Setup::online(&server).fail(&Collector { timeout_sec: 1, ..collector("vercel.projects") });
-        // Who wrote it can't be known, so it says nothing about the permissions.
-        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(403), 1), "{number}");
+        // Who wrote it can't be known, so it blames nobody.
+        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::FormatChanged, Some(403), 1), "{number}");
         assert_eq!(server.count(), 1);
     }
 }

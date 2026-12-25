@@ -28,17 +28,20 @@ pub fn reason(collector: &Collector, status: u16, body: Option<&[u8]>, with_toke
         return StatusReason::TokenInvalid;
     }
     if status == 403 && !is_from_api(body) {
-        return StatusReason::ProviderError;
+        return StatusReason::FormatChanged;
     }
     let listed = || collector.on_status.as_ref().and_then(|table| table.get(&status.to_string()).copied());
     let unlisted = if with_token && status == 404 { StatusReason::MissingPermission } else { StatusReason::ProviderError };
     body.and_then(|body| from_body(collector, status, body)).or_else(listed).unwrap_or(unlisted)
 }
 
-/// Something in front of the API can refuse too, a firewall for example, and answers with a page of its own. A new token would
-/// change nothing there. Both APIs answer with an object. An empty body says nothing against them.
+/// Something on the way can refuse too, a firewall for example, and answers in its own words. That says nothing about the
+/// token and nothing about the provider. Supabase writes `message` or `missing_permissions`, both write an object `error`.
 fn is_from_api(body: Option<&[u8]>) -> bool {
-    body.is_some_and(|body| body.is_empty() || serde_json::from_slice::<serde_json::Map<String, Value>>(body).is_ok())
+    let Some(body) = body.and_then(|body| serde_json::from_slice::<Value>(body).ok()) else { return false };
+    body.get("message").is_some_and(Value::is_string)
+        || body.get("error").is_some_and(Value::is_object)
+        || body.get("missing_permissions").is_some_and(Value::is_array)
 }
 
 /// What `onBody` of the file says about this answer. A success can hold a refusal too.
