@@ -220,8 +220,8 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":717}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1094}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":184},"failed":{"type":"count","value":8}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":238}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.23}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":238}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.23}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [],
@@ -355,8 +355,8 @@
         {"target":"functions@r1","health":"info","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.failed","params":{"count":{"type":"count","value":717},"failed":{"type":"count","value":4}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1091}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":185},"failed":{"type":"count","value":9}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":237}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":237}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [],
@@ -491,8 +491,8 @@
         {"target":"functions@r1","health":"warning","verdict":"firing","reason":null,"confidence":"confirmed","summary":{"key":"rule.ap-4.timeouts.title"},"findingIds":["ap-4.timeouts|functions@r1"]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.refused","params":{"count":{"type":"count","value":1113},"refused":{"type":"count","value":3}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":184},"failed":{"type":"count","value":10}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
       ],
       "findings": [
         {"id":"ap-4.timeouts|functions@r1","ruleId":"ap-4.timeouts","source":"AP-4","nature":"incident","severity":"warning","peakSeverity":"warning","confidence":"confirmed","status":"open","targets":["functions@r1"],"title":{"key":"rule.ap-4.timeouts.title"},"recovery":null,"impact":{"key":"rule.ap-4.timeouts.impact"},"evidence":[{"label":{"key":"evidence.timeouts"},"value":{"type":"count","value":13},"windowSec":600,"metric":"http.timeouts","target":"functions@r1"}],"docs":[{"labelKey":"doc.vercel_timeout","url":"https://vercel.com/docs/errors/function_invocation_timeout"}],"question":null,"relatedEventIds":[],"startedAt":"2026-12-16T10:05:00Z","updatedAt":"2026-12-16T10:09:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
@@ -631,7 +631,7 @@
         {"target":"functions@r1","health":"warning","verdict":"firing","reason":null,"confidence":"confirmed","summary":{"key":"rule.ap-4.timeouts.title"},"findingIds":["pc-5.duplicate-requests|database@r2","ap-4.timeouts|functions@r1"]},
         {"target":"data_api@r2","health":"warning","verdict":"firing","reason":null,"confidence":"suspected","summary":{"key":"rule.pc-5.duplicate-requests.title"},"findingIds":["pc-5.duplicate-requests|database@r2"]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":185},"failed":{"type":"count","value":11}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":247}}},"findingIds":[]},
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":247}}},"findingIds":[]},
         {"target":"database@r2","health":"warning","verdict":"firing","reason":null,"confidence":"suspected","summary":{"key":"rule.pc-5.duplicate-requests.title"},"findingIds":["pc-5.duplicate-requests|database@r2"]}
       ],
       "findings": [
@@ -778,8 +778,8 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests_failed","params":{"count":{"type":"count","value":746},"failed":{"type":"count","value":11}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.refused","params":{"count":{"type":"count","value":1103},"refused":{"type":"count","value":8}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":178},"failed":{"type":"count","value":11}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":250}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.229}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":250}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.229}}},"findingIds":[]}
       ],
       "findings": [
         {"id":"pc-5.duplicate-requests|database@r2","ruleId":"pc-5.duplicate-requests","source":"PC-5","nature":"incident","severity":"warning","peakSeverity":"warning","confidence":"suspected","status":"resolved","targets":["functions@r1","data_api@r2","database@r2"],"title":{"key":"rule.pc-5.duplicate-requests.title"},"recovery":{"key":"rule.pc-5.duplicate-requests.resolved"},"impact":{"key":"rule.pc-5.duplicate-requests.impact"},"evidence":[{"label":{"key":"evidence.duplicates"},"value":{"type":"count","value":9},"windowSec":600,"compare":{"label":{"key":"evidence.previous_ten"},"value":{"type":"count","value":0},"windowSec":600},"metric":"db.errors","target":"database@r2"},{"label":{"key":"evidence.repeats"},"value":{"type":"count","value":7},"windowSec":600,"metric":"repeat.same_posts","target":"data_api@r2"},{"label":{"key":"evidence.retries"},"value":{"type":"count","value":10},"windowSec":600,"metric":"repeat.after_timeout","target":"functions@r1"}],"docs":[{"labelKey":"doc.pg_codes","url":"https://www.postgresql.org/docs/current/errcodes-appendix.html"},{"labelKey":"doc.vercel_timeout","url":"https://vercel.com/docs/errors/function_invocation_timeout"}],"question":null,"relatedEventIds":[],"startedAt":"2026-12-16T10:11:00Z","updatedAt":"2026-12-16T10:58:00Z","resolvedAt":"2026-12-16T10:58:00Z","foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0},

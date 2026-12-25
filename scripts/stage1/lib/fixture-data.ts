@@ -74,7 +74,7 @@ function fromSupabase({ edgeFunctions, edgeRequests = 0, calls, logs = true }: N
       : fromUsage("supabase.usage_recent", { group, asOf: now, span: minutes, rows: perMinute, healthChecks: [], complete: true })),
     ...(edgeFunctions === "yes" ? fromFunctionStats(group, now, span, [{ requests: flat(edgeRequests), serverErrors: flat(0), clientErrors: flat(0), averageMs: flat(210) }]) : []),
     fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", now),
-    ...[SUPABASE, NODE.api, NODE.auth, NODE.storage, NODE.database].map((target) => series("service.healthy", target, now, 1, "gauge")).filter((one) => one.target !== SUPABASE),
+    ...[NODE.api, NODE.auth, NODE.storage, NODE.database, ...(calls.some((one) => one.to === "supabase.realtime") ? [NODE.realtime] : [])].map((target) => series("service.healthy", target, now, 1, "gauge")),
     series("disk.used_ratio", NODE.database, now, 0.19, "gauge"), series("db.connection_ratio", NODE.database, now, 0.2, "gauge"), series("host.cpu_ratio", NODE.database, now, 0.1, "gauge"),
     series("host.memory_free_ratio", NODE.database, now, 0.5, "gauge"), series("host.io_busy_ratio", NODE.database, now, 0.05, "gauge"), series("db.errors", NODE.database, now, 0, "count"),
   ];

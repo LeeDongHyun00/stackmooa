@@ -614,7 +614,7 @@ test("a failure that can be seen is told before a place nobody could find out ab
 
 test("a new place says today when its first request came, and only today", () => {
   const first = logs(T + 120, [["browser", "supabase.realtime"]]);
-  const world = addItems(worldOf(healthy), [first, ...http(REALTIME, 0, 60, traffic(60))]);
+  const world = addItems(worldOf(healthy), [first, ...http(REALTIME, 0, 60, traffic(60)), count("service.healthy", REALTIME, 0, Array.from({ length: 60 }, () => 1))]);
   const summary = (dayStart?: number) => homeOf(world, dayStart).states.find((state) => state.target === REALTIME)!.summary;
   assert.deepEqual(summary(T - 3600), { key: "summary.first_request", params: { time: { type: "time", value: at(T + 60) } } });
   assert.equal(summary(T + 1800).key, "summary.few");

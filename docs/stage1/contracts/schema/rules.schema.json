@@ -366,8 +366,12 @@
           "type": "array"
         },
         "decides": {
-          "description": "이 규칙이 \"이상 없음\"이라고 해야 그 대상에 \"문제 없어요\"를 붙일 수 있다.",
-          "type": "boolean"
+          "description": "이 종류의 대상은 이 규칙이 \"이상 없음\"이라고 해야 \"문제 없어요\"를 붙일 수 있다. scope의 일부일 수 있고, 한 종류를 정하는 규칙은 하나뿐이다.",
+          "items": {
+            "$ref": "ingest.schema.json#/$defs/NodeKind"
+          },
+          "minItems": 1,
+          "type": "array"
         },
         "docs": {
           "items": {

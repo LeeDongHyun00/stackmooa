@@ -94,7 +94,7 @@
         {"target":"client","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.client"},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":660}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":180}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [],

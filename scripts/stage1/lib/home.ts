@@ -10,7 +10,7 @@ import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./e
 import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, partlyUnread } from "./unread.ts";
-import { isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
+import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
 import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
@@ -78,14 +78,14 @@ function ofLastHour(input: HomeInput, target: string, message: Message): Message
 }
 
 /** "문제 없어요"는 판단을 마쳤고(clear), 눈에 보이는 실패도 없을 때만 붙인다. */
-function requestSummary(input: HomeInput, target: string, judged: Judged): Message {
+function requestSummary(input: HomeInput, { id: target, kind }: FlowNode, judged: Judged): Message {
   if (judged.reason === "requests_stopped") return { key: "summary.stopped" };
   if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
   const hour = seen(input, target, HOUR);
   const { requests, serverErrors: failed, clientErrors, failedSignIns } = hour;
   const trouble = troubleOf(input, target);
   if (trouble) return ofLastHour(input, target, troubleSummary(trouble, hour));
-  const first = judged.verdict === "clear" ? null : firstRequest(input, target);
+  const first = judged.verdict === "clear" && isJudgedByRequests(input, kind) ? null : firstRequest(input, target);
   if (first) return first;
   if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
   if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
@@ -110,7 +110,7 @@ function summaryOf(input: HomeInput, node: FlowNode, judged: Judged): Message {
   if (node.presence === "unknown") return PLACE_UNKNOWN;
   if (node.kind === "client") return { key: "summary.client" };
   if (node.kind === "supabase.database") return databaseSummary(input, node.id, judged);
-  if (node.kind !== "vercel.site") return requestSummary(input, node.id, judged);
+  if (node.kind !== "vercel.site") return requestSummary(input, node, judged);
   if (isOffline(input)) return UNREAD;
   const trouble = probeTrouble(input, node.id);
   if (trouble) return { key: `summary.${trouble}_failing` };
@@ -237,7 +237,8 @@ function fewFailingHeadline(input: HomeInput, states: TargetState[]): Headline |
 /** 요청이 적어 판단한 곳이 하나도 없다. 보이는 실패나 열린 문제가 없을 때만 부른다. */
 function fewHeadline(input: HomeInput, states: TargetState[]): Headline | null {
   const kindOf = (target: string) => input.world.topology.nodes.find((one) => one.id === target)?.kind;
-  const isJudged = states.some((state) => state.verdict === "clear" && kindOf(state.target) !== undefined && kindOf(state.target) !== "vercel.site");
+  // That the site opens and that the database answers does not tell whether requests succeed.
+  const isJudged = states.some((state) => state.verdict === "clear" && isJudgedByRequests(input, kindOf(state.target) ?? ""));
   if (!fewOf(input, states).length || isJudged) return null;
   // 사이트가 열리는 것은 알고 있다. 아는 것을 먼저 말하고, 모르는 것은 모른다고 덧붙인다.
   return isSiteOpen(input) ? unsureHeadline("headline.site_only", { key: "headline.few_requests_rest" }) : unsureHeadline("headline.undecided", { key: "headline.few_requests" });
@@ -262,7 +263,7 @@ function answeredPlaces(input: HomeInput, open: Finding[]): Set<string> {
     const mine = input.rules.find((rule) => rule.id === finding.ruleId);
     if (!mine || !speaksOfFailure(input.rules, finding)) return [];
     const covers = mine.covers ?? [];
-    const kinds = input.rules.filter((rule) => rule.decides && covers.includes(rule.id)).flatMap((rule) => rule.scope.kinds as string[]);
+    const kinds = input.rules.filter((rule) => rule.decides && covers.includes(rule.id)).flatMap((rule) => rule.decides as string[]);
     return [self, ...input.world.topology.nodes.filter((one) => one.groupId === self && kinds.includes(one.kind)).map((one) => one.id)];
   }));
 }

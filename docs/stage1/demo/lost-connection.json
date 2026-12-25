@@ -220,8 +220,8 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":717}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1089}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":174},"failed":{"type":"count","value":12}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":239}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":239}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [],
@@ -598,8 +598,8 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests_part","params":{"duration":{"type":"duration","value":2940},"count":{"type":"count","value":604}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1086}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":177},"failed":{"type":"count","value":14}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.219}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [

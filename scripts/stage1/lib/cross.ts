@@ -218,9 +218,11 @@ export function checkRules(design: Design): string[] {
   const { metrics, facts, objectSets } = design.vocabulary;
   const read = new Set(design.rules.flatMap((rule) => Object.values(rule.values).flatMap(sourceNames)));
   const unused = [...metrics, ...facts, ...objectSets].filter((one) => one.uses.includes("rule") && !read.has(one.name));
-  return [...repeated(ids, "규칙"), ...unused.map((one) => `vocabulary ${one.name}: uses에 rule이 있지만 읽는 규칙이 없다`)].concat(design.rules.flatMap((rule) => [
+  const decided = design.rules.flatMap((rule) => rule.decides ?? []);
+  return [...repeated(ids, "규칙"), ...repeated(decided, "decides"), ...unused.map((one) => `vocabulary ${one.name}: uses에 rule이 있지만 읽는 규칙이 없다`)].concat(design.rules.flatMap((rule) => [
     ...Object.entries(rule.values).flatMap(([name, def]) => checkSource(rule, name, def, design)),
     ...checkReferences(rule), ...checkWindows(rule), ...checkLastReads(rule, design), ...checkRuleTexts(rule, design),
+    ...(rule.decides ?? []).filter((kind) => !rule.scope.kinds.includes(kind)).map((kind) => `rules ${rule.id}: decides에 보지 않는 종류 ${kind}`),
     ...(rule.covers ?? []).filter((id) => !ids.includes(id)).map((id) => `rules ${rule.id}: covers에 없는 규칙 ${id}`),
     ...(typeof rule.source === "string" ? [] : rule.scope.kinds.filter((kind) => !(rule.source as Record<string, string>)[kind]).map((kind) => `rules ${rule.id}: ${kind}의 source가 없다`)),
   ]));

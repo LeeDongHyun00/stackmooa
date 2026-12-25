@@ -113,7 +113,7 @@
       ],
       "holdWhen": { "all": [{"value": "errorsTen", "gte": 1}, {"any": [{"value": "ratio", "gte": 0.05}, {"value": "ratioTen", "gte": 0.1}]}] },
       "recoveredBySuccess": true,
-      "decides": true,
+      "decides": ["vercel.functions", "supabase.data_api", "supabase.auth", "supabase.edge_functions"],
       "worseBy": "ratioLong",
       "recoverSec": 1800,
       "title": { "key": "rule.a-10.failing-now.title", "params": {"node": {"type": "node", "value": "$self"}} },

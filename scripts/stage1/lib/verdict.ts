@@ -34,12 +34,13 @@ export function troubleOf(input: VerdictInput, target: string): Trouble | null {
 }
 
 /** 실패는 뚜렷한데 그것을 판단할 규칙이 아직 없는가(3-1, 3-2, 3-3). */
-function hasUnruledFailure(input: VerdictInput, target: string, kind: string, hasDecider: boolean): boolean {
+function hasUnruledFailure(input: VerdictInput, target: string, kind: string): boolean {
   if (kind === "supabase.database") return hasDatabaseErrors(input, target);
   if (allRejected(seen(input, target, HOUR))) return true;
+  const isCounted = isJudgedByRequests(input, kind);
   return [RECENT_SEC, HOUR].some((windowSec) => {
     const { requests, serverErrors, clientErrors } = seen(input, target, windowSec);
-    return (clientErrors >= 5 && share(clientErrors, requests) >= 0.5) || (!hasDecider && serverErrors >= 5 && share(serverErrors, requests) >= 0.05);
+    return (clientErrors >= 5 && share(clientErrors, requests) >= 0.5) || (!isCounted && serverErrors >= 5 && share(serverErrors, requests) >= 0.05);
   });
 }
 
@@ -104,7 +105,16 @@ export function whyUnknownPlace(input: VerdictInput, target: string, kind: strin
 }
 
 const rulesFor = (input: VerdictInput, kind: string): Rule[] => input.rules.filter((rule) => (rule.scope.kinds as string[]).includes(kind));
-export const hasDecider = (input: VerdictInput, kind: string): boolean => rulesFor(input, kind).some((rule) => rule.decides);
+const deciderOf = (input: EngineInput, kind: string): Rule | undefined => input.rules.find((rule) => (rule.decides as string[] | undefined)?.includes(kind));
+export const readsRequests = (rule: Rule): boolean => Object.values(rule.values).some((value) => "metric" in value && value.metric === "http.requests");
+/**
+ * Does the rule that decides about this kind count its requests? A health check only tells that the place answers:
+ * it explains no failed request, and it does not tell that people get what they ask for.
+ */
+export const isJudgedByRequests = (input: EngineInput, kind: string): boolean => {
+  const decider = deciderOf(input, kind);
+  return decider !== undefined && readsRequests(decider);
+};
 
 /** 열린 문제가 없을 때의 판단. 앞의 것이 하나라도 걸리면 clear가 아니다. */
 export function judgeTarget(input: VerdictInput, state: EngineState, target: string, kind: string): Judged {
@@ -112,12 +122,12 @@ export function judgeTarget(input: VerdictInput, state: EngineState, target: str
   if (isUnknownPlace(input, target)) return { verdict: "unavailable", reason: whyUnknownPlace(input, target, kind) };
   if (unread) return { verdict: "unavailable", reason: unread };
   if (kind === "client") return { verdict: "not_applicable", reason: "no_rule" };
-  const deciders = rulesFor(input, kind).filter((rule) => rule.decides);
-  if (hasUnruledFailure(input, target, kind, deciders.length > 0)) return { verdict: "unavailable", reason: "no_rule" };
+  if (hasUnruledFailure(input, target, kind)) return { verdict: "unavailable", reason: "no_rule" };
   if (hasStopped(input, target)) return { verdict: "unavailable", reason: "requests_stopped" };
   if (rulesFor(input, kind).some((rule) => isOff(input, rule))) return { verdict: "not_applicable", reason: "rule_off" };
-  if (!deciders.length) return { verdict: "not_applicable", reason: "no_rule" };
-  const entry = state[`${deciders[0]!.id}|${target}`];
+  const decider = deciderOf(input, kind);
+  if (!decider) return { verdict: "not_applicable", reason: "no_rule" };
+  const entry = state[`${decider.id}|${target}`];
   if (!entry) return { verdict: "unavailable", reason: "not_checked_yet" };
   // firing인데 화면에 문제가 없으면 다른 문제가 덮은 것이다. 이때도 "이상 없음"이라고 하지 않는다.
   return { verdict: entry.verdict, reason: entry.reason };

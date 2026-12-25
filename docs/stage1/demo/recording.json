@@ -221,8 +221,8 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":735}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1075}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":181},"failed":{"type":"count","value":10}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":241}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.23}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":241}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.23}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [],
@@ -357,8 +357,8 @@
         {"target":"functions@r1","health":"info","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.failed","params":{"count":{"type":"count","value":734},"failed":{"type":"count","value":4}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1074}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":180},"failed":{"type":"count","value":10}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.222}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":240}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.222}}},"findingIds":[]}
       ],
       "findings": [],
       "timeline": [
@@ -494,8 +494,8 @@
         {"target":"functions@r1","health":"critical","verdict":"firing","reason":null,"confidence":"suspected","summary":{"key":"rule.pc-7.deploy-regression.title"},"findingIds":["pc-7.deploy-regression|functions@r1"]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1060}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":179},"failed":{"type":"count","value":10}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":239}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.223}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":239}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.223}}},"findingIds":[]}
       ],
       "findings": [
         {"id":"pc-7.deploy-regression|functions@r1","ruleId":"pc-7.deploy-regression","source":"PC-7","nature":"incident","severity":"critical","peakSeverity":"critical","confidence":"suspected","status":"open","targets":["functions@r1"],"title":{"key":"rule.pc-7.deploy-regression.title"},"recovery":null,"impact":{"key":"rule.pc-7.deploy-regression.impact","params":{"node":{"type":"node","value":"functions@r1"}}},"evidence":[{"label":{"key":"evidence.error_ratio"},"value":{"type":"percent","value":0.234375},"windowSec":600,"compare":{"label":{"key":"evidence.before_deploy"},"value":{"type":"percent","value":0},"windowSec":3600}},{"label":{"key":"evidence.errors"},"value":{"type":"count","value":30},"windowSec":600,"metric":"http.server_errors","target":"functions@r1"},{"label":{"key":"evidence.requests"},"value":{"type":"count","value":128},"windowSec":600,"metric":"http.requests","target":"functions@r1"}],"docs":[{"labelKey":"doc.vercel_deploy","url":"https://vercel.com/docs/deployments"},{"labelKey":"doc.vercel_logs","url":"https://vercel.com/docs/logs/runtime"}],"question":null,"relatedEventIds":["deployment.live:demo-102@1797314400"],"startedAt":"2026-12-15T06:03:00Z","updatedAt":"2026-12-15T06:11:00Z","resolvedAt":null,"foldedAt":null,"acknowledgedAt":null,"unconfirmedSince":null,"reopened":0}
