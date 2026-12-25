@@ -490,7 +490,7 @@
           "$ref": "common.schema.json#/$defs/Severity"
         },
         "sourceId": {
-          "description": "출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다.",
+          "description": "출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다. 표에는 event.source_id로 남는다.",
           "type": "string"
         },
         "target": {

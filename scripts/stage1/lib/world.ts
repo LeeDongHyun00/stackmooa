@@ -257,12 +257,13 @@ export function readMetric(world: World, vocabulary: Vocabulary, query: MetricQu
   if (now - newest.to > Math.max(STALE_FLOOR_SEC, STALE_STEPS * newest.step)) return undefined;
 
   const { from, to } = rangeOf(span, newest.to);
-  if (to - from < newest.step) return count ? 0 : undefined;
+  // Not one whole cell fits in: nobody read this span, so nobody knows that nothing came.
+  if (to - from < newest.step) return undefined;
   const inside = (all: Cell[]) => all.slice(countUntil(all, from), countUntil(all, to)).filter((cell) => cell.from >= from);
   const covered = inside(known).reduce((total, cell) => total + cell.step, 0);
   // 나누는 시각은 칸의 가운데일 수 있다. 걸친 칸은 어느 쪽에도 넣지 않으므로 한 칸만큼 봐준다.
   const spare = span.split ? newest.step : 0;
-  if (covered + spare < (to - from) * minKnown) return undefined;
+  if (covered === 0 || covered + spare < (to - from) * minKnown) return undefined;
   const chosen = inside(query.dims && count ? partCells(world, vocabulary, query) : known);
   return chosen.length ? aggregate(chosen, agg) : 0;
 }

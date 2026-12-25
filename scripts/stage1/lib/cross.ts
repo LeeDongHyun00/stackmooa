@@ -5,6 +5,7 @@ import {
 } from "../../../docs/stage1/contracts/common.ts";
 import { GLOBAL_COMMANDS } from "../../../docs/stage1/contracts/ipc.ts";
 import type { Collector } from "../../../docs/stage1/contracts/collectors.ts";
+import type { Budgets } from "../../../docs/stage1/contracts/registry.ts";
 import { EVENT_KINDS, NODE_KINDS } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Condition, MessageDef, ParamDef, Rule, TargetKind, TargetRef, ValueDef } from "../../../docs/stage1/contracts/rules.ts";
 import { ANSWERS, HEALTHS } from "../../../docs/stage1/contracts/screen.ts";
@@ -64,6 +65,26 @@ function outputNames(collector: Collector): string[] {
   return [...metrics, ...facts, ...events, ...objects];
 }
 
+/** Asked with a token, these can answer 404: the project is gone, or the token may not see it. */
+const checkNotFound = ({ id, auth, onStatus }: Collector): string[] =>
+  auth === "none" || onStatus?.["404"] ? [] : [`collectors ${id}: 404의 뜻이 onStatus에 없다`];
+
+/** One of the two places a minute belongs to the look whether the internet works. */
+const CONTROL = { id: "probe.control", budget: "status_pages", places: 1 };
+
+/** How often this route may be asked in one minute, with what its share may borrow from the look back in time. */
+export function placesFor({ id, budget: name, schedule }: Collector, budgets: Budgets): number {
+  const budget = budgets.budgets.find((one) => one.name === name);
+  if (!budget) return 0;
+  if (name === CONTROL.budget) return id === CONTROL.id ? CONTROL.places : budget.capPerMin - CONTROL.places;
+  if (!budget.shares) return budget.capPerMin;
+  const { pulse = 0, detail = 0, demand = 0, backfill = 0 } = budget.shares;
+  return schedule.phase === "demand" ? demand : Math.min(pulse, detail) + backfill;
+}
+
+const checkTries = (collector: Collector, budgets: Budgets): string[] =>
+  collector.tries <= placesFor(collector, budgets) ? [] : [`collectors ${collector.id}: 한 번 읽는 데 ${collector.tries}번 묻는데 1분에 ${placesFor(collector, budgets)}번만 물을 수 있다`];
+
 function checkRequest(collector: Collector): string[] {
   const { request, auth, id } = collector;
   const errors = HOST_AUTH[request.host] === auth ? [] : [`collectors ${id}: ${request.host}에는 ${auth} 토큰을 보낼 수 없다`];
@@ -94,7 +115,7 @@ export function checkCollectors({ collectors, vocabulary, budgets }: Design): st
   errors.push(...collectors.flatMap(({ id, schedule }) => (schedule.soonerWhen && !metrics.some((one) => one.name === schedule.soonerWhen!.metric) ? [`collectors ${id}: 등록되지 않은 이름 ${schedule.soonerWhen.metric}`] : [])));
   errors.push(...names.filter((name) => !produced.has(name) && !MADE_BY_APP.includes(name)).map((name) => `vocabulary ${name}: 만들어 내는 수집 정의가 없다`));
   errors.push(...EVENT_KINDS.filter((kind) => !produced.has(kind) && ![...MADE_BY_APP, ...RESERVED_EVENTS].includes(kind)).map((kind) => `event ${kind}: 만들어 내는 수집 정의가 없다`));
-  errors.push(...collectors.flatMap((one) => checkInterval(one)));
+  errors.push(...collectors.flatMap((one) => [...checkInterval(one), ...checkNotFound(one), ...checkTries(one, budgets)]));
   return errors.concat(budgets.budgets.flatMap((budget) => {
     const mine = collectors.filter((one) => one.budget === budget.name);
     if (!mine.length) return [`budgets ${budget.name}: 쓰는 수집 정의가 없다`];

@@ -67,11 +67,11 @@ export type Nature = (typeof NATURES)[number];
  */
 export const STATUS_REASONS = [
   "missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error",
-  "timeout", "network_down", "format_changed", "app_was_off", "pc_sleep", "retention_expired",
-  "stream_gap", "log_line_limit", "no_new_data", "low_traffic", "warming_up", "no_history",
-  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain",
-  "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy",
-  "not_checked_yet",
+  "timeout", "network_down", "format_changed", "blocked_on_the_way", "app_was_off", "pc_sleep",
+  "retention_expired", "stream_gap", "log_line_limit", "no_new_data", "low_traffic", "warming_up",
+  "no_history", "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe",
+  "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown",
+  "no_recent_deploy", "not_checked_yet",
 ] as const;
 export type StatusReason = (typeof STATUS_REASONS)[number];
 

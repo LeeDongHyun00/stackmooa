@@ -289,7 +289,7 @@ pub struct MonitorEvent {
     #[schemars(extend("pattern" = r"^[a-z_.]+:.+$"))]
     pub id: String,
     pub kind: EventKind,
-    /// 출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다.
+    /// 출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다. 표에는 event.source_id로 남는다.
     pub source_id: String,
     pub at: IsoTime,
     /// 끝나지 않았으면 null, 한순간의 일이면 at과 같다.
