@@ -59,7 +59,7 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | Piece | Branch | Builder | Jury | Waits for |
 |---|---|---|---|---|
 | `ci-windows` | `chore/ci-windows` | window | no | |
-| `home-design` | none, it is a drawing: version 2 against version 1 | window | **yes** | |
+| `home-design` | none, it is a drawing: version 3 against version 1 | window | **yes** | |
 | `demo-data` | `feat/demo-data` (PR 3) | window | with `home` | |
 | `map-rules` | `feat/map-rules` (PR 11) | window | with `home` | `demo-data` |
 | `player` | `feat/demo-player` (PR 7) | engine | with `home` | `map-rules` |
@@ -70,6 +70,7 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | `redact` | `feat/redact` (PR 13) | engine | no | |
 | `records` | `feat/local-records` (PR 14) | engine | no | |
 | `records-condensing` | `feat/records-condensing` | engine | no | `redact`, `records`, `map-rules` |
+| `store-leftovers` | `fix/store-leftovers` | engine | no | `records` |
 
 "With `home`": these pieces change words and a bar on the bare screen that `main` shows today. They are merged after tests and code review, and the jury sees everything visible in them as part of `home`. This is the coordinator's exception, and the owner has been told; their verdicts say under "not checked" that no jury has seen what is visible. `home` gets both, jury and code review.
 
@@ -90,7 +91,7 @@ Before anything is built, the verifier writes down what is checked, what the jur
 
 If a fault is missed, the criteria change, not the fault. Then new jurors or reviewers try the missed kinds again with new faults, and one found kind with them. Every try stays on record, also the failed ones. After the third try that did not hold the verifier tells the coordinator, who asks the owner.
 
-Checks and code review release all pieces except `home-design` and `home`; these two also need the jury's trial. The coordinator says when.
+Checks and code review release all pieces except `home-design` and `home`; these two also need the jury's trial. The coordinator says when. If one part of a trial has to wait, the work may begin, but no verdict may rest on a criterion that has not been tried: until then no PASS.
 
 Meanwhile the builders write `pieces/<piece>/promises.md`: what will be true when the piece is done, one line each. The verifier tells them which line cannot be checked, or what is missing. That is no round and has no verdict.
 
@@ -107,7 +108,7 @@ A submission says:
 
 ## 3. Checks again
 
-The verifier takes the submitted commit into a checkout of its own, runs every check again and compares with `main`. Long runs may be started again on GitHub instead, for exactly this commit. Start time and processor share are measured in turn, `main` and the piece, while nothing else is building: the verifier creates the file `.worktrees/quiet`, waits until running builds have ended, measures and deletes the file. While it exists nobody starts a build or a long test run. A file older than 30 minutes was left behind and may be deleted.
+The verifier takes the submitted commit into a checkout of its own, runs every check again and compares with `main`. Long runs may be started again on GitHub instead, for exactly this commit. Start time and processor share are measured in turn, `main` and the piece, while nothing else is building: the verifier creates the file `.worktrees/quiet`, waits until running builds have ended, measures and deletes the file. While it exists nobody starts a build or a long test run. A file older than 30 minutes was left behind and may be deleted. A piece that changes nothing that goes into the program (no code, no text, picture or style of the app, no setting of the build) is not measured; the verdict says so.
 
 If a single check is worse (a failure, a test gone or skipped without a reason, a value beyond its limit in `criteria/checks.md`), or if a must-keep point is a "no", the piece goes back without jury or review. Verdict: **RETURNED**.
 
