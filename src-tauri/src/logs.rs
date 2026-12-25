@@ -221,6 +221,13 @@ mod tests {
         assert!(clean(&"가 ".repeat(5000)).chars().count() <= MAX_LINE);
     }
 
+    /// 보관함에 남았을지 모르는 항목은 짧은 이름으로 적는다. 가려지면 어느 항목인지 알 수 없다.
+    #[test]
+    fn keeps_the_short_name_of_a_vault_entry() {
+        let line = "the entry of a failed save may still be there, ai/0a1b2c3d…: locked";
+        assert_eq!(clean(line), line);
+    }
+
     #[test]
     fn leaves_out_short_tokens_and_whole_queries() {
         let vercel = "aB3".repeat(8);

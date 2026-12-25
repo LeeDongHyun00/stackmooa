@@ -1,6 +1,7 @@
 mod ai;
 mod app;
 mod autostart;
+pub mod budget;
 mod commands;
 pub mod contracts;
 mod demo;
@@ -11,6 +12,7 @@ mod home;
 mod link;
 mod logs;
 mod menu;
+pub mod net;
 mod place;
 pub mod secrets;
 pub mod settings;

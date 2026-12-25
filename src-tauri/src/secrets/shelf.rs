@@ -25,15 +25,15 @@ pub trait Shelf: Send {
 /// Looks after every change whether it stayed, and does it again if not.
 ///
 /// If two programs change different entries at the same moment, Windows reports success to both and forgets one
-/// of the changes: seen in about 1 of 50 changes with four programs writing without a pause. Entries that nobody
-/// changes are safe.
+/// of the changes: seen in about 1 of 50 changes with four programs writing without a pause. A change
+/// that is lost later than after `pause` isn't noticed.
 pub struct Sure<S> {
     pub shelf: S,
     /// A change can still be lost while another program finishes its own.
     pub pause: Duration,
 }
 
-const PAUSE: Duration = Duration::from_millis(150);
+pub const PAUSE: Duration = Duration::from_millis(150);
 const TRIES: usize = 5;
 
 impl<S: Shelf> Sure<S> {
@@ -63,7 +63,11 @@ impl<S: Shelf> Sure<S> {
 
 impl<S: Shelf> Shelf for Sure<S> {
     fn write(&self, name: &Name, value: &str) -> Result<()> {
-        self.until_it_stays(|| self.shelf.write(name, value), || self.holds(name, value))
+        let look = || {
+            // It was written, but the save fails and nobody gets its name.
+            self.holds(name, value).inspect_err(|_| drop(self.shelf.remove(name)))
+        };
+        self.until_it_stays(|| self.shelf.write(name, value), look)
     }
 
     fn read(&self, name: &Name) -> Result<String> {
