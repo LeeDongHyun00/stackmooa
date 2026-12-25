@@ -2,48 +2,79 @@
 // make-demo.ts는 이 답을 파일에 적고, validate.ts는 파일에 적힌 답과 다시 비교한다.
 
 import type { DemoScenario, DemoStep } from "../../../docs/stage1/contracts/demo.ts";
-import type { MonitorStatus } from "../../../docs/stage1/contracts/screen.ts";
-import { tick, visibleFindings, type EngineState } from "./engine.ts";
-import { flowOf, headlineOf, statesOf } from "./home.ts";
+import type { Finding, Headline, TargetState, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
+import { cardOf } from "./card.ts";
+import type { Answers } from "./conditions.ts";
+import { tick, visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
+import { flowOf } from "./flow.ts";
+import { headlineOf, statesOf } from "./home.ts";
 import type { Design } from "./load.ts";
+import { monitorOf } from "./monitor.ts";
+import { atItsWorst, remember, type Steps } from "./steps.ts";
 import { timelineOf } from "./timeline.ts";
-import { addItems, EMPTY, lastCheckedAt, seconds, type World } from "./world.ts";
+import { touchedOf } from "./touched.ts";
+import { rememberUnread, unreadEntries, type Unread } from "./unread.ts";
+import { addItems, EMPTY, expireCoverage, seconds, type World } from "./world.ts";
 
 const TICK_SEC = 60;
+const DAY_SEC = 86400;
+/** The demo shop is in Korea. The app takes the time zone of the PC. */
+const UTC_OFFSET_SEC = 9 * 3600;
+const dayStartOf = (now: number): number => Math.floor((now + UTC_OFFSET_SEC) / DAY_SEC) * DAY_SEC - UTC_OFFSET_SEC;
 /** 첫 단계의 자료는 이미 몇 분 지켜본 상태에서 시작한다. */
 const WARM_UP_SEC = 600;
 
 export type Expected = DemoStep["expected"];
+export type GivenStep = Omit<DemoStep, "expected">;
 
-/** 마지막 확인만 진짜 값이다. 감시 범위의 개수와 배우는 날 수는 아직 계산하지 않아 비워 둔다. */
-function monitorOf(world: World, { registry }: Design): MonitorStatus {
-  const main = registry.items.filter((item) => item.mainFor.length > 0).map((item) => item.id);
+/** 한 단계의 자료를 모두 넣고 그 시각까지 돌린 뒤의 엔진 */
+export interface Moment { design: Design; world: World; state: EngineState; steps: Steps; outages: Unread[]; answers: Answers; now: number }
+
+/** 사용자가 누르면 달라지는 칸 */
+export interface Shown { headline: Headline; states: TargetState[]; findings: Finding[]; timeline: TimelineEntry[] }
+
+export const engineOf = ({ design, world, answers }: Moment): EngineInput =>
+  ({ world, vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, answers });
+
+export function shownAt(moment: Moment): Shown {
+  const { design, world, state, steps, outages, now } = moment;
+  const input = { ...engineOf(moment), registry: design.registry, now, dayStart: dayStartOf(now) };
+  const findings = visibleFindings(input, state).map((finding) => atItsWorst(finding, steps));
+  const states = statesOf(input, findings, state);
+  return { headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now, { steps, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
+}
+
+/** 다음 단계의 자료를 더하고 1분씩 돌린다. */
+export function advanceTo(before: Moment, { ingest, asOf }: GivenStep): Moment {
+  const after = { ...before, world: addItems(before.world, ingest), now: seconds(asOf) };
+  const engine = engineOf(after);
+  let { state, steps } = before;
+  for (let time = before.now + TICK_SEC; time <= after.now; time += TICK_SEC) {
+    state = tick(engine, state, time);
+    steps = remember(steps, state);
+  }
+  const outages = rememberUnread(before.outages, { ...engine, registry: after.design.registry, world: expireCoverage(after.world, after.now), now: after.now });
+  return { ...after, state, steps, outages };
+}
+
+/** 단계마다의 엔진 */
+export function momentsOf(steps: GivenStep[], design: Design): Moment[] {
+  let moment: Moment = { design, world: EMPTY, state: {}, steps: {}, outages: [], answers: {}, now: seconds(steps[0]!.asOf) - WARM_UP_SEC };
+  return steps.map((step) => (moment = advanceTo(moment, step)));
+}
+
+function expectedAt(moment: Moment): Expected {
+  const { design, state, now } = moment;
+  const input = { ...engineOf(moment), registry: design.registry, now, world: expireCoverage(moment.world, now) };
+  const { groups, nodes, edges } = input.world.topology;
+  const shown = shownAt(moment);
   return {
-    lastCheckedAt: lastCheckedAt(world, main), offGap: null, clockSkewSec: null, brokenChannels: [], learningDaysLeft: null,
-    counts: { on: 0, unavailable: 0, needsSetup: 0, unsupported: 0, notApplicable: 0 },
+    groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states)), monitor: monitorOf(input), ...shown,
+    touched: touchedOf(moment), details: shown.states.map(({ target }) => cardOf(input, state, target)),
   };
 }
 
-export function replay(steps: Omit<DemoStep, "expected">[], design: Design): Expected[] {
-  let world = EMPTY;
-  let state: EngineState = {};
-  let from = seconds(steps[0]!.asOf) - WARM_UP_SEC;
-  return steps.map((step) => {
-    world = addItems(world, step.ingest);
-    const engine = { world, vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules };
-    const now = seconds(step.asOf);
-    for (let time = from + TICK_SEC; time <= now; time += TICK_SEC) state = tick(engine, state, time);
-    from = now;
-    const input = { ...engine, registry: design.registry, now };
-    const findings = visibleFindings(engine, state);
-    const states = statesOf(input, findings, state);
-    const { groups, nodes, edges } = world.topology;
-    return {
-      groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge)), monitor: monitorOf(world, design),
-      headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now), touched: [], details: [],
-    };
-  });
-}
+export const replay = (steps: GivenStep[], design: Design): Expected[] => momentsOf(steps, design).map(expectedAt);
 
 /** 파일에 적힌 정답과 엔진의 답이 다른 단계를 알려 준다. */
 export function compareWithEngine(scenario: DemoScenario, design: Design): string[] {

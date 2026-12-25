@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { IngestItem, InventoryObject } from "../../docs/stage1/contracts/ingest.ts";
+import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import { evaluate } from "./lib/conditions.ts";
 import { checkCollectors, checkRules, checkTexts } from "./lib/cross.ts";
-import { baseline, coverage, deployed, DemoData, NODE, SUPABASE, topology } from "./lib/demo-data.ts";
+import { backupReads, baseline, byMinute, coverage, deployed, DemoData, NODE, SUPABASE, topology } from "./lib/demo-data.ts";
 import type { Answers } from "./lib/conditions.ts";
 import { fold, tick, visibleFindings, type EngineState } from "./lib/engine.ts";
 import { formatMessage, formatParam } from "./lib/format.ts";
@@ -15,6 +15,11 @@ import { headlineOf, statesOf } from "./lib/home.ts";
 import { checkPromises, sceneNames } from "./lib/promises.ts";
 import { withoutAppTexts } from "./lib/app-texts.ts";
 import { demoMessages } from "./lib/demo-messages.ts";
+import { advanceTo, compareWithEngine, engineOf, momentsOf, shownAt, type Moment, type Shown } from "./lib/replay.ts";
+import { fineWithFew } from "./lib/state-check.ts";
+import { learningDaysLeft } from "./lib/monitor.ts";
+import { trendOf } from "./lib/trend.ts";
+import { carriedDifferences, combinationsOf, press, unitsOf } from "./lib/touched.ts";
 import { check, type Schemas } from "./lib/json-schema.ts";
 import { jsonFiles, loadDemos, loadDesign, readJson, type Design } from "./lib/load.ts";
 import { addItems, EMPTY, readMetric, readObjects, readUsual, seconds, type World } from "./lib/world.ts";
@@ -154,9 +159,8 @@ test("데이터가 끊기면 열린 문제를 닫지 않고, 화면은 확인 �
 });
 
 test("함수가 없는 서비스에서는 함수 규칙이 돌지 않는다", () => {
-  const graph = topology();
-  const nodes = graph.nodes.map((node) => (node.id === NODE.functions ? { ...node, presence: "absent" as const } : node));
-  const world = addItems(healthyWorld(), [{ ...graph, nodes }]);
+  // 배포를 두 번 이어서 온전히 읽었는데 함수가 없었다.
+  const world = addItems(healthyWorld(), [...topology(START, false), ...topology(START + 60, false)]);
   assert.ok(!Object.keys(run(world, START, START)).some((key) => key.includes(NODE.functions)));
 });
 
@@ -171,8 +175,7 @@ test("장애로 요청이 끊기면 정상으로 돌아왔다고 닫지 않는�
 
 test("흐름도에서 사라진 대상의 문제는 닫고 하루 뒤 잊는다", () => {
   const { world, state, at } = regression();
-  const graph = topology();
-  const gone = addItems(world, [{ ...graph, nodes: graph.nodes.map((node) => (node.id === NODE.functions ? { ...node, presence: "absent" as const } : node)) }]);
+  const gone = addItems(world, [...topology(at, false), ...topology(at + 60, false)]);
   const key = Object.keys(state).find((one) => one.startsWith("pc-7") && state[one]!.finding)!;
   const next = tick(engineFor(gone), state, at + 60);
   assert.equal(next[key]?.finding?.status, "resolved");
@@ -427,4 +430,295 @@ test("데모의 문장 검사가 돌의 이름과 오늘 있었던 일까지 본
   const demo = loadDemos().find((one) => one.id === "deploy-regression")!;
   const keys = demoMessages(demo).map((message) => message.key);
   for (const key of ["node.supabase.database", "node.group.vercel", "event.deployment.live"]) assert.ok(keys.includes(key), key);
+});
+
+const eachStep = () => loadDemos().flatMap(({ id, steps }) => steps.map((step, i) => ({ at: `${id} 단계 ${i + 1}`, ...step })));
+
+test("데모의 돌마다 카드가 있고, 숫자마다 구간이 있다", () => {
+  for (const { at, asOf, expected } of eachStep()) {
+    assert.deepEqual(expected.details.map((one) => one.target), expected.states.map((one) => one.target), at);
+    for (const { target, trends, coverage } of expected.details) {
+      assert.ok(target === "storage@r2" || trends.length > 0 || target === "vercel@r1", `${at} ${target}`);
+      assert.ok(coverage.length > 0, `${at} ${target}`);
+      for (const trend of trends) {
+        const where = `${at} ${target} ${trend.metric}`;
+        const isCount = design.vocabulary.metrics.find((one) => one.name === trend.metric)!.kind === "count";
+        assert.ok(!isCount || trend.windowSec === Math.max(3600, trend.stepSec) || (trend.windowSec! < 3600 && trend.values.includes(null)), `${where}: 세는 값은 최근 1시간이거나 하루다`);
+        assert.ok(trend.values.length > 0 && trend.values.some((value) => value !== null), where);
+        assert.ok(seconds(trend.start) + trend.values.length * trend.stepSec <= seconds(asOf), `${where}: 앞날의 칸이 있다`);
+      }
+    }
+  }
+});
+
+test("세는 값의 1분 칸을 더하면 지금 값과 같다", () => {
+  const trends = eachStep().flatMap(({ at, expected }) => expected.details.flatMap(({ trends: all }) => all.map((trend) => ({ at, ...trend }))));
+  const byMinute = trends.filter((one) => one.stepSec === 60 && one.current?.type === "count" && !one.values.includes(null));
+  assert.ok(byMinute.length > 50);
+  for (const { at, metric, values, current } of byMinute) {
+    assert.equal(values.length, 60, `${at} ${metric}`);
+    assert.equal(values.reduce<number>((sum, value) => sum + value!, 0), current!.value, `${at} ${metric}`);
+  }
+});
+
+test("카드의 평소는 구간이 걸친 30분 칸을 모두 겹친 만큼 더한다", () => {
+  // 날마다 05:30부터 30분만 100건이고 나머지는 30분에 10건이다. 05:05~06:05의 평소는 25분의 10건 + 100건 + 5분의 10건이다.
+  const from = seconds("2026-12-05T00:00:00Z");
+  const now = seconds("2026-12-15T06:05:00Z");
+  const days = Array.from({ length: 10 * 48 + 12 }, (_, i) => (i % 48 === 11 ? 100 : 10));
+  const world = addItems(EMPTY, [{ type: "metric", metric: "http.requests", target: NODE.api, start: stamp(from), stepSec: 1800, values: days, quality: "measured" }]);
+  const trend = trendOf({ world, vocabulary: design.vocabulary, now }, "http.requests", NODE.api);
+  assert.deepEqual(trend!.usual, { type: "count", value: 110 });
+});
+
+test("개수에는 소수가 없다", () => {
+  const isWhole = (value: number | null) => value === null || Number.isInteger(value);
+  for (const { at, expected } of eachStep()) {
+    for (const { metric, current, usual, values } of expected.details.flatMap((one) => one.trends)) {
+      if (design.vocabulary.metrics.find((one) => one.name === metric)!.unit !== "count") continue;
+      const shown = [current, usual].map((one) => (one ? Number(one.value) : null));
+      assert.ok([...shown, ...values].every(isWhole), `${at} ${metric}`);
+    }
+  }
+});
+
+test("데모에는 누를 수 있는 것의 모든 조합이 하나씩 있다", () => {
+  const counts = eachStep().filter(({ expected }) => expected.touched.length > 0).map(({ at, expected }) => {
+    const names = expected.touched.map(({ folded, intended }) => JSON.stringify([folded, intended]));
+    assert.equal(new Set(names).size, names.length, at);
+    for (const { folded, intended } of expected.touched) {
+      assert.ok(folded.length + intended.length > 0, at);
+      assert.deepEqual([folded, intended], [folded.toSorted(), intended.toSorted()], at);
+    }
+    const keys = new Set(expected.touched.flatMap(({ folded, intended }) => [...folded, ...intended]));
+    return [at, keys.size, expected.touched.length];
+  });
+  assert.deepEqual(counts, [["open-table 단계 2", 2, 3], ["open-table 단계 3", 8, 7], ["pause-risk 단계 1", 1, 1], ["pause-risk 단계 2", 2, 3]]);
+});
+
+test("putting a card away or saying it is intended changes the screen", () => {
+  for (const { at, expected } of eachStep()) {
+    const before = JSON.stringify([expected.headline, expected.states, expected.findings]);
+    for (const { headline, states, findings, folded, intended } of expected.touched) {
+      assert.notEqual(JSON.stringify([headline, states, findings]), before, `${at}: ${[...folded, ...intended].join(", ")}`);
+      for (const id of folded) assert.ok(findings.find((one) => one.id === id)?.foldedAt, `${at}: ${id}`);
+    }
+  }
+});
+
+test("a value the app could not read, or does not have, is never shown as 0", () => {
+  const { steps } = loadDemos().find((one) => one.id === "lost-connection")!;
+  const offline = steps[2]!.expected;
+  assert.ok(offline.details.flatMap((one) => one.trends).every((one) => one.current === null));
+  assert.ok(offline.flows.every((one) => one.perMinute === null && one.errorRatio === null && one.latencyMs === null));
+  for (const { at, expected } of eachStep()) {
+    for (const { coverage } of expected.details) {
+      for (const row of coverage) {
+        if (row.capability === "on" && row.reading !== "ok") assert.equal(row.verdict, "unavailable", `${at} ${row.itemId}`);
+        if (row.capability === "not_applicable") assert.equal(row.verdict, "not_applicable", `${at} ${row.itemId}`);
+      }
+    }
+  }
+});
+
+test("조합은 빈 것을 빼고 모두 만든다", () => {
+  const [a, b] = [{ folded: ["나"], intended: [] }, { folded: [], intended: ["라", "다"] }];
+  assert.deepEqual(combinationsOf([]), []);
+  assert.deepEqual(combinationsOf([a, b]), [a, { folded: [], intended: ["다", "라"] }, { folded: ["나"], intended: ["다", "라"] }]);
+});
+
+test("아니요와 잘 모르겠어요는 답만 바꾸고, 앞 단계에서 누른 것은 그대로 이어진다", () => {
+  const { steps } = loadDemos().find((one) => one.id === "open-table")!;
+  const moment = momentsOf(steps, design)[1]!;
+  const plain = (shown: Shown): string => JSON.stringify(shown, (name, value: unknown) => (["answer", "answeredAt", "updatedAt"].includes(name) ? null : value));
+  const asked = unitsOf(moment).find((unit) => unit.intended.length > 0)!;
+  for (const answer of ["not_intended", "unsure"] as const) assert.equal(plain(shownAt(press(moment, asked, answer))), plain(shownAt(moment)), answer);
+  assert.notEqual(plain(shownAt(press(moment, asked))), plain(shownAt(moment)));
+  assert.deepEqual(loadDemos().flatMap((demo) => carriedDifferences(demo.steps, design)), []);
+});
+
+test("누를 수 있는 것이 넷이 되면 멈춘다", () => {
+  const { steps } = loadDemos().find((one) => one.id === "pause-risk")!;
+  const moment = momentsOf(steps, design).at(-1)!;
+  const copies = Object.fromEntries(Object.entries(moment.state).flatMap(([key, entry]) => (entry.finding ? [0, 1].map((n) => [`${key}${n || ""}`, { ...entry, finding: { ...entry.finding!, id: `${entry.finding!.id}${n || ""}` } }]) : [[key, entry]])));
+  assert.throws(() => unitsOf({ ...moment, state: copies }), /3개까지만/);
+});
+
+test("마지막 확인은 단계마다 새롭고, 끊기면 끊기기 전에 머문다", () => {
+  const ago = (id: string) => loadDemos().find((one) => one.id === id)!.steps.map(({ asOf, expected }) => seconds(asOf) - seconds(expected.monitor.lastCheckedAt!));
+  assert.deepEqual(ago("normal"), [10, 10, 10]);
+  assert.deepEqual(ago("lost-connection"), [10, 310, 970, 10]);
+});
+
+test("끊긴 동안의 칸은 0이 아니라 빈칸이고, 셈은 비지 않는다", () => {
+  const [, late, offline, back] = loadDemos().find((one) => one.id === "lost-connection")!.steps.map((step) => step.expected);
+  assert.deepEqual([late!, offline!, back!].map(({ monitor: { counts } }) => [counts.on, counts.unavailable]), [[6, 10], [0, 16], [16, 0]]);
+  const requests = offline!.details.find((one) => one.target === "data_api@r2")!.trends.find((one) => one.metric === "http.requests")!;
+  assert.deepEqual([requests.current, requests.values.slice(-16).every((value) => value === null)], [null, true]);
+});
+
+test("평소를 배우는 날은 규칙의 판단과 맞는다", () => {
+  const [first] = loadDemos().find((one) => one.id === "normal")!.steps;
+  const daysOf = (days: number) => {
+    const now = seconds(first!.asOf);
+    const from = now - days * 86400 - 3600;
+    const cut = first!.ingest.flatMap((item): IngestItem[] => {
+      if (item.type !== "metric") return [item];
+      const skip = Math.max(0, Math.ceil((from - seconds(item.start)) / item.stepSec));
+      return skip >= item.values.length ? [] : [{ ...item, start: new Date((seconds(item.start) + skip * item.stepSec) * 1000).toISOString(), values: item.values.slice(skip) }];
+    });
+    const world = addItems(EMPTY, cut);
+    const usual = readUsual(world, design.vocabulary, { metric: "http.requests", target: NODE.api }, { windowSec: 3600, now });
+    return [learningDaysLeft({ ...engineFor(world), registry: design.registry, now }), usual === "learning"];
+  };
+  assert.deepEqual([daysOf(3), daysOf(6), daysOf(8)], [[4, true], [1, true], [null, false]]);
+});
+
+test("5분 칸을 1분으로 나눠도 합이 같고, 못 읽은 칸은 못 읽은 채다", () => {
+  const series: MetricSeries = { type: "metric", metric: "http.requests", target: NODE.api, start: stamp(START), stepSec: 300, values: [7, 13, null, 4], quality: "measured" };
+  const [before, after] = byMinute([series], ["http.requests"], START + 300) as [MetricSeries, MetricSeries];
+  assert.deepEqual([before.values, after.stepSec, after.values.length], [[7], 60, 15]);
+  const five = (i: number) => after.values.slice(i * 5, i * 5 + 5);
+  assert.deepEqual([five(0).reduce((a, b) => a! + b!, 0), five(1), five(2).reduce((a, b) => a! + b!, 0)], [13, [null, null, null, null, null], 4]);
+  assert.deepEqual(byMinute([series], ["db.errors"], START + 300), [series]);
+});
+
+test("데모의 문장 검사가 누른 화면과 카드까지 본다", () => {
+  const demo = loadDemos().find((one) => one.id === "open-table")!;
+  const keys = demoMessages(demo).map((message) => message.key);
+  for (const key of ["metric.http.requests", "fact.supabase.plan", "term.pro", "set.advisor.security", "item.SB-3", "verdict.firing"]) assert.ok(keys.includes(key), key);
+  const broken = structuredClone(demo);
+  broken.steps[1]!.expected.touched[0]!.headline.message.key = "headline.nothing";
+  assert.ok(demoMessages(broken).some((message) => message.key === "headline.nothing"));
+});
+
+test("카드나 누른 화면을 손으로 고치면 엔진의 답과 다르다고 한다", () => {
+  const demo = structuredClone(loadDemos().find((one) => one.id === "pause-risk")!);
+  demo.steps[0]!.expected.details[1]!.facts = [];
+  demo.steps[1]!.expected.touched.pop();
+  assert.deepEqual(compareWithEngine(demo, design).map((one) => one.split(": ")[1]!.split("가")[0]), ["details", "touched"]);
+});
+
+test("the rush makes the map, the card and the headline say the same: slower answers, with nothing else over its limit", () => {
+  const { steps } = loadDemos().find((one) => one.id === "traffic-surge")!;
+  const slowRoads = steps.map(({ expected }) => expected.flows.filter((one) => one.slow).map((one) => one.edge.split(">")[1]!));
+  assert.deepEqual(slowRoads.map((ends) => [...new Set(ends)]), [[], [], [NODE.api], []]);
+  const { headline, findings } = steps[2]!.expected;
+  assert.equal(headline.message.key, "rule.sb-4.slow.title");
+  assert.deepEqual(findings.filter((one) => one.status === "open").map((one) => one.ruleId), ["sb-4.slow", "sb-4.traffic-up"]);
+  assert.deepEqual(findings.find((one) => one.ruleId === "sb-4.traffic-up")!.evidence.map((one) => one.label.key), ["evidence.requests", "evidence.latency", "evidence.errors"]);
+});
+
+/** 문제 카드의 1분 막대가 읽는 것: 근거의 곳에 요청과 실패의 1분 칸이 함께 있어야 한다. 이보다 짧으면 막대를 그리지 않는다. */
+const LEAST_BARS = 8;
+
+test("지금 벌어진 일의 근거에는 막대를 그릴 1분 칸이 있다", () => {
+  const drawn = eachStep().flatMap(({ at, asOf, expected }) => expected.findings.filter((one) => one.status === "open" && one.nature === "incident").map(({ ruleId, evidence }) => {
+    const places = new Set(evidence.map((one) => one.target));
+    const minutesOf = (target: string, metric: string) => {
+      const trend = expected.details.find((one) => one.target === target)?.trends.find((one) => one.metric === metric && one.stepSec === 60);
+      return new Set((trend?.values ?? []).flatMap((value, i) => (value === null ? [] : [seconds(trend!.start) + i * 60])));
+    };
+    const ready = [...places].filter((target) => target && ["http.server_errors", "http.timeouts"].some((failure) => {
+      const failed = minutesOf(target, failure);
+      return [...minutesOf(target, "http.requests")].filter((minute) => failed.has(minute) && minute >= seconds(asOf) - LEAST_BARS * 60).length === LEAST_BARS;
+    }));
+    assert.ok(ready.length > 0, `${at} ${ruleId}: 막대를 그릴 자료가 없다`);
+    return ruleId;
+  }));
+  assert.deepEqual([...new Set(drawn)].toSorted(), ["ap-4.timeouts", "pc-5.duplicate-requests", "pc-7.deploy-regression", "sb-4.slow", "sb-4.traffic-up"]);
+});
+
+// ── What the demos promise ────────────────────────────────────────
+
+/** Every minute in which a demo calls a place fine with fewer than ten requests, because its problem closes just then. There is none today. */
+const FINE_WHILE_CLOSING: string[] = [];
+
+test("no demo calls a place fine with too few requests, in any step or any minute between two steps", () => {
+  const input = (moment: Moment) => ({ ...engineOf(moment), registry: design.registry, now: moment.now });
+  let checked = 0;
+  const found = loadDemos().flatMap(({ id, steps }) => {
+    let moment = momentsOf(steps, design)[0]!;
+    return steps.flatMap((step, i) => {
+      const [from, to] = [moment.now, seconds(step.asOf)];
+      const minutes = Array.from({ length: Math.max(1, Math.ceil((to - from) / 60)) }, (_, n) => Math.min(to, from + (n + 1) * 60));
+      return minutes.flatMap((now, n) => {
+        if (i > 0) moment = advanceTo(moment, { ...step, ingest: n === 0 ? step.ingest : [], asOf: stamp(now) });
+        const { states } = shownAt(moment);
+        checked += states.filter((one) => one.verdict === "clear").length;
+        const shown = now === to ? [states, ...step.expected.touched.map((one) => one.states)] : [states];
+        return shown.flatMap((one) => fineWithFew(input(moment), one, moment.state)).map(({ target }) => `${id} step ${i + 1} ${stamp(now)} ${target}`);
+      });
+    });
+  });
+  assert.ok(checked > 1000, "places that are fine were looked at");
+  assert.deepEqual(found, FINE_WHILE_CLOSING);
+});
+
+test("the backup in a demo gets older with the clock", () => {
+  const ages = (now: number, from = START - 1) => backupReads(START, from, now).flatMap((one) => (one.type === "metric" ? [[seconds(one.start) - START, one.values[0]]] : []));
+  assert.deepEqual(ages(START), [[0, 10]]);
+  assert.deepEqual(ages(START + 2 * 3600), [[0, 10], [3600, 11], [7200, 12]]);
+  assert.deepEqual(ages(START + 3600 + 60, START + 60), [[3600, 11]], "only the hours since the last step");
+  // On every card the backup was made at the same time of the day, whatever the step.
+  for (const { id, steps } of loadDemos()) {
+    const made = steps.flatMap(({ asOf, expected }) => expected.details.flatMap((one) => one.trends).filter((one) => one.metric === "backup.age_hours" && one.current?.type === "duration")
+      .map((one) => Math.floor(seconds(asOf) / 3600) - Number(one.current!.value) / 3600));
+    assert.ok(new Set(made).size <= 1, `${id}: ${made.join(", ")}`);
+  }
+});
+
+const perMinute = (series: MetricSeries[], metric: string, target: string): Map<number, number | null> =>
+  new Map(series.filter((one) => one.metric === metric && one.target === target && !one.dims && one.stepSec === 60).flatMap((one) => one.values.map((value, i) => [seconds(one.start) + i * 60, value] as const)));
+
+test("the database of a demo commits at least once for every request that reaches it", () => {
+  for (const seed of [11, 23, 46, 67]) {
+    // Few requests, so that chance alone would often give fewer commits than requests.
+    for (const scale of [0.05, 1]) {
+      const series = new DemoData(seed, scale).span(START, START + 3600, 60, { volume: 3 });
+      const commits = perMinute(series, "db.commits", NODE.database);
+      const requests = [NODE.api, NODE.auth, NODE.storage].map((target) => perMinute(series, "http.requests", target));
+      for (const [time, value] of commits) assert.ok(value! >= requests.reduce((sum, one) => sum + one.get(time)!, 0), `seed ${seed}, ${stamp(time)}`);
+    }
+  }
+});
+
+test("what the database counted while nobody could read it stays unknown, also after the connection is back", () => {
+  const { steps } = loadDemos().find((one) => one.id === "lost-connection")!;
+  const [cutAt, backAt] = [seconds(steps[0]!.asOf), seconds(steps[2]!.asOf)];
+  const { trends } = steps[3]!.expected.details.find((one) => one.target === NODE.database)!;
+  const counts = trends.filter((one) => ["db.errors", "db.commits"].includes(one.metric));
+  assert.ok(counts.length > 0);
+  for (const { metric, start, stepSec, values, windowSec } of counts) {
+    const inside = values.filter((_, i) => seconds(start) + i * stepSec >= cutAt && seconds(start) + (i + 1) * stepSec <= backAt);
+    assert.ok(inside.length > 0 && inside.every((value) => value === null), metric);
+    assert.equal(windowSec, 3600 - (backAt - cutAt), `${metric} says for how long it was read`);
+  }
+  // The logs of the Data API can be read again, so its requests are there.
+  const world = addItems(EMPTY, steps.flatMap((step) => step.ingest));
+  const requests = perMinute(world.series, "http.requests", NODE.api);
+  assert.ok(Array.from({ length: (backAt - cutAt) / 60 }, (_, i) => requests.get(cutAt + i * 60)).every((value) => typeof value === "number"));
+});
+
+test("the question about open tables asks whether they are open on purpose", () => {
+  const { steps } = loadDemos().find((one) => one.id === "open-table")!;
+  const prompts = steps.flatMap(({ expected }) => expected.findings.filter((one) => one.ruleId === "pc-10.open-data").map((one) => one.question!.prompt.key));
+  assert.deepEqual([...new Set(prompts)], ["question.public"]);
+  assert.match(design.texts.ko["question.public"] as string, /일부러 열어/);
+  assert.match(design.texts.en["question.public"] as string, /open on purpose/);
+});
+
+/** Words that tell a person what to do about a problem. A list of words finds the plain cases only; a person reads the rest. */
+const TELLS_WHAT_TO_DO = {
+  ko: /세요|십시오|해결|고치(는 법|려면)|하면 (돼|됩|나아)/,
+  en: /\b(fix|should|must|try to|need to|make sure|turn on|enable|upgrade|restart|roll back|solve)\b|^(add|change|increase|set|remove)\b/i,
+};
+
+test("no sentence of a demo tells how to repair something", () => {
+  for (const locale of ["ko", "en"] as const) {
+    const said = loadDemos().flatMap((demo) => demoMessages(demo).map((message) => formatMessage(message, { locale, texts: design.texts[locale], nodeName: (id) => id })));
+    assert.deepEqual([...new Set(said)].filter((one) => TELLS_WHAT_TO_DO[locale].test(one)), []);
+  }
+  assert.match("Turn on Row Level Security", TELLS_WHAT_TO_DO.en);
+  assert.match("행 보안을 켜세요", TELLS_WHAT_TO_DO.ko);
 });
