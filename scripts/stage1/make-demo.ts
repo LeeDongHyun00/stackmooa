@@ -143,7 +143,7 @@ const PLANS: Plan[] = [
     id: "lost-connection", checkId: null, seed: 83, durationMs: 30000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 5, lost: SLOW_ANSWERS, wanted: { tone: "unknown", rules: [], message: "headline.unknown" } },
+      { atMs: 7000, after: 5, lost: SLOW_ANSWERS, wanted: { tone: "unknown", rules: [], message: "headline.partly_fine" } },
       { atMs: 15000, after: 11, lost: NO_INTERNET, wanted: { tone: "unknown", rules: [], message: "headline.offline" } },
       { atMs: 23000, after: 12, wanted: { tone: "calm", rules: [] } },
     ],

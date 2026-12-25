@@ -24,12 +24,15 @@
       "description": "요청 한도를 함께 쓰는 묶음 하나",
       "properties": {
         "capPerMin": {
-          "description": "앱이 스스로 지키는 상한",
+          "description": "앱이 스스로 지키는 상한. limitPer가 route여도 묶음 전체를 더해서 센다. 그러면 어느 경로도 한도를 넘지 않는다.",
           "minimum": 1,
           "type": "integer"
         },
         "evidence": {
           "$ref": "rules.schema.json#/$defs/BasisLevel"
+        },
+        "limitPer": {
+          "$ref": "#/$defs/LimitPer"
         },
         "limitPerMin": {
           "anyOf": [
@@ -64,6 +67,7 @@
       "required": [
         "name",
         "limitPerMin",
+        "limitPer",
         "capPerMin",
         "resetHeader",
         "scope",
@@ -321,6 +325,14 @@
         "screens"
       ],
       "type": "object"
+    },
+    "LimitPer": {
+      "description": "공급자가 한도를 세는 단위. route: 경로마다 따로. budget: 이 묶음의 요청을 모두 더해서",
+      "enum": [
+        "route",
+        "budget"
+      ],
+      "type": "string"
     },
     "MetricEntry": {
       "additionalProperties": false,

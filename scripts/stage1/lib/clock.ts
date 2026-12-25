@@ -1,6 +1,7 @@
 // PC 시계가 어긋나도 서버 시각에 맞춰 판단한다(1-4). 공급자 응답의 Date 머리말과 견준다.
 
-const TOLERATED_SEC = 120;
+/** Below this the clock of the PC counts as right, so whatever compares its times with those of a provider must look this far around them. */
+export const TOLERATED_SEC = 120;
 
 export interface ClockSample { pc: number; server: number }
 

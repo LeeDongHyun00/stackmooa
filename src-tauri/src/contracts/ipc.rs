@@ -12,6 +12,7 @@ use super::screen::ChannelKind;
 
 /// wrong_provider, project_not_visible: 토큰 바꾸기에서 새 토큰이 다른 공급자의 것이거나, 지금 보는 프로젝트를 볼 수 없음.
 /// update_unavailable: 업데이트 서버가 답은 했지만 새 판의 정보나 파일을 받지 못함. 받은 파일의 서명이나 판이 맞지 않을 때도 이것이고 문구만 다르다. 닿지도 못했으면 network_down
+/// read_failed: 공급자에게서 읽지 못함. 까닭은 reason에 있다. 다음 차례에 다시 읽는다.
 /// storage_corrupt, storage_full, storage_newer: 앱의 DB 파일이 깨짐, 디스크가 가득 참, 더 새 판의 앱이 쓴 파일(11-6)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -20,6 +21,7 @@ pub enum ErrorCode {
     NotFound,
     SecretStoreUnavailable,
     ProviderRefused,
+    ReadFailed,
     NetworkDown,
     RateLimited,
     NotAllowedInDemo,
@@ -301,6 +303,7 @@ pub enum MaskKind {
     Email,
     Ip,
     Token,
+    Phone,
     UrlQuery,
     PathId,
     ProjectId,
@@ -312,7 +315,7 @@ pub struct MaskCount {
     pub count: u32,
 }
 
-/// 보내기 전에 보여 주는 글. "AI에게 물어보기"와 "AI용으로 복사"가 같은 글을 쓴다.
+/// 보내기 전에 보여 주는 글. "여기서 AI에게 물어보기"와 "다른 AI에 붙여 넣을 글 복사"가 같은 글을 쓴다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AiPreview {

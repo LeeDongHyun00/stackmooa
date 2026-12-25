@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Message } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { Caller, FlowEdge, IngestItem, MetricSeries, NodeKind, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
 import type { EdgeFlow, TargetState } from "../../docs/stage1/contracts/screen.ts";
@@ -15,6 +14,7 @@ import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, readJson } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type FlowMap, type MapMemory } from "./lib/map.ts";
 import { replay, type Expected } from "./lib/replay.ts";
+import { TOLERATED_SEC } from "./lib/clock.ts";
 import { checkRoads } from "./lib/road-check.ts";
 import { count, design, http, play, stamp, timeOf, traffic, worldOf } from "./lib/scenes.ts";
 import { falselyFine, oldFlows } from "./lib/state-check.ts";
@@ -226,10 +226,11 @@ test("realtime that turns everybody away is not fine and was not opened", () => 
 
 test("storage and realtime can't be checked when their log can't be read, whatever the status of the project says", () => {
   const world = withCalls(false, false, everyMinute({ place: "supabase.storage", caller: "browser", requests: 4 }, { place: "supabase.realtime", caller: "browser", requests: 1 }));
+  const answering = Object.fromEntries([STORAGE, REALTIME].map((id) => [`sb-1.service-down|${id}`, { verdict: "clear" as const, reason: null, at: T + 3600, measure: null, pending: {}, clearSince: null, finding: null }]));
   const states = (isRead: boolean) => {
     const coverage = world.coverage.map((row) => (row.itemId === "SB-4" && !isRead ? { ...row, capability: "needs_setup" as const, reading: null, reason: "missing_permission" as const } : row));
     const read = { ...world, coverage };
-    return statesOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: expireCoverage(read, T + 3600), now: T + 3600 }, [], {})
+    return statesOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: expireCoverage(read, T + 3600), now: T + 3600 }, [], answering)
       .filter((state) => state.target === STORAGE || state.target === REALTIME).map((state) => [state.health, state.reason, state.summary.key]);
   };
   assert.deepEqual(states(false), [["unknown", "missing_permission", "summary.unavailable"], ["unknown", "missing_permission", "summary.unavailable"]]);
@@ -551,6 +552,8 @@ test("a check near the edge of a minute is found in the minute next to it", () =
   assert.deepEqual(placesOf(counted(1, T + 59)), [], "the next one");
   assert.deepEqual(placesOf(counted(0, T + 61)), [], "the one before");
   assert.deepEqual(placesOf(counted(5, T + 59)), ["supabase.auth", "supabase.auth"], "but not any other");
+  // lib/clock.ts takes a clock that is off by up to two minutes for right.
+  for (const off of [90, -90, TOLERATED_SEC, -TOLERATED_SEC]) assert.deepEqual(placesOf(counted(4, T + 270 + off)), [], `a clock that is ${off} s off`);
 });
 
 test("a check takes nothing out of the other minutes", () => {
@@ -658,7 +661,8 @@ test("places nobody could find out about are counted in the headline and never c
   const memory: MapMemory = Object.fromEntries(Object.entries(base.memory).map(([id, group]) => [id, { ...group, reads: {} }]));
   const world = { ...base, memory, topology: mapOf(memory) };
   const { headline, states, flows } = homeOf(world);
-  assert.deepEqual([headline.tone, headline.message.key, headline.detail], ["unknown", "headline.unknown", { key: "headline.places_unknown", params: { count: { type: "count", value: 2 } } } satisfies Message]);
+  assert.deepEqual([headline.tone, headline.message.key, headline.detail?.key], ["unknown", "headline.partly_fine", "headline.partly_unread_more"]);
+  assert.deepEqual([headline.detail!.params!["node"]!.value, headline.detail!.params!["count"]!.value], [REALTIME, 1]);
   const unknown = states.filter((state) => state.summary.key === "summary.place_unknown");
   assert.deepEqual(unknown.map((state) => [state.target, state.health, state.verdict]), [[REALTIME, "unknown", "unavailable"], [EDGE, "unknown", "unavailable"]]);
   assert.deepEqual([falselyFine(states), oldFlows(flows, states)], [[], []]);
@@ -675,7 +679,7 @@ test("a failure that can be seen is told before a place nobody could find out ab
 
 test("a new place says today when its first request came, and only today", () => {
   const first = logs(T + 120, [["browser", "supabase.realtime"]]);
-  const world = addItems(worldOf(healthy), [first, ...http(REALTIME, 0, 60, traffic(60))]);
+  const world = addItems(worldOf(healthy), [first, ...http(REALTIME, 0, 60, traffic(60)), count("service.healthy", REALTIME, 0, Array.from({ length: 60 }, () => 1))]);
   const summary = (dayStart?: number) => homeOf(world, dayStart).states.find((state) => state.target === REALTIME)!.summary;
   assert.deepEqual(summary(T - 3600), { key: "summary.first_request", params: { time: { type: "time", value: at(T + 60) } } });
   assert.equal(summary(T + 1800).key, "summary.few");
@@ -693,6 +697,7 @@ test("the table of places and roads is complete and agrees with the collectors",
     { ...design.roads, roads: roads.map((one) => (one.to === "supabase.database" ? { ...one, failures: "counted" as const, source: "none" as const } : one)) },
   ];
   for (const table of broken) assert.notDeepEqual(checkRoads({ ...design, roads: table }), []);
+  for (const lost of roads) assert.notDeepEqual(checkRoads({ ...design, roads: { ...design.roads, roads: roads.filter((one) => one !== lost) } }), [], `${lost.from}>${lost.to} is missing`);
 });
 
 test("there is a fixture for every kind of map", () => {

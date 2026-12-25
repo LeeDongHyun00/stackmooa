@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "note": "limitPerMin은 공급자의 한도, capPerMin은 앱이 스스로 지키는 상한이다. 사용자가 같은 토큰이나 프로젝트를 다른 도구와 함께 쓸 수 있으므로 한도를 다 쓰지 않는다.",
   "budgets": [
-    { "name": "supabase.default", "limitPerMin": 120, "capPerMin": 40, "resetHeader": "seconds_left", "scope": "엔드포인트마다 따로", "evidence": "measured" },
-    { "name": "supabase.logs", "limitPerMin": 10, "capPerMin": 8, "resetHeader": "seconds_left", "scope": "SQL이 달라도 하나로", "evidence": "measured",
+    { "name": "supabase.default", "limitPerMin": 120, "limitPer": "route", "capPerMin": 40, "resetHeader": "seconds_left", "scope": "엔드포인트마다 따로", "evidence": "measured" },
+    { "name": "supabase.logs", "limitPerMin": 10, "limitPer": "budget", "capPerMin": 8, "resetHeader": "seconds_left", "scope": "SQL이 달라도 하나로", "evidence": "measured",
       "shares": { "pulse": 1, "detail": 2, "backfill": 4, "demand": 1 } },
-    { "name": "supabase.usage", "limitPerMin": 10, "capPerMin": 4, "resetHeader": "seconds_left", "scope": "usage.api-counts", "evidence": "measured" },
-    { "name": "supabase.metrics", "limitPerMin": 10, "capPerMin": 2, "resetHeader": "seconds_left", "scope": "프로젝트의 다른 수집기와 함께", "evidence": "measured" },
-    { "name": "supabase.function_stats", "limitPerMin": 120, "capPerMin": 30, "resetHeader": "seconds_left", "scope": "functions.combined-stats", "evidence": "measured" },
-    { "name": "vercel.default", "limitPerMin": 300, "capPerMin": 30, "resetHeader": "unix_seconds", "scope": "엔드포인트마다 따로. 가장 작은 실측값(프로젝트 조회 300)을 쓴다", "evidence": "measured" },
-    { "name": "vercel.stream", "limitPerMin": 100, "capPerMin": 12, "resetHeader": "unix_seconds", "scope": "스트림을 여는 횟수", "evidence": "measured" },
-    { "name": "status_pages", "limitPerMin": null, "capPerMin": 2, "resetHeader": "none", "scope": "공개 페이지. 한도를 찾지 못해 스스로 낮게 잡는다", "evidence": "assumed" },
-    { "name": "own_site", "limitPerMin": null, "capPerMin": 12, "resetHeader": "none", "scope": "사용자의 사이트. 부담을 주지 않도록 스스로 낮게 잡는다", "evidence": "assumed" }
+    { "name": "supabase.usage", "limitPerMin": 10, "limitPer": "budget", "capPerMin": 4, "resetHeader": "seconds_left", "scope": "usage.api-counts", "evidence": "measured" },
+    { "name": "supabase.metrics", "limitPerMin": 10, "limitPer": "budget", "capPerMin": 2, "resetHeader": "seconds_left", "scope": "프로젝트의 다른 수집기와 함께", "evidence": "measured" },
+    { "name": "supabase.function_stats", "limitPerMin": 120, "limitPer": "budget", "capPerMin": 30, "resetHeader": "seconds_left", "scope": "functions.combined-stats", "evidence": "measured" },
+    { "name": "vercel.default", "limitPerMin": 300, "limitPer": "route", "capPerMin": 30, "resetHeader": "unix_seconds", "scope": "엔드포인트마다 따로. 가장 작은 실측값(프로젝트 조회 300)을 쓴다", "evidence": "measured" },
+    { "name": "vercel.stream", "limitPerMin": 100, "limitPer": "budget", "capPerMin": 12, "resetHeader": "unix_seconds", "scope": "스트림을 여는 횟수", "evidence": "measured" },
+    { "name": "status_pages", "limitPerMin": null, "limitPer": "budget", "capPerMin": 2, "resetHeader": "none", "scope": "공개 페이지. 한도를 찾지 못해 스스로 낮게 잡는다. 두 번 가운데 한 번은 인터넷이 되는지 보는 probe.control의 몫이다", "evidence": "assumed" },
+    { "name": "own_site", "limitPerMin": null, "limitPer": "budget", "capPerMin": 12, "resetHeader": "none", "scope": "사용자의 사이트. 부담을 주지 않도록 스스로 낮게 잡는다", "evidence": "assumed" }
   ]
 }

@@ -47,6 +47,7 @@
         {"type":"metric","metric":"service.healthy","target":"auth@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"storage@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
+        {"type":"metric","metric":"service.healthy","target":"realtime@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"disk.used_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19],"quality":"measured"},
         {"type":"metric","metric":"db.connection_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],"quality":"measured"},
         {"type":"metric","metric":"host.cpu_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1],"quality":"measured"},
@@ -99,14 +100,14 @@
       "flows": [
         {"edge":"client>site@r1","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
         {"edge":"site@r1>functions@r1","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
-        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"counts":{"part":0,"of":40},"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"counts":{"part":0,"of":15},"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>edge_functions@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
         {"edge":"data_api@r2>database@r2","perMinute":8,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
       "monitor": {"lastCheckedAt":null,"offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":15,"unavailable":1,"needsSetup":1,"unsupported":0,"notApplicable":0}},
-      "headline": {"tone":"unknown","message":{"key":"headline.unknown"},"detail":{"key":"headline.places_unknown","params":{"count":{"type":"count","value":2}}},"link":null},
+      "headline": {"tone":"unknown","message":{"key":"headline.partly_fine"},"detail":{"key":"headline.partly_unread_more","params":{"node":{"type":"node","value":"functions@r1"},"reason":{"type":"message","value":{"key":"reason.provider_error"}},"count":{"type":"count","value":1}}},"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":3}}},"findingIds":[]},
@@ -116,9 +117,10 @@
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":480}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":180}}},"findingIds":[]},
         {"target":"edge_functions@r2","health":"unknown","verdict":"unavailable","reason":"missing_permission","confidence":"confirmed","summary":{"key":"summary.place_unknown"},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":4,"fine":["site@r1","data_api@r2","auth@r2","database@r2"],"opens":[],"unread":[{"place":"functions@r1","reason":"provider_error"},{"place":"edge_functions@r2","reason":"missing_permission"}],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[40,40,40,40,40,40,40,40,40,40,40,40],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
       "timeline": [
         {"id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

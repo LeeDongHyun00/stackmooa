@@ -129,6 +129,7 @@ CREATE TABLE event (                        -- 배포, 상태 변화, 공백. �
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
   id            TEXT NOT NULL,              -- 종류:출처 ID의 해시(배포는 연결된 시각도). 같은 이벤트를 두 번 넣지 않는다
   kind          TEXT NOT NULL,
+  source_id     TEXT NOT NULL,              -- 출처의 ID(배포 ID 등)를 해시한 값. id에서 되짚어 읽지 않는다
   target_id     TEXT NOT NULL,
   item_id       TEXT,
   severity      TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
@@ -236,7 +237,7 @@ CREATE TABLE coverage (                     -- 권한 점검(C-7)과 "확인 불
   reading       TEXT CHECK (reading IN ('ok', 'unavailable')),
   reason        TEXT,
   missing_json  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(missing_json)),
-  since_ms      INTEGER NOT NULL,           -- 지금 상태가 시작된 때
+  since_ms      INTEGER,                    -- 지금 상태가 시작된 때. 한 번도 읽어 보지 않았으면 비운다
   success_ms    INTEGER,
   attempt_ms    INTEGER,
   stale_ms      INTEGER,                    -- 이때까지 새로 읽지 못하면 "확인 불가"다(1-4)
@@ -259,6 +260,15 @@ CREATE TABLE collector_state (
   cursor_json   TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(cursor_json)),  -- 마지막으로 읽은 시각, 이전 카운터 값
   failures      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (service_id, collector_id, target_id)
+) STRICT;
+
+CREATE TABLE ai_setup (                     -- 고른 AI(L-1). 키는 보안 저장소에 있고 여기에는 이름만 둔다. 이름이 없는 키는 주인이 없는 것이라 지울 수 있다
+  id            INTEGER PRIMARY KEY CHECK (id = 1),  -- 하나만 고른다
+  provider      TEXT NOT NULL CHECK (provider IN ('openai', 'anthropic', 'gemini', 'openai_compatible')),
+  model         TEXT NOT NULL,
+  base_url      TEXT,                       -- openai_compatible일 때만 쓴다
+  secret_ref    TEXT,                       -- 보안 저장소의 항목 이름. 키가 없으면 비운다
+  updated_ms    INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE channel (                      -- 알림 채널. 웹훅 주소는 보안 저장소에 있다

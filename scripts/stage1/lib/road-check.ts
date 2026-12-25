@@ -5,6 +5,20 @@ import type { Design } from "./load.ts";
 
 const repeated = (names: string[]): string[] => names.filter((name, i) => names.indexOf(name) !== i);
 
+/** Who may call one Supabase service may call each of them, and each of them needs the database. A road that nobody wrote down would never be drawn. */
+function missingRoads({ places, roads, notDrawn }: Design["roads"]): string[] {
+  const has = (from: string, to: string) => [...roads, ...notDrawn].some((one) => one.from === from && one.to === to);
+  const services = places.filter((one) => one.decidedBy === "request").map((one) => one.kind);
+  const isLasting = (kind: string) => roads.some((one) => one.to === kind && one.lasting);
+  const callers = [...new Set(roads.filter((one) => one.source === "callers" && !one.lasting).map((one) => one.from))];
+  const wanted = [
+    ...services.flatMap((to) => callers.filter((from) => from === "client" || !isLasting(to)).map((from) => [from, to] as const)),
+    ...services.map((from) => [from, "supabase.database"] as const),
+  ];
+  const unreached = places.filter((one) => one.kind !== "client" && !roads.some((road) => road.to === one.kind)).map((one) => one.kind);
+  return [...wanted.filter(([from, to]) => !has(from, to)).map(([from, to]) => `the road ${from}>${to} is missing`), ...unreached.map((kind) => `no road leads to ${kind}`)];
+}
+
 export function checkRoads({ roads: table, collectors }: Pick<Design, "roads" | "collectors">): string[] {
   const { places, callers, roads, notDrawn, ownChecks, callsFrom } = table;
   const at = "registry/roads.json";
@@ -16,6 +30,7 @@ export function checkRoads({ roads: table, collectors }: Pick<Design, "roads" | 
   const answers = [...sql.matchAll(/like '%?([^%']+)%', '([a-z_]+)'/g)].map((match) => `${match[1]} ${match[2]}`);
   const labels = callers.flatMap((one) => one.labels.map((label) => `${label} ${one.caller}`));
   return [
+    ...missingRoads(table).map((error) => `${at}: ${error}`),
     ...NODE_KINDS.filter((kind) => places.filter((one) => one.kind === kind).length !== 1).map((kind) => `${at}: ${kind} must have one line`),
     ...CALLERS.filter((caller) => callers.filter((one) => one.caller === caller).length !== 1).map((caller) => `${at}: ${caller} must have one line`),
     ...repeated(pairs).map((pair) => `${at}: ${pair} is there twice`),

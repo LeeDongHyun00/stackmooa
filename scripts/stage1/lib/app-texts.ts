@@ -2,7 +2,7 @@
 
 import type { Texts } from "./format.ts";
 
-const APP_PREFIXES = ["card.", "flow.", "node_card.", "play.", "preview.", "today."];
+const APP_PREFIXES = ["card.", "flow.", "home.", "node_card.", "play.", "preview.", "today."];
 
 export function withoutAppTexts(texts: Texts): Texts {
   return Object.fromEntries(Object.entries(texts).filter(([key]) => !APP_PREFIXES.some((prefix) => key.startsWith(prefix))));

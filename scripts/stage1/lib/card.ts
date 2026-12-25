@@ -5,8 +5,8 @@ import type { NodeKind } from "../../../docs/stage1/contracts/ingest.ts";
 import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { InventoryObject } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
-import type { CardFact, CardList, Trend } from "../../../docs/stage1/contracts/screen.ts";
-import type { EngineState } from "./engine.ts";
+import type { CardFact, CardList, Evidence, Finding, Trend } from "../../../docs/stage1/contracts/screen.ts";
+import { visibleFindings, type EngineState } from "./engine.ts";
 import type { Texts } from "./format.ts";
 import { coverageRows, type MonitorInput } from "./monitor.ts";
 import { seen, type Seen } from "./seen.ts";
@@ -87,13 +87,21 @@ export function cardLists(input: CardInput, target: string): CardList[] {
   });
 }
 
-export function cardTrends(input: CardInput, target: string): Trend[] {
+/** The first problem that is going on at this place. Its numbers are the ones the answer and the road say. */
+function problemAt(input: CardInput & MonitorInput, state: EngineState, target: string): Finding | undefined {
+  return visibleFindings(input, state).find((one) => one.status === "open" && one.unconfirmedSince === null && one.nature === "incident" && one.id.split("|")[1] === target);
+}
+
+export function cardTrends(input: CardInput, target: string, problem?: Finding): Trend[] {
   return [...new Set(namesFor(input, target))].flatMap((name) => {
     const entry = input.vocabulary.metrics.find((one) => one.name === name);
     const source = entry && sourceOf(input, entry.on, target);
-    return (source && trendOf(input, name, source, isReadNow(input, name, source))) || [];
+    return (source && trendOf(input, name, source, isReadNow(input, name, source), toldBy(problem, name, source))) || [];
   });
 }
+
+const toldBy = (problem: Finding | undefined, metric: string, target: string): Evidence | null =>
+  problem?.evidence.find((one) => one.metric === metric && one.target === target && one.windowSec !== null) ?? null;
 
 const DIRECT: NodeKind[] = ["vercel.functions", "supabase.edge_functions", "supabase.database"];
 
@@ -125,7 +133,7 @@ export function cardOf(input: CardInput & MonitorInput, state: EngineState, targ
   const { label } = [...groups, ...nodes].find((one) => one.id === target)!;
   const notes = cardNotes(input, target);
   return {
-    target, label, trends: cardTrends(input, target), facts: cardFacts(input, target), lists: cardLists(input, target),
+    target, label, trends: cardTrends(input, target, problemAt(input, state, target)), facts: cardFacts(input, target), lists: cardLists(input, target),
     coverage: coverageRows(input, state, target, kindOf(input.world, target)), consoleUrl: null, ...(notes.length ? { notes } : {}),
   };
 }
