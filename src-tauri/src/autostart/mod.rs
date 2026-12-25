@@ -32,6 +32,7 @@ pub enum Registered {
     /// 작업 관리자나 시스템 설정에서 껐다.
     TurnedOff,
     /// 한 곳에서는 껐는데 다른 곳에 적힌 것이 다른 파일을 켠다. 끈 것을 되살리지도, 꺼졌다고 하지도 않는다.
+    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "macOS에는 적는 곳이 하나뿐이다"))]
     OffAndElsewhere,
     Unreadable,
 }
