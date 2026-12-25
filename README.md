@@ -60,16 +60,14 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 
 | Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
-| `home-design`, `ci-windows` | done | window | | |
-| `map-rules`, with `demo-data` in it | `feat/map-rules` (PR 11, contains PR 3) | window | middle | |
-| `player` | `feat/demo-player` (PR 7) | engine | middle | `map-rules` |
+| `home-design`, `ci-windows`, `map-rules` with `demo-data` | done | window | | |
+| `request-limits`, `vault-leftovers` | done | engine | | |
+| `player` | `feat/demo-player` (PR 7) | engine | middle | |
 | `home-data` | `feat/home-data` | window | middle | `player` |
 | `home` | `feat/home` | window | visible | `home-data` |
-| `request-limits` | `feat/request-limits` (PR 12) | engine | only its repair is left | |
-| `vault-leftovers` | `fix/vault-leftovers` (PR 15) | engine | only its repair is left | |
 | `redact` | `feat/redact` (PR 13) | engine | high | |
 | `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
-| `records-condensing` | `feat/records-condensing` | engine | middle | `redact`, `records`, `map-rules` |
+| `records-condensing` | `feat/records-condensing` | engine | middle | `redact`, `records` |
 
 "Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
 
