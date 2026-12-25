@@ -300,32 +300,34 @@ mod tests {
     }
 
     /// The window gets its size in steps of a tenth of a second.
-    fn wait_for_size(window: &WebviewWindow<MockRuntime>, size: PhysicalSize<u32>) {
+    fn wait_until(window: &WebviewWindow<MockRuntime>, is_there: impl Fn(&Remembered) -> bool) {
         let until = Instant::now() + Duration::from_secs(5);
-        while shape(window).size != size && Instant::now() < until {
+        while !is_there(&shape(window)) && Instant::now() < until {
             sleep(Duration::from_millis(10));
         }
-        assert_eq!(shape(window).size, size);
+        assert!(is_there(&shape(window)));
     }
 
     #[test]
     fn a_recording_gives_the_window_its_size_and_every_way_out_gives_the_old_place_back() {
         let normal = on_a_screen(1920, 1032);
         let maximized = Remembered { is_maximized: true, ..normal.clone() };
+        // The size the app opens with, in a corner: the play bar would stay outside the picture.
+        let in_a_corner = Remembered { position: PhysicalPosition::new(900, 400), size: PhysicalSize::new(1280, 800), ..normal.clone() };
         for (command, args) in [
             ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
             ("demo_start", json!({ "scenarioId": "recording", "recording": false })),
             ("demo_stop", json!({})),
             ("app_start", json!({})),
         ] {
-            for before in [&normal, &maximized] {
+            for before in [&normal, &maximized, &in_a_corner] {
                 let (app, window) = opened();
                 app.manage(AppState::new(":memory:".into()));
                 put(&window, &normal);
                 put(&window, before);
                 let state = call(&window, "demo_start", json!({ "scenarioId": "recording", "recording": true })).unwrap();
                 assert_eq!(state["tooSmallFor"], Value::Null);
-                wait_for_size(&window, PhysicalSize::new(1280, 800));
+                wait_until(&window, |now| now.size == PhysicalSize::new(1280, 800) && now.position == PhysicalPosition::new(320, 116));
                 let recording = shape(&window);
                 assert_eq!((recording.position, recording.is_maximized), (PhysicalPosition::new(320, 116), false), "in the middle");
                 window::on_event(&window.as_ref().window(), &WindowEvent::Resized(recording.size));

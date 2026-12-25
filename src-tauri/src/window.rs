@@ -490,7 +490,7 @@ impl Fitting {
     /// 다음 일을 한다. 더 할 것이 없으면 `None`
     fn go_on<R: Runtime>(mut self, window: &Shape<R>, visits: &Visits, wanted: PhysicalSize<u32>, area: PhysicalRect<i32, u32>) -> tauri::Result<Option<Self>> {
         let seen = Seen { is_fullscreen: window.is_fullscreen()?, is_maximized: window.is_maximized()?, size: window.inner_size()? };
-        match self.next(&seen, wanted) {
+        match self.next(&seen) {
             Step::LeaveFullscreen => {
                 *visits.left_fullscreen() = Some(Instant::now());
                 window.set_fullscreen(false)?;
@@ -512,7 +512,7 @@ impl Fitting {
         Ok(Some(self))
     }
 
-    fn next(&mut self, seen: &Seen, wanted: PhysicalSize<u32>) -> Step {
+    fn next(&mut self, seen: &Seen) -> Step {
         if let Some((full, sizes)) = &mut self.leaving {
             sizes.push(seen.size);
             if seen.is_fullscreen || !self.was_sized && !has_left_fullscreen(*full, sizes) {
@@ -527,7 +527,8 @@ impl Fitting {
         if seen.is_maximized {
             return if std::mem::replace(&mut self.was_unmaximized, true) { Step::Wait } else { Step::Unmaximize };
         }
-        if seen.size == wanted || std::mem::replace(&mut self.was_sized, true) { Step::Finished } else { Step::Resize }
+        // 이미 그 크기여도 한 번은 가운데로 옮긴다. 구석에 있으면 재생 막대가 화면 밖에 남는다.
+        if std::mem::replace(&mut self.was_sized, true) { Step::Finished } else { Step::Resize }
     }
 }
 
@@ -617,23 +618,26 @@ mod tests {
     #[test]
     fn a_recording_does_each_thing_to_the_window_only_once() {
         let mut fitting = Fitting::default();
-        assert_eq!(fitting.next(&seen(1280, false, false), WANTED), Step::Finished, "it already has the size");
-        assert_eq!(fitting.next(&seen(1000, false, false), WANTED), Step::Resize);
-        assert_eq!(fitting.next(&seen(1100, false, false), WANTED), Step::Finished, "a person made it another size");
+        assert_eq!(fitting.next(&seen(1280, false, false)), Step::Resize, "it has the size, but not yet the middle");
+        assert_eq!(fitting.next(&seen(1280, false, false)), Step::Finished);
 
         let mut fitting = Fitting::default();
-        assert_eq!(fitting.next(&seen(1920, false, true), WANTED), Step::Unmaximize);
-        assert_eq!(fitting.next(&seen(1920, false, true), WANTED), Step::Wait);
-        assert_eq!(fitting.next(&seen(1000, false, false), WANTED), Step::Resize);
-        assert_eq!(fitting.next(&seen(1280, false, false), WANTED), Step::Finished);
+        assert_eq!(fitting.next(&seen(1000, false, false)), Step::Resize);
+        assert_eq!(fitting.next(&seen(1100, false, false)), Step::Finished, "a person made it another size");
+
+        let mut fitting = Fitting::default();
+        assert_eq!(fitting.next(&seen(1920, false, true)), Step::Unmaximize);
+        assert_eq!(fitting.next(&seen(1920, false, true)), Step::Wait);
+        assert_eq!(fitting.next(&seen(1000, false, false)), Step::Resize);
+        assert_eq!(fitting.next(&seen(1280, false, false)), Step::Finished);
     }
 
     #[test]
     fn a_recording_waits_until_the_window_has_left_fullscreen() {
         let mut fitting = Fitting::default();
-        assert_eq!(fitting.next(&seen(2000, true, false), WANTED), Step::LeaveFullscreen);
-        assert_eq!(fitting.next(&seen(2000, true, false), WANTED), Step::Wait);
-        let steps: Vec<_> = (0..12).map(|_| fitting.next(&seen(1000, false, false), WANTED)).collect();
+        assert_eq!(fitting.next(&seen(2000, true, false)), Step::LeaveFullscreen);
+        assert_eq!(fitting.next(&seen(2000, true, false)), Step::Wait);
+        let steps: Vec<_> = (0..12).map(|_| fitting.next(&seen(1000, false, false))).collect();
         let resized = steps.iter().position(|step| *step == Step::Resize).unwrap();
         assert!(steps[..resized].iter().all(|step| *step == Step::Wait) && resized >= 5, "{steps:?}");
         assert_eq!(steps[resized + 1], Step::Finished);
@@ -643,11 +647,11 @@ mod tests {
     #[test]
     fn a_second_recording_waits_for_the_fullscreen_that_the_first_one_is_still_leaving() {
         let mut fitting = Fitting { is_leaving_fullscreen: true, ..Fitting::default() };
-        assert_eq!(fitting.next(&seen(1700, false, false), WANTED), Step::LeaveFullscreen, "this also cancels a fullscreen that waits in line");
+        assert_eq!(fitting.next(&seen(1700, false, false)), Step::LeaveFullscreen, "this also cancels a fullscreen that waits in line");
         for width in [1600, 1500, 1400, 1300, 1200, 1100, 1000, 1000] {
-            assert_eq!(fitting.next(&seen(width, false, false), WANTED), Step::Wait);
+            assert_eq!(fitting.next(&seen(width, false, false)), Step::Wait);
         }
-        let steps: Vec<_> = (0..4).map(|_| fitting.next(&seen(1000, false, false), WANTED)).collect();
+        let steps: Vec<_> = (0..4).map(|_| fitting.next(&seen(1000, false, false))).collect();
         assert!(steps.contains(&Step::Resize), "{steps:?}");
 
         let visits = Visits::default();
@@ -679,8 +683,11 @@ mod tests {
         let app = app();
         let window = app.get_webview_window(LABEL).unwrap();
         let visits = app.state::<Visits>();
-        // It has the size already, so nothing changes it in the background.
-        visits.shape.lock().unwrap().size = WANTED;
+        // It has the size and the place already, so nothing changes it in the background.
+        {
+            let mut shape = visits.shape.lock().unwrap();
+            (shape.size, shape.position) = (WANTED, PhysicalPosition::new(320, 116));
+        }
         let now = Place::of(&shape::of(&window.as_ref().window())).unwrap();
         let moved = || on_event(&window.as_ref().window(), &WindowEvent::Resized(WANTED));
         start_recording(&window, WANTED, PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(1920, 1032) });
