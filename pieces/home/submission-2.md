@@ -1,7 +1,7 @@
 # home: submission 2
 
 - **Branch:** `feat/home`, **commit** `31fc59a97e1d0f2e3835b134d0f362e6e64751c3`, four commits on `main` at `844d259`. [Pull request 20](https://github.com/LeeDongHyun00/stackmooa/pull/20).
-- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843264), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843320). CI of the commit before, `cab4a61`, was [green in all jobs](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935781).
+- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843264), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843320). CI of the second commit, `cab4a61`, was [green in all jobs](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935781).
 - **On the PC:** 315 window tests (coverage 96 %), 5 browser tests, type check, lint, `validate.ts`, 28 demo tests in Rust: passed.
 
 `submission-1.md` still holds for everything that is not named here.
