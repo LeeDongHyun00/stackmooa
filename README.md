@@ -1,7 +1,8 @@
 # StackMooa
 
-> **개발 중입니다 (2단계 뼈대까지 만들었습니다).** 켜지는 앱과 첫 화면, 설정은 있지만 서비스 연결과 데모는 아직 없습니다. 설치 파일도 아직 없습니다. 직접 켜 보는 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
-> Work in progress — nothing to install yet.
+> **개발 중입니다.** 지어낸 자료로 여러 상황을 보여 주는 데모와 홈 화면까지 있습니다. 사람에게 써 보게 하는 시험은 아직 하지 않았습니다. **진짜 서비스는 아직 연결할 수 없습니다.** 연결에 쓸 부분 가운데 토큰 보관, 요청 한도 지키기, 개인정보 가리기, 기록 저장은 만들어 지어낸 응답으로 시험했지만, 앱은 아직 쓰지 않습니다. 내려받을 설치 파일도, 서명한 파일도 없습니다. 보려면 [CONTRIBUTING.md](CONTRIBUTING.md)대로 직접 빌드해야 합니다.
+>
+> Work in progress. There is a demo with made-up data and the home screen, not yet tested with people. You cannot connect a real service yet: the token vault, request limits, masking and record keeping are written and tested with made-up answers, but the app does not use them. There is no installer and nothing is signed. To see it, build it yourself as [CONTRIBUTING.md](CONTRIBUTING.md) (in Korean) describes.
 
 See your Supabase + Vercel stack as a live flow diagram — and get told in plain words when something looks wrong while the app is running.
 
