@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::{backup_path, row_counts};
-use super::{Store, StoreError, Waiting, is_full, migrations, step, tell_full};
+use super::{Store, StoreError, Waiting, is_damage, is_full, migrations, step, tell_damaged, tell_full};
 use crate::testing::{TempDir, logged};
 
 const FIRST: &str = include_str!("../../migrations/0001_init.sql");
@@ -151,6 +151,23 @@ fn a_full_disk_is_called_full_even_when_sqlite_only_says_io_error() {
     let dir = TempDir::new();
     assert!(!is_full(dir.path()));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A virus scanner that holds the file for a moment must not make the person start over.
+#[test]
+fn a_part_that_cannot_be_read_is_only_damage_if_the_system_says_so() {
+    use rusqlite::ffi::{Error, SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_DATA, SQLITE_IOERR_READ};
+    let failed = |code| StoreError::from(rusqlite::Error::SqliteFailure(Error::new(code), None));
+    let dir = TempDir::new();
+    let path = dir.path().join("a.db");
+    assert!(matches!(tell_damaged(failed(SQLITE_IOERR_READ), &path), StoreError::Unread(_)), "a file that is gone");
+    fs::write(&path, "sound").unwrap();
+    assert!(matches!(tell_damaged(failed(SQLITE_IOERR_READ), &path), StoreError::Unread(_)));
+    for code in [SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_DATA] {
+        assert!(matches!(failed(code), StoreError::Corrupt(_)));
+    }
+    let (damage, held): (&[i32], &[i32]) = if cfg!(windows) { (&[23, 1117, 1393], &[5, 32, 33]) } else { (&[5], &[11, 13]) };
+    assert!(damage.iter().all(|code| is_damage(*code)) && !held.iter().any(|code| is_damage(*code)));
 }
 
 #[test]

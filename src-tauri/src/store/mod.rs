@@ -217,7 +217,7 @@ fn tell_damaged(error: StoreError, path: &Path) -> StoreError {
         let read = fs::File::open(rescue::beside(path, part)).and_then(|mut file| std::io::copy(&mut file, &mut std::io::sink()));
         read.is_err_and(|error| error.raw_os_error().is_some_and(is_damage))
     };
-    if ["", "-wal"].iter().any(|part| cannot_read(&part)) { StoreError::Corrupt(text) } else { StoreError::Unread(text) }
+    if ["", "-wal"].iter().any(cannot_read) { StoreError::Corrupt(text) } else { StoreError::Unread(text) }
 }
 
 /// 운영체제가 디스크의 그 자리를 읽을 수 없다고 할 때의 번호
