@@ -41,6 +41,7 @@
         {"type":"metric","metric":"http.client_errors","target":"storage@r2","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
         {"type":"metric","metric":"http.requests","target":"realtime@r2","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
         {"type":"metric","metric":"http.server_errors","target":"realtime@r2","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
+        {"type":"metric","metric":"http.client_errors","target":"realtime@r2","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
         {"type":"fact","fact":"supabase.project_status","target":"supabase@r2","value":"ACTIVE_HEALTHY","at":"2026-12-15T06:00:00Z"},
         {"type":"metric","metric":"service.healthy","target":"data_api@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"auth@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},

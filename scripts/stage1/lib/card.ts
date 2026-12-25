@@ -9,7 +9,7 @@ import type { CardFact, CardList, Trend } from "../../../docs/stage1/contracts/s
 import type { EngineState } from "./engine.ts";
 import type { Texts } from "./format.ts";
 import { coverageRows, type MonitorInput } from "./monitor.ts";
-import { seen } from "./seen.ts";
+import { seen, type Seen } from "./seen.ts";
 import { trendOf } from "./trend.ts";
 import { whyUnknownPlace } from "./verdict.ts";
 import { expireCoverage, nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
@@ -104,12 +104,15 @@ function whyUnknown(input: CardInput & MonitorInput, target: string, kind: NodeK
   return { key: kind === "supabase.edge_functions" && reason === "missing_permission" ? "note.edge_functions_unknown" : `reason.${reason}` };
 }
 
+/** A connection that was turned away was not opened. */
+const openedIn = ({ requests, serverErrors, clientErrors }: Seen): number => Math.max(0, requests - serverErrors - clientErrors);
+
 /** What the map leaves out: connections nobody can see, why a place is unknown, and how often realtime was opened. */
 export function cardNotes(input: CardInput & MonitorInput, target: string): Message[] {
   const node = input.world.topology.nodes.find((one) => one.id === target);
   if (!node) return [];
   if (node.presence === "unknown") return [whyUnknown(input, target, node.kind)];
-  const openings = node.kind === "supabase.realtime" && isReadNow(input, "http.requests", target) ? seen(input, target, HOUR_SEC).requests : 0;
+  const openings = node.kind === "supabase.realtime" && isReadNow(input, "http.requests", target) ? openedIn(seen(input, target, HOUR_SEC)) : 0;
   return [
     ...(openings ? [{ key: "note.realtime_openings", params: { count: { type: "count" as const, value: openings } } }] : []),
     ...(DIRECT.includes(node.kind) ? [{ key: "note.direct_database" }] : []),
