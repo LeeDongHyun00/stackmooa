@@ -67,11 +67,14 @@ impl fmt::Debug for Secret {
 
 /// Takes away what comes along when copying: spaces, line breaks, quotes, invisible characters and `Bearer `.
 fn clean(pasted: &str) -> &str {
-    let value = pasted.trim_matches(is_wrapping);
-    match value.split_at_checked(SCHEME.len()) {
-        Some((scheme, rest)) if scheme.eq_ignore_ascii_case(SCHEME) && (rest.is_empty() || rest.starts_with(is_wrapping)) => clean(rest),
-        _ => value,
+    let mut value = pasted.trim_matches(is_wrapping);
+    while let Some((scheme, rest)) = value.split_at_checked(SCHEME.len())
+        && scheme.eq_ignore_ascii_case(SCHEME)
+        && (rest.is_empty() || rest.starts_with(is_wrapping))
+    {
+        value = rest.trim_matches(is_wrapping);
     }
+    value
 }
 
 fn is_wrapping(letter: char) -> bool {
