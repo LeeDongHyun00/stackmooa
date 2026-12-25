@@ -59,7 +59,7 @@ A ninth, if needed: a front-end developer with ten years of graphics in the brow
 | a calm day | Korean | dark | 1280 × 800 |
 | a serious problem | Korean | dark | 1280 × 800 |
 
-In the packet they are called `1` to `8`, in this order, and the text lists them only as "1 to 8". If something moves, one more scene shows it as a row of frames; the verdict then says that nobody saw real motion.
+In the packet they are called `1` to `8`, in this order, and the text lists them only as "1 to 8". If something moves, scene `9` shows it as frames: six moments of the same part of the map, 0.3 seconds apart, in one picture. The text then lists the scenes as "1 to 9; scene 9 shows movement: six moments of one part of the calm day, 0.3 seconds apart, to be read from left to right and then down". The verdict says that nobody saw real motion.
 
 ## The packet
 
