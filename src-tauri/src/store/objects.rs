@@ -15,7 +15,7 @@ const STALE: i64 = 2 * DAY;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectsNow {
     pub read_ms: i64,
-    /// False if it was never read to its end: then something that is missing here may still exist.
+    /// False if it was not read to its end for two days: then something that is missing here may still exist.
     pub is_complete: bool,
     pub objects: Vec<ObjectNow>,
 }
@@ -102,11 +102,12 @@ fn write_object(
 impl Snapshot<'_> {
     /// None if the list was never read, not for two days, or only after `now`. An empty list means that nothing was found.
     pub fn objects(&self, service: &str, set: &str, target: &str, now: i64) -> Result<Option<ObjectsNow>, StoreError> {
-        let mut query = self
-            .small()
-            .prepare_cached("SELECT read_ms, complete_ms IS NOT NULL FROM object_set WHERE service_id = ?1 AND set_name = ?2 AND target_id = ?3")?;
-        let read: Option<(i64, bool)> = query.query_row([service, set, target], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-        let Some((read_ms, is_complete)) = read.filter(|(read, _)| (0..=STALE).contains(&now.saturating_sub(*read))) else { return Ok(None) };
+        let mut query =
+            self.small().prepare_cached("SELECT read_ms, complete_ms FROM object_set WHERE service_id = ?1 AND set_name = ?2 AND target_id = ?3")?;
+        let read: Option<(i64, Option<i64>)> = query.query_row([service, set, target], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        let is_recent = |time: i64| (0..=STALE).contains(&now.saturating_sub(time));
+        let Some((read_ms, complete_ms)) = read.filter(|(read, _)| is_recent(*read)) else { return Ok(None) };
+        let is_complete = complete_ms.is_some_and(is_recent);
         let mut query = self.small().prepare_cached(
             "SELECT object_key, group_key, level, label, attrs_json, first_seen_ms, last_seen_ms FROM inventory_object
              WHERE service_id = ?1 AND set_name = ?2 AND target_id = ?3 AND gone_ms IS NULL ORDER BY object_key",

@@ -110,6 +110,8 @@ fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
         match item {
             // Facts go by their own time: one from the future would keep out every right one until then.
             IngestItem::Fact(fact) if time_of(&fact.at)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
+            // Lists too, and a complete one would also call everything gone that the right ones name.
+            IngestItem::Objects(list) if time_of(&list.as_of)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
             // Without an end the place would look fine for ever once the collector stops.
             IngestItem::Coverage(CoverageUpdate { capability: Capability::On, reading: Some(Reading::Ok), stale_after: None, .. }) => {
                 return Err(TakeInError::Invalid("a reading that never runs out"));

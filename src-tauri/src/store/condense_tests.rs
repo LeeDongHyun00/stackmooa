@@ -10,7 +10,7 @@ use super::convert::{DAY, HOUR, MINUTE, iso};
 use super::take_in_tests::{NOON, SERVICE, batch, count, new_store, query, requests, sum};
 use super::tidy::tidied_day;
 use super::trouble_tests::many;
-use super::{Answer, Labels, MetricQuery, Span, Store, StoreError, Why};
+use super::{Answer, Labels, MetricQuery, Span, Store, StoreError, TakeInError, Why};
 use crate::contracts::rules::{Aggregation, UsualPick};
 use crate::testing::TempDir;
 
@@ -440,6 +440,7 @@ fn what_is_too_old_goes_and_what_goes_on_stays() {
     store.alive(START - 1).unwrap();
     store.alive(START + HOUR).unwrap();
     let now = START + 90 * DAY;
+    store.tidy(now - DAY).unwrap();
     store.tidy(now).unwrap();
     assert_eq!([count(&store, "event"), count(&store, "inventory_object"), count(&store, "monitor_run"), count(&store, "metric_point")], [3, 2, 1, 2]);
     store.tidy(now + 1).unwrap();
@@ -462,6 +463,56 @@ fn a_clock_that_was_far_ahead_deletes_nothing() {
     tidy(&store, START + 200 * DAY);
     tidy(&store, START + 201 * DAY);
     assert_eq!(count(&store, "metric_point"), 0);
+}
+
+/// 80 days of hours, tidied every day.
+fn eighty_days(dir: &TempDir) -> (Store, i64) {
+    let store = new_store(dir);
+    take(&store, json!([requests(START, 3600, &[Some(1.0); 80 * 24])]), START + 80 * DAY);
+    for day in 77..80 {
+        tidy(&store, START + day * DAY + HOUR);
+    }
+    (store, START + 80 * DAY)
+}
+
+#[test]
+fn a_clock_that_was_wrong_for_less_than_a_day_deletes_nothing() {
+    // Just before midnight UTC, wrong in two ways one after the other, and a second time after it was right.
+    let wrong: [&[i64]; 3] = [&[200 * DAY - 10 * MINUTE, 200 * DAY + 10 * MINUTE], &[200 * DAY, 400 * DAY], &[30 * DAY, DAY, 200 * DAY, 200 * DAY + 23 * HOUR]];
+    for ahead in wrong {
+        let dir = TempDir::new();
+        let (store, now) = eighty_days(&dir);
+        for ahead in ahead {
+            tidy(&store, now + ahead);
+            assert_eq!(cells(&store, 3600), 80 * 24, "{ahead}");
+        }
+        tidy(&store, now + DAY + HOUR);
+        assert_eq!(cells(&store, 3600), 80 * 24);
+    }
+}
+
+#[test]
+fn a_real_break_only_puts_the_deleting_off_for_a_day() {
+    let dir = TempDir::new();
+    let (store, now) = eighty_days(&dir);
+    tidy(&store, now + 100 * DAY);
+    assert_eq!(cells(&store, 3600), 80 * 24);
+    tidy(&store, now + 101 * DAY);
+    assert_eq!(cells(&store, 3600), 0);
+}
+
+#[test]
+fn who_opens_the_app_every_third_day_keeps_nothing_for_ever() {
+    let dir = TempDir::new();
+    let (store, now) = eighty_days(&dir);
+    for visit in 1..=60 {
+        let now = now + visit * 3 * DAY;
+        tidy(&store, now);
+        // What was too old at the visit before.
+        let too_old = (now - 3 * DAY - 90 * DAY - START).div_euclid(HOUR).clamp(0, 80 * 24);
+        assert_eq!(cells(&store, 3600), 80 * 24 - too_old, "{visit}");
+    }
+    assert_eq!(cells(&store, 3600), 0);
 }
 
 #[test]
@@ -644,5 +695,43 @@ fn tidying_that_is_killed_again_and_again_ends_up_the_same() {
     calm.tidy(now).unwrap();
     for table in ["metric_point", "usual", "setting"] {
         assert_eq!(dump(&store, table), dump(&calm, table), "{table}");
+    }
+}
+
+fn warnings(at: i64, is_complete: bool, keys: &[&str]) -> Value {
+    let objects: Vec<Value> = keys.iter().map(|key| json!({ "key": key, "groupKey": "g", "level": "WARN", "label": key })).collect();
+    json!([{ "type": "objects", "set": "advisor.security", "target": "supabase@r2", "complete": is_complete, "asOf": iso(at).unwrap(), "objects": objects }])
+}
+
+fn warnings_now(store: &Store, now: i64) -> Option<(bool, usize)> {
+    let list = store.read(|view| view.objects(SERVICE, "advisor.security", "supabase@r2", now)).unwrap();
+    list.map(|list| (list.is_complete, list.objects.len()))
+}
+
+#[test]
+fn a_list_read_to_its_end_long_ago_is_not_complete_now() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    take(&store, warnings(START, true, &[]), START);
+    for day in 1..=30 {
+        let now = START + day * DAY;
+        take(&store, warnings(now, false, &[]), now);
+        assert_eq!(warnings_now(&store, now), Some((day <= 2, 0)), "{day}");
+    }
+    let now = START + 31 * DAY;
+    take(&store, warnings(now, true, &[]), now);
+    assert_eq!(warnings_now(&store, now), Some((true, 0)));
+}
+
+#[test]
+fn a_list_from_the_future_is_refused() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let refused = store.take_in(batch(START, warnings(START + 10 * DAY, true, &[])), START);
+    assert!(matches!(refused, Err(TakeInError::Invalid(_))), "{refused:?}");
+    for day in 0..=11 {
+        let now = START + day * DAY;
+        take(&store, warnings(now, true, &["open"]), now);
+        assert_eq!(warnings_now(&store, now), Some((true, 1)), "{day}");
     }
 }

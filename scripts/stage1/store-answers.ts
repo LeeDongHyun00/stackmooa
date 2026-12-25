@@ -123,13 +123,22 @@ function askShares(world: World, now: number) {
   }));
 }
 
+/** For the model a list that was read to its end once is complete for ever. For the store that runs out after two days, like the list itself. */
+function listNow(world: World, set: string, target: string, now: number) {
+  const list = readObjects(world, set, target, now);
+  if (!list) return null;
+  const isRecent = (at: number): boolean => at <= now && now - at <= 2 * DAY;
+  const isComplete = world.objects.some((one) => one.complete && one.set === set && one.target === target && isRecent(seconds(one.asOf)));
+  return { ...list, complete: isComplete };
+}
+
 function askRest(world: World, now: number) {
   const facts = [...new Map(world.facts.map((one) => [`${one.fact}|${one.target}`, one])).values()];
   // Events about places come from the map, which the store doesn't keep yet.
   const events = [...new Map(world.events.filter((one) => !one.kind.startsWith("place.")).map((one) => [`${one.kind}|${one.target}`, one])).values()];
-  const lists = [...new Map(world.objects.map((one) => [`${one.set}|${one.target}`, one])).values()];
+  const lists: { set: string; target: string }[] = [...new Map(world.objects.map((one) => [`${one.set}|${one.target}`, one])).values()];
   return [
-    ...lists.map(({ set, target }) => ({ kind: "objects", set, target, now, list: readObjects(world, set, target, now) ?? null })),
+    ...lists.map(({ set, target }) => ({ kind: "objects", set, target, now, list: listNow(world, set, target, now) })),
     ...facts.map(({ fact, target }) => ({ kind: "fact", fact, target, now, answer: told(readFact(world, fact, target, now)) })),
     ...events.flatMap(({ kind, target }) => [HOUR, 7 * DAY].map((withinSec) =>
       ({ kind: "events", event: kind, target, withinSec, now, answer: readEvents(world, kind, target, withinSec, now) }))),

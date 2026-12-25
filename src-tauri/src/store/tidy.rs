@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::cells::USUAL_STEP;
 use super::condense::Condensing;
@@ -17,10 +18,51 @@ const KEEP_LOG_SAMPLES: i64 = 7 * DAY;
 const DAYS_OF_A_WEEK: i64 = 7;
 /// The UTC day whose tidying is finished.
 const TIDIED: &str = "records.tidied_day";
-/// In days. More than this since the last tidying is a break.
-const LONGEST_JUMP: i64 = 2;
+const CLOCK: &str = "records.tidied_clock";
+/// More than this since the last tidying is a break.
+const BREAK: i64 = 2 * DAY;
+/// After a longer break even the time before it only counts if the clock had run for a day by then.
+const LONG_BREAK: i64 = 35 * DAY;
 /// A lock goes to whoever asks first. Without a pause that would always be the tidying itself.
 const PAUSE: Duration = Duration::from_millis(1);
+
+/// What the clock said at the daily tidyings. After a break it can be wrong, and what is deleted stays deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Clock {
+    /// A time before the last break. None if there was no tidying before it.
+    before: Option<i64>,
+    /// Since when it has run without a break.
+    since: i64,
+    last: i64,
+}
+
+impl Clock {
+    fn new(now: i64) -> Self {
+        Self { before: None, since: now, last: now }
+    }
+
+    fn at(self, now: i64) -> Self {
+        if now < self.last {
+            return Self { before: self.before.map(|before| before.min(now)), ..Self::new(now) };
+        }
+        let step = now - self.last;
+        if step <= BREAK {
+            return Self { last: now, ..self };
+        }
+        // Two wrong clocks one after the other must not vouch for each other.
+        let is_sure = self.has_run_for_a_day() || step <= LONG_BREAK;
+        Self { before: if is_sure { Some(self.last) } else { self.before }, ..Self::new(now) }
+    }
+
+    fn has_run_for_a_day(self) -> bool {
+        self.last - self.since >= DAY
+    }
+
+    /// The time by which something is too old. None if nothing may be deleted yet.
+    fn sure(self) -> Option<i64> {
+        if self.has_run_for_a_day() { Some(self.last) } else { self.before }
+    }
+}
 
 impl Store {
     /// To be called about every hour, also right after the start. It works in short pieces, so others can read and write meanwhile.
@@ -49,23 +91,23 @@ impl Store {
         }
         // Not "or later": if the clock was ahead, its day must not keep the right one from being tidied.
         let day = now.div_euclid(DAY);
-        let tidied = self.setting::<i64>(TIDIED)?;
-        if tidied == Some(day) {
+        if self.setting::<i64>(TIDIED)? == Some(day) {
             return Ok(());
         }
-        // After a long break the clock can also be wrong, and what is deleted stays deleted. So that waits for the next day.
-        let can_delete = tidied.is_none_or(|tidied| day - tidied <= LONGEST_JUMP);
+        let clock = self.setting::<Clock>(CLOCK)?.map_or_else(|| Clock::new(now), |clock| clock.at(now));
+        self.save_setting(CLOCK, &clock)?;
+        let sure = clock.sure();
         for series in &all {
             self.piece(|connection| {
-                if can_delete {
-                    remove_old_points(connection, *series, now)?;
+                if let Some(sure) = sure {
+                    remove_old_points(connection, *series, sure)?;
                 }
                 let is_count = is_count(connection, *series)?;
                 is_count.map_or(Ok(()), |is_count| write_usual(connection, *series, is_count, now))
             })?;
         }
-        if can_delete {
-            self.piece(|connection| remove_old_records(connection, now))?;
+        if let Some(sure) = sure {
+            self.piece(|connection| remove_old_records(connection, sure))?;
         }
         self.save_setting(TIDIED, &day)
     }
