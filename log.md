@@ -20,6 +20,11 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `records-condensing` | 1 | FAIL | | |
 | 2026-12-25 | `player` | 1 | PASS | `7d2163e` | in `Cargo.toml` two new lines met at one place, both kept; compiled on the PC before the push. Submission 2 has the very same files, so it needs no verdict; GitHub: passed |
 | 2026-12-25 | `home-data` | 2 | PASS | `844d259` | with `player` taken in: `ed825b2`, passed on GitHub, the same files as `main` now |
+| 2026-12-25 | `engine-leftovers` | 1 | FAIL | | |
+| 2026-12-25 | `home` | 1 | FAIL | | without a jury |
+| 2026-12-25 | `records`, with `store-leftovers` | 2 | PASS | `c68bee7` | one merge for this line and the next two: the last branch holds the other two and `main` |
+| 2026-12-25 | `records-condensing` | 2 | PASS | `c68bee7` | |
+| 2026-12-25 | `engine-leftovers` | 2 | PASS | `c68bee7` | the same files as `bd7ae93`, which passed on GitHub |
 
 ## Decisions of the coordinator
 
@@ -39,3 +44,5 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25, evening | No piece waits any more for the measurement of a slower start. It is made once, for `home`. This replaces the first decision of this table where it says otherwise. | Nothing that waits for a verdict now is started with the app yet, so there would be nothing to measure. |
 | 2026-12-25, evening | `demo-data` goes into `main` together with `map-rules`, and `store-leftovers` together with `records`: one submission, one run, one review each. | They stand on each other. |
 | 2026-12-25, night | No verdict on `records`, `records-condensing`, `engine-leftovers` and `home` waits for the breaks on purpose. | Against `main` the first three change one file there, `scripts/stage1/store-answers.ts`, which nothing breaks and no scene test reads. `home` changes the expected names of two buttons in one test. |
+| 2026-12-25, night | The runs of the breaks on purpose that were still going for merged pieces, for `main` and for `home` are cancelled. | They can find nothing there (line above), and they kept machines busy that other runs wait for. |
+| 2026-12-25, night | **The owner wants the work to stop once `home` is in the app and the coordinator has looked at the window**, before the test with people. No new piece begins. `home` is judged as before: a FAIL still sends it back. | The owner's decision. |

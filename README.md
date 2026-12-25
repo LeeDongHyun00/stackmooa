@@ -60,12 +60,9 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
 | `home-design`, `ci-windows`, `map-rules` with `demo-data`, `home-data` | done | window | | |
-| `request-limits`, `vault-leftovers`, `redact`, `player` | done | engine | | |
+| `request-limits`, `vault-leftovers`, `redact`, `player`, `records` with `store-leftovers`, `records-condensing`, `engine-leftovers` | done | engine | | |
 | `home` | `feat/home` (PR 20) | window | visible | |
-| `mutants-paths` | `ci/mutants-paths` | window | low | |
-| `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
-| `records-condensing` | `feat/records-condensing` (PR 18) | engine | middle | `records` |
-| `engine-leftovers` | `fix/engine-leftovers` | engine | middle | `records-condensing` |
+| `mutants-paths` | `ci/mutants-paths` (PR 21) | window | low | |
 
 "Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
 
