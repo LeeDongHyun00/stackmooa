@@ -24,10 +24,15 @@ static WEBHOOK: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&format!("(?i)({discord}|{slack}|{discord_path}|{deploy}|{others})({REST})"))
 });
 
+/// Its lines come before everything else: `PRIVATE_KEY=-----BEGIN …` would lose its first word to the name in front.
+static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    const KIND: &str = "[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----";
+    pattern(&format!("-----BEGIN {KIND}.*?(?:-----END {KIND}|$)"))
+});
+
 /// No word boundary in front: whatever sticks to a token, it stays one.
 static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     let shapes = [
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
         r"eyJ[A-Za-z0-9_-]{6,}(?:(?:\.|%2[Ee])[A-Za-z0-9_-]*)*",
         r"(?:sbp|sb_secret|sb_publishable|vcp|vci|vca|vcr|vck)_[A-Za-z0-9_-]{6,}",
         // Other services whose keys turn up in the logs of the same app.
@@ -49,6 +54,10 @@ pub fn webhooks(text: &str, counts: &mut Counts) -> String {
         let rest = found.get(2).map_or(text.len(), |rest| rest.start());
         (!text[rest..].starts_with(TOKEN)).then(|| format!("{}{TOKEN}", &found[1]))
     })
+}
+
+pub fn private_keys(text: &str, counts: &mut Counts) -> String {
+    replace(&PRIVATE_KEY, text, counts, |_| Some(TOKEN.to_owned()))
 }
 
 pub fn shapes(text: &str, counts: &mut Counts) -> String {

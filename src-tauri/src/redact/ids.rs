@@ -16,8 +16,10 @@ pub const ID: &str = "[id]";
 /// Twenty small letters alone can be a word ("internationalization"), so the place has to say that it is a project.
 static SUPABASE: LazyLock<Regex> = LazyLock::new(|| {
     const HOST: &str = r"([a-z0-9]{20})(\.(?:[a-z0-9-]+\.)*supabase\.(?:co|com|in|net|red)\b)";
-    const FIELD: &str = r#"(?:project(?:[_-]?(?:ref|id))?|\bref|tenant)\\*["'`]?\s?[:=]\s?\\*["'`]?|--project-ref\s+|\bproject\s+"#;
-    pattern(&format!(r"(?i){HOST}|(\bprojects?/|\bpostgres\.|{FIELD}|\bsb-)([a-z]{{20}})\b"))
+    const NAME: &str = r"project(?:[_-]?(?:ref|id))?|(?:\b|_)ref|supabase[_-]?(?:ref|id)|tenant(?:[_-]?id)?|external[_-]?id|identifier";
+    const FIELD: &str =
+        r#"\\*["'`]?\s*(?:=>|[:=])\s*\\*["'`]?|["'`]id\\*["'`]\s*:\s*\\*["'`]|--project-ref\s+|\b(?:project|tenant|ref)(?: (?:ref|id))?\s+\\*["'`]?"#;
+    pattern(&format!(r"(?i){HOST}|(\bprojects?/|\bpostgres\.|(?:{NAME}){FIELD}|\bsb-|\bdb-)([a-z]{{20}})\b"))
 });
 static VERCEL: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?:prj|dpl|team)_([A-Za-z0-9]{8,})"));
 static UUID: LazyLock<Regex> = LazyLock::new(|| pattern(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"));
