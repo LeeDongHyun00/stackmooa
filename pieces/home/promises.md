@@ -20,8 +20,8 @@ Branch `feat/home`, after `home-design` and `home-data`. Builder: window. "The d
 **Use**
 12. A place, a road, the guide and the table open beside the map and not over it. A place can be opened, read and closed with the keyboard alone, and the focus returns to where it was.
 13. Places come before roads in the keyboard order, every stop has a visible ring, and a road says whose value it reads.
-14. A changed headline is announced once. A change of numbers only, or a press, announces nothing.
-15. A new picture every second moves neither the focus nor an opened place, and loads and draws no clay again.
+14. A changed headline is announced once. A change of numbers only, or a press, announces nothing. A further problem that arrives is announced too.
+15. A new picture every second moves neither the focus nor an opened place, and loads and draws no clay again. The scroll position of an opened place stays.
 16. From 960×640 with the player's bar to 2560×1440, in both themes and both languages, nothing is cut or overlaps. At 200 % zoom everything can be reached by scrolling, and the failing roads keep their arrows and their number.
 17. In high contrast every place, road, arrow and mark can still be seen.
 18. Events that do not fit into the strip of today are counted ("+2") and can be reached.

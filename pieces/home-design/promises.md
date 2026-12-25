@@ -40,4 +40,6 @@ A drawing, no code of the app: version 2 against version 1. Builder: window. The
 - When room is short, the answer drops the note that the cause is not certain, and in the worst case also the counts.
 - Processor share was never measured with nine places or in trouble.
 - `--check`, `--keys` and `--measure` notice none of these.
+- The buttons for an AI, the documentation, the answers to a question and the second problem are drawn but do nothing.
+- Never tried: two places of the same kind, long names, a refresh with new numbers while something has the focus.
 - Not seen by anyone: the real app window, a real screen reader, a Mac.
