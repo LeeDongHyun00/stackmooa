@@ -368,6 +368,24 @@ fn a_restart_keeps_rests_and_slowdowns() {
 }
 
 #[test]
+fn a_restart_remembers_which_share_every_request_was_taken_from() {
+    let pages = place(STATUS_PAGES);
+    let cases = [
+        (&pages, Share::Look, [(Share::Detail, 1), (Share::Look, 0)]),
+        (&pages, Share::Detail, [(Share::Detail, 0), (Share::Look, 1)]),
+        (&logs(), Share::Pulse, [(Share::Backfill, 4), (Share::Pulse, 0)]),
+        (&logs(), Share::Demand, [(Share::Demand, 0), (Share::Backfill, 4)]),
+        (&logs(), Share::Backfill, [(Share::Demand, 1), (Share::Backfill, 3)]),
+    ];
+    for (place, used, left) in cases {
+        let mut limits = limits();
+        assert!(goes(&mut limits, place, used, 0));
+        let mut back = restart(&limits, at(0), Moment { wall_ms: START_MS + 1000, mono_ms: 0 });
+        assert_eq!(left.map(|(share, _)| (share, count(&mut back, place, share, 0))), left, "{used:?}");
+    }
+}
+
+#[test]
 fn a_refusal_before_a_restart_still_counts_towards_the_second() {
     let mut limits = limits();
     refuse(&mut limits, &logs(), 0);
