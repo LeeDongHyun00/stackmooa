@@ -4,11 +4,33 @@ import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
 import type { CoverageRow, EdgeFlow, Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { EngineInput, EngineState } from "./engine.ts";
+import { readKnown, readUntil, seconds } from "./world.ts";
 
 /** 글로는 확인하지 못했다고 하면서 상태나 판단으로는 괜찮다고 하는 곳. 화면이 "정상"이라고 읽게 된다. */
 export const falselyFine = (states: TargetState[]): string[] =>
   states.filter(({ summary, health, verdict }) => summary.key === "summary.unavailable" && (health !== "unknown" || verdict === "clear"))
     .map(({ target, health, verdict }) => `${target}: 확인하지 못했다고 하면서 health는 ${health}, verdict는 ${verdict}다`);
+
+/** Requests a place needs in one of these spans to be called fine. The site is judged by opening it, so it needs none. */
+const FINE_REQUESTS = 10;
+const FINE_SPANS_SEC = [600, 3600, 10800];
+
+/** Is a place called fine with too few requests to tell? isClosing: only because its problem closes in this very minute. */
+export function fineWithFew(input: EngineInput & { now: number }, states: TargetState[], state: EngineState): { target: string; isClosing: boolean }[] {
+  const { world, vocabulary, rules, now } = input;
+  const byRequests = rules.filter((rule) => rule.decides && Object.values(rule.values).some((value) => "metric" in value && value.metric === "http.requests"));
+  return states.flatMap(({ target, verdict }) => {
+    const kind = world.topology.nodes.find((node) => node.id === target)?.kind;
+    const mine = byRequests.filter((rule) => (rule.scope.kinds as (string | undefined)[]).includes(kind));
+    if (verdict !== "clear" || !mine.length) return [];
+    const query = { metric: "http.requests", target };
+    const end = readUntil(world, vocabulary, query, now);
+    if (FINE_SPANS_SEC.some((span) => readKnown(world, vocabulary, query, end - span, end).sum >= FINE_REQUESTS)) return [];
+    const isClosing = mine.some(({ id }) => { const at = state[`${id}|${target}`]?.finding?.resolvedAt; return Boolean(at) && seconds(at!) === now; });
+    return [{ target, isClosing }];
+  });
+}
 
 /** 읽지 못하는 곳의 연결선이 앞서 읽은 요청 수나 실패율을 지금의 값처럼 보이는가 */
 export function oldFlows(flows: EdgeFlow[], states: TargetState[]): string[] {

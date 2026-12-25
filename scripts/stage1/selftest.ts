@@ -7,7 +7,7 @@ import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import { evaluate } from "./lib/conditions.ts";
 import { checkCollectors, checkRules, checkTexts } from "./lib/cross.ts";
-import { baseline, byMinute, coverage, deployed, DemoData, NODE, SUPABASE, topology } from "./lib/demo-data.ts";
+import { backupReads, baseline, byMinute, coverage, deployed, DemoData, NODE, SUPABASE, topology } from "./lib/demo-data.ts";
 import type { Answers } from "./lib/conditions.ts";
 import { fold, tick, visibleFindings, type EngineState } from "./lib/engine.ts";
 import { formatMessage, formatParam } from "./lib/format.ts";
@@ -15,7 +15,8 @@ import { headlineOf, statesOf } from "./lib/home.ts";
 import { checkPromises, sceneNames } from "./lib/promises.ts";
 import { withoutAppTexts } from "./lib/app-texts.ts";
 import { demoMessages } from "./lib/demo-messages.ts";
-import { compareWithEngine, momentsOf, shownAt, type Shown } from "./lib/replay.ts";
+import { advanceTo, compareWithEngine, engineOf, momentsOf, shownAt, type Moment, type Shown } from "./lib/replay.ts";
+import { fineWithFew } from "./lib/state-check.ts";
 import { learningDaysLeft } from "./lib/monitor.ts";
 import { trendOf } from "./lib/trend.ts";
 import { carriedDifferences, combinationsOf, press, unitsOf } from "./lib/touched.ts";
@@ -628,4 +629,98 @@ test("지금 벌어진 일의 근거에는 막대를 그릴 1분 칸이 있다",
     return ruleId;
   }));
   assert.deepEqual([...new Set(drawn)].toSorted(), ["ap-4.timeouts", "pc-5.duplicate-requests", "pc-7.deploy-regression", "sb-4.slow", "sb-4.traffic-up"]);
+});
+
+// ── What the demos promise ────────────────────────────────────────
+
+/** Every minute in which a demo calls a place fine with fewer than ten requests, because its problem closes just then. There is none today. */
+const FINE_WHILE_CLOSING: string[] = [];
+
+test("no demo calls a place fine with too few requests, in any step or any minute between two steps", () => {
+  const input = (moment: Moment) => ({ ...engineOf(moment), registry: design.registry, now: moment.now });
+  let checked = 0;
+  const found = loadDemos().flatMap(({ id, steps }) => {
+    let moment = momentsOf(steps, design)[0]!;
+    return steps.flatMap((step, i) => {
+      const [from, to] = [moment.now, seconds(step.asOf)];
+      const minutes = Array.from({ length: Math.max(1, Math.ceil((to - from) / 60)) }, (_, n) => Math.min(to, from + (n + 1) * 60));
+      return minutes.flatMap((now, n) => {
+        if (i > 0) moment = advanceTo(moment, { ...step, ingest: n === 0 ? step.ingest : [], asOf: stamp(now) });
+        const { states } = shownAt(moment);
+        checked += states.filter((one) => one.verdict === "clear").length;
+        const shown = now === to ? [states, ...step.expected.touched.map((one) => one.states)] : [states];
+        return shown.flatMap((one) => fineWithFew(input(moment), one, moment.state)).map(({ target }) => `${id} step ${i + 1} ${stamp(now)} ${target}`);
+      });
+    });
+  });
+  assert.ok(checked > 1000, "places that are fine were looked at");
+  assert.deepEqual(found, FINE_WHILE_CLOSING);
+});
+
+test("the backup in a demo gets older with the clock", () => {
+  const ages = (now: number, from = START - 1) => backupReads(START, from, now).flatMap((one) => (one.type === "metric" ? [[seconds(one.start) - START, one.values[0]]] : []));
+  assert.deepEqual(ages(START), [[0, 10]]);
+  assert.deepEqual(ages(START + 2 * 3600), [[0, 10], [3600, 11], [7200, 12]]);
+  assert.deepEqual(ages(START + 3600 + 60, START + 60), [[3600, 11]], "only the hours since the last step");
+  // On every card the backup was made at the same time of the day, whatever the step.
+  for (const { id, steps } of loadDemos()) {
+    const made = steps.flatMap(({ asOf, expected }) => expected.details.flatMap((one) => one.trends).filter((one) => one.metric === "backup.age_hours" && one.current?.type === "duration")
+      .map((one) => Math.floor(seconds(asOf) / 3600) - Number(one.current!.value) / 3600));
+    assert.ok(new Set(made).size <= 1, `${id}: ${made.join(", ")}`);
+  }
+});
+
+const perMinute = (series: MetricSeries[], metric: string, target: string): Map<number, number | null> =>
+  new Map(series.filter((one) => one.metric === metric && one.target === target && !one.dims && one.stepSec === 60).flatMap((one) => one.values.map((value, i) => [seconds(one.start) + i * 60, value] as const)));
+
+test("the database of a demo commits at least once for every request that reaches it", () => {
+  for (const seed of [11, 23, 46, 67]) {
+    // Few requests, so that chance alone would often give fewer commits than requests.
+    for (const scale of [0.05, 1]) {
+      const series = new DemoData(seed, scale).span(START, START + 3600, 60, { volume: 3 });
+      const commits = perMinute(series, "db.commits", NODE.database);
+      const requests = [NODE.api, NODE.auth, NODE.storage].map((target) => perMinute(series, "http.requests", target));
+      for (const [time, value] of commits) assert.ok(value! >= requests.reduce((sum, one) => sum + one.get(time)!, 0), `seed ${seed}, ${stamp(time)}`);
+    }
+  }
+});
+
+test("what the database counted while nobody could read it stays unknown, also after the connection is back", () => {
+  const { steps } = loadDemos().find((one) => one.id === "lost-connection")!;
+  const [cutAt, backAt] = [seconds(steps[0]!.asOf), seconds(steps[2]!.asOf)];
+  const { trends } = steps[3]!.expected.details.find((one) => one.target === NODE.database)!;
+  const counts = trends.filter((one) => ["db.errors", "db.commits"].includes(one.metric));
+  assert.ok(counts.length > 0);
+  for (const { metric, start, stepSec, values, windowSec } of counts) {
+    const inside = values.filter((_, i) => seconds(start) + i * stepSec >= cutAt && seconds(start) + (i + 1) * stepSec <= backAt);
+    assert.ok(inside.length > 0 && inside.every((value) => value === null), metric);
+    assert.equal(windowSec, 3600 - (backAt - cutAt), `${metric} says for how long it was read`);
+  }
+  // The logs of the Data API can be read again, so its requests are there.
+  const world = addItems(EMPTY, steps.flatMap((step) => step.ingest));
+  const requests = perMinute(world.series, "http.requests", NODE.api);
+  assert.ok(Array.from({ length: (backAt - cutAt) / 60 }, (_, i) => requests.get(cutAt + i * 60)).every((value) => typeof value === "number"));
+});
+
+test("the question about open tables asks whether they are open on purpose", () => {
+  const { steps } = loadDemos().find((one) => one.id === "open-table")!;
+  const prompts = steps.flatMap(({ expected }) => expected.findings.filter((one) => one.ruleId === "pc-10.open-data").map((one) => one.question!.prompt.key));
+  assert.deepEqual([...new Set(prompts)], ["question.public"]);
+  assert.match(design.texts.ko["question.public"] as string, /일부러 열어/);
+  assert.match(design.texts.en["question.public"] as string, /open on purpose/);
+});
+
+/** Words that tell a person what to do about a problem. A list of words finds the plain cases only; a person reads the rest. */
+const TELLS_WHAT_TO_DO = {
+  ko: /세요|십시오|해결|고치(는 법|려면)|하면 (돼|됩|나아)/,
+  en: /\b(fix|should|must|try to|need to|make sure|turn on|enable|upgrade|restart|roll back|solve)\b|^(add|change|increase|set|remove)\b/i,
+};
+
+test("no sentence of a demo tells how to repair something", () => {
+  for (const locale of ["ko", "en"] as const) {
+    const said = loadDemos().flatMap((demo) => demoMessages(demo).map((message) => formatMessage(message, { locale, texts: design.texts[locale], nodeName: (id) => id })));
+    assert.deepEqual([...new Set(said)].filter((one) => TELLS_WHAT_TO_DO[locale].test(one)), []);
+  }
+  assert.match("Turn on Row Level Security", TELLS_WHAT_TO_DO.en);
+  assert.match("행 보안을 켜세요", TELLS_WHAT_TO_DO.ko);
 });

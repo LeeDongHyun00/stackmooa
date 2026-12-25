@@ -11,7 +11,7 @@ import { formatMessage } from "./format.ts";
 import { headlineOf, statesOf } from "./home.ts";
 import { loadDesign } from "./load.ts";
 import { notices, type Log, type Notice } from "./notify.ts";
-import { falselyFine, quietGroups } from "./state-check.ts";
+import { falselyFine, fineWithFew, quietGroups } from "./state-check.ts";
 import { addItems, EMPTY, seconds, type World } from "./world.ts";
 
 export const design = loadDesign();
@@ -139,7 +139,8 @@ export function play(world: World, from: number, to: number, options: Play = {})
     log = told.log;
     const input = { ...engine, registry: design.registry, now };
     const states = statesOf(input, findings, state);
-    const wrong = [...falselyFine(states), ...quietGroups(states, findings, world.topology)];
+    const wrong = [...falselyFine(states), ...quietGroups(states, findings, world.topology),
+      ...fineWithFew(input, states, state).filter((one) => !one.isClosing).map(({ target }) => `${target}: called fine with too few requests`)];
     // 어느 장면에서나 지킬 약속이라 여기서 본다. 장면마다 따로 적지 않는다.
     if (wrong.length) throw new Error(`${minute}분: ${wrong.join(", ")}`);
     const headline = headlineOf(input, findings, states);

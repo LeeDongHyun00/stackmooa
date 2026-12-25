@@ -155,6 +155,22 @@ const MUTANTS: Mutant[] = [
   { name: "a group is fine while a place in it has too few requests", file: `${LIB}home.ts`, from: "    ?? parts.find((part) => part.verdict === \"insufficient\") ?? parts", to: "    ?? parts" },
   { name: "a card times answers that never were", file: `${LIB}trend.ts`, from: "requests === 0 ? null : read(\"avg\"", to: "requests === -1 ? null : read(\"avg\"" },
   { name: "three failures in three hours are too few to judge", file: "docs/stage1/rules/traffic.json", from: ", {\"value\": \"errorsLong\", \"gte\": 3}]}] }", to: "]}] }" },
+  { name: "a slow problem on another place makes a road slow", file: `${LIB}home.ts`, from: "states.some((state) => state.target === target && state.findingIds", to: "states.some((state) => state.findingIds" },
+  { name: "a slow problem about another place makes a road slow", file: `${LIB}home.ts`, from: "state.findingIds.includes(`${SLOW_RULE}|${target}`)", to: "state.findingIds.some((id) => id.startsWith(`${SLOW_RULE}|`))" },
+  { name: "a road without a response time is called slow", file: `${LIB}home.ts`, from: "slow: latency !== null && isSlow(", to: "slow: isSlow(" },
+  { name: "a road is slow by the usual limits while the usual is learned", file: `${LIB}home.ts`, from: "const limits = learning ? (rule.learningLevels ?? []).map((level) => level.when) : ", to: "const limits = " },
+  { name: "a road without requests is painted for an incident", file: `${LIB}home.ts`, from: "looksBad(requests, errors) && (errors >= FAILURES_TO_PAINT || isFiring)", to: "(isFiring || (looksBad(requests, errors) && errors >= FAILURES_TO_PAINT))" },
+  { name: "a place with too few requests is called fine", file: `${LIB}engine.ts`, from: "if (open && rule.holdWhen && rule.recoveredBySuccess) return result", to: "if (rule.holdWhen && rule.recoveredBySuccess) return result" },
+  { name: "older failures of a quiet place are not counted", file: `${LIB}home.ts`, from: "failingFew(input, unsure.target, LONG_SEC)", to: "failingFew(input, unsure.target, HOUR)" },
+  { name: "refused requests of a quiet place are not counted", file: `${LIB}home.ts`, from: "places.map((one) => one.clientErrors).find((count) => count > 0) ?? 0", to: "0" },
+  { name: "a group that cannot be judged looks fine beside something to take care of", file: `${LIB}home.ts`, from: "health === \"info\" && group.verdict === \"unavailable\" ? \"unknown\" : health", to: "health" },
+  { name: "refused requests of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (clientErrors > 0) return ofLastHour(input, target, {", to: "if (clientErrors > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "failed sign-ins of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (failedSignIns > 0) return ofLastHour(input, target, {", to: "if (failedSignIns > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "outages are remembered for ever", file: `${LIB}unread.ts`, from: "(one.to ?? input.now) > input.now - DAY && !open", to: "!open" },
+  { name: "time the app was closed is told as filled in", file: `${LIB}unread.ts`, from: "onMap.has(one.target) && !isTold(one) && !found", to: "onMap.has(one.target) && !found" },
+  { name: "a share in the title does not say how bad it was", file: `${LIB}steps.ts`, from: "one.type === \"times\" || one.type === \"percent\"", to: "one.type === \"times\"" },
+  { name: "a check row says the surest answer", file: `${LIB}monitor.ts`, from: "[\"unavailable\", \"learning\", \"insufficient\", \"clear\", \"not_applicable\"]", to: "[\"unavailable\", \"not_applicable\", \"clear\", \"insufficient\", \"learning\"]" },
+  { name: "a number that is only evidence says why a rule does not know", file: `${LIB}conditions.ts`, from: "\"metric\" in def && judged.has(name) ? [def]", to: "\"metric\" in def ? [def]" },
 ];
 
 function run(folder: string): Promise<number> {
