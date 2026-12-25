@@ -1,0 +1,102 @@
+/* The home screen: colours, sizes and the frame. The parts bring their own files. Sizes follow the room that the screen gets, not the window. */
+.home { container: home / size; height: 100%; min-height: 0; overflow: hidden; }
+.home {
+  --ground: #f3f6f5; --sheet: #ffffff; --area: #e6edeb; --hover: #14272b14; --veil: #ffffff66; --main: #ffffff; --on-main: #14272b;
+  --road: #ffffff; --road-edge: #ccd8d5; --road-red: #f7b9ae; --road-amber: #fadf9f; --road-blind: #cdd5d8;
+  --sign: #1c6a64; --sign-red: #b3210f; --sign-amber: #7a4a00; --faint: #7d8f95;
+  --ink: #14272b; --soft: #45575d; --teal: #14605a; --red: #a3180d; --amber: #7a4a00; --on: #ffffff; --focus: #0e4f4c;
+  --calm: #d5efe2; --critical: #f5a598; --warning: #f7cd6c; --undecided: #e4e9ec; --blind: #b7c2ca;
+  --bar-calm: #2a8a7a47; --bar-plain: #6d828c80; --bar-trouble: #ffffff80; --bar-sheet: #8ea0a8;
+  color: var(--ink); background: var(--ground);
+}
+html[data-theme="dark"] .home {
+  --ground: #20292d; --sheet: #263136; --area: #29343a; --hover: #ffffff1c; --veil: #ffffff24; --main: #ffffffe6; --on-main: #21100d;
+  --road: #3b4a51; --road-edge: #182024; --road-red: #8a3529; --road-amber: #77591b; --road-blind: #46545b;
+  --sign: #8fd6c9; --sign-red: #ffb3a7; --sign-amber: #ffd074; --faint: #8b9ca2;
+  --ink: #eef4f3; --soft: #b6c5c9; --teal: #8fdccd; --red: #ffb0a5; --amber: #ffd074; --on: #15211f; --focus: #9be3d7;
+  --calm: #1b4b44; --critical: #782a21; --warning: #674811; --undecided: #3c484f; --blind: #4a565d;
+  --bar-calm: #8fdccd59; --bar-plain: #a9bbc366; --bar-trouble: #ffffff59; --bar-sheet: #8ea0a8;
+}
+
+.home-frame {
+  --pad: 32px; --top: 52px; --band: 216px; --band-asking: 266px; --strip: 56px; --side: 344px;
+  --headline: 52px; --title: 38px; --body: 15px; --small: 13px; --number: 44px;
+  position: relative; display: grid; height: 100%; grid-template: minmax(0, 1fr) var(--strip) / minmax(0, 1fr); font-size: var(--body); font-weight: 500; line-height: 1.4;
+}
+.home-frame > main { display: grid; min-height: 0; grid-template: var(--band) auto minmax(0, 1fr) / minmax(0, 1fr) auto; outline: none; }
+.home-frame[data-asking="true"] > main { grid-template-rows: var(--band-asking) auto minmax(0, 1fr); }
+.home-frame .band, .home-frame .notices { grid-column: 1 / -1; }
+.home-frame .stage { position: relative; grid-area: 3 / 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--ground); }
+.home-frame .sheet { grid-area: 3 / 2; width: calc(var(--side) + var(--pad)); }
+
+/* What the app says about itself stands in a row of its own, so that it never covers the map. */
+.home-frame .notices { display: grid; gap: 8px; margin: 0; padding: 0 var(--pad); background: var(--ground); }
+.home-frame .notices:not(:empty) { padding-block: 10px; }
+.home-frame .notice { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; padding: 8px 14px; border: 0; border-radius: 12px; background: var(--sheet); }
+.home-frame .notice h2 { margin: 0; font-size: 15px; line-height: 1.4; }
+.home-frame .notice p { margin: 0; font-size: 14px; }
+.home-frame .notice .row { margin: 0; }
+
+.home-frame .appbar { position: absolute; z-index: 1; inset: 0 0 auto; height: var(--top); display: flex; justify-content: flex-start; align-items: center; gap: 0; padding: 0 calc(var(--pad) - 12px) 0 var(--pad); }
+.home-frame .appbar[data-own-frame="true"] { padding-right: calc(3 * 46px + 8px); }
+.home-logo { flex: none; display: grid; margin-right: 10px; }
+.home-logo .symbol { display: block; width: 24px; height: 24px; }
+.home-service { margin-right: 12px; font-weight: 750; white-space: nowrap; }
+.home-frame .demo-badge { min-height: 0; margin-right: 2px; padding: 1px 8px; border-color: currentColor; font-size: var(--small); line-height: 18px; font-weight: 600; }
+.last-checked b { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+.last-checked b::before { content: "·"; }
+.home-frame .home-tools { display: flex; gap: 0; margin-left: auto; }
+
+/* Buttons of this screen. Only the main one is filled. */
+:where(.home-frame) button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+:where(.home-frame) :is(.home-quiet, .home-main, .home-second, .home-choice), .home-frame .appbar .button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
+:where(.home-frame) :is(.home-main, .home-second, .home-choice) { padding: 0 15px; font-size: var(--body); font-weight: 700; background: var(--veil); }
+:where(.home-frame) .home-main { background: var(--main); color: var(--on-main); }
+:where(.home-frame) .home-choice { padding: 0 12px; font-size: 14px; }
+.home-frame :is(.home-quiet, .home-second, .home-choice, .appbar .button):hover { background: var(--hover); }
+.home-frame .home-main:hover { background: color-mix(in srgb, var(--main) 88%, var(--ink)); }
+.home-frame button[aria-disabled="true"] { opacity: .6; cursor: default; }
+.home-frame button.home-choice[aria-pressed="true"] { background: #ffffff; color: #14272b; box-shadow: inset 0 0 0 2px var(--ink); }
+.home-frame .home-quiet:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
+.home-frame button:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 12px; }
+.home .icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Marks: a shape for every state, the colour says it once more. */
+.home .state-mark { flex: none; color: var(--soft); }
+.home .state-mark[data-tone="critical"] { color: var(--red); }
+.home .state-mark[data-tone="warning"] { color: var(--amber); }
+.home .state-mark[data-tone="ok"] { color: var(--teal); }
+.home .mark-body { fill: currentColor; }
+.home :is(.mark-cut, .mark-stroke, .mark-dashed) { fill: none; stroke: var(--on); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.home :is(.mark-stroke, .mark-dashed) { stroke: currentColor; stroke-width: 1.9; }
+.home .mark-dashed { stroke-dasharray: 3.4 2.7; }
+.for-ears { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@container home (max-width: 1100px) {
+  .home-frame { --pad: 24px; --top: 46px; --band: 200px; --band-asking: 216px; --strip: 52px; --side: 272px; --headline: 42px; --title: 30px; --number: 38px; }
+  .home-frame :is(.appbar .home-quiet, .appbar .button) { padding: 0 9px; font-size: var(--small); }
+}
+@container home (max-width: 1100px) and (max-height: 620px) { .home-frame { --top: 42px; --band: 192px; --band-asking: 208px; --strip: 44px; } }
+@container home (min-width: 1100.1px) and (max-height: 720px) { .home-frame { --band-asking: 260px; --strip: 52px; } }
+@container home (min-width: 1700px) and (min-height: 1000px) {
+  .home-frame { --pad: 64px; --top: 64px; --band: 300px; --band-asking: 330px; --strip: 72px; --side: 496px; --headline: 76px; --title: 58px; --body: 17px; --small: 14px; --number: 72px; }
+  .home-logo .symbol { width: 30px; height: 30px; }
+}
+
+/* In a very small window, or at 200 %, the screen scrolls instead of squeezing: one part below the other. */
+@container home (max-width: 800px) or (max-height: 540px) {
+  .home-frame { display: block; overflow: auto; }
+  .home-frame > main { display: block; }
+  .home-frame .appbar { position: relative; height: auto; min-height: 48px; flex-wrap: wrap; padding-block: 4px; background: var(--ground); }
+  .home-frame .stage { height: 460px; }
+  .home-frame .sheet { width: auto; }
+}
+
+@media (forced-colors: active) {
+  .home-frame :is(button.home-main, button.home-second, button.home-choice, button.home-quiet, .appbar .button) { border: 1px solid ButtonText; }
+  .home-frame button:is([aria-pressed="true"], [aria-expanded="true"]):is(.home-choice, .home-quiet) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .home .state-mark[data-mark][data-tone] { forced-color-adjust: none; color: CanvasText; }
+  .home button[aria-expanded="true"] .state-mark[data-mark][data-tone] { color: HighlightText; }
+  .home .mark-cut { stroke: Canvas; }
+  .home-logo { forced-color-adjust: none; color: CanvasText; }
+}

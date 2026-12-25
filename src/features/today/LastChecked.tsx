@@ -1,9 +1,18 @@
-import type { FunctionComponent } from "react";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import { useSpeech } from "../../i18n/texts.ts";
+import { StateMark } from "../state/StateMark.tsx";
+import { monitorContent } from "./monitorContent.ts";
 
-export interface LastCheckedProps {
-  snapshot: HomeSnapshot;
+interface LastCheckedProps { snapshot: HomeSnapshot; isOpen: boolean; onPress: () => void }
+
+/** "Checked 10 seconds ago", and how much cannot be checked (H-4) */
+export function LastChecked({ snapshot, isOpen, onPress }: LastCheckedProps) {
+  const speech = useSpeech();
+  const { when, blind, off, isBlind } = monitorContent(snapshot, speech);
+  const extra = blind ?? off;
+  return (
+    <button type="button" className="home-quiet last-checked" data-focus="monitor" aria-expanded={isOpen} onClick={onPress}>
+      <span>{when}</span>{(extra || isBlind) && <b>{isBlind && <StateMark mark="unknown" size={16} />}{extra}</b>}
+    </button>
+  );
 }
-
-/** 앱 머리에 놓는 "마지막 확인"의 자리(H-4). 아직 아무것도 보이지 않는다. */
-export const LastChecked: FunctionComponent<LastCheckedProps> = () => null;

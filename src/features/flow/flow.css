@@ -1,0 +1,83 @@
+/* The stage. Sizes and places come from the layout, colours from home.css. */
+.flow { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+.flow-map { position: relative; }
+.flow-picture, .flow-roads { position: absolute; inset: 0; display: block; }
+.flow-picture { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.flow-area { fill: var(--area); }
+.road-under path { stroke: var(--road-edge); transform: translateY(.6px); }
+/* A bed with a fade carries it as an attribute, and no rule may win over that. */
+.road-bed:not([stroke]) { stroke: var(--road); }
+.road-bed[data-look="failing"]:not([stroke]) { stroke: var(--road-red); }
+.road-bed[data-look="slow"]:not([stroke]) { stroke: var(--road-amber); }
+.road-bed[data-look="blind"]:not([stroke]) { stroke: var(--road-blind); }
+.road-fade[data-look="failing"] stop { stop-color: var(--road-red); }
+.road-fade[data-look="slow"] stop { stop-color: var(--road-amber); }
+.road-dashes { stroke: var(--faint); stroke-dasharray: 7 6; stroke-linecap: butt; }
+.road-inside { stroke: var(--area); stroke-linecap: butt; }
+
+.road-sign path { stroke: var(--sign); stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.road-sign[data-sign="failing"] .back { stroke: var(--sign-red); }
+.road-sign[data-sign="slow"] .back { stroke: var(--sign-amber); }
+.road-sign .cross { stroke-width: 3; }
+.road-sign .wait { stroke-dasharray: 1 5.4; stroke-width: 3.2; }
+.road-sign .ask { stroke: var(--faint); stroke-width: 2.6; }
+
+.clay { position: absolute; pointer-events: none; }
+.clay-ghost { position: absolute; overflow: visible; fill: none; stroke: var(--faint); stroke-width: 2.2; stroke-linecap: round; }
+.clay-ghost ellipse { stroke-dasharray: 7 6; fill: var(--area); }
+.clay-ghost path { stroke: var(--soft); stroke-width: 5; }
+
+/* Above the roads, which begin below their plates */
+.flow-place { position: absolute; z-index: 1; }
+.flow-place:focus-visible { outline: 3px solid var(--focus); outline-offset: 0; border-radius: 20px; }
+.flow-name { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 5px; line-height: 22px; font-weight: 700; white-space: nowrap; }
+.flow-name > span { overflow: hidden; text-overflow: ellipsis; }
+.flow-place:hover .flow-name > span { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
+.flow-place[aria-expanded="true"] .flow-name { padding: 0 6px; border-radius: 11px; background: var(--ink); color: var(--ground); }
+.flow-place[aria-expanded="true"] .state-mark { color: inherit; }
+.flow-place[aria-expanded="true"] .mark-cut { stroke: var(--ink); }
+.flow-place[data-unsure="true"] .flow-name { color: var(--soft); }
+.flow-place[data-unsure="true"][aria-expanded="true"] .flow-name { color: var(--ground); }
+.todo-dot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--warning); box-shadow: inset 0 0 0 1.5px var(--amber); }
+
+.road-label { position: absolute; display: grid; pointer-events: none; white-space: nowrap; text-align: center; font-weight: 600; color: var(--soft); }
+.road-label[data-align="left"] { text-align: left; }
+.road-label[data-align="right"] { text-align: right; }
+.road-label [data-loud="true"] { font-weight: 800; color: var(--ink); }
+.road-label[data-tone="failing"] [data-loud="true"] { color: var(--red); }
+.road-label[data-tone="slow"] [data-loud="true"] { color: var(--amber); }
+
+.flow-group { position: absolute; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 9px; line-height: 18px; font-weight: 700; color: var(--soft); }
+.flow-group:hover { background: var(--hover); }
+.flow-roads { fill: none; stroke: transparent; stroke-linecap: round; pointer-events: none; }
+.flow-roads path { pointer-events: stroke; cursor: pointer; outline: none; }
+.flow-roads path:hover { stroke: var(--hover); }
+.flow-roads path[aria-expanded="true"] { stroke: var(--ink); stroke-opacity: .16; }
+.flow-roads path:focus-visible { stroke: var(--focus); stroke-opacity: .55; }
+
+.bead-way { position: absolute; width: 0; height: 0; pointer-events: none; }
+.bead { position: absolute; border-radius: 50%; background: var(--sign); will-change: transform; }
+
+/* While something is wrong the rest steps back: weaker, but every arrow can still be read. */
+.road-sign, .road-label, .bead-way { transition: opacity .16s; }
+.flow-map[data-trouble="true"] .road-sign:not([data-loud="true"], [data-sign="unknown"]) { opacity: .78; }
+.flow-map[data-trouble="true"] .road-label:not([data-tone="failing"], [data-tone="slow"]) { font-weight: 500; }
+.road-sign[data-far="true"] { opacity: .16 !important; }
+.road-label[data-far="true"], .bead-way[data-far="true"] { opacity: 0; }
+
+/* High contrast: roads as two lines, signs in the colour of the text, nothing painted over. */
+@media (forced-colors: active) {
+  .flow-map, .flow-map :is(.clay, .clay-ghost, .flow-place, .flow-group, .road-label, .flow-roads) { forced-color-adjust: none; color: CanvasText; background: none; }
+  .flow-picture { forced-color-adjust: none; }
+  .flow-area { fill: none; stroke: CanvasText; }
+  .road-under path, .road-dashes { stroke: CanvasText; transform: none; }
+  .road-bed[data-look]:not([stroke]), .road-inside { stroke: Canvas; }
+  .road-bed[stroke] { display: none; }
+  .road-sign path, .road-sign[data-sign] .back, .road-sign .ask { stroke: CanvasText; }
+  .road-label [data-loud], .road-label[data-tone] [data-loud="true"], .flow-place[data-unsure="true"] .flow-name { color: CanvasText; }
+  .flow-place[aria-expanded="true"] .flow-name { background: Highlight; color: HighlightText; }
+  .flow-roads path[aria-expanded="true"] { stroke: Highlight; stroke-opacity: .5; }
+  .flow-roads path:focus-visible, .flow-place:focus-visible { stroke: Highlight; outline-color: Highlight; }
+  .bead { forced-color-adjust: none; background: CanvasText; }
+  .todo-dot { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 2px CanvasText; }
+}

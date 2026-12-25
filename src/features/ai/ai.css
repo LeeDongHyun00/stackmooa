@@ -1,0 +1,11 @@
+/* The text for an AI, shown before it goes anywhere */
+.ai-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: var(--space-5); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--ink); }
+.ai-dialog::backdrop { background: rgb(8 24 24 / .5); }
+.ai-dialog button { app-region: no-drag; }
+.ai-dialog .small { margin-top: var(--space-1); }
+/* Text of the app cannot be selected. This one must be, so that it can be copied by hand. */
+.ai-dialog pre { margin: var(--space-3) 0; padding: var(--space-4); max-height: 320px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--sheet); font: var(--font-small) var(--font-family); user-select: text; cursor: text; }
+.ai-waiting, .ai-problem { margin: var(--space-3) 0; min-height: 88px; }
+.ai-problem p { margin-bottom: var(--space-3); color: var(--red); }
+.ai-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+.ai-copied { display: block; min-height: 1.5em; margin-top: var(--space-2); font: var(--font-label) var(--font-family); }

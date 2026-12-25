@@ -1,0 +1,115 @@
+// The home screen in a real browser: node --test scripts/screen/screen.test.ts
+// Tests in jsdom know no sizes. Here every scene is laid out, and the boxes are measured.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { type Page, openPage } from "./browser.ts";
+import { measure } from "./measure.ts";
+import { scenes } from "./scenes.ts";
+
+/** Smallest window, a middle one, the usual one, the largest one. Each with the play bar of the demo, as the app shows it, and without. */
+const SIZES = [[960, 640], [1100, 700], [1280, 800], [2560, 1440]] as const;
+const BARS = ["play", "off"] as const;
+const LOCALES = ["ko", "en"] as const;
+const query = (demo: string, step: number, locale: string, bar = "off"): string => `demo=${demo}&step=${step}&locale=${locale}&theme=light&bar=${bar}`;
+
+let page: Page;
+before(async () => { page = await openPage(); });
+after(async () => { await page.close(); });
+
+/** Two frames, and the moment in which sizes that were watched are heard of */
+const settle = (): Promise<void> => page.run(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30))); }));
+
+test("in every scene, language and size nothing is cut, covered or uncounted, and the console is quiet", async () => {
+  const faults: string[] = [];
+  for (const { demo, step } of scenes()) for (const locale of LOCALES) for (const bar of BARS) {
+    await page.open(query(demo, step, locale, bar));
+    for (const [width, height] of SIZES) {
+      await page.size(width, height);
+      await settle();
+      faults.push(...(await page.run(measure)).map((one) => `${demo} ${step} ${locale} ${width}x${height} ${bar}: ${one}`));
+    }
+    faults.push(...page.errors().map((one) => `${demo} ${step} ${locale} ${bar}: ${one}`));
+  }
+  assert.deepEqual(faults, []);
+});
+
+test("whatever is opened fits, and fades only while something follows", async () => {
+  const faults: string[] = [];
+  const lasts = new Map(scenes().map((one) => [one.demo, one]));
+  for (const { demo, step } of lasts.values()) for (const [locale, width, height] of [["ko", 960, 640], ["en", 1280, 800]] as const) {
+    await page.size(width, height);
+    await page.open(query(demo, step, locale, "play"));
+    const keys = await page.run(() => ["guide", "table", "earlier", "monitor", ...[...document.querySelectorAll<HTMLElement>(".flow-place, .flow-group")].map((one) => one.dataset["focus"]!), document.querySelector<SVGElement>(".flow-roads path")!.dataset["focus"]!]);
+    const press = (key: string): boolean => {
+      const target = document.querySelector(`[data-focus="${key}"]:not([data-hidden="true"])`);
+      target?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      return target !== null;
+    };
+    for (const key of keys) {
+      if (!await page.run(press, key)) continue;
+      await settle();
+      const found = await page.run(measure);
+      await page.run(() => { document.querySelector(".sheet-scroll")?.scrollTo(0, 1e6); });
+      await settle();
+      const atEnd = (await page.run(measure)).filter((one) => one.startsWith("sheet"));
+      faults.push(...[...found, ...atEnd].map((one) => `${demo} ${step} ${locale} ${width}x${height} ${key}: ${one}`));
+      await page.run(press, key);
+    }
+    faults.push(...page.errors().map((one) => `${demo} ${step} ${locale}: ${one}`));
+  }
+  assert.deepEqual([...new Set(faults)], []);
+});
+
+test("a place is opened, scrolled and closed with the keyboard, and the focus comes back", async () => {
+  await page.size(960, 640);
+  await page.open(query("deploy-regression", 4, "ko"));
+  const focused = (): Promise<string> => page.run(() => (document.activeElement as HTMLElement).dataset["focus"] ?? document.activeElement!.className ?? "");
+  let tries = 0;
+  while (!(await focused()).startsWith("place functions")) {
+    assert.ok((tries += 1) < 60, "the place cannot be reached with Tab");
+    await page.key("Tab", "Tab", 9);
+  }
+  assert.ok(await page.run(() => Number.parseFloat(getComputedStyle(document.activeElement!).outlineWidth) >= 2 || getComputedStyle(document.activeElement!.querySelector(".flow-name")!).outlineStyle !== "none"), "no ring");
+  const place = await focused();
+  await page.key("Enter", "Enter", 13);
+  await settle();
+  assert.ok(await page.run(() => document.querySelector(".sheet")!.contains(document.activeElement)));
+  await page.key("End", "End", 35);
+  await page.run(() => new Promise((done) => { setTimeout(done, 500); }));
+  assert.ok(await page.run(() => document.querySelector(".sheet-scroll")!.scrollTop > 0));
+  await page.key("Escape", "Escape", 27);
+  assert.equal(await focused(), place);
+});
+
+test("in six still pictures every road with traffic shows its dot, at least 6 px wide", async () => {
+  await page.size(1280, 800);
+  for (const { demo, step } of [{ demo: "deploy-regression", step: 4 }, { demo: "traffic-surge", step: 3 }, { demo: "all-places", step: 1 }]) {
+    await page.open(query(demo, step, "ko"));
+    const signs = await page.run(() => document.querySelectorAll(".road-sign:not([data-shared]):not([data-sign='unknown'])").length);
+    for (let still = 0; still < 6; still += 1) {
+      const seen = await page.run(() => [...document.querySelectorAll<HTMLElement>(".bead")].filter((one) => one.offsetWidth >= 6 && Number(getComputedStyle(one).opacity) > 0.5).length);
+      assert.equal(seen, signs, `${demo} ${step}, picture ${still + 1}`);
+      await page.run(() => new Promise((done) => { setTimeout(done, 500); }));
+    }
+  }
+});
+
+test("at 200 % nothing is wider than the window, and all of it can be reached by scrolling", async () => {
+  await page.size(640, 400);
+  for (const { demo, step } of [{ demo: "deploy-regression", step: 4 }, { demo: "open-table", step: 3 }, { demo: "traffic-surge", step: 3 }]) for (const locale of LOCALES) {
+    await page.open(query(demo, step, locale));
+    const { reach, parts, labels, signs } = await page.run(() => {
+      const frame = document.querySelector(".home-frame")!;
+      const bottom = frame.scrollHeight;
+      return {
+        reach: [frame.scrollWidth <= innerWidth, document.documentElement.scrollWidth <= innerWidth],
+        parts: [".band", ".stage", ".strip"].every((one) => document.querySelector(one)!.getBoundingClientRect().bottom <= bottom + 1),
+        labels: document.querySelectorAll(".road-label[data-tone='failing'], .road-label[data-tone='slow']").length, signs: document.querySelectorAll(".road-sign:is([data-sign='failing'], [data-sign='slow'])").length,
+      };
+    });
+    assert.deepEqual(reach, [true, true]);
+    assert.ok(parts);
+    assert.ok(labels >= signs, `${demo}: a road in trouble has lost its words`);
+  }
+});

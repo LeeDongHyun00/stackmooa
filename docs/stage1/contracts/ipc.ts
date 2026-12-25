@@ -224,6 +224,8 @@ export interface DemoState {
   picture: number;
   id: string;
   title: Message;
+  /** 이 장면의 서비스 이름. 없으면 데모 가게(`demo.service`)다. */
+  service: Message | null;
   durationMs: number;
   playing: boolean;
   atMs: number;

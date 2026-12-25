@@ -3,7 +3,8 @@ import { DEMO_SERVICE_ID } from "../../docs/stage1/contracts/demo.ts";
 import { useLook } from "../hooks/useLook.ts";
 import { SpeechContext, speechFor } from "../i18n/texts.ts";
 import { Home } from "../screens/Home.tsx";
-import { DEMOS, homeOf, stepOf } from "../test/home.ts";
+import { homeOf, stepOf, TESTED } from "../test/home.ts";
+import { Played } from "./Played.tsx";
 import { standInForRust } from "./rust.ts";
 import { CHOICES, readView, stepCount, type View, writeView } from "./view.ts";
 
@@ -22,6 +23,7 @@ export function Preview() {
   const [view, setView] = useState(() => answered(readView(location.search)));
   const speech = useMemo(() => speechFor(view.locale), [view.locale]);
   const step = stepOf(view.demo, view.step - 1);
+  const service = TESTED.find((one) => one.id === view.demo)?.service;
   const snapshot = useMemo(() => homeOf(step), [step]);
   useLook(view);
   const change = (part: Partial<Record<keyof View, string>>): void => {
@@ -32,10 +34,14 @@ export function Preview() {
   const steps = Array.from({ length: stepCount(view.demo) }, (_, i) => String(i + 1));
   return (
     <div className="preview">
-      <SpeechContext value={speech}><Home key={view.demo} serviceId={DEMO_SERVICE_ID} snapshot={snapshot} /></SpeechContext>
+      <SpeechContext value={speech}>
+        {view.bar === "play"
+          ? <Played demo={view.demo} step={view.step - 1} snapshot={snapshot} />
+          : <Home key={view.demo} serviceId={DEMO_SERVICE_ID} snapshot={snapshot} name={service && speech.say(service)} />}
+      </SpeechContext>
       {view.bar === "on" && (
         <nav className="preview-bar" aria-label="미리보기">
-          <Pick label="장면" value={view.demo} values={DEMOS.map((one) => one.id)} onPick={(demo) => change({ demo, step: "1" })} />
+          <Pick label="장면" value={view.demo} values={TESTED.map((one) => one.id)} onPick={(demo) => change({ demo, step: "1" })} />
           <Pick label="단계" value={String(view.step)} values={steps} onPick={(one) => change({ step: one })} />
           <Pick label="언어" value={view.locale} values={CHOICES.locale} onPick={(locale) => change({ locale })} />
           <Pick label="밝기" value={view.theme} values={CHOICES.theme} onPick={(theme) => change({ theme })} />

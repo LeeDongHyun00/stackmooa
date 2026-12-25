@@ -1,0 +1,14 @@
+/* The map in words */
+.tables { position: absolute; inset: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-content: start; gap: 20px 48px; padding: 20px var(--pad); scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+.tables:focus-visible { outline-offset: -3px; }
+.tables h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 4px; font-size: var(--body); font-weight: 750; }
+.tables h2 span { font-size: var(--small); font-weight: 500; color: var(--soft); }
+.tables table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tables :is(th, td) { padding: 8px 14px 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--soft) 35%, transparent); font-weight: 500; text-align: left; vertical-align: top; }
+.tables tbody th { font-weight: 700; }
+.tables :is(thead th, th[colspan]) { font-size: var(--small); font-weight: 500; color: var(--soft); }
+.tables small { display: block; font-size: var(--small); font-weight: 500; color: var(--soft); }
+.table-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tables [data-tone="failing"] td { color: var(--red); font-weight: 650; }
+.tables [data-tone="slow"] td { color: var(--amber); font-weight: 650; }
+@container home (max-width: 1100px) { .tables { grid-template-columns: minmax(0, 1fr); } }

@@ -48,6 +48,20 @@ jobs:
       - name: 설치 파일 (Windows)
         run: npm run tauri -- build --bundles nsis
 
+  screen:
+    name: 화면 재기
+    # Windows에 들어 있는 Edge로 연다. 앱의 창도 같은 엔진이 그린다.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      # 모든 장면을 여러 크기와 두 언어로 열어, 잘리거나 겹치는 것이 있으면 여기서 떨어진다.
+      - run: node --test scripts/screen/screen.test.ts
+
   design:
     name: 장면과 검사 (${{ matrix.os }}, ${{ matrix.part.name }})
     strategy:

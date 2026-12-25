@@ -401,6 +401,8 @@ pub struct DemoState {
     pub picture: u32,
     pub id: String,
     pub title: Message,
+    /// 이 장면의 서비스 이름. 없으면 데모 가게(`demo.service`)다.
+    pub service: Option<Message>,
     pub duration_ms: u32,
     pub playing: bool,
     pub at_ms: u32,
