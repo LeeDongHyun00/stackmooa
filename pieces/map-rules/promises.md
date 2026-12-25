@@ -43,7 +43,7 @@ Branch `feat/map-rules` (PR 11), after `demo-data`. Builder: window. Rules, cont
 26. The nine scenes keep their headlines, problems, timelines and place texts against `demo-data`. Only places, roads, their values and the notes on cards differ. The submission lists every one that differs, by scene and step.
 27. There are twelve map fixtures that the app's tests can load, made by the script byte for byte.
 28. `docs/PRD.md` A-14 asks the same question about open tables as the app.
-29. The English and Korean words for things to take care of early mean the same.
+29. The English and Korean words for things to take care of early stay "Worth a look" and "미리 챙길 일", as in the drawing that has passed. The English is weaker: it does not say "early".
 30. The tests on purpose-made mistakes run on Windows in three parts and none of the mistakes goes unnoticed.
 
 Not promised: "slow" on roads to the site, functions, login and storage. The rule covers only the Data API and Edge Functions.
