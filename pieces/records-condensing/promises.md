@@ -1,0 +1,42 @@
+# records-condensing: what will be true
+
+The second half of the local records (`src-tauri/src/store/`): making longer cells out of old ones, tidying, the usual values, lists of objects. Builds on `records` and on the schema of `map-rules`. Nothing is connected to a command or a screen yet.
+
+**Condensing**
+
+1. Minutes become five minutes after 48 hours, and those become hours after 14 days.
+2. Condensing changes no sum, no average and no highest value.
+3. The finer cells go in the same transaction that writes the longer one. Killed at any moment, nothing is lost or counted twice.
+4. Running twice, running after days without the app, or being stopped and started again ends in the same records.
+5. A condensed cell remembers how many seconds were really read. Averages are weighted by it, and "was this span read" goes by it.
+6. What a condensed cell cannot tell is unknown, not guessed: the lowest value, and the average per cell of a count.
+7. Values that arrive late are taken in, and the result does not depend on how they were cut into batches. They wait until none has come for a day, a week at most.
+8. Half hours are kept only where at least 80 % was read, are made anew when more arrives, and are never counted on top of an hour or finer cells.
+
+**Tidying**
+
+9. Kept are: hours, days, events and the times the app was on for 90 days, half hours for 35 days, objects for 90 days after they went. An event without an end stays as long as it runs.
+10. The daily part runs once per UTC day, however often it is called.
+11. After a break of more than two days nothing is deleted before the next day, so that a wrong clock costs no records.
+12. While the disk is full, tidying deletes nothing and says that it did not run.
+13. The table of usual values says the same as working them out from the half hours, by the rule of the reference model.
+14. Taking in and tidying at the same time lose nothing.
+15. A new series does not take over how far a removed one was condensed.
+
+**Lists of objects**
+
+16. "Nothing found", "never read" and "not read for two days" are three different answers.
+17. A list goes by its own time; an older one that arrives later replaces nothing that a newer one said.
+18. A partial list says nothing about what it does not name, so nothing counts as gone because of it.
+19. For every object the first and the last time it was seen are known.
+
+**Speed and the first half**
+
+20. With 120 series over 90 days, in a release build on a PC that is not busy, tidying never blocks a reading for longer than 100 ms. The submission names size and times.
+21. Everything `records` promised still holds, except that lists of objects are now stored.
+
+**Not promised**
+
+- If an hour was read only in part and the missing minutes come alone after it was condensed, the one that knows more is kept and the other is lost; the app log says how many. A condensed cell does not say which minutes it holds.
+- An object that went and came back has one row; the time in between is not kept.
+- The map (places and roads) is still reported as skipped.

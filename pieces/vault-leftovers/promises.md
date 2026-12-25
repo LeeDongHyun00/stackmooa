@@ -1,0 +1,26 @@
+# vault-leftovers: what will be true
+
+Repairs to the storage of tokens in the vault of the operating system (`src-tauri/src/secrets/`). No command uses it yet, so nothing changes for a user.
+
+1. A save that reports an error leaves no entry in the vault once the vault works again and the next save or cleaning has run.
+2. If the caller goes away before a save has begun, nothing is saved.
+3. If the caller goes away while a save runs, its entry is removed again.
+4. If the caller goes away after the vault has answered but before the answer was read, the entry is removed again.
+5. Promises 2 to 4 hold for an AI key as well, and against the real vault of Windows with saves given up at random moments.
+6. An entry whose name the caller has received is never taken back.
+7. If removing such an entry fails, the app log says so with the kind and the start of the entry's id, and it is tried again with the next save or cleaning.
+8. A removal, and the cleaning of leftovers, is done even when nobody waits for the answer. A read nobody waits for is skipped.
+9. Cleaning goes on after an entry that could not be removed, and counts it.
+10. Cleaning removes nothing without the complete list of names in use, nothing written since this start, and no AI key that was saved successfully.
+11. A clock up to 5 seconds behind does not end a token that was just pasted.
+12. "Is being saved", "has been saved", "expired" and "unknown" are four different answers for a checked token.
+13. A store that refuses is asked once, not again and again, and its reason is kept.
+14. "Saved" is only said when the same value was read back, and "removed" only when the entry is gone, also when the store loses a change a moment later.
+15. A value that begins with 30,000 times `Bearer ` does not end the app.
+16. No value of a token appears in the app log, in an error or in anything printed for debugging.
+17. The tests touch only entries they made themselves and leave none; one that stays makes a test fail.
+
+**Not promised**
+
+- If a save fails, the removal fails too, and the app ends before the next attempt, an AI key can stay. Only the app log names it, because the database has no place for its name yet. The same holds if the app is killed between the write and the answer.
+- A locked vault and a refused dialog of the real system: tried with a stand-in only.
