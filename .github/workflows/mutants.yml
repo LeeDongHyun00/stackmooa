@@ -1,17 +1,38 @@
-# 규칙 엔진을 일부러 틀리게 고쳐도 시험이 알아채는지 본다. 오래 걸려 셋으로 나눠 돌리고, 엔진이나 자료가 바뀐 PR에서만 돈다.
+# 규칙 엔진을 일부러 틀리게 고쳐도 시험이 알아채는지 본다. 오래 걸려 여덟으로 나눠 돌린다.
+# 틀리게 고치는 곳이나 그것을 알아채야 할 시험이 바뀌었을 때만 돈다. 다른 것만 바뀌면 새로 알 수 있는 것이 없다.
 # paths는 워크플로 전체에 걸리므로 ci.yml과 파일을 나눴다.
 name: 일부러 틀리게
 
 on:
   push:
     branches: [main]
-  pull_request:
-    # 뒤에 적은 것이 이긴다. 문구와 시안만 바뀐 PR에서는 돌지 않는다.
+    # 아래 pull_request와 같은 목록이다. 하나를 고치면 둘 다 고친다.
     paths:
-      - "scripts/stage1/**"
-      - "docs/stage1/**"
-      - "!docs/stage1/locales/**"
-      - "!docs/stage1/design/**"
+      - "scripts/stage1/lib/**"
+      - "scripts/stage1/mutants.ts"
+      - "scripts/stage1/scenes.test.ts"
+      - "scripts/stage1/scenes-review.test.ts"
+      - "scripts/stage1/map.test.ts"
+      - "scripts/stage1/home-data.test.ts"
+      - "docs/stage1/rules/**"
+      - "docs/stage1/registry/**"
+      - "docs/stage1/collectors/**"
+      - "docs/stage1/demo/**"
+      - "docs/stage1/fixtures/**"
+      - ".github/workflows/mutants.yml"
+  pull_request:
+    paths:
+      - "scripts/stage1/lib/**"
+      - "scripts/stage1/mutants.ts"
+      - "scripts/stage1/scenes.test.ts"
+      - "scripts/stage1/scenes-review.test.ts"
+      - "scripts/stage1/map.test.ts"
+      - "scripts/stage1/home-data.test.ts"
+      - "docs/stage1/rules/**"
+      - "docs/stage1/registry/**"
+      - "docs/stage1/collectors/**"
+      - "docs/stage1/demo/**"
+      - "docs/stage1/fixtures/**"
       - ".github/workflows/mutants.yml"
 
 permissions:
@@ -23,14 +44,14 @@ concurrency:
 
 jobs:
   mutants:
-    name: 일부러 틀리게 (${{ matrix.os }}, ${{ matrix.part }}/3)
+    name: 일부러 틀리게 (${{ matrix.os }}, ${{ matrix.part }}/8)
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     defaults:
       run: { working-directory: scripts/stage1, shell: bash }
     steps:
@@ -38,4 +59,4 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      - run: node mutants.ts ${{ matrix.part }}/3
+      - run: node mutants.ts ${{ matrix.part }}/8
