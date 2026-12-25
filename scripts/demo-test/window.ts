@@ -164,7 +164,15 @@ async function record(page: Page, name: string): Promise<Look> {
 const WAYS_OUT: Record<string, (page: Page) => Promise<void>> = {
   "another scene": (page) => page.pick(0),
   "the end of the demo": (page) => page.press("play.stop"),
-  "a page that loads again": async (page) => { await page.read("setTimeout(() => location.reload())"); await sleep(500); },
+  "a page that loads again": async (page) => {
+    const before = Page.errors.length;
+    await page.read("setTimeout(() => location.reload())");
+    await sleep(500);
+    await page.until(page.has("action.try_demo"));
+    // Tauri warns about requests of the page that is gone. Everything else counts.
+    const isOfOldPage = (one: string): boolean => /IPC custom protocol failed|Couldn't find callback id/.test(one);
+    Page.errors.splice(before, Infinity, ...Page.errors.slice(before).filter((one) => !isOfOldPage(one)));
+  },
 };
 
 async function recordings(page: Page): Promise<void> {
