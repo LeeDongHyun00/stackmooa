@@ -89,8 +89,9 @@ impl Snapshot<'_> {
             return Ok(Answer::Unknown(Why::NoNewData));
         }
         let (from, to) = range_of(span, newest.to);
+        // Not one whole cell fits in, so nobody knows that nothing happened.
         if to - from < newest.step {
-            return Ok(if kind.is_count { Answer::Known(0.0) } else { Answer::Unknown(Why::PartlyRead) });
+            return Ok(Answer::Unknown(Why::PartlyRead));
         }
         let seen = self.cells(&known, from, to)?;
         if seen.is_empty() {
@@ -131,7 +132,13 @@ impl Snapshot<'_> {
         if sum < asked.at_least || sum == 0.0 {
             return Ok(Answer::Unknown(Why::PartlyRead));
         }
+        // Labels that aren't there count as zero only where the part was read as well as the whole.
         let (parts, part_kind) = self.asked(service, &asked.part, &asked.target)?;
+        let needed = length_after(from, &self.ending(&whole(&wholes, whole_kind, &Labels::new()), from, to)?);
+        let read = length_after(from, &self.ending(&whole(&parts, part_kind, &asked.dims), from, to)?);
+        if read == 0 || seconds(read) < seconds(needed) * MIN_KNOWN_RATIO {
+            return Ok(Answer::Unknown(Why::PartlyRead));
+        }
         let failed = sum_of(&self.ending(&labelled(&parts, part_kind, &asked.dims), from, to)?);
         Ok(Answer::Known(failed / sum))
     }
@@ -213,6 +220,11 @@ impl Snapshot<'_> {
         let cells = self.cells(asked, after.saturating_sub(DAY), to)?;
         Ok(cells.into_iter().filter(|cell| cell.to > after).collect())
     }
+}
+
+/// How much of the time after a moment was read, at most. The first one may begin before it.
+fn length_after(from: i64, cells: &[Cell]) -> i64 {
+    cells.iter().map(|cell| cell.known.min(cell.to - from)).sum()
 }
 
 fn sum_of(cells: &[Cell]) -> f64 {
