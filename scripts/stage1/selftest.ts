@@ -398,7 +398,7 @@ test("모든 문장이 두 언어로 만들어진다", () => {
 });
 
 test("앱에만 있는 문구는 시안에 넣지 않는다", () => {
-  const app = { "card.a": "가", "flow.a": "가", "node_card.a": "가", "play.a": "가", "preview.a": "가", "today.a": "가" };
+  const app = { "card.a": "가", "flow.a": "가", "home.a": "가", "node_card.a": "가", "play.a": "가", "preview.a": "가", "today.a": "가" };
   const shared = { "node.client": "가", "node_hint.client": "가", "demo.normal.name": "가", "ui.timeline": "가" };
   assert.deepEqual(withoutAppTexts({ ...app, ...shared }), shared);
 });
@@ -408,7 +408,7 @@ test("시안이 쓰는 문구는 빠지지 않는다", () => {
   for (const texts of [design.texts.ko, design.texts.en]) {
     const left = withoutAppTexts(texts);
     const gone = Object.keys(texts).filter((key) => !(key in left));
-    assert.deepEqual(gone.filter((key) => !/^(card|flow|node_card|play|preview|today)\./.test(key)), []);
+    assert.deepEqual(gone.filter((key) => !/^(card|flow|home|node_card|play|preview|today)\./.test(key)), []);
   }
 });
 

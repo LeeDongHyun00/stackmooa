@@ -315,7 +315,7 @@ pub struct MaskCount {
     pub count: u32,
 }
 
-/// 보내기 전에 보여 주는 글. "AI에게 물어보기"와 "AI용으로 복사"가 같은 글을 쓴다.
+/// 보내기 전에 보여 주는 글. "여기서 AI에게 물어보기"와 "다른 AI에 붙여 넣을 글 복사"가 같은 글을 쓴다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AiPreview {
