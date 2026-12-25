@@ -1,6 +1,6 @@
 //! Which secrets the rows still need, and the row half of removing a service or a connection.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 
 use super::{Store, StoreError, locked};
 
@@ -42,7 +42,8 @@ impl Store {
         // Those without labels go first: they say what was read. If they stayed alone, every label would count as zero.
         for one in series {
             let _turn = locked(&self.writing);
-            self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1", [one])?))?;
+            // Another removal could have been faster, and the number belong to another service by now.
+            self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1 AND service_id = ?2", params![one, id])?))?;
         }
         let _turn = locked(&self.writing);
         const DELETE: &str = "DELETE FROM service WHERE id = ?1";

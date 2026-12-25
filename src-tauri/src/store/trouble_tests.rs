@@ -450,6 +450,68 @@ fn the_latest_fact_outlives_the_batch_it_came_with() {
 }
 
 #[test]
+fn a_fact_that_went_back_to_its_old_value_keeps_the_time_of_that() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let fact = |value: &str, at: i64| json!({ "type": "fact", "fact": "supabase.plan", "target": "supabase@r2", "value": value, "at": iso(at).unwrap() });
+    let changed = || store.read(|view| view.fact(SERVICE, "supabase.plan", "supabase@r2", NOON + DAY)).unwrap().unwrap().changed_ms;
+    store.take_in(batch(NOON, json!([fact("pro", NOON)])), NOON).unwrap();
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    store.take_in(batch(NOON, json!([fact("free", NOON + MINUTE)])), NOON + MINUTE).unwrap();
+    store.take_in(batch(NOON, json!([fact("pro", NOON + HOUR)])), NOON + HOUR).unwrap();
+    assert_eq!(store.alive(NOON + 2 * HOUR + MINUTE).unwrap()[0].batches, 2);
+    make_room(&store);
+    store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!((store.waiting_since(), changed()), (None, NOON + HOUR));
+}
+
+#[test]
+fn a_small_batch_behind_a_large_one_is_written_if_it_fits() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.take_in(batch(NOON, json!([requests(NOON - DAY, 60, &[Some(1.0)])])), NOON).unwrap();
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    // Only replaces a value that is there.
+    assert!(store.take_in(batch(NOON, json!([requests(NOON - DAY, 60, &[Some(5.0)])])), NOON).unwrap().is_waiting);
+    let told = store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!(told.iter().map(|one| (one.batches, one.values)).collect::<Vec<_>>(), [(1, 500)]);
+    assert_eq!(sum(&store, MINUTE, NOON - DAY + MINUTE), Answer::Known(5.0));
+}
+
+#[test]
+fn what_was_given_up_is_added_up_for_each_service() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    add_service(&store, "service-2");
+    store.fill_up();
+    // Each covers the 500 minutes before its time.
+    for (service, end) in [(SERVICE, NOON), ("service-2", NOON - DAY), (SERVICE, NOON - 2 * DAY), (SERVICE, NOON + DAY)] {
+        store.take_in(Incoming { service_id: service.into(), ..many(end, 1.0) }, NOON).unwrap();
+    }
+    let lost = |service: &str, batches: usize, from: i64, to: i64| GivenUp { service_id: service.into(), batches, values: batches * 500, from, to };
+    let expected = [lost(SERVICE, 3, NOON - 2 * DAY - 500 * MINUTE, NOON + DAY), lost("service-2", 1, NOON - DAY - 500 * MINUTE, NOON - DAY)];
+    assert_eq!(store.alive(NOON + 3 * HOUR).unwrap(), expected);
+}
+
+#[test]
+fn what_was_given_up_is_told_even_if_the_store_is_closed_first() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    // The call that gives up fails itself and so can't tell.
+    let bad = batch(NOON, json!([requests(NOON, 61, &[Some(1.0)])]));
+    assert!(store.take_in(bad, NOON + 3 * HOUR).is_err());
+    let waiting = store.close();
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    store.take_back(&waiting, NOON + 3 * HOUR);
+    let told = store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!(told.iter().map(|one| (one.batches, one.values)).collect::<Vec<_>>(), [(1, 500)]);
+}
+
+#[test]
 fn too_many_values_are_given_up_before_the_two_hours_unless_they_fit() {
     const LARGE: usize = 45_000;
     let large = |index: i64| batch(NOON, json!([requests(NOON + index * LARGE as i64 * MINUTE, 60, &vec![Some(1.0); LARGE])]));

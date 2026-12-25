@@ -14,7 +14,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::copy::copy_table;
-use super::full::size_of;
+use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
 use super::take_in::{Incoming, TakeInError};
 use super::{Store, StoreError, keep_wal, latest_version, locked, migrations};
@@ -50,11 +50,15 @@ pub struct Waited {
 
 /// The batches a closed store could not write because the disk was full.
 #[derive(Debug, Default)]
-pub struct Waiting(Vec<Arc<Incoming>>);
+pub struct Waiting {
+    batches: Vec<Arc<Incoming>>,
+    /// What the store had given up before without anybody being told.
+    given_up: Vec<GivenUp>,
+}
 
 impl Waiting {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.batches.is_empty()
     }
 }
 
@@ -82,18 +86,24 @@ pub enum StartOverError {
 
 impl Store {
     /// Closes the file without writing to it, for `start_over`. What waits in memory comes out.
+    ///
+    /// If something waits, only its batches do: that the app was on meanwhile is forgotten.
     pub fn close(self) -> Waiting {
         if let Err(error) = self.with(|connection| keep_wal(connection, true)) {
             log::warn!("closing the file may write to it: {error}");
         }
-        Waiting(self.waiting())
+        Waiting { batches: self.waiting(), given_up: std::mem::take(&mut *locked(&self.given_up)) }
     }
 
     /// Takes in what waited in a store that was closed, for example after `start_over` refused and the file was opened again.
+    ///
+    /// To be called before anything else is taken in: these batches are older and would replace what is newer.
     pub fn take_back(&self, waiting: &Waiting, now: i64) -> Waited {
-        let mut waited = Waited { batches: waiting.0.len(), ..Waited::default() };
+        let mut waited = Waited { batches: waiting.batches.len(), ..Waited::default() };
+        // Whatever is given up until the end of this is told by the next call that tells such things.
+        let mut given_up = waiting.given_up.clone();
         let mut is_troubled = false;
-        for incoming in &waiting.0 {
+        for incoming in &waiting.batches {
             waited.values += size_of(&incoming.batch);
             // After trouble with the disk the rest would only meet it again.
             let is_taken = !is_troubled
@@ -103,10 +113,17 @@ impl Store {
                         is_troubled = true;
                         false
                     }
-                    result => result.is_ok(),
+                    Ok(taken) => {
+                        given_up.extend(taken.given_up);
+                        true
+                    }
+                    Err(_) => false,
                 };
             waited.lost_batches += usize::from(!is_taken);
         }
+        let mut untold = locked(&self.given_up);
+        given_up.into_iter().for_each(|one| one.add_to(&mut untold));
+        drop(untold);
         waited
     }
 
@@ -234,8 +251,10 @@ fn open_copy(path: &Path) -> Result<Source, StoreError> {
         }
     }
     let connection = Connection::open(&copy.0)?;
-    if connection.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())).is_ok() {
-        return Ok(Source { connection, _copy: Some(copy) });
+    match connection.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())).map_err(StoreError::from) {
+        Ok(()) => return Ok(Source { connection, _copy: Some(copy) }),
+        Err(StoreError::Corrupt(_)) => {}
+        Err(error) => return Err(error),
     }
     drop(connection);
     remove_if_there(&beside(&copy.0, "-journal"))?;

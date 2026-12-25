@@ -14,10 +14,13 @@ pub(super) struct Copied {
 }
 
 impl Copied {
-    /// Locked is not damaged: that is trouble with the copying, not with the table.
+    /// Locked is not damaged: that is trouble with the copying, not with the table. A part of the disk that can't be read counts as damage,
+    /// otherwise a file on a failing disk could never be started over.
     fn failed(error: rusqlite::Error) -> Result<Self, StoreError> {
-        let is_locked = matches!(error.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked));
-        if is_locked { Err(error.into()) } else { Ok(Self { rows: 0, trouble: Some(error.into()) }) }
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::OutOfMemory | ErrorCode::DiskFull) => Err(error.into()),
+            _ => Ok(Self { rows: 0, trouble: Some(error.into()) }),
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 //! Going on while the disk is full: new batches wait in memory and every reading sees them as if they were stored.
 //!
 //! Only a full disk makes a batch wait. Any other trouble goes to the caller as what it is, and what waits stays.
-//! `held` is locked for moments only, never while a batch is written to the disk or the memory is built anew, so that readings go on.
+//! Writing locks `held` for moments only, never while a batch goes to the disk or the memory is built anew, so that readings go on.
+//! A reading locks it to its end, so while the disk is full a long one holds up the taking in.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -47,7 +48,7 @@ impl GivenUp {
         Self { service_id: incoming.service_id.clone(), batches: 1, values: size_of(&incoming.batch), from, to }
     }
 
-    fn add_to(self, all: &mut Vec<Self>) {
+    pub(super) fn add_to(self, all: &mut Vec<Self>) {
         let Some(known) = all.iter_mut().find(|one| one.service_id == self.service_id) else { return all.push(self) };
         known.batches += self.batches;
         known.values += self.values;
@@ -269,6 +270,16 @@ impl Store {
         if count == 0 {
             return Ok(());
         }
+        // The first of them didn't fit, but smaller ones behind it can.
+        let mut lost: Vec<GivenUp> = Vec::new();
+        for (incoming, taken_at) in self.oldest(count) {
+            match self.write_to_disk(&incoming) {
+                Err(TakeInError::Store(StoreError::Full)) => GivenUp::of(&incoming, taken_at).add_to(&mut lost),
+                Err(TakeInError::Store(error)) => return Err(error),
+                // Either it is stored now, or its service was removed meanwhile.
+                Err(_) | Ok(_) => {}
+            }
+        }
         let mut memory = in_memory()?;
         self.with(|disk| copy_all(disk, &memory, &FROM_DISK))?;
         self.in_held(|held| copy_all(&held.memory, &memory, &FROM_MEMORY))?;
@@ -278,14 +289,20 @@ impl Store {
                 return Err(error);
             }
         }
-        let lost: Vec<Batch> = self.in_held(|held| {
+        self.in_held(|held| {
             held.memory = memory;
-            Ok::<_, StoreError>(held.queue.drain(..count).collect())
+            held.queue.drain(..count);
+            Ok::<_, StoreError>(())
         })?;
-        log::warn!("the disk is still full: the oldest {count} batches were given up");
+        log::warn!("the disk is still full: {} batches were given up", lost.iter().map(|one| one.batches).sum::<usize>());
         let mut given_up = locked(&self.given_up);
-        lost.iter().for_each(|batch| GivenUp::of(&batch.incoming, batch.taken_at).add_to(&mut given_up));
+        lost.into_iter().for_each(|one| one.add_to(&mut given_up));
         Ok(())
+    }
+
+    fn oldest(&self, count: usize) -> Vec<(Arc<Incoming>, i64)> {
+        let held = locked(&self.held);
+        held.iter().flat_map(|held| &held.queue).take(count).map(|batch| (Arc::clone(&batch.incoming), batch.taken_at)).collect()
     }
 }
 
@@ -323,7 +340,7 @@ impl Latest {
                      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM service WHERE id = ?1)
                      ON CONFLICT (service_id, fact, target_id, domain) DO UPDATE SET
                          value_json = excluded.value_json, changed_ms = excluded.changed_ms, seen_ms = excluded.seen_ms
-                     WHERE excluded.seen_ms > seen_ms",
+                     WHERE excluded.seen_ms >= seen_ms",
                 )?
                 .execute(params![service, fact, target, domain, value, changed, seen])?;
         }
