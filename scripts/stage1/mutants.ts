@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const AT_ONCE = 6; // 하나가 시험 파일 둘을 함께 돌린다
+const AT_ONCE = 4;
 const LIB = "scripts/stage1/lib/";
 
 interface Mutant { name: string; file: string; from: string; to: string }
@@ -225,11 +225,34 @@ const MUTANTS: Mutant[] = [
   { name: "a road is slow without a problem that says so", file: `${LIB}flow.ts`, from: "if (!rule || !kind || !isTold) return false;", to: "if (!rule || !kind) return false;" },
   { name: "a road stays slow after its answers are fast again", file: `${LIB}flow.ts`, from: "{ ...def, windowSec, dims:", to: "{ ...def, dims:" },
   { name: "a road is slow only by the limits that open the problem", file: `${LIB}flow.ts`, from: "rule.holdWhen ? [rule.holdWhen] : []", to: "rule.levels.map((level) => level.when)" },
+  { name: "a slow problem on another place makes a road slow", file: `${LIB}flow.ts`, from: "states.some((state) => state.target === target && state.findingIds", to: "states.some((state) => state.findingIds" },
+  { name: "a slow problem about another place makes a road slow", file: `${LIB}flow.ts`, from: "state.findingIds.includes(`${SLOW_RULE}|${target}`)", to: "state.findingIds.some((id) => id.startsWith(`${SLOW_RULE}|`))" },
+  { name: "a road is slow by the usual limits while the usual is learned", file: `${LIB}flow.ts`, from: "const limits = learning ? (rule.learningLevels ?? []).map((level) => level.when) : rule", to: "const limits = rule" },
+  { name: "a road without requests is painted for an incident", file: `${LIB}flow.ts`, from: "looksBad(requests, errors) && (errors >= FAILURES_TO_PAINT || isFiring)", to: "(isFiring || (looksBad(requests, errors) && errors >= FAILURES_TO_PAINT))" },
+  { name: "a place with too few requests is called fine", file: `${LIB}engine.ts`, from: "if (open && rule.holdWhen && rule.recoveredBySuccess) return result", to: "if (rule.holdWhen && rule.recoveredBySuccess) return result" },
+  { name: "older failures of a quiet place are not counted", file: `${LIB}home.ts`, from: "failingFew(input, unsure.target, LONG_SEC)", to: "failingFew(input, unsure.target, HOUR)" },
+  { name: "refused requests of a quiet place are not counted", file: `${LIB}home.ts`, from: "if (failed === 0 && refused === 0) return", to: "if (failed === 0) return" },
+  { name: "a group that cannot be judged looks fine beside something to take care of", file: `${LIB}home.ts`, from: "health === \"info\" && group.verdict === \"unavailable\" ? \"unknown\" : health", to: "health" },
+  { name: "refused requests of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (clientErrors > 0) return ofLastHour(input, target, {", to: "if (clientErrors > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "failed sign-ins of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (failedSignIns > 0) return ofLastHour(input, target, {", to: "if (failedSignIns > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "outages are remembered for ever", file: `${LIB}unread.ts`, from: "(one.to ?? input.now) > input.now - DAY && !open", to: "!open" },
+  { name: "time the app was closed is told as filled in", file: `${LIB}unread.ts`, from: "onMap.has(one.target) && !isTold(one) && !found", to: "onMap.has(one.target) && !found" },
+  { name: "a share in the title does not say how bad it was", file: `${LIB}steps.ts`, from: "one.type === \"times\" || one.type === \"percent\"", to: "one.type === \"times\"" },
+  { name: "a check row says the surest answer", file: `${LIB}monitor.ts`, from: "[\"unavailable\", \"learning\", \"insufficient\", \"clear\", \"not_applicable\"]", to: "[\"unavailable\", \"not_applicable\", \"clear\", \"insufficient\", \"learning\"]" },
+  { name: "a number that is only evidence says why a rule does not know", file: `${LIB}conditions.ts`, from: "\"metric\" in def && judged.has(name) ? [def]", to: "\"metric\" in def ? [def]" },
 ];
 
+/** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts"], { cwd: join(folder, "scripts/stage1"), stdio: "ignore" });
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts"],
+      { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
+    let line = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const lines = (line + text).split("\n");
+      line = lines.pop()!;
+      if (lines.some((one) => /^\s*not ok /.test(one))) child.kill();
+    });
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });

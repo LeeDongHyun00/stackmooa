@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
         part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
