@@ -88,7 +88,7 @@
 | 401 | 재시도하지 않는다. 그 토큰의 수집을 멈추고 다시 연결하는 카드를 띄운다(`a-6.reconnect`) | `token_invalid`. 만료일을 아는 토큰이면 `token_expired` |
 | 403이고 본문에 `invalidToken` 표시가 있음(Vercel) | 401과 같다. Vercel은 만료된 토큰에도 403을 준다 [문서]. 표시의 위치(`error.invalidToken`)는 실물로 보지 못했다. 4단계의 첫 일로 확인한다 | `token_invalid` |
 | 403이고 본문이 공급자 API의 에러임 | 재시도하지 않는다. 읽던 값이면 "더 볼 수 없어요"라고 알린다(`a-6.permission-lost`). 본문에 `missing_permissions`가 있으면 이름을 보여 준다 | `missing_permission` |
-| 그 밖의 403(방화벽이나 회사 프록시가 보낸 화면) | 재시도하지 않는다. 가는 길에 있는 무언가가 거절한 것이라 토큰도 공급자도 탓하지 않는다 | `blocked_on_the_way` |
+| 그 밖의 403(방화벽이나 회사 프록시가 보낸 화면) | 재시도하지 않는다. 가는 길에 있는 무언가가 거절한 것이라 토큰도 공급자도 탓하지 않는다 | `blocked_on_the_way`. 본문을 읽지 못해 누가 보냈는지 모르면 `format_changed` |
 | 404 | 프로젝트가 지워졌거나 권한이 없을 때다. 목록을 다시 읽어 확인한다 | `missing_permission` |
 | 파싱 실패 | 재시도하지 않는다. 필드 이름만 앱 로그에 남긴다 | `format_changed` |
 

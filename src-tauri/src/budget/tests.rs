@@ -48,7 +48,7 @@ fn refuse(limits: &mut Limits, place: &Place, now_ms: i64) {
 
 fn table(change: impl Fn(&mut serde_json::Value)) -> Result<Table, TableError> {
     let mut file = json!({ "schemaVersion": 1, "note": "", "budgets": [
-        { "name": "a", "limitPerMin": 10, "capPerMin": 8, "resetHeader": "none", "scope": "", "evidence": "measured",
+        { "name": "a", "limitPerMin": 10, "limitPer": "budget", "capPerMin": 8, "resetHeader": "none", "scope": "", "evidence": "measured",
           "shares": { "pulse": 1, "detail": 2, "backfill": 4, "demand": 1 } }] });
     change(&mut file);
     Table::parse(&file.to_string())

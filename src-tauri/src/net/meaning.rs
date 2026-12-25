@@ -28,7 +28,8 @@ pub fn reason(collector: &Collector, status: u16, body: Option<&[u8]>, with_toke
         return StatusReason::TokenInvalid;
     }
     if status == 403 && !is_from_api(body) {
-        return StatusReason::FormatChanged;
+        // If the body could not be read, nobody knows who wrote it.
+        return if body.is_some() { StatusReason::BlockedOnTheWay } else { StatusReason::FormatChanged };
     }
     let listed = || collector.on_status.as_ref().and_then(|table| table.get(&status.to_string()).copied());
     let unlisted = if with_token && status == 404 { StatusReason::MissingPermission } else { StatusReason::ProviderError };
