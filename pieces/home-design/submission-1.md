@@ -22,7 +22,7 @@ To see it: unpack, go to `home/source`, set `TOOLS` as its `README.md` says, run
 
 All four now end with exit code 1 on a fault, a value over its limit or an error in the console.
 
-**About `--measure`:** it now waits on an empty page until the browser has settled. Before that, the first case came out at 15 % in four of six runs, whichever moment was first. Split by process, the page and the graphics process cost the same as always; the rest was the browser setting up its new profile. After the wait every process still counts. Other builds were running on the PC during these measurements.
+**About `--measure`:** it now waits on an empty page until the browser has settled. Before that, the first case came out at 15 % in five of seven runs, whichever moment was first. Split by process, the page and the graphics process cost the same as always; the rest was the browser setting up its new profile. After the wait every process still counts. Other builds were running on the PC during these measurements.
 
 ## Promises
 
