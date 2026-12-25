@@ -147,6 +147,7 @@ mod tests {
     use crate::demo::tests::{first_screen, scenes};
     use crate::shape::{Remembered, Screen};
     use crate::state::AppState;
+    use crate::testing::TempDir;
     use crate::window::{self, Visits};
 
     type Answer = Result<Value, Value>;
@@ -255,8 +256,9 @@ mod tests {
 
     #[test]
     fn what_the_window_presses_reaches_the_scene_that_plays() {
+        let dir = TempDir::new();
         let (app, window) = opened();
-        app.manage(AppState::new(":memory:".into()));
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
         let step = scenes().into_iter().find(|scene| scene.id == "pause-risk").unwrap().steps.swap_remove(0).expected;
         let (finding, place) = (&step.findings[0], &step.details[0].target);
         let which = json!({ "serviceId": "demo", "findingId": finding.id, "openedAt": finding.started_at });
@@ -282,6 +284,7 @@ mod tests {
         });
         assert_ne!(in_korean, in_english, "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+        app.state::<AppState>().close();
     }
 
     fn on_a_screen(width: u32, height: u32) -> Remembered {
@@ -319,8 +322,9 @@ mod tests {
             ("app_start", json!({})),
         ] {
             for before in [&normal, &maximized] {
+                let dir = TempDir::new();
                 let (app, window) = opened();
-                app.manage(AppState::new(":memory:".into()));
+                app.manage(AppState::new(dir.path().join("stackmooa.db")));
                 put(&window, &normal);
                 put(&window, before);
                 let state = call(&window, "demo_start", json!({ "scenarioId": "recording", "recording": true })).unwrap();
@@ -332,6 +336,7 @@ mod tests {
 
                 call(&window, command, args.clone()).unwrap();
                 assert_eq!(shape(&window).place(), before.place(), "{command} {args}");
+                app.state::<AppState>().close();
             }
         }
     }
@@ -355,13 +360,15 @@ mod tests {
 
     #[test]
     fn a_page_that_loads_again_ends_the_demo_of_the_page_before() {
+        let dir = TempDir::new();
         let (app, window) = opened();
-        app.manage(AppState::new(":memory:".into()));
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
         start(&window).unwrap();
         assert_eq!(subscribe(&window), Ok(Value::Null));
         call(&window, "app_start", json!({})).unwrap();
         assert_eq!(code(&subscribe(&window)), "not_found");
         assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found");
+        app.state::<AppState>().close();
     }
 
     /// The mock runtime sends no window events, so this only reads that `set_up` hands them on.
