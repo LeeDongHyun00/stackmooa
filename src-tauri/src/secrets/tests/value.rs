@@ -93,3 +93,10 @@ fn never_shows_the_value() {
     let text = format!("{:?} {:#?}", secret(&token), secret(&token).value());
     assert!(!text.contains("0a1b"), "{text}");
 }
+
+/// A paste may be as long as it wants.
+#[test]
+fn takes_any_number_of_schemes_away() {
+    let pasted = format!("{}{}", "Bearer ".repeat(100_000), made_up_token());
+    assert_eq!(shown(secret(&pasted).value()), made_up_token());
+}

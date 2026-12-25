@@ -81,6 +81,12 @@ impl Name {
         is_id.then(|| Self { owner: owner.clone(), kind, id: id.to_owned() })
     }
 
+    /// Enough to find the entry. The app log takes a whole id for a token and hides it.
+    pub fn short(&self) -> String {
+        const ENOUGH: usize = 8;
+        format!("{}/{}…", self.kind.as_str(), self.id.get(..ENOUGH).unwrap_or(&self.id))
+    }
+
     /// The part after the owner. macOS keeps the two in separate fields.
     #[cfg(target_os = "macos")]
     pub fn account(&self) -> String {
