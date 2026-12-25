@@ -24,6 +24,7 @@
 | `recoveredBySuccess` | 조건이 풀린 뒤 성공한 요청을 3건 이상 봐야 닫는다 | 참 |
 | `decides` | 여기 적은 종류의 노드는 이 규칙이 "이상 없음"이라고 해야 "문제 없어요"를 붙인다. 한 종류는 한 규칙만 정한다 | 이 규칙에는 없다. `a-10.failing-now`는 서버 함수, Data API, 로그인, Edge Functions를 정한다 |
 | `worseBy` | "확인했어요"라고 답한 뒤 이 값이 크게 나빠지면 다시 알린다(10장) | `ratio` |
+| `began` | 정말 시작된 때를 자료가 알려 줄 때 그것을 담은 값의 이름. 없으면 앱이 알아챈 때만 말한다 | 이 규칙에는 없다. `sb-7.provider-incident`에 있다 |
 | `covers` | 이 규칙이 열려 있으면 따로 보여 주지 않을 규칙. 그쪽이 더 심하면 거꾸로 이쪽을 숨긴다(3장) | 에러 증가, Advisors HEALTH |
 | `learningTitle` | 평소를 배우는 동안 쓰는 제목. "몇 배"를 말하지 않는다 | 이 규칙에는 없다. `sb-4.traffic-up`에 있다 |
 | `title`, `impact`, `evidence`, `docs` | 무슨 일 → 영향 → 근거 숫자 → 공식 문서 | |

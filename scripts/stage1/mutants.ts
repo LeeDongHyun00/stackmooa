@@ -28,7 +28,7 @@ const MUTANTS: Mutant[] = [
   { name: "확인했다는 답을 잊는다", file: `${LIB}engine.ts`, from: "  return isWorse ? null : ack.at;", to: "  return isWorse || ack ? null : ack;" },
   { name: "나빠져도 답을 지키고 조용히 있다", file: `${LIB}engine.ts`, from: "  return isWorse ? null : ack.at;", to: "  return isWorse ? ack.at : ack.at;" },
   { name: "뚝 끊긴 요청을 넘긴다", file: `${LIB}verdict.ts`, from: "if (hasStopped(input, target))", to: "if (Boolean(0) && hasStopped(input, target))" },
-  { name: "규칙이 없는 실패를 넘긴다", file: `${LIB}verdict.ts`, from: "if (hasUnruledFailure(input, target, kind, deciders.length > 0))", to: "if (Boolean(0) && hasUnruledFailure(input, target, kind, true))" },
+  { name: "규칙이 없는 실패를 넘긴다", file: `${LIB}verdict.ts`, from: "if (hasUnruledFailure(input, target, kind))", to: "if (Boolean(0) && hasUnruledFailure(input, target, kind))" },
   { name: "표본이 모자라면 이상 없음으로 본다", file: `${LIB}engine.ts`, from: 'return result(enough === false ? "insufficient" : "unavailable");', to: 'return result(enough === false ? "clear" : "unavailable");' },
   { name: "못 읽은 구간을 0으로 센다", file: `${LIB}world.ts`, from: "export const MIN_KNOWN_RATIO = 0.8;", to: "export const MIN_KNOWN_RATIO = 0;" },
   { name: "4xx를 성공으로 센다", file: `${LIB}engine.ts`, from: ' - sum("http.client_errors")', to: "" },
@@ -61,7 +61,7 @@ const MUTANTS: Mutant[] = [
   { name: "절반 넘게 실패하던 것이 번져도 조용히 있다", file: `${LIB}engine.ts`, from: "  return measure <= 1 && measure >", to: "  return measure < 0 && measure >" },
   { name: "답한 곳이 있으면 다른 곳의 실패를 말하지 않는다", file: `${LIB}home.ts`, from: "  const others = states.filter((state) => !answered.has(state.target));", to: "  const others = answered.size ? [] : states;" },
   { name: "답한 프로젝트 안의 실패를 새로운 문제라고 한다", file: `${LIB}home.ts`, from: "    return [self, ...", to: "    return [self].concat([]) ?? [self, ..." },
-  { name: "로그인 벽이 보이는 실패를 가린다", file: `${LIB}home.ts`, from: "if (unread) return visible && isOnlyWalled(input, blind) ? visible : unread;", to: "if (unread) return visible && !isOnlyWalled(input, blind) ? visible : unread;" },
+  { name: "로그인 벽이 보이는 실패를 가린다", file: `${LIB}home.ts`, from: "if (unread) return visible && isOnlyWalled(input, blind) ? visible :", to: "if (unread) return visible && !isOnlyWalled(input, blind) ? visible :" },
   { name: "몇 건뿐이면 모두 4xx여도 넘긴다", file: `${LIB}seen.ts`, from: "requests >= 2 && clientErrors === requests", to: "requests >= 20 && clientErrors === requests" },
   { name: "요청이 적은 곳의 실패를 한 시간만 본다", file: `${LIB}seen.ts`, from: "  return isPlain && ratio", to: "  return !isPlain && ratio" },
   { name: "요청이 적은 곳은 끝난 실패도 이어진다고 한다", file: `${LIB}seen.ts`, from: "const MISSED_TO_END = 4;", to: "const MISSED_TO_END = 4000;" },
@@ -185,7 +185,9 @@ const MUTANTS: Mutant[] = [
   { name: "an unknown place looks like any other", file: `${LIB}home.ts`, from: "if (node.presence === \"unknown\") return PLACE_UNKNOWN;", to: "" },
   { name: "an unknown place is counted in its project", file: `${LIB}home.ts`, from: "!isUnknownPlace(input, part.target));", to: "part.target);" },
   { name: "the headline is calm beside an unknown place", file: `${LIB}home.ts`, from: "if (unknownPlaces) return", to: "if (unknownPlaces < 0) return" },
-  { name: "a new place never says when its first request came", file: `${LIB}home.ts`, from: "const first = judged.verdict === \"clear\" ? null :", to: "const first = judged ? null :" },
+  { name: "one failure among few requests is kept quiet", file: `${LIB}home.ts`, from: "  if (failed > 0) return", to: "  if (failed > 0 && judged.verdict === \"clear\") return" },
+  { name: "what is fine is not said beside a place that was not read", file: `${LIB}home.ts`, from: "(partlyFine(input, states) ?? unread)", to: "unread" },
+  { name: "a new place never says when its first request came", file: `${LIB}home.ts`, from: "isJudgedByRequests(input, kind) ? null : firstRequest(input, target);", to: "isJudgedByRequests(input, kind) ? null : null;" },
   { name: "a place that may not exist gets the requests without a label", file: `${LIB}map.ts`, from: "programs[0]!.presence === \"present\" ?", to: "programs[0]!.presence !== \"absent\" ?" },
   { name: "not in use is believed for ever", file: `${LIB}world.ts`, from: "isMapOld(world.memory, now) ?", to: "!world.memory ?" },
   { name: "a place from a deployment is forgotten after two days", file: `${LIB}map.ts`, from: "absentForSec !== null && collectors.some(", to: "collectors.some(" },
@@ -193,7 +195,7 @@ const MUTANTS: Mutant[] = [
   { name: "the same requests are shown on two roads", file: `${LIB}flow.ts`, from: "  if (hasTwin(nodes, from, to)) return null;\n", to: "" },
   { name: "one of two possible senders is called seen", file: `${LIB}map.ts`, from: "hasTwin(nodes, from, to) ? \"assumed\" : \"observed\"", to: "hasTwin(nodes, from, to) ? \"observed\" : \"observed\"" },
   { name: "a log a little behind is called missing", file: `${LIB}map.ts`, from: "const LOG_LATE_MS = 3600 * 1000;", to: "const LOG_LATE_MS = 0;" },
-  { name: "a check just before the next minute makes login used", file: `${LIB}from-provider.ts`, from: "const CLOCK_SLACK_SEC = 60;", to: "const CLOCK_SLACK_SEC = 0;" },
+  { name: "a check just before the next minute makes login used", file: `${LIB}from-provider.ts`, from: "CLOCK_SLACKS_SEC.map(", to: "CLOCK_SLACKS_SEC.slice(0, 1).map(" },
   { name: "the card does not say that direct connections are not seen", file: `${LIB}card.ts`, from: "...(DIRECT.includes(node.kind) ? [{ key: \"note.direct_database\" }] : [])", to: "" },
   { name: "a failed check of the app is a user's failure", file: `${LIB}from-provider.ts`, from: "without(counts.serverErrors, \"failed\")", to: "counts.serverErrors" },
   { name: "a failure is taken without knowing whose it was", file: `${LIB}from-provider.ts`, from: "own.filter((one) => one.answer === answer)", to: "own.filter((one) => one.answer === answer || one.answer === \"none\")" },
@@ -245,12 +247,21 @@ const MUTANTS: Mutant[] = [
   { name: "a share in the title does not say how bad it was", file: `${LIB}steps.ts`, from: "one.type === \"times\" || one.type === \"percent\"", to: "one.type === \"times\"" },
   { name: "a check row says the surest answer", file: `${LIB}monitor.ts`, from: "[\"unavailable\", \"learning\", \"insufficient\", \"clear\", \"not_applicable\"]", to: "[\"unavailable\", \"not_applicable\", \"clear\", \"insufficient\", \"learning\"]" },
   { name: "a number that is only evidence says why a rule does not know", file: `${LIB}conditions.ts`, from: "\"metric\" in def && judged.has(name) ? [def]", to: "\"metric\" in def ? [def]" },
+  { name: "the road says a number of its own for a problem", file: `${LIB}flow.ts`, from: "    ...(problem ? { problem } : {}),", to: "" },
+  { name: "the opened place says a number of its own for a problem", file: `${LIB}trend.ts`, from: "current: isRead && told ? told.value : show(value)", to: "current: show(value)" },
+  { name: "the site is fine while everything behind it fails", file: `${LIB}glance.ts`, from: "fine: fine.filter((target) => !onlyOpens(target))", to: "fine" },
+  { name: "a place that could not be read is fine", file: `${LIB}glance.ts`, from: "health === \"ok\" && verdict === \"clear\"", to: "health !== \"critical\" && verdict !== \"firing\"" },
+  { name: "a minute nobody read is a quiet minute", file: `${LIB}glance.ts`, from: "return knownSec >= stepSec ? Math.round(sum) : null;", to: "return Math.round(sum);" },
+  { name: "an hour with a hole is as usual", file: `${LIB}glance.ts`, from: "!isTold && !requests.includes(null) && ", to: "!isTold && " },
+  { name: "any hour is as usual", file: `${LIB}glance.ts`, from: "evaluate(level.when, values) === false)", to: "evaluate(level.when, values) !== null)" },
+  { name: "places of one project are counted without its name", file: `${LIB}unread.ts`, from: "return group && !others.length", to: "return group && others.length" },
+  { name: "a time that was not read is zero", file: `${LIB}world.ts`, from: "  if (to - from < newest.step) return undefined;", to: "  if (to - from < newest.step) return 0;" },
 ];
 
 /** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts"],
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts", "home-data.test.ts"],
       { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
     let line = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => {

@@ -16,6 +16,7 @@ import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { glanceOf } from "./lib/glance.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
+import { replay } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
 import { addItems, readMetric, seconds, type World } from "./lib/world.ts";
 
@@ -82,7 +83,8 @@ test("every kind of place is judged by one rule at most, and only by a rule that
 // ── One problem, one number ─────────────────────────────────────────
 
 const scenes = [...loadDemos(), ...jsonFiles("fixtures/map").map((path) => readJson<DemoScenario>(path))];
-const steps = scenes.flatMap((scene) => scene.steps.map(({ expected, asOf, ingest }, i) => ({ name: `${scene.id} ${i + 1}`, expected, asOf, ingest })));
+/** Worked out again, not read from the file: validate.ts compares the files. */
+const steps = scenes.flatMap((scene) => replay(scene.steps, design).map((expected, i) => ({ name: `${scene.id} ${i + 1}`, expected, asOf: scene.steps[i]!.asOf })));
 const placeOf = (finding: Finding): string => finding.id.split("|")[1]!;
 const ongoing = (findings: Finding[]): Finding[] => findings.filter((one) => one.status === "open" && one.nature === "incident" && one.unconfirmedSince === null);
 
@@ -168,9 +170,9 @@ test("a suspicion says what is suspected, and only a suspicion does", () => {
 
 // ── A calm hour ─────────────────────────────────────────────────────
 
-const glanceAt = (world: World, minute = 60): Glance => {
+const glanceAt = (world: World, minute = 60, told?: Finding[]): Glance => {
   const { states, findings } = play(world, minute - 60, minute).moments.at(-1)!;
-  return glanceOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) }, states, findings);
+  return glanceOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) }, states, told ?? findings);
 };
 
 const DAYS = 9;
@@ -208,9 +210,10 @@ test("a minute that was not read is marked and is no zero, and then nothing is c
 });
 
 test("about as usual is said only within the limits of the rules for a surge", () => {
-  const hourWith = (perHour: number) => glanceAt(steady({ api: (minute) => traffic(minute >= 0 ? perHour : 1080)(minute), more: [usualDays] })).hour!;
+  const hourWith = (perHour: number, told?: Finding[]) => glanceAt(steady({ api: (minute) => traffic(minute >= 0 ? perHour : 1080)(minute), more: [usualDays] }), 60, told).hour!;
   assert.deepEqual([1080, 1300, 900].map((perHour) => hourWith(perHour).isAsUsual), [true, true, true]);
   assert.deepEqual([6000, 100].map((perHour) => hourWith(perHour).isAsUsual), [false, false]);
+  assert.deepEqual([6000, 100].map((perHour) => hourWith(perHour, []).isAsUsual), [false, false], "also before a problem is open");
   const learning = glanceAt(steady()).hour!;
   assert.deepEqual([learning.usualPerMinute, learning.isAsUsual], [null, false], "nothing to compare with yet");
 });
@@ -243,7 +246,7 @@ test("the site only opens while requests to it fail behind it, and is fine again
 });
 
 test("a line that counts places says which ones it counts", () => {
-  const { steps: lost } = scenes.find((one) => one.id === "lost-connection")!;
+  const lost = steps.filter((one) => one.name.startsWith("lost-connection"));
   const lines = lost.flatMap(({ expected }) => expected.timeline.map((one) => one.message)).filter((one) => one.key.startsWith("event.unread"));
   const many = lines.filter((one) => "count" in (one.params ?? {}));
   assert.ok(many.length > 0 && many.every((one) => one.params!["group"]?.type === "node"));
@@ -311,4 +314,14 @@ test("the database keeps the name of an AI key and the source of an event, and a
   const has = (table: string, name: string) => columns(table).find((one) => one.name === name)?.required;
   assert.deepEqual([has("ai_setup", "secret_ref"), has("event", "source_id"), has("coverage", "since_ms")], [0, 1, 0]);
   database.close();
+});
+
+test("one failure is told, also where there are too few requests to judge", () => {
+  const once: Traffic = (minute) => ({ requests: minute % 6 === 0 ? 5 : 0, errors: minute === 30 ? 1 : 0 });
+  const [key, health] = stateOf(last(steady({ functions: once })), FUNCTIONS);
+  assert.equal(key, "summary.requests_failed");
+  const few: Traffic = (minute) => ({ requests: minute % 10 === 0 ? 1 : 0, errors: minute === 30 ? 1 : 0 });
+  const undecided = stateOf(last(steady({ from: -20, functions: few })), FUNCTIONS);
+  assert.deepEqual([undecided[0], undecided[2] !== "clear"], ["summary.requests_failed", true]);
+  assert.notEqual(health, "critical");
 });

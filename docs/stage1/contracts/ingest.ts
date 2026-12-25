@@ -96,7 +96,7 @@ export interface TopologyUpdate {
   /** 공급자에게 물은 때 */
   asOf: IsoTime;
   /**
-   * true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다.
+   * true: 목록을 끝까지 읽었거나, 되짚기로 한 기간을 빠짐없이 읽었다.
    * false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.
    */
   complete: boolean;

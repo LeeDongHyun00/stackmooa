@@ -710,7 +710,7 @@
           "type": "string"
         },
         "complete": {
-          "description": "true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다. false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.",
+          "description": "true: 목록을 끝까지 읽었거나, 되짚기로 한 기간을 빠짐없이 읽었다. false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.",
           "type": "boolean"
         },
         "group": {

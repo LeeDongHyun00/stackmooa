@@ -14,6 +14,7 @@ import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, readJson } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type FlowMap, type MapMemory } from "./lib/map.ts";
 import { replay, type Expected } from "./lib/replay.ts";
+import { TOLERATED_SEC } from "./lib/clock.ts";
 import { checkRoads } from "./lib/road-check.ts";
 import { count, design, http, play, stamp, timeOf, traffic, worldOf } from "./lib/scenes.ts";
 import { falselyFine, oldFlows } from "./lib/state-check.ts";
@@ -551,6 +552,8 @@ test("a check near the edge of a minute is found in the minute next to it", () =
   assert.deepEqual(placesOf(counted(1, T + 59)), [], "the next one");
   assert.deepEqual(placesOf(counted(0, T + 61)), [], "the one before");
   assert.deepEqual(placesOf(counted(5, T + 59)), ["supabase.auth", "supabase.auth"], "but not any other");
+  // lib/clock.ts takes a clock that is off by up to two minutes for right.
+  for (const off of [90, -90, TOLERATED_SEC, -TOLERATED_SEC]) assert.deepEqual(placesOf(counted(4, T + 270 + off)), [], `a clock that is ${off} s off`);
 });
 
 test("a check takes nothing out of the other minutes", () => {
@@ -694,6 +697,7 @@ test("the table of places and roads is complete and agrees with the collectors",
     { ...design.roads, roads: roads.map((one) => (one.to === "supabase.database" ? { ...one, failures: "counted" as const, source: "none" as const } : one)) },
   ];
   for (const table of broken) assert.notDeepEqual(checkRoads({ ...design, roads: table }), []);
+  for (const lost of roads) assert.notDeepEqual(checkRoads({ ...design, roads: { ...design.roads, roads: roads.filter((one) => one !== lost) } }), [], `${lost.from}>${lost.to} is missing`);
 });
 
 test("there is a fixture for every kind of map", () => {

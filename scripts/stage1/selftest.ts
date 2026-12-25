@@ -443,7 +443,8 @@ test("데모의 돌마다 카드가 있고, 숫자마다 구간이 있다", () =
       for (const trend of trends) {
         const where = `${at} ${target} ${trend.metric}`;
         const isCount = design.vocabulary.metrics.find((one) => one.name === trend.metric)!.kind === "count";
-        assert.ok(!isCount || trend.windowSec === Math.max(3600, trend.stepSec) || (trend.windowSec! < 3600 && trend.values.includes(null)), `${where}: 세는 값은 최근 1시간이거나 하루다`);
+        const isOfProblem = expected.findings.some((one) => one.status === "open" && one.evidence.some((shown) => shown.metric === trend.metric && shown.target === target && shown.windowSec === trend.windowSec));
+        assert.ok(!isCount || isOfProblem || trend.windowSec === Math.max(3600, trend.stepSec) || (trend.windowSec! < 3600 && trend.values.includes(null)), `${where}: 세는 값은 최근 1시간이거나 하루거나 열린 문제의 구간이다`);
         assert.ok(trend.values.length > 0 && trend.values.some((value) => value !== null), where);
         assert.ok(seconds(trend.start) + trend.values.length * trend.stepSec <= seconds(asOf), `${where}: 앞날의 칸이 있다`);
       }
@@ -455,9 +456,9 @@ test("세는 값의 1분 칸을 더하면 지금 값과 같다", () => {
   const trends = eachStep().flatMap(({ at, expected }) => expected.details.flatMap(({ trends: all }) => all.map((trend) => ({ at, ...trend }))));
   const byMinute = trends.filter((one) => one.stepSec === 60 && one.current?.type === "count" && !one.values.includes(null));
   assert.ok(byMinute.length > 50);
-  for (const { at, metric, values, current } of byMinute) {
+  for (const { at, metric, values, current, windowSec } of byMinute) {
     assert.equal(values.length, 60, `${at} ${metric}`);
-    assert.equal(values.reduce<number>((sum, value) => sum + value!, 0), current!.value, `${at} ${metric}`);
+    assert.equal(values.slice(-windowSec! / 60).reduce<number>((sum, value) => sum + value!, 0), current!.value, `${at} ${metric}`);
   }
 });
 

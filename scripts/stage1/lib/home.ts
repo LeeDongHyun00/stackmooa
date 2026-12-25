@@ -89,10 +89,10 @@ function requestSummary(input: HomeInput, { id: target, kind }: FlowNode, judged
   const first = judged.verdict === "clear" && isJudgedByRequests(input, kind) ? null : firstRequest(input, target);
   if (first) return first;
   if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
+  // 실패가 한두 건이라도 있으면 판단이 어떻든 그 수를 적는다. "문제 없어요"나 요청 수만 적으면 실패를 숨기는 말이 된다.
+  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
   if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
   if (judged.verdict !== "clear" || requests < FEW_REQUESTS) return ofLastHour(input, target, counted("summary.few", requests));
-  // 판단은 괜찮아도 실패가 한두 건 있으면 "문제 없어요" 대신 그 수를 적는다.
-  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
   // Refused requests are ordinary answers, but the card counts them. "No problems" beside that number would contradict it.
   if (clientErrors > 0) return ofLastHour(input, target, { key: "summary.refused", params: { count: { type: "count", value: requests }, refused: { type: "count", value: clientErrors } } });
   if (failedSignIns > 0) return ofLastHour(input, target, { key: "summary.sign_ins_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failedSignIns } } });
