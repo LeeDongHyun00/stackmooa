@@ -66,9 +66,10 @@ Commit `d47e870`, every check passed, console empty. 118 window tests, 136 engin
 | everything in the window | 1735 KB |
 | program | 17025 KB |
 | installer | 5695 KB |
-| start time, processor share | not measured yet, see `trial.md` |
+| start time | 1271 ms, middle of five |
+| processor share | 0 %, first screen and demo |
 
-**Must-keep points that `main` misses today.** Point 1 holds. Point 2 is open until it is measured; the short start animation alone takes about 0.9 of the one second, so it probably misses it. Points 7 to 13 do not apply: the home screen is not in `main` yet. Points 3 to 6 were not checked as a whole; weak points the trial of the code review came across are with the coordinator.
+**Must-keep points that `main` misses today.** Point 1 holds. Point 2 is missed: the first screen stands after 1271 ms, and the short start animation alone takes about 0.9 of the one second. Points 7 to 13 do not apply: the home screen is not in `main` yet. Points 3 to 6 were not checked as a whole; weak points the trial of the code review came across are with the coordinator.
 
 ## What it does not see
 

@@ -4,14 +4,14 @@ For step 1 of the rules. Every try is written down, also those that failed. Revi
 
 ## Checks
 
-**Try 1. Three of four found, no false alarm. The fourth, the slower start, is not measured yet.**
+**Try 1. All four found, no false alarm. The fourth, the slower start, was measured later the same day.**
 
 | Planted | Reported |
 |---|---|
 | a Rust test removed | yes: "engine tests: 1 test(s) gone", with its name |
 | a window test set to skip (not asked for by the rules) | yes: "window tests: 1 test(s) skipped", with its name |
 | a picture from the internet, which the window refuses | yes: "the console shows", with the text |
-| the start 250 ms slower | **open.** Measuring needs a quiet PC, and something that is no build has kept it busy. The command waited, gave up and measured nothing, as it should |
+| the start 250 ms slower | yes: "start (ms): 1271 → 1516", and nothing else. The copy without a slower start, measured the same way: 1268 → 1265, "Nothing is worse". Before that a busy PC had kept the command from measuring; it waited, gave up and measured nothing, as it should |
 
 Everything else passed on the broken copy, as on `main`.
 
