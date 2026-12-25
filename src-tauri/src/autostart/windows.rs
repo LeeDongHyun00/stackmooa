@@ -21,15 +21,37 @@ pub fn read<R: Runtime>(app: &AppHandle<R>, exe: &Path) -> Registered {
     judge(turned_off, keys.map(|key| find(key, RUN, |key| key.get_string(name))), exe)
 }
 
+/// 사용자와 모든 사용자의 자리는 따로다. 한쪽의 "꺼 둠"은 다른 쪽에 적힌 것을 막지 못하고, Windows는 그것을 켠다.
 fn judge(turned_off: [Result<bool, ()>; 2], run: [Found<String>; 2], exe: &Path) -> Registered {
-    if turned_off.contains(&Ok(true)) {
-        return Registered::TurnedOff;
+    let [user, everyone] = run;
+    let [user_off, everyone_off] = turned_off;
+    let places = [judge_one(user_off, user, exe), judge_one(everyone_off, everyone, exe)];
+    let is_any = |state| places.contains(&state);
+    if is_any(Registered::Here) {
+        // 다른 쪽이 어떻든 로그인하면 켜진다.
+        Registered::Here
+    } else if is_any(Registered::Unreadable) {
+        Registered::Unreadable
+    } else if is_any(Registered::Elsewhere) && is_any(Registered::TurnedOff) {
+        Registered::OffAndElsewhere
+    } else if is_any(Registered::Elsewhere) {
+        Registered::Elsewhere
+    } else if is_any(Registered::TurnedOff) {
+        Registered::TurnedOff
+    } else {
+        Registered::Missing
     }
-    if turned_off.contains(&Err(())) || run.contains(&Err(())) {
-        return Registered::Unreadable;
+}
+
+/// 앱을 지우면 Run 값만 사라지고 작업 관리자에서 끈 기록은 남는다. 그것도 꺼 둔 것이다.
+fn judge_one(turned_off: Result<bool, ()>, run: Found<String>, exe: &Path) -> Registered {
+    match (turned_off, run) {
+        (Ok(true), _) => Registered::TurnedOff,
+        (Err(()), _) | (_, Err(())) => Registered::Unreadable,
+        (Ok(false), Ok(None)) => Registered::Missing,
+        (Ok(false), Ok(Some(command))) if is_same(program_in_command(&command), exe) => Registered::Here,
+        (Ok(false), Ok(Some(_))) => Registered::Elsewhere,
     }
-    let Some(command) = run.into_iter().flatten().flatten().next() else { return Registered::Missing };
-    if is_same(program_in_command(&command), exe) { Registered::Here } else { Registered::Elsewhere }
 }
 
 /// 이어진 폴더(junction)로 적혀 있어도 같은 파일이면 같다.
@@ -68,9 +90,34 @@ mod tests {
         assert_eq!(judged(ON, Some(r#""c:\apps\s.exe" --hidden"#)), Registered::Here);
         assert_eq!(judged(ON, Some(r#""C:\Old\s.exe" --hidden"#)), Registered::Elsewhere);
         assert_eq!(judged([Ok(true), Ok(false)], Some(r#""C:\Apps\s.exe""#)), Registered::TurnedOff);
-        // 앱을 지우면 Run 값만 사라지고 작업 관리자에서 끈 기록은 남는다.
         assert_eq!(judged([Ok(true), Ok(false)], None), Registered::TurnedOff);
         assert_eq!(judged([Err(()), Ok(false)], None), Registered::Unreadable);
+    }
+
+    #[test]
+    fn one_place_switched_off_does_not_hide_the_other() {
+        const HERE: &str = r#""C:\Apps\s.exe" --hidden"#;
+        const OLD: &str = r#""C:\Old\s.exe" --hidden"#;
+        let judged = |user_off, user: Option<&str>, everyone_off, everyone: Option<&str>| {
+            let run = [user, everyone].map(|command| Ok(command.map(ToOwned::to_owned)));
+            judge([user_off, everyone_off], run, Path::new(r"\\?\C:\Apps\s.exe"))
+        };
+        for (user, everyone, expected) in [
+            // The person switched theirs off; Windows still starts the one for all users.
+            ((Ok(true), Some(HERE)), (Ok(false), Some(HERE)), Registered::Here),
+            ((Ok(true), None), (Ok(false), Some(HERE)), Registered::Here),
+            ((Ok(false), Some(HERE)), (Ok(true), Some(HERE)), Registered::Here),
+            ((Ok(true), Some(HERE)), (Ok(false), Some(OLD)), Registered::OffAndElsewhere),
+            ((Ok(true), Some(HERE)), (Ok(true), Some(HERE)), Registered::TurnedOff),
+            ((Ok(false), None), (Ok(true), Some(HERE)), Registered::TurnedOff),
+            ((Ok(false), Some(OLD)), (Ok(false), Some(HERE)), Registered::Here),
+            // One that starts here is certain, whatever the other place holds.
+            ((Err(()), Some(HERE)), (Ok(false), Some(HERE)), Registered::Here),
+            ((Ok(true), None), (Err(()), None), Registered::Unreadable),
+            ((Ok(false), Some(OLD)), (Err(()), None), Registered::Unreadable),
+        ] {
+            assert_eq!(judged(user.0, user.1, everyone.0, everyone.1), expected, "{user:?} {everyone:?}");
+        }
     }
 
     #[test]

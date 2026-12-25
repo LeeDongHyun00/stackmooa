@@ -31,6 +31,8 @@ pub enum Registered {
     Elsewhere,
     /// 작업 관리자나 시스템 설정에서 껐다.
     TurnedOff,
+    /// 한 곳에서는 껐는데 다른 곳에 적힌 것이 다른 파일을 켠다. 끈 것을 되살리지도, 꺼졌다고 하지도 않는다.
+    OffAndElsewhere,
     Unreadable,
 }
 
@@ -56,7 +58,7 @@ fn shown_as_on(now: Registered) -> bool {
 fn switched_off(now: Registered) -> Result<(), AppError> {
     match now {
         Registered::Missing | Registered::TurnedOff => Ok(()),
-        Registered::Here | Registered::Elsewhere => Err(errors::internal()),
+        Registered::Here | Registered::Elsewhere | Registered::OffAndElsewhere => Err(errors::internal()),
         Registered::Unreadable => {
             log::warn!("{UNREADABLE}");
             Err(errors::internal())
@@ -137,7 +139,7 @@ mod tests {
     fn writes_only_what_is_missing_or_points_elsewhere() {
         let written = |now| needs_writing(true, now);
         assert!(written(Registered::Missing) && written(Registered::Elsewhere));
-        for left_alone in [Registered::Here, Registered::TurnedOff, Registered::Unreadable] {
+        for left_alone in [Registered::Here, Registered::TurnedOff, Registered::OffAndElsewhere, Registered::Unreadable] {
             assert!(!written(left_alone), "{left_alone:?}");
         }
         assert!(!needs_writing(false, Registered::Missing), "dmg에서는 등록하지 않는다");
@@ -149,7 +151,7 @@ mod tests {
         for off in [Registered::Missing, Registered::TurnedOff] {
             assert!(switched_off(off).is_ok(), "{off:?}");
         }
-        for on in [Registered::Here, Registered::Elsewhere] {
+        for on in [Registered::Here, Registered::Elsewhere, Registered::OffAndElsewhere] {
             assert!(switched_off(on).is_err(), "{on:?}");
         }
         assert_eq!(logged(|| assert!(switched_off(Registered::Unreadable).is_err())).len(), 1);
@@ -159,8 +161,8 @@ mod tests {
     fn a_state_that_cannot_be_read_is_shown_as_off_and_logged() {
         use crate::testing::logged;
         assert_eq!(logged(|| assert!(!shown_as_on(Registered::Unreadable))).len(), 1);
-        for (now, is_on) in [(Registered::Here, true), (Registered::Missing, false), (Registered::Elsewhere, false), (Registered::TurnedOff, false)] {
-            assert!(logged(|| assert_eq!(shown_as_on(now), is_on)).is_empty(), "{now:?}");
+        for now in [Registered::Here, Registered::Missing, Registered::Elsewhere, Registered::TurnedOff, Registered::OffAndElsewhere] {
+            assert!(logged(|| assert_eq!(shown_as_on(now), now == Registered::Here)).is_empty(), "{now:?}");
         }
     }
 
