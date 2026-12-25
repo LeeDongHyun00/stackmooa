@@ -699,6 +699,7 @@ mod tests {
         assert!(!visits.is_recording.load(Ordering::SeqCst));
         moved();
         assert_eq!(*visits.place(), Some(now));
+        app.state::<AppState>().close();
     }
 
     #[test]
@@ -719,6 +720,7 @@ mod tests {
         app.state::<Visits>().shape.lock().unwrap().is_minimized = true;
         on_event(&window, &WindowEvent::Resized(PhysicalSize::default()));
         assert!(was_paused(), "minimized");
+        app.state::<AppState>().close();
     }
 
     #[test]
