@@ -285,6 +285,7 @@ mod tests {
         });
         assert_ne!(in_korean, in_english, "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+        app.state::<AppState>().close();
     }
 
     fn on_a_screen(width: u32, height: u32) -> Remembered {
@@ -336,6 +337,7 @@ mod tests {
 
                 call(&window, command, args.clone()).unwrap();
                 assert_eq!(shape(&window).place(), before.place(), "{command} {args}");
+                app.state::<AppState>().close();
             }
         }
     }
@@ -367,6 +369,7 @@ mod tests {
         call(&window, "app_start", json!({})).unwrap();
         assert_eq!(code(&subscribe(&window)), "not_found");
         assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found");
+        app.state::<AppState>().close();
     }
 
     /// The mock runtime sends no window events, so this only reads that `set_up` hands them on.
