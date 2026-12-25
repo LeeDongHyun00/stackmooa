@@ -11,7 +11,8 @@ use rusqlite::{Connection, params};
 
 use super::convert::{HOUR, MINUTE, millis};
 use super::copy::copy_table;
-use super::take_in::{Incoming, Skipped, TakeInError, TakenIn, write};
+use super::take_in::{Incoming, Skipped, TakeInError, TakenIn, needs_service, write};
+use super::vocabulary::kind_of;
 use super::{Store, StoreError, in_memory, locked};
 use crate::contracts::ingest::{IngestBatch, IngestItem};
 
@@ -75,7 +76,10 @@ fn span_of(batch: &IngestBatch) -> Option<(i64, i64)> {
         match item {
             IngestItem::Metric(series) => {
                 let length = i64::try_from(series.values.len()).unwrap_or(i64::MAX).saturating_mul(i64::from(series.step_sec) * 1000);
-                times.extend(millis(&series.start).into_iter().flat_map(|start| [start, start.saturating_add(length)]));
+                // A count says when its cell begins, a gauge when it ends.
+                let is_gauge = kind_of(&series.metric).ok().flatten().is_some_and(|kind| !kind.is_count);
+                let shift = if is_gauge { i64::from(series.step_sec) * 1000 } else { 0 };
+                times.extend(millis(&series.start).into_iter().map(|start| start - shift).flat_map(|start| [start, start.saturating_add(length)]));
             }
             IngestItem::Fact(fact) => times.extend(millis(&fact.at)),
             IngestItem::Event(event) => times.extend(millis(&event.at)),
@@ -124,7 +128,8 @@ impl Held {
         }
         let is_late = self.queue.front().is_some_and(|batch| now - batch.taken_at > KEEP);
         let late = if is_late { self.queue.iter().take_while(|batch| now - batch.taken_at > KEEP - GIVE_UP).count() } else { 0 };
-        let mut values = self.values() + more;
+        // Nothing goes for a batch that could never wait.
+        let mut values = self.values() + if more > MOST { 0 } else { more };
         if values <= MOST {
             return late;
         }
@@ -166,12 +171,18 @@ impl Store {
 
     pub(super) fn write_or_hold(&self, incoming: Arc<Incoming>, now: i64) -> Result<TakenIn, TakeInError> {
         let _turn = locked(&self.writing);
-        self.try_again(now, size_of(&incoming.batch))?;
+        let size = size_of(&incoming.batch);
+        self.try_again(now, size)?;
         if self.waiting_since().is_none() {
             match self.write_to_disk(&incoming) {
+                Err(TakeInError::Store(StoreError::Full)) if size > MOST => return Ok(self.give_up_new(&incoming, now)),
                 Err(TakeInError::Store(StoreError::Full)) => self.start_holding(now)?,
                 result => return result.map(|skipped| TakenIn { skipped, is_waiting: false, given_up: self.told() }),
             }
+        }
+        if size > MOST {
+            self.with(|disk| Ok(needs_service(disk, &incoming.service_id)))??;
+            return Ok(self.give_up_new(&incoming, now));
         }
         let skipped = self.in_held(|held| {
             // A service that was added since then is known to the disk only.
@@ -181,6 +192,13 @@ impl Store {
             Ok::<_, TakeInError>(skipped)
         })?;
         Ok(TakenIn { skipped, is_waiting: true, given_up: self.told() })
+    }
+
+    /// A batch that is too large to wait. Its cursor isn't stored either, so its collector can fetch it again.
+    fn give_up_new(&self, incoming: &Incoming, now: i64) -> TakenIn {
+        log::warn!("the disk is full: a batch that is too large to wait was given up");
+        GivenUp::of(incoming, now).add_to(&mut locked(&self.given_up));
+        TakenIn { skipped: Skipped { progress: incoming.progress.is_some(), ..Skipped::default() }, is_waiting: false, given_up: self.told() }
     }
 
     /// For small notes of the store itself: they go to memory too while the disk is full.

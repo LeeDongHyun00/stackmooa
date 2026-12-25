@@ -538,6 +538,49 @@ fn too_many_values_are_given_up_before_the_two_hours_unless_they_fit() {
     }
 }
 
+/// It could never wait, so nothing that waits has to go for it. The caller learns that it is lost.
+#[test]
+fn a_batch_that_is_too_large_to_wait_is_given_up_alone() {
+    const LARGE: usize = super::full::MOST + 1;
+    let progress =
+        |cursor: i64, follows: Value| Progress { collector_id: "c".into(), target_id: "t".into(), next_ms: 0, cursor: json!(cursor), follows, failures: 0 };
+    let large = || Incoming { progress: Some(progress(1, Value::Null)), ..batch(NOON, json!([requests(NOON, 60, &vec![Some(1.0); LARGE])])) };
+    let lost = GivenUp { service_id: SERVICE.into(), batches: 1, values: LARGE, from: NOON, to: NOON + LARGE as i64 * MINUTE };
+    for has_waiting in [false, true] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        store.fill_up();
+        if has_waiting {
+            assert!(store.take_in(many(NOON, 1.0), NOON).unwrap().is_waiting);
+        }
+        let taken = store.take_in(large(), NOON + 1).unwrap();
+        assert_eq!((taken.is_waiting, taken.skipped.progress, taken.given_up), (false, true, vec![lost.clone()]));
+        assert_eq!(store.waiting().len(), usize::from(has_waiting));
+        assert!(store.read(|view| view.progress(SERVICE, "c", "t")).unwrap().is_none());
+        let unknown = Incoming { service_id: "service-2".into(), ..large() };
+        assert!(matches!(store.take_in(unknown, NOON + 2), Err(TakeInError::UnknownService)));
+
+        // With room it goes in as it is, behind what waited.
+        make_room(&store);
+        let taken = store.take_in(large(), NOON + 3).unwrap();
+        assert_eq!((taken.is_waiting, taken.skipped.progress, taken.given_up), (false, false, vec![]));
+        assert_eq!(count(&store, "metric_point"), LARGE as i64 + if has_waiting { 500 } else { 0 });
+    }
+}
+
+/// A gauge was measured at the end of its cell.
+#[test]
+fn a_lost_gauge_is_reported_for_the_time_before_it_was_measured() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    let cpu = json!({ "type": "metric", "metric": "host.cpu_ratio", "target": "database@r2", "start": iso(NOON).unwrap(), "stepSec": 3600,
+        "values": vec![0.5; 500], "quality": "measured" });
+    assert!(store.take_in(batch(NOON, json!([cpu])), NOON).unwrap().is_waiting);
+    let lost = GivenUp { service_id: SERVICE.into(), batches: 1, values: 500, from: NOON - HOUR, to: NOON + 499 * HOUR };
+    assert_eq!(store.alive(NOON + 3 * HOUR).unwrap(), [lost]);
+}
+
 #[test]
 fn while_the_disk_is_full_bad_batches_are_refused_and_services_can_change() {
     let dir = TempDir::new();

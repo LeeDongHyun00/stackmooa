@@ -58,7 +58,7 @@ pub struct TakenIn {
     pub skipped: Skipped,
     /// The disk is full: the batch is only in memory for now.
     pub is_waiting: bool,
-    /// Earlier batches that were thrown away because the disk stayed full. Told once, by whichever call comes next.
+    /// Earlier batches that were thrown away because the disk stayed full, or this one if it is too large to wait. Told once, by whichever call comes next.
     pub given_up: Vec<GivenUp>,
 }
 
@@ -125,10 +125,7 @@ fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
 /// Writes everything of a batch. The caller opens the transaction and commits.
 pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skipped, TakeInError> {
     let Incoming { service_id, batch, progress } = incoming;
-    let service = connection.prepare_cached("SELECT 1 FROM service WHERE id = ?1")?.query_row([service_id], |_| Ok(())).optional()?;
-    if service.is_none() {
-        return Err(TakeInError::UnknownService);
-    }
+    needs_service(connection, service_id)?;
     let sent = time_of(&batch.sent_at)?;
     let mut skipped = Skipped::default();
     let mut coverage = HashMap::new();
@@ -152,6 +149,11 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
         skipped.progress = !write_progress(connection, service_id, progress)?;
     }
     Ok(skipped)
+}
+
+pub(super) fn needs_service(connection: &Connection, id: &str) -> Result<(), TakeInError> {
+    let service = connection.prepare_cached("SELECT 1 FROM service WHERE id = ?1")?.query_row([id], |_| Ok(())).optional()?;
+    service.ok_or(TakeInError::UnknownService)
 }
 
 fn time_of(time: &IsoTime) -> Result<i64, TakeInError> {
