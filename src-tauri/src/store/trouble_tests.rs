@@ -458,7 +458,10 @@ fn a_fact_that_went_back_to_its_old_value_keeps_the_time_of_that() {
     store.take_in(batch(NOON, json!([fact("pro", NOON)])), NOON).unwrap();
     store.fill_up();
     store.take_in(many(NOON, 1.0), NOON).unwrap();
-    store.take_in(batch(NOON, json!([fact("free", NOON + MINUTE)])), NOON + MINUTE).unwrap();
+    // Too large for the little room that is left, so its fact is given up with it.
+    let mut large = many(NOON, 2.0);
+    large.batch.items.push(serde_json::from_value(fact("free", NOON + MINUTE)).unwrap());
+    store.take_in(large, NOON + MINUTE).unwrap();
     store.take_in(batch(NOON, json!([fact("pro", NOON + HOUR)])), NOON + HOUR).unwrap();
     assert_eq!(store.alive(NOON + 2 * HOUR + MINUTE).unwrap()[0].batches, 2);
     make_room(&store);
