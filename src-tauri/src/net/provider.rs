@@ -31,7 +31,7 @@ impl ProviderClient {
         Self(runner)
     }
 
-    /// Asks, and up to twice more when that can help. Dropping the future ends it.
+    /// Asks, and again when that can help, up to `Collector.tries` in all. Dropping the future ends it.
     ///
     /// The first try waits for the budget as long as it takes. After a refusal that can be an hour; `Gate::rest_left_ms` says so
     /// before. A log question then goes out with the span it was given.

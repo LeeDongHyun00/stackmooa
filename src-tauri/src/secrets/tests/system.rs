@@ -1,9 +1,9 @@
 //! Against the real vault of this computer. Every test has an identifier of its own, `test-<random id>`,
-//! and takes its entries away, also when it fails.
+//! and takes its entries away, also when it fails. The tests take turns, see `alone`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -11,6 +11,14 @@ use super::{made_up_token, secret, shown, wait};
 use crate::secrets::name::{Name, Owner, random_id};
 use crate::secrets::shelf::{Shelf, Sure, SystemShelf};
 use crate::secrets::{Cleanup, MAX_UNITS, SecretError, SecretKind, Vault};
+
+/// To be held by every test that writes to the real vault, for as long as it runs. If two tests change entries at the same moment,
+/// Windows sometimes undoes a change that one of them finished long before, and that test fails for no fault of the app.
+pub fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    // A test that failed has cleaned up before it let go.
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub struct TestVault {
     pub identifier: String,
@@ -53,6 +61,7 @@ impl Drop for TestVault {
 
 #[test]
 fn saves_reads_replaces_and_removes() {
+    let _alone = alone();
     let test = TestVault::new();
     let old = test.save(&made_up_token());
     assert_eq!(shown(&wait(test.again().read(&old)).unwrap()), made_up_token());
@@ -67,6 +76,7 @@ fn saves_reads_replaces_and_removes() {
 
 #[test]
 fn keeps_the_longest_value_whole() {
+    let _alone = alone();
     let test = TestVault::new();
     let longest = "a1".repeat(MAX_UNITS / 2);
     assert_eq!(shown(&wait(test.vault.read(&test.save(&longest))).unwrap()), longest);
@@ -74,6 +84,7 @@ fn keeps_the_longest_value_whole() {
 
 #[test]
 fn lists_and_cleans_up_only_the_entries_of_one_app() {
+    let _alone = alone();
     let (test, other) = (TestVault::new(), TestVault::new());
     let (in_use, leftover, foreign) = (test.save("in-use"), test.save("leftover"), other.save("foreign"));
     let mut both = [in_use.clone(), leftover.clone()];
@@ -90,6 +101,7 @@ fn lists_and_cleans_up_only_the_entries_of_one_app() {
 
 #[test]
 fn two_callers_at_once_both_get_what_they_asked_for() {
+    let _alone = alone();
     const ROUNDS: usize = 5;
     let test = Arc::new(TestVault::new());
     let shared = test.save("shared-token");
@@ -120,6 +132,7 @@ fn two_callers_at_once_both_get_what_they_asked_for() {
 #[test]
 #[cfg(windows)]
 fn windows_keeps_the_entry_on_this_computer() {
+    let _alone = alone();
     let test = TestVault::new();
     let name = test.save(&made_up_token());
     let store: Arc<keyring_core::CredentialStore> = windows_native_keyring_store::Store::new().unwrap();
@@ -132,6 +145,7 @@ fn windows_keeps_the_entry_on_this_computer() {
 /// The tests with a store that forgets are the ones that prove it.
 #[test]
 fn no_change_is_lost_while_others_change_their_entries() {
+    let _alone = alone();
     const OTHERS: usize = 4;
     const ROUNDS: usize = 5;
     let others = (0..OTHERS).map(|_| {
@@ -223,6 +237,7 @@ impl Shelf for Watched {
 #[test]
 #[ignore = "takes half a minute and writes to the real vault all the time"]
 fn saves_given_up_at_any_moment_leave_nothing_in_the_real_vault() {
+    let _alone = alone();
     const CALLERS: u64 = 10;
     const ROUNDS: u64 = 40;
     // One save takes 150 ms or a little more.

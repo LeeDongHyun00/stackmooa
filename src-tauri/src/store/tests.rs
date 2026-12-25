@@ -5,8 +5,8 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::{backup_path, row_counts};
-use super::{Store, StoreError, is_full, migrations, step, tell_full};
-use crate::testing::TempDir;
+use super::{Store, StoreError, Waiting, is_damage, is_full, migrations, step, tell_damaged, tell_full};
+use crate::testing::{TempDir, logged};
 
 const FIRST: &str = include_str!("../../migrations/0001_init.sql");
 const DESIGN: &str = include_str!("../../../docs/stage1/contracts/schema.sql");
@@ -147,8 +147,98 @@ fn a_full_disk_is_called_full_even_when_sqlite_only_says_io_error() {
         assert!(matches!(tell_full(failed(code), || true), StoreError::Full));
         assert!(matches!(tell_full(failed(code), || false), StoreError::Io(_)));
     }
-    assert!(matches!(tell_full(failed(SQLITE_IOERR_READ), || true), StoreError::Other(_)));
+    assert!(matches!(tell_full(failed(SQLITE_IOERR_READ), || true), StoreError::Unread(_)));
     let dir = TempDir::new();
     assert!(!is_full(dir.path()));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A virus scanner that holds the file for a moment must not make the person start over.
+#[test]
+fn a_part_that_cannot_be_read_is_only_damage_if_the_system_says_so() {
+    use rusqlite::ffi::{Error, SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_DATA, SQLITE_IOERR_READ};
+    let failed = |code| StoreError::from(rusqlite::Error::SqliteFailure(Error::new(code), None));
+    let dir = TempDir::new();
+    let path = dir.path().join("a.db");
+    assert!(matches!(tell_damaged(failed(SQLITE_IOERR_READ), &path), StoreError::Unread(_)), "a file that is gone");
+    fs::write(&path, "sound").unwrap();
+    assert!(matches!(tell_damaged(failed(SQLITE_IOERR_READ), &path), StoreError::Unread(_)));
+    for code in [SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_DATA] {
+        assert!(matches!(failed(code), StoreError::Corrupt(_)));
+    }
+    let (damage, held): (&[i32], &[i32]) = if cfg!(windows) { (&[23, 1117, 1393], &[5, 32, 33]) } else { (&[5], &[11, 13]) };
+    assert!(damage.iter().all(|code| is_damage(*code)) && !held.iter().any(|code| is_damage(*code)));
+}
+
+#[test]
+fn says_which_setting_it_cannot_understand_but_not_what_it_holds() {
+    let dir = TempDir::new();
+    let store = Store::open(&database(&dir)).unwrap();
+    store.save_setting("autostart", &"private words").unwrap();
+    let lines = logged(|| assert_eq!(store.setting::<bool>("autostart").unwrap(), None));
+    assert!(lines.len() == 1 && lines[0].contains("autostart") && !lines[0].contains("private"), "{lines:?}");
+    assert!(logged(|| assert_eq!(store.setting::<bool>("nothing").unwrap(), None)).is_empty(), "never stored is nothing odd");
+}
+
+/// Only a crash of the system or a broken disk leaves such a file. An empty database would look as if there never was any data.
+#[test]
+fn a_file_of_no_bytes_is_refused_and_can_be_started_over() {
+    for has_backup in [false, true] {
+        let dir = TempDir::new();
+        let path = database(&dir);
+        drop(Store::open(&path).unwrap());
+        if has_backup {
+            fs::copy(&path, backup_path(&path, 1)).unwrap();
+        }
+        fs::write(&path, "").unwrap();
+        let backup = || fs::read(backup_path(&path, 1)).ok();
+        let before = backup();
+        for _ in 0..2 {
+            assert!(matches!(Store::open(&path), Err(StoreError::Corrupt(_))), "with a backup: {has_backup}");
+            assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        }
+        let (store, report) = Store::start_over(&Waiting::default(), &path, 7).unwrap();
+        assert!(report.tables.iter().all(|table| !table.is_complete));
+        store.save_setting("locale", &"en").unwrap();
+        drop(store);
+        assert_eq!(fs::metadata(path.with_file_name(&report.aside)).unwrap().len(), 0);
+        assert_eq!(backup(), before);
+        assert!(Store::open(&path).is_ok());
+    }
+}
+
+#[test]
+fn dying_while_the_first_file_is_made_leaves_no_half_one() {
+    let dir = TempDir::new();
+    let path = database(&dir);
+    let names = || {
+        let mut names: Vec<_> = fs::read_dir(path.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let stops_halfway = Migrations::new(vec![step(FIRST), step("CREATE TABLE half (id INTEGER) STRICT; INSERT INTO nowhere VALUES (1);")]);
+    assert!(Store::open_with(&path, &stops_halfway).is_err());
+    assert!(!path.exists(), "{:?}", names());
+    // What a dead process left of its try, at any moment of it.
+    for (part, text) in [("", ""), ("", "half a file"), ("-journal", "half a change")] {
+        fs::write(path.with_file_name(format!("stackmooa.db.new{part}")), text).unwrap();
+        let store = Store::open(&path).unwrap();
+        store.save_setting("locale", &"en").unwrap();
+        drop(store);
+        assert_eq!(names(), ["stackmooa.db"]);
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+/// SQLite would mix them.
+#[test]
+fn a_new_file_takes_nothing_from_journals_of_a_file_that_is_gone() {
+    let (dir, other) = (TempDir::new(), TempDir::new());
+    let path = database(&dir);
+    let store = Store::open(&database(&other)).unwrap();
+    store.save_setting("locale", &"en").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::copy(database(&other).with_file_name("stackmooa.db-wal"), path.with_file_name("stackmooa.db-wal")).unwrap();
+    let new = Store::open(&path).unwrap();
+    assert_eq!(new.setting::<String>("locale").unwrap(), None);
 }

@@ -1,41 +1,7 @@
 //! What really gets into the app log, at the level the app has.
 
-use std::cell::RefCell;
-use std::sync::Once;
-
-use log::{LevelFilter, Log, Metadata, Record};
-
 use super::*;
-
-thread_local! {
-    static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The logger belongs to the whole process, the lines to the thread of the test.
-struct ByThread;
-
-impl Log for ByThread {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-
-    fn log(&self, record: &Record<'_>) {
-        LINES.with_borrow_mut(|lines| lines.push(record.args().to_string()));
-    }
-
-    fn flush(&self) {}
-}
-
-fn logged(run: impl FnOnce()) -> Vec<String> {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        log::set_logger(&ByThread).unwrap();
-        log::set_max_level(LevelFilter::Info);
-    });
-    LINES.take();
-    run();
-    LINES.take()
-}
+use crate::testing::logged;
 
 #[test]
 fn a_failed_try_is_logged_with_id_status_reason_and_time_and_nothing_else() {

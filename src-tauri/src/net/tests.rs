@@ -707,6 +707,30 @@ fn repeats_twice_after_two_and_eight_seconds() {
     assert_eq!((server.count(), setup.clock.slept()), (3, vec![2000, 8000]));
 }
 
+/// The limits of a route are checked against `tries`, so nobody may ask more often than that.
+#[test]
+fn asks_as_often_as_the_file_of_the_collector_says() {
+    let mut seen = std::collections::BTreeSet::new();
+    for collector in collectors().iter().filter(|one| matches!(one.request, CollectorRequest::Http { .. } | CollectorRequest::Logs { .. })) {
+        let server = Server::answering(503, "");
+        let setup = Setup::at(&server.url, &server.url, &server.url);
+        let result = match collector.auth {
+            CollectorAuth::None => block_on(setup.net.status_pages.get(&setup.call(collector))),
+            _ => setup.ask(collector),
+        };
+        let tries = usize::try_from(collector.tries).unwrap();
+        assert_eq!((failed(result).tries, server.count()), (tries, tries), "{}", collector.id);
+        seen.insert(tries);
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+/// A number the waits don't reach would be a promise nobody keeps.
+#[test]
+fn no_collector_wants_more_tries_than_there_are_waits() {
+    assert!(collectors().iter().all(|one| (1..=super::run::REPEATS.len() + 1).contains(&usize::try_from(one.tries).unwrap())));
+}
+
 #[test]
 fn stops_repeating_as_soon_as_it_works() {
     let server = Server::start(|number, _| if number == 0 { reply(500, &[], b"") } else { reply(200, &[], b"ok") });
@@ -744,9 +768,8 @@ fn drops_a_repeat_that_would_run_into_the_next_regular_run() {
 #[test]
 fn every_try_takes_from_the_budget_and_waits_for_it() {
     let server = Server::answering(503, "");
-    let status = collector("status.supabase");
-    // One place a minute is for the collectors of the pages, so the second try waits for the first to be a minute old. There is
-    // no third one: the other collectors want their place too.
+    let status = Collector { tries: 2, ..collector("status.supabase") };
+    // One place a minute is for the collectors of the pages, so the second try waits for the first to be a minute old.
     let page = Setup::at(&mute().url, &server.url, &server.url);
     let result = failed(block_on(page.net.status_pages.get(&page.call(&status))));
     assert_eq!((result.tries, server.count()), (2, 2));
@@ -761,7 +784,7 @@ fn every_try_takes_from_the_budget_and_waits_for_it() {
 #[test]
 fn a_repeat_that_finds_no_place_in_time_is_dropped_without_waiting() {
     // Two places a minute: the third try could go after 60 seconds, which is when the next run is due.
-    let metrics = collector("supabase.metrics");
+    let metrics = Collector { tries: 3, ..collector("supabase.metrics") };
     for (answers, slept) in [(["", ""], vec![2000]), (["", "50"], vec![2000]), (["50", ""], vec![50_000])] {
         let server = Server::start(move |number, _| {
             let after = answers.get(number).copied().filter(|after| !after.is_empty());

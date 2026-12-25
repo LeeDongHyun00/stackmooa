@@ -13,8 +13,8 @@ use super::http::{Bearer, Broken, Cause, Http, Reply, Trouble};
 use super::internet::Internet;
 use super::meaning;
 
-/// The waits before the second and the third try
-pub const REPEATS: [f64; 2] = [2000.0, 8000.0];
+/// The waits before the second and the third try. How many there are at most says `Collector.tries`.
+pub(super) const REPEATS: [f64; 2] = [2000.0, 8000.0];
 /// ±30%
 const SPREAD: f64 = 0.3;
 /// Who wants to be left alone for longer gets no repeat. The next regular run comes anyway.
@@ -99,8 +99,6 @@ enum Next {
 
 pub struct Runner {
     http: Http,
-    /// The waits before each repeat
-    repeats: &'static [f64],
     gate: Arc<Gate>,
     internet: Arc<Internet>,
     chance: Chance,
@@ -108,8 +106,8 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub fn new(http: Http, repeats: &'static [f64], gate: Arc<Gate>, internet: Arc<Internet>, chance: Chance, bases: Arc<Bases>) -> Self {
-        Self { http, repeats, gate, internet, chance, bases }
+    pub fn new(http: Http, gate: Arc<Gate>, internet: Arc<Internet>, chance: Chance, bases: Arc<Bases>) -> Self {
+        Self { http, gate, internet, chance, bases }
     }
 
     /// The first try waits for the budget as long as it takes.
@@ -173,9 +171,11 @@ impl Runner {
     /// Waits for the next try. If it can be seen now that it won't go before the next regular run, nobody waits for it.
     async fn next_try(&self, call: &Call<'_>, place: &Place, miss: &Miss, tries: usize) -> Next {
         const NONE: Next = Next::Stop { after_wait: false };
-        let Some(usual_ms) = self.repeats.get(tries - 1).filter(|_| miss.may_pass && miss.wait_ms <= LONGEST_WAIT_MS) else {
+        let most = usize::try_from(call.collector.tries).unwrap_or(usize::MAX);
+        if tries >= most || !miss.may_pass || miss.wait_ms > LONGEST_WAIT_MS {
             return NONE;
-        };
+        }
+        let Some(usual_ms) = REPEATS.get(tries - 1) else { return NONE };
         let delay_ms = spread(*usual_ms, (self.chance)()).max(miss.wait_ms);
         let clock = self.gate.clock();
         let at_ms = self.gate.soonest(place, call.share, clock.now().mono_ms.saturating_add(delay_ms));
