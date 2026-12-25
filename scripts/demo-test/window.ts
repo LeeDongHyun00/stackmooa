@@ -212,7 +212,7 @@ async function pauses(page: Page): Promise<void> {
 }
 
 async function scenes(page: Page): Promise<void> {
-  look("place", -3000, 100, 1100, 760);
+  look("place", 10_000, 100, 1100, 760);
   await page.press("play.scenes");
   await page.until(`document.querySelectorAll(".scene").length > 1`);
   const count = await page.read<number>(`document.querySelectorAll(".scene").length`);
