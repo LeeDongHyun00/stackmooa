@@ -16,6 +16,7 @@ cd scripts/stage1
 | `node random.ts <첫 씨앗> <개수> [late]` | 새 씨앗으로 무작위 상황을 돌려 어긴 곳을 보여 준다. `late`는 로그를 늦게 받는 상황이다. `node random.ts steady <첫 씨앗> <칸마다 개수>`는 실패가 이어지는 동안 "지금은 괜찮아요"가 섞이는 몫을 칸마다 잰다 |
 | `node mutants.ts` | 엔진을 임시 폴더에 복사해 일부러 틀리게 고치고, 장면이 잡는지 본다. 5분 넘게 걸린다 |
 | `node --test map.test.ts` | 흐름도의 곳과 길에 관한 약속(02-data-format.md 6장)을 하나씩 본다 |
+| `node --test home-data.test.ts` | 첫 화면의 말과 그 뒤의 자료를 본다. 곳마다의 판단, 문제마다 하나인 숫자, 평온한 1시간, 일부만 읽었을 때 |
 | `node make-demo.ts` | `demo/*.json`을 만든다 |
 | `node make-fixtures.ts` | `fixtures/map/*.json`을 만든다 |
 | `node build-logo.ts` | 로고 SVG(`design/logo/`)와 시안이 쓰는 `design/logo.js`, 앱이 쓰는 `src/design/logo-paths.ts`를 만든다 |
@@ -26,7 +27,7 @@ cd scripts/stage1
 
 - 타입을 고쳤으면: `npm run contracts` → `validate.ts`
 - 규칙이나 문구를 고쳤으면: `make-demo.ts` → `make-fixtures.ts` → `build-design.ts` → `validate.ts --write`
-- 규칙이나 엔진을 고쳤으면 여기에 더해: `scenes.test.ts`, `scenes-review.test.ts`, `map.test.ts`, `timing-*.test.ts`, `random-*.test.ts`, `mutants.ts`
+- 규칙이나 엔진을 고쳤으면 여기에 더해: `scenes.test.ts`, `scenes-review.test.ts`, `map.test.ts`, `home-data.test.ts`, `timing-*.test.ts`, `random-*.test.ts`, `mutants.ts`
 - 로고를 고쳤으면: `build-logo.ts` → `build-design.ts`
 - 시안의 모양을 고쳤으면: `design/`의 CSS·JS를 고치고 `build-design.ts`
 

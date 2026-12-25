@@ -14,11 +14,11 @@
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 60, "hiddenSec": 300 },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 3,
       "parser": "logs_edge",
       "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.rate_limited", "http.latency_ms", "http.own_checks"], "topology": true },
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 14400 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "필드와 상태별 집계, p95는 0단계에서 실측했다. 칸으로 묶기(toStartOfInterval)와 부른 쪽 나누기는 아직 실행해 보지 않았다. 꼬리표는 Supabase의 공개 코드(supabase-js, ssr, supabase-swift, supabase-flutter, supabase-kt)에서 읽었고 실제 로그에서는 본 적이 없다. 4단계에서 맨 먼저 확인한다. 부른 쪽마다의 값과 꼬리표 없는 합계를 함께 보낸다. 합계의 응답 시간은 요청 수로 무게를 둔다. 앱의 헬스 확인이 만든 요청(roads.json의 ownChecks)을 그 분에서 빼고 뺀 수를 http.own_checks로 보낸다. 소급은 4시간씩 나눠 1,000행 안에 든다. 하루를 다 거슬러 읽었으면 topology의 complete가 true이고, 그 뒤로 빈틈없이 이어 읽는 동안에도 true다" }
     },
@@ -35,11 +35,11 @@
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 120, "hiddenSec": 300 },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 3,
       "parser": "logs_db_errors",
       "outputs": { "metrics": ["db.errors"] },
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "SQLSTATE와 심각도 집계는 실측했다. 심각도 ERROR인 기록이 없어 제약 이름을 뽑는 부분은 확인하지 못했다" }
     },
@@ -56,11 +56,11 @@
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 3,
       "parser": "logs_auth",
       "outputs": { "metrics": ["auth.login_failures", "auth.token_refreshes"] },
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "path, status, grant_type 필드가 있는 것은 실측했다. 로그인에 실패했을 때의 기록 모양은 확인하지 못했다" }
     },
@@ -78,11 +78,11 @@
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 3,
       "parser": "logs_repeats",
       "outputs": { "metrics": ["repeat.same_posts"] },
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "필드는 실측했다. 묶는 방법은 실행해 보지 않았다. IP는 SQL 안에서만 묶는 데 쓰고 앱으로 가져오지 않는다" }
     },
@@ -99,10 +99,10 @@
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "demand", "visibleSec": null, "hiddenSec": null },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 1,
       "parser": "logs_functions",
       "outputs": { "metrics": ["fn.boot_errors"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "event_type 필드가 있는 것만 실측했다. 켜지지 못했을 때의 값은 확인하지 못했다. 통계(combined-stats)에 에러가 보일 때만 부른다" }
     }

@@ -490,7 +490,7 @@
           "$ref": "common.schema.json#/$defs/Severity"
         },
         "sourceId": {
-          "description": "출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다.",
+          "description": "출처의 ID(배포 ID 등). 공급자 ID는 저장하기 전에 해시로 바꾼다. 표에는 event.source_id로 남는다.",
           "type": "string"
         },
         "target": {
@@ -710,7 +710,7 @@
           "type": "string"
         },
         "complete": {
-          "description": "true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다. false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.",
+          "description": "true: 목록을 끝까지 읽었거나, 되짚기로 한 기간을 빠짐없이 읽었다. false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.",
           "type": "boolean"
         },
         "group": {

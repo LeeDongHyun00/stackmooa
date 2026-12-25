@@ -4,16 +4,18 @@
 import type { IsoTime, ItemId, NodeId, EdgeId, TargetId, StatusReason, Message } from "./common.ts";
 import type { Provider } from "./ingest.ts";
 import type { Answer, Finding, TimelineEntry, ChannelKind, HomeSnapshot, Trend, CoverageRow, TargetDetail } from "./screen.ts";
+import type { RecordingSize } from "./demo.ts";
 
 /**
  * wrong_provider, project_not_visible: 토큰 바꾸기에서 새 토큰이 다른 공급자의 것이거나, 지금 보는 프로젝트를 볼 수 없음.
  * update_unavailable: 업데이트 서버가 답은 했지만 새 판의 정보나 파일을 받지 못함. 받은 파일의 서명이나 판이 맞지 않을 때도 이것이고 문구만 다르다. 닿지도 못했으면 network_down
+ * read_failed: 공급자에게서 읽지 못함. 까닭은 reason에 있다. 다음 차례에 다시 읽는다.
  * storage_corrupt, storage_full, storage_newer: 앱의 DB 파일이 깨짐, 디스크가 가득 참, 더 새 판의 앱이 쓴 파일(11-6)
  */
 export const ERROR_CODES = [
-  "invalid_input", "not_found", "secret_store_unavailable", "provider_refused", "network_down", "rate_limited",
-  "not_allowed_in_demo", "expired", "internal", "wrong_provider", "project_not_visible", "storage_corrupt",
-  "storage_full", "storage_newer", "update_unavailable",
+  "invalid_input", "not_found", "secret_store_unavailable", "provider_refused", "read_failed", "network_down",
+  "rate_limited", "not_allowed_in_demo", "expired", "internal", "wrong_provider", "project_not_visible",
+  "storage_corrupt", "storage_full", "storage_newer", "update_unavailable",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -166,11 +168,11 @@ export interface AiSetup {
   hasKey: boolean;
 }
 
-export type MaskKind = "email" | "ip" | "token" | "url_query" | "path_id" | "project_id";
+export type MaskKind = "email" | "ip" | "token" | "phone" | "url_query" | "path_id" | "project_id";
 
 export type MaskCount = { kind: MaskKind; count: number };
 
-/** 보내기 전에 보여 주는 글. "AI에게 물어보기"와 "AI용으로 복사"가 같은 글을 쓴다. */
+/** 보내기 전에 보여 주는 글. "여기서 AI에게 물어보기"와 "다른 AI에 붙여 넣을 글 복사"가 같은 글을 쓴다. */
 export interface AiPreview {
   previewId: string;
   text: string;
@@ -203,9 +205,32 @@ export type UpdateWithdrawn = { version: string };
 /** 창을 처음 닫았다. 화면은 다시 열렸을 때 보이도록 안내를 띄워 둔다. */
 export type StillOpen = Record<symbol, never>;
 
-export type DemoSummary = { id: string; title: Message; summary: Message; durationMs: number };
+/** 창으로 가는 홈 화면. 번호는 새 그림마다 늘고, 앱을 켜 둔 동안 되돌아가지 않는다. */
+export type HomeUpdate = { picture: number; snapshot: HomeSnapshot };
 
-export type DemoState = { id: string; playing: boolean; atMs: number; caption: Message };
+export interface DemoSummary {
+  id: string;
+  title: Message;
+  summary: Message;
+  durationMs: number;
+  /** 녹화용 장면이 창에 바라는 크기. 다른 장면은 null */
+  recording: RecordingSize | null;
+}
+
+export interface DemoState {
+  /** 시작하거나 멈추거나 다시 재생할 때마다 는다. 더 작은 run의 소식은 늦게 온 옛것이다. */
+  run: number;
+  /** 이 소식과 함께 보일 그림. 같은 번호의 HomeUpdate가 와야 보인다. */
+  picture: number;
+  id: string;
+  title: Message;
+  durationMs: number;
+  playing: boolean;
+  atMs: number;
+  caption: Message;
+  /** 화면이 작아 창을 이 크기로 바꾸지 못했다. 창은 그대로 두었다. 바꿨거나 바랄 크기가 없으면 null */
+  tooSmallFor: RecordingSize | null;
+}
 
 export type DemoAction = "play" | "pause" | "restart";
 
@@ -262,7 +287,7 @@ export interface Commands {
   coverage_list: Command<{ serviceId: string }, CoverageRow[]>;
   coverage_recheck: Command<{ serviceId: string; itemIds: ItemId[] }, CoverageRow[]>;
   /** 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지). */
-  home_subscribe: Command<{ serviceId: string; updates: Channel<HomeSnapshot> }, null>;
+  home_subscribe: Command<{ serviceId: string; updates: Channel<HomeUpdate> }, null>;
   target_detail: Command<{ serviceId: string; target: TargetId }, TargetDetail>;
   /** dims를 주면 그 꼬리표의 값만(예: 경로 하나) 돌려준다. */
   trend: Command<{ serviceId: string; metric: string; target: TargetId; dims: Record<string, string> | null; spanSec: number }, Trend>;

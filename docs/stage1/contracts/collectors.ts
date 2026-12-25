@@ -85,6 +85,8 @@ export interface Collector {
   /** 지표 한 칸의 길이(초). 없으면 60이다. 모름의 기준(10분과 칸 세 개 가운데 긴 것)이 이것을 따른다. */
   stepSec?: number;
   timeoutSec: number;
+  /** 한 번 읽을 때 많아야 몇 번 묻는가. 첫 번째도 센다. 1분에 물을 수 있는 횟수(budgets.json)보다 크지 않다. */
+  tries: number;
   /** Rust 파서 이름. 파서가 읽는 필드의 위치는 fields에 둔다. */
   parser: string;
   fields?: Record<string, string>;

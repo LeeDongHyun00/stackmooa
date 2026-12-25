@@ -21,7 +21,7 @@
         }
       ],
       "holdWhen": {"all": [{"value": "up", "eq": 0}, {"value": "failure", "ne": "keyword"}]},
-      "decides": true,
+      "decides": ["vercel.site"],
       "recoverSec": 120,
       "covers": ["in-1.slow", "in-1.health-failing"],
       "title": { "key": "rule.in-1.site-down.title" },

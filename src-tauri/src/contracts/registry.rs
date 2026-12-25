@@ -110,6 +110,14 @@ pub enum ResetHeader {
     None,
 }
 
+/// 공급자가 한도를 세는 단위. route: 경로마다 따로. budget: 이 묶음의 요청을 모두 더해서
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitPer {
+    Route,
+    Budget,
+}
+
 /// 요청 한도를 함께 쓰는 묶음 하나
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -117,7 +125,8 @@ pub struct Budget {
     pub name: String,
     /// 공급자의 한도. 모르면 null
     pub limit_per_min: Option<u32>,
-    /// 앱이 스스로 지키는 상한
+    pub limit_per: LimitPer,
+    /// 앱이 스스로 지키는 상한. limitPer가 route여도 묶음 전체를 더해서 센다. 그러면 어느 경로도 한도를 넘지 않는다.
     #[schemars(range(min = 1))]
     pub cap_per_min: u32,
     pub reset_header: ResetHeader,

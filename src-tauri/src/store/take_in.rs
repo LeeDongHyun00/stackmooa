@@ -9,7 +9,6 @@ use super::condense::Condensing;
 use super::convert::{MINUTE, from_json, json_of, millis, name_of};
 use super::full::GivenUp;
 use super::objects::write_objects;
-use super::snapshot::source_of;
 use super::vocabulary::{is_fact, kind_of};
 use super::{Store, StoreError};
 use crate::contracts::common::{Capability, IsoTime, Reading};
@@ -143,7 +142,7 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
         }
     }
     for update in coverage.into_values() {
-        write_coverage(connection, service_id, update, sent)?;
+        write_coverage(connection, service_id, update)?;
     }
     if let Some(progress) = progress {
         skipped.progress = !write_progress(connection, service_id, progress)?;
@@ -222,16 +221,12 @@ fn write_fact(connection: &Connection, service_id: &str, fact: &FactUpdate) -> R
 }
 
 fn write_event(connection: &Connection, service_id: &str, event: &MonitorEvent) -> Result<(), TakeInError> {
-    // The table keeps the source only as a part of the id.
-    if source_of(&event.id, event.kind)? != event.source_id {
-        return Err(TakeInError::Invalid("the id of an event"));
-    }
     let mut upsert = connection.prepare_cached(
-        "INSERT INTO event (service_id, id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        "INSERT INTO event (service_id, id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms, source_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (service_id, id) DO UPDATE SET kind = excluded.kind, target_id = excluded.target_id, item_id = excluded.item_id,
              severity = excluded.severity, confidence = excluded.confidence, message_json = excluded.message_json,
-             at_ms = excluded.at_ms, end_ms = excluded.end_ms",
+             at_ms = excluded.at_ms, end_ms = excluded.end_ms, source_id = excluded.source_id",
     )?;
     upsert.execute(params![
         service_id,
@@ -243,13 +238,14 @@ fn write_event(connection: &Connection, service_id: &str, event: &MonitorEvent) 
         name_of(&event.confidence)?,
         json_of(&event.message)?,
         time_of(&event.at)?,
-        optional_time(event.end_at.as_ref())?
+        optional_time(event.end_at.as_ref())?,
+        event.source_id
     ])?;
     Ok(())
 }
 
-/// `since` stays while the state is the same. A place that was never tried has no time of its own; the column needs one, so it gets the batch's.
-fn write_coverage(connection: &Connection, service_id: &str, update: &CoverageUpdate, sent: i64) -> Result<(), TakeInError> {
+/// `since` stays while the state is the same. A place that was never tried has none.
+fn write_coverage(connection: &Connection, service_id: &str, update: &CoverageUpdate) -> Result<(), TakeInError> {
     let attempt = optional_time(update.last_attempt_at.as_ref())?;
     let mut upsert = connection.prepare_cached(
         "INSERT INTO coverage (service_id, item_id, target_id, capability, reading, reason, missing_json, since_ms, success_ms, attempt_ms, stale_ms)
@@ -267,7 +263,7 @@ fn write_coverage(connection: &Connection, service_id: &str, update: &CoverageUp
         update.reading.as_ref().map(name_of).transpose()?,
         update.reason.as_ref().map(name_of).transpose()?,
         json_of(update.missing_permissions.as_ref().unwrap_or(&Vec::new()))?,
-        attempt.unwrap_or(sent),
+        attempt,
         optional_time(update.last_success_at.as_ref())?,
         attempt,
         optional_time(update.stale_after.as_ref())?

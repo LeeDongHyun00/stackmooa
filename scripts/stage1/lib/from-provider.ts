@@ -3,11 +3,12 @@
 
 import type { IsoTime, Label } from "../../../docs/stage1/contracts/common.ts";
 import type { Caller, IngestItem, MetricSeries, NodeKind, Provider, SeenCall, SeenPlace, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
+import { TOLERATED_SEC } from "./clock.ts";
 import { ROADS } from "./map.ts";
 
 const HEALTH_CHECK = "supabase.health";
-/** How far the clocks of this PC and the provider may be apart, together with the time the request takes. */
-const CLOCK_SLACK_SEC = 60;
+/** Where a check may stand in the log, the nearest first. The clocks of this PC and the provider may be this far apart. */
+const CLOCK_SLACKS_SEC = [0, TOLERATED_SEC / 2, -TOLERATED_SEC / 2, TOLERATED_SEC, -TOLERATED_SEC];
 const iso = (time: number): IsoTime => new Date(time * 1000).toISOString().replace(".000Z", "Z");
 
 /** The project a collector asked about. */
@@ -45,7 +46,7 @@ function ownRequests(countedIn: string, place: NodeKind, counts: number[], span:
   const each = ROADS.ownChecks.filter((one) => one.by === HEALTH_CHECK && one.countedIn === countedIn && one.place === place).reduce((sum, one) => sum + one.requests, 0);
   return healthChecks.flatMap((check) => Array.from({ length: each }, () => check)).reduce<Own[]>((own, { at, answer }) => {
     // The provider writes its own time. Near the edge of a step the request may be in the next one or the one before.
-    const step = [at, at + CLOCK_SLACK_SEC, at - CLOCK_SLACK_SEC].map((one) => inStep(span, one)).find((i) => i >= 0 && i < counts.length && counts[i]! > own.filter((one) => one.step === i).length);
+    const step = CLOCK_SLACKS_SEC.map((slack) => inStep(span, at + slack)).find((i) => i >= 0 && i < counts.length && counts[i]! > own.filter((one) => one.step === i).length);
     return step === undefined ? own : [...own, { step, answer }];
   }, []);
 }
