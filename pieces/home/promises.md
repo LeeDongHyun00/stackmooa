@@ -1,6 +1,6 @@
 # home: promises
 
-Branch `feat/home`, after `home-design` and `home-data`. Builder: window. "The drawing" is the version that has passed. "Scene" means every step of the nine demos.
+Branch `feat/home`, after `home-design` and `home-data`. Builder: window. "The drawing" is the version that has passed: `home-design`, submission 1, SHA-256 `c83ac3f38fb46a0601cac8ee31d9948837b9ca070db8782a698e2a7ca9220520`. "Scene" means every step of the nine demos.
 
 **Like the drawing**
 1. These demo steps look like the drawing at the same moment: `normal` 3, `deploy-regression` 4 (also with functions opened), `open-table` 3, `traffic-surge` 3, `pause-risk` 2 and `lost-connection` 3, at 1280×800, in both languages and themes, without the player's bar.
@@ -36,5 +36,23 @@ Branch `feat/home`, after `home-design` and `home-data`. Builder: window. "The d
 **Safe**
 23. The security rules, `freezePrototype` and the permission files are as on `main`, and the console shows no error in any scene.
 24. Connecting a real account is not possible yet, and the screen says that it shows demo data.
+
+**Other than the drawing** (its verdict 1; the number of the point in brackets. Points 1 to 3 are built first.)
+25. (1) A place without a verdict gets no tick, in no scene and in no state, and is not counted in "all n places we watch are fine". Nothing in the window turns "no verdict" into a tick. This rests on lines 1 to 3 of `home-data`.
+26. (2) An opened place fades at its lower edge only while something follows below it. At the end of the scroll, and where nothing scrolls, nothing lies over the last line. A test compares both in every scene that opens a place.
+27. (3) The strip of today never hides the newest event. The button with the number of hidden events says what they are ("1 earlier event"), not only how many.
+28. (4) The title of today's list and the words of the button for the motion are there at 960×640 whenever they fit beside one event; a test measures the room.
+29. (5) At least 8 px lie between the answer's last line and its buttons, in every scene and both languages.
+30. (6, 7) No number or label crosses the edge of a road or of a provider's field, also with an opened place and at 960×640. A test measures it.
+31. (8) "Count unknown" stands beside its road, never between its lines. Every number is nearer to its own road than to any place's name.
+32. (9) The long shared road from the users to Supabase carries an arrow before it forks. It carries no number, unless the data has one for all of it.
+33. (10) The sentence that explains open tables is at least as large as the other explanations in the answer, and says what can happen before it names a technical term. The term stays, for the documentation.
+34. (11) In each of six still pictures, half a second apart, a moving dot can be found on every road with traffic. The dot is at least 6 px wide.
+35. (12) A road with failures keeps its number of requests on the map, beside the share.
+36. (13) In trouble the arrows of healthy roads have a contrast of at least 3:1 against the road.
+37. (14) In an opened place the chart of the errors has the scale of the requests, and one error can be seen: at least 2 px high.
+38. (15) Where a ticked place has "Some fail" on the road to it, the map names the place where they fail without a press.
+39. (16) A line in a chart says what it is in every scene. A value in today's list that differs from the headline gives its time or period.
+40. (coordinator) When a place disappears from the data while it is open, no empty panel stays: it says that the place is gone, or closes, and the focus goes to something that exists.
 
 Not promised: anything on a Mac, a real screen reader, a PC without a graphics card in the real app window.
