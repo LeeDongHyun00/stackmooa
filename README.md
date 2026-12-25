@@ -130,6 +130,7 @@ After a FAIL the builder repairs what stopped the piece, from the top, and submi
 The coordinator takes only commits that passed, several at once where they fit, merges them into the newest `main` and pushes.
 
 - If `main` has moved since the run on GitHub, the merged state is compiled on the PC before the push (type check, `cargo check`).
+- If a piece that passed no longer merges without conflicts, its builder takes `main` in, resolves only that, pushes, and tells the coordinator the commit. GitHub's run on it is the check, and the coordinator reads how the conflicts were resolved. It needs no new submission and no new verdict.
 - **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
 - The coordinator looks at the real window when something visible has come in: with `home`, and before a release.
 - After a merge or revert the coordinator tells the builder whose work builds on it: the piece and the new commit of `main`.
