@@ -1,8 +1,8 @@
 # home: submission 2
 
-- **Branch:** `feat/home`, **commit** `9e0d45dccd061a07a55211c20e5b414537c6f942`, three commits on `main` at `844d259`. [Pull request 20](https://github.com/LeeDongHyun00/stackmooa/pull/20).
-- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790177951), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790177966). CI of the commit before, `cab4a61`, was [green in all jobs](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935781).
-- **On the PC:** 314 window tests (coverage 96 %), 5 browser tests, type check, lint, `validate.ts`, 28 demo tests in Rust: passed.
+- **Branch:** `feat/home`, **commit** `31fc59a97e1d0f2e3835b134d0f362e6e64751c3`, four commits on `main` at `844d259`. [Pull request 20](https://github.com/LeeDongHyun00/stackmooa/pull/20).
+- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843264), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51790843320). CI of the commit before, `cab4a61`, was [green in all jobs](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935781).
+- **On the PC:** 315 window tests (coverage 96 %), 5 browser tests, type check, lint, `validate.ts`, 28 demo tests in Rust: passed.
 
 `submission-1.md` still holds for everything that is not named here.
 
@@ -24,6 +24,8 @@
 - **Half an hour called an hour:** "544 requests in the 30 minutes we could check of the last hour" (new text `home.hour_requests_part`).
 - **The text for an AI** stays with the problem it was opened for, also when that problem ends.
 - **Refused requests** were drawn red in the opened place. They are normal answers and are grey now.
+- **At 200 %** an opened place stood below the map, outside the window. It is scrolled into view (`screen.test.ts`). Found by an automatic review on GitHub, like the next one.
+- **With more than ten events today** the button to the earlier ones could be cut (`fitToday.test.ts`).
 - **A link to the dashboard** that cannot be opened says so.
 
 ## Different from the drawing, not named before
