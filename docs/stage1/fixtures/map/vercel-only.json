@@ -45,7 +45,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0}
+        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"counts":{"part":0,"of":60},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0}
       ],
       "monitor": {"lastCheckedAt":"2026-12-15T05:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":6,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
       "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},

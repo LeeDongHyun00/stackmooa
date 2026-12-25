@@ -186,6 +186,10 @@ pub struct EdgeFlow {
     /// 실패(500~599)한 몫. 0~1. 모르면 null이고 0%로 보이지 않는다. 거절한 요청(400~499)은 보통의 답이라 넣지 않는다.
     #[schemars(range(min = 0, max = 1))]
     pub error_ratio: Option<f64>,
+    /// errorRatio의 건수. errorRatio를 알 때만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counts: Option<Counts>,
     #[schemars(range(min = 0))]
     pub latency_ms: Option<f64>,
     /// 답이 오지 않아 끊긴(504) 몫. errorRatio에 이미 들어 있다. 셀 수 있는 길(사이트 → 함수)에만 있다.
@@ -433,7 +437,7 @@ pub struct Trend {
     pub metric: String,
     pub label: Message,
     pub current: Option<MessageParam>,
-    /// current가 몇 초 동안의 값인가. 한순간의 값이면 null
+    /// current가 몇 초 동안의 값인가. 한순간의 값이면 null. 이곳에 같은 지표를 말하는 문제가 열려 있으면 current와 windowSec은 그 문제의 것이다.
     pub window_sec: Option<u32>,
     pub usual: Option<MessageParam>,
     pub start: IsoTime,

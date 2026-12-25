@@ -337,7 +337,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":0.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":1,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":1,"counts":{"part":1,"of":1},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
         {"edge":"functions@r1>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>auth@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
@@ -473,7 +473,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":0.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"site@r1>functions@r1","perMinute":0.2,"errorRatio":0,"counts":{"part":0,"of":1},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
         {"edge":"functions@r1>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>data_api@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>auth@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},

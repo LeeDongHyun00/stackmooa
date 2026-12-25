@@ -171,7 +171,7 @@ export type MaskKind = "email" | "ip" | "token" | "phone" | "url_query" | "path_
 
 export type MaskCount = { kind: MaskKind; count: number };
 
-/** 보내기 전에 보여 주는 글. "AI에게 물어보기"와 "AI용으로 복사"가 같은 글을 쓴다. */
+/** 보내기 전에 보여 주는 글. "여기서 AI에게 물어보기"와 "다른 AI에 붙여 넣을 글 복사"가 같은 글을 쓴다. */
 export interface AiPreview {
   previewId: string;
   text: string;

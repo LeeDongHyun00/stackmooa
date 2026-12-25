@@ -99,7 +99,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
-        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"counts":{"part":0,"of":40},"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"client>edge_functions@r2","perMinute":0,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"data_api@r2>database@r2","perMinute":8,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],

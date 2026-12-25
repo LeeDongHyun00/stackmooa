@@ -3,10 +3,21 @@
 //   node --test home-data.test.ts
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
+import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
+import type { Rule } from "../../docs/stage1/contracts/rules.ts";
+import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
+import { checkCollectors, placesFor } from "./lib/cross.ts";
 import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
-import { answers, count, DATA_API, DATABASE, design, http, play, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup } from "./lib/scenes.ts";
-import { addItems, type World } from "./lib/world.ts";
+import { placeholders, type Texts } from "./lib/format.ts";
+import { glanceOf } from "./lib/glance.ts";
+import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
+import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
+import { addItems, readMetric, seconds, type World } from "./lib/world.ts";
 
 const REALTIME = NODE.realtime;
 const steady = (setup: Partial<Setup> = {}): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), ...setup });
@@ -66,4 +77,238 @@ test("every kind of place is judged by one rule at most, and only by a rule that
   assert.equal(new Set(decided.map(([kind]) => kind)).size, decided.length);
   assert.ok(decided.every(([, isWatched]) => isWatched));
   assert.deepEqual(design.roads.places.map((one) => one.kind).filter((kind) => !decided.some(([one]) => one === kind)), ["client"]);
+});
+
+// ── One problem, one number ─────────────────────────────────────────
+
+const scenes = [...loadDemos(), ...jsonFiles("fixtures/map").map((path) => readJson<DemoScenario>(path))];
+const steps = scenes.flatMap((scene) => scene.steps.map(({ expected, asOf, ingest }, i) => ({ name: `${scene.id} ${i + 1}`, expected, asOf, ingest })));
+const placeOf = (finding: Finding): string => finding.id.split("|")[1]!;
+const ongoing = (findings: Finding[]): Finding[] => findings.filter((one) => one.status === "open" && one.nature === "incident" && one.unconfirmedSince === null);
+
+test("the answer, the road and the opened place say the same number of a problem, in every scene", () => {
+  const seenOn = { road: 0, place: 0 };
+  for (const { name, expected: { findings, flows, details } } of steps) {
+    for (const { problem } of flows) {
+      if (!problem) continue;
+      const { value, windowSec, counts } = findings.find((one) => one.id === problem.findingId)!.evidence[0]!;
+      assert.deepEqual([problem.value, problem.windowSec, problem.counts], [value, windowSec, counts], name);
+      seenOn.road += 1;
+    }
+    for (const target of new Set(ongoing(findings).map(placeOf))) {
+      const first = ongoing(findings).find((one) => placeOf(one) === target)!;
+      for (const { metric, current, windowSec } of details.find((one) => one.target === target)?.trends ?? []) {
+        const told = first.evidence.find((one) => one.metric === metric && one.target === target && one.windowSec !== null);
+        if (!told) continue;
+        assert.deepEqual([current, windowSec], [told.value, told.windowSec], `${name}: ${target} ${metric}`);
+        seenOn.place += 1;
+      }
+    }
+  }
+  assert.ok(seenOn.road >= 5 && seenOn.place >= 8, JSON.stringify(seenOn));
+});
+
+test("a road that is painted for a problem says the number of that problem", () => {
+  for (const { name, expected: { findings, flows } } of steps) {
+    const failing = flows.filter((one) => one.failing && one.errorRatio !== null);
+    const isTold = (edge: string) => ongoing(findings).some((one) => edge.endsWith(`>${placeOf(one)}`) && one.evidence.some((shown) => /error|timeout/.test(shown.metric ?? "")));
+    assert.deepEqual(failing.filter((one) => isTold(one.edge) && !one.problem).map((one) => one.edge), [], name);
+  }
+});
+
+test("every rate comes with its counts, also the one before", () => {
+  const rates = steps.flatMap(({ name, expected: { findings, flows } }) => [
+    ...findings.flatMap((one) => one.evidence.flatMap((shown) => [shown, ...(shown.compare ? [shown.compare] : [])]).filter((shown) => shown.value.type === "percent" && /error_ratio|before_deploy|previous/.test(shown.label.key))
+      .map((shown) => ({ name: `${name} ${one.ruleId}`, ratio: Number(shown.value.value), counts: shown.counts }))),
+    ...flows.filter((one) => one.errorRatio !== null).map((one) => ({ name: `${name} ${one.edge}`, ratio: one.errorRatio!, counts: one.counts })),
+  ]);
+  assert.ok(rates.length > 50);
+  for (const { name, ratio, counts } of rates) {
+    assert.ok(counts, name);
+    assert.ok(Math.abs(counts.part / counts.of - ratio) < 0.001, `${name}: ${counts.part} of ${counts.of} is not ${ratio}`);
+  }
+});
+
+test("every rule that shows a share of the requests shows the counts too", () => {
+  const isShare = ({ value: { type, value } }: { value: { type: string; value: unknown } }, rule: Rule): boolean => {
+    const def = type === "percent" ? rule.values[String(value).slice(1)] : undefined;
+    return def !== undefined && "shareBefore" in def;
+  };
+  const alone = design.rules.flatMap((rule) => rule.evidence.flatMap((one) => [one, ...(one.compare ? [one.compare] : [])]).filter((one) => isShare(one, rule)).map(() => rule.id));
+  assert.deepEqual(alone, [], "a share worked out in one piece has no counts");
+});
+
+test("a problem says when it was noticed, and a beginning only where the data knows it", () => {
+  const all = steps.flatMap(({ expected }) => expected.findings);
+  const known = design.rules.filter((rule) => rule.began).map((rule) => rule.id);
+  assert.deepEqual(all.filter((one) => one.beganAt !== null && !known.includes(one.ruleId)).map((one) => one.id), []);
+  assert.ok(all.every((one) => one.beganAt === null || one.beganAt <= one.startedAt));
+  const incident = steady({ more: [{ type: "event", kind: "provider.incident", id: "provider.incident:i1", sourceId: "i1", at: stamp(-30), endAt: null, target: SUPABASE, itemId: "SB-7", severity: "warning", confidence: "confirmed",
+    message: { key: "event.provider.incident", params: { node: { type: "node", value: SUPABASE } } } }] });
+  const found = last(incident, 10).findings.find((one) => one.ruleId === "sb-7.provider-incident")!;
+  assert.deepEqual([found.beganAt, found.startedAt], [stamp(-30), stamp(0)]);
+  assert.equal(last(steady({ functions: traffic(720, { ratio: 0.3, from: 5 }) })).findings.find((one) => one.status === "open")!.beganAt, null, "failures begin somewhere between two looks");
+});
+
+test("a title names the time of the deploy and never says that it was just now", () => {
+  const found = steps.flatMap(({ expected }) => expected.findings).filter((one) => one.ruleId === "pc-7.deploy-regression");
+  assert.ok(found.length > 0 && found.every((one) => one.title.params?.["time"]?.type === "time"));
+  const world = steady({ functions: traffic(720, { ratio: 0.3, from: 0 }), more: [deploy(0)] });
+  const titles = play(world, 0, 28).moments.flatMap((one) => one.findings.filter(({ ruleId, status }) => ruleId === "pc-7.deploy-regression" && status === "open").map(({ title }) => title.params!["time"]!.value));
+  assert.deepEqual([...new Set(titles)], [stamp(0)], "the time stays while the deploy gets older");
+  const titlesOf = (texts: Texts) => Object.entries(texts).filter(([key]) => /^(rule|advisor)\..+\.title$/.test(key)).map(([, text]) => JSON.stringify(text));
+  assert.deepEqual([...titlesOf(design.texts.ko), ...titlesOf(design.texts.en)].filter((one) => /방금|\bjust\b/i.test(one)), []);
+});
+
+test("a suspicion says what is suspected, and only a suspicion does", () => {
+  for (const { name, expected } of steps) for (const one of expected.findings) assert.equal(one.doubt?.key ?? null, one.confidence === "suspected" ? `rule.${one.ruleId}.doubt` : null, name);
+  assert.match(String(design.texts.ko["rule.pc-7.deploy-regression.doubt"]), /배포 때문인지는/);
+  assert.match(String(design.texts.en["rule.pc-7.deploy-regression.doubt"]), /if the deploy caused it/);
+});
+
+// ── A calm hour ─────────────────────────────────────────────────────
+
+const glanceAt = (world: World, minute = 60): Glance => {
+  const { states, findings } = play(world, minute - 60, minute).moments.at(-1)!;
+  return glanceOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) }, states, findings);
+};
+
+const DAYS = 9;
+/** Half an hour each with 540 requests, for nine days: 18 a minute are usual. */
+const usualDays: IngestItem = { type: "metric", metric: "http.requests", target: DATA_API, start: stamp(-DAYS * 24 * 60), stepSec: 1800, quality: "measured", values: Array.from({ length: DAYS * 48 }, () => 540) };
+
+test("the places we watch are the ones with a rule that decides, and all fine means every one of them", () => {
+  for (const { name, expected: { glance, states, nodes, headline } } of steps) {
+    const decided = nodes.filter((node) => design.rules.some((rule) => rule.decides?.includes(node.kind)) && node.presence === "present").map((node) => node.id);
+    const watched = states.filter((one) => decided.includes(one.target) && one.verdict !== "not_applicable");
+    assert.equal(glance.watched, watched.length, name);
+    assert.deepEqual([...glance.fine, ...glance.opens].toSorted(), watched.filter((one) => one.health === "ok" && one.verdict === "clear").map((one) => one.target).toSorted(), name);
+    if (glance.unread.length) assert.notEqual(headline.tone, "calm", name);
+  }
+});
+
+test("the hour shows one watched place, minute by minute, and never a sum over places", () => {
+  for (const { name, expected: { glance, nodes }, asOf } of steps) {
+    if (!glance.hour) { assert.equal(name, "lost-connection 3", "only without internet there is no hour"); continue; }
+    const { place, start, stepSec, requests, failures } = glance.hour;
+    assert.ok(nodes.some((node) => node.id === place && node.presence === "present"), name);
+    assert.equal(stepSec * requests.length, 3600, name);
+    const end = seconds(start) + 3600;
+    assert.ok(end <= seconds(asOf) && seconds(asOf) - end <= 600, `${name}: the hour ends ${end}`);
+    assert.ok(failures === null || failures <= requests.reduce<number>((sum, one) => sum + (one ?? 0), 0), name);
+  }
+});
+
+test("a minute that was not read is marked and is no zero, and then nothing is compared with usual", () => {
+  const gap = (load: Traffic): Traffic => (minute) => (minute >= 20 && minute < 30 ? null : load(minute));
+  const [whole, holed] = [steady({ more: [usualDays] }), steady({ api: gap(traffic(1080)), more: [usualDays] })].map((world) => glanceAt(world).hour!);
+  assert.deepEqual([whole!.place, whole!.requests.includes(null), whole!.isAsUsual, whole!.usualPerMinute], [DATA_API, false, true, 18]);
+  assert.deepEqual([holed!.requests.filter((one) => one === null).length, holed!.isAsUsual], [10, false]);
+  assert.equal(holed!.requests.slice(20, 30).every((one) => one === null), true);
+});
+
+test("about as usual is said only within the limits of the rules for a surge", () => {
+  const hourWith = (perHour: number) => glanceAt(steady({ api: (minute) => traffic(minute >= 0 ? perHour : 1080)(minute), more: [usualDays] })).hour!;
+  assert.deepEqual([1080, 1300, 900].map((perHour) => hourWith(perHour).isAsUsual), [true, true, true]);
+  assert.deepEqual([6000, 100].map((perHour) => hourWith(perHour).isAsUsual), [false, false]);
+  const learning = glanceAt(steady()).hour!;
+  assert.deepEqual([learning.usualPerMinute, learning.isAsUsual], [null, false], "nothing to compare with yet");
+});
+
+test("nobody came is a zero and no share", () => {
+  const { hour } = glanceAt(worldOf({ from: -240, to: 120, functions: quiet, api: quiet, auth: quiet }));
+  assert.deepEqual([hour!.requests.every((one) => one === 0), hour!.failures], [true, 0]);
+  for (const { name, expected } of steps) for (const one of expected.flows) assert.ok(one.errorRatio === null || one.counts!.of > 0, name);
+});
+
+// ── Partly read, still working ──────────────────────────────────────
+
+test("if one part can't be read and the rest is fine, the headline says so and names the place and the reason", () => {
+  const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.partly_fine");
+  assert.ok(steps4.length >= 3);
+  for (const { name, expected: { headline, glance } } of steps4) {
+    assert.equal(headline.tone, "unknown", name);
+    const { node, reason, count: more } = headline.detail!.params!;
+    assert.deepEqual([node!.value, (reason!.value as { key: string }).key], [glance.unread[0]!.place, `reason.${glance.unread[0]!.reason}`], name);
+    assert.equal(more?.value ?? 0, glance.unread.length - 1, name);
+  }
+});
+
+test("the site only opens while requests to it fail behind it, and is fine again afterwards", () => {
+  for (const { name, expected: { glance, flows } } of steps) {
+    const behind = flows.some((one) => one.edge.startsWith("client>site@") && one.failing);
+    assert.deepEqual([glance.opens.length > 0, glance.fine.some((one) => one.startsWith("site@"))], behind ? [true, false] : [false, glance.fine.some((one) => one.startsWith("site@"))], name);
+  }
+  assert.ok(steps.some(({ expected }) => expected.glance.opens.length));
+});
+
+test("a line that counts places says which ones it counts", () => {
+  const { steps: lost } = scenes.find((one) => one.id === "lost-connection")!;
+  const lines = lost.flatMap(({ expected }) => expected.timeline.map((one) => one.message)).filter((one) => one.key.startsWith("event.unread"));
+  const many = lines.filter((one) => "count" in (one.params ?? {}));
+  assert.ok(many.length > 0 && many.every((one) => one.params!["group"]?.type === "node"));
+  for (const texts of [design.texts.ko, design.texts.en]) {
+    const plain = ["event.unread_many", "event.unread_now_many"].map((key) => JSON.stringify(texts[key]));
+    assert.ok(plain.every((one) => /살펴보는 곳 중|of the places we watch/.test(one)));
+  }
+});
+
+// ── Words ───────────────────────────────────────────────────────────
+
+test("every sentence of the home screen is there in both languages with the same values", () => {
+  const { ko, en } = design.texts;
+  const keys = Object.keys(ko).filter((key) => key.startsWith("home."));
+  assert.ok(keys.length >= 36);
+  for (const key of keys) assert.deepEqual(placeholders(ko[key]!), placeholders(en[key]!), key);
+  assert.deepEqual([ko["home.data_api_opened"], ko["node.supabase.data_api"]], ["Data API(데이터 창구)", "Data API"]);
+});
+
+test("the two AI actions have names of their own, and one sentence says that asking changes nothing", () => {
+  const { ko, en } = design.texts;
+  assert.deepEqual([ko["action.ask_ai"], ko["action.copy_for_ai"], ko["ui.ai_unchanged"]], ["여기서 AI에게 물어보기", "다른 AI에 붙여 넣을 글 복사", "물어봐도 서비스는 바뀌지 않아요"]);
+  assert.deepEqual([en["action.ask_ai"], en["action.copy_for_ai"], en["ui.ai_unchanged"]], ["Ask AI here", "Copy text for another AI", "Asking doesn't change anything in your service"]);
+});
+
+// ── For the engine ──────────────────────────────────────────────────
+
+test("a 404 has a meaning for every read with a token, and the check finds one that is missing", () => {
+  const asked = design.collectors.filter((one) => one.auth !== "none");
+  assert.ok(asked.every((one) => one.onStatus?.["404"] === "missing_permission"));
+  for (const { id } of asked) {
+    const collectors = design.collectors.map((one) => (one.id === id ? { ...one, onStatus: { "401": "token_invalid" as const } } : one));
+    assert.ok(checkCollectors({ ...design, collectors }).some((error) => error.includes(id) && error.includes("404")), id);
+  }
+});
+
+test("no read needs more tries than its limit allows", () => {
+  for (const one of design.collectors) assert.ok(one.tries >= 1 && one.tries <= placesFor(one, design.budgets), `${one.id}: ${one.tries} of ${placesFor(one, design.budgets)}`);
+  const collectors = design.collectors.map((one) => (one.id === "supabase.metrics" ? { ...one, tries: 3 } : one));
+  assert.ok(checkCollectors({ ...design, collectors }).some((error) => error.includes("supabase.metrics") && error.includes("3번")));
+  assert.deepEqual(design.budgets.budgets.filter((one) => one.limitPer === "route").map((one) => one.name), ["supabase.default", "vercel.default"]);
+});
+
+test("a time of which nothing was read is unknown, also beside a deploy", () => {
+  const world = worldOf({ from: -60, to: 10, functions: (minute) => (minute >= 0 ? null : { requests: 12, errors: 0 }) });
+  const read = (split?: { at: number; side: "before" | "after" }, windowSec = 600, now = timeOf(5)) =>
+    readMetric(world, design.vocabulary, { metric: "http.requests", target: FUNCTIONS }, { agg: "sum", windowSec, offsetSec: 0, now, ...(split ? { split } : {}) });
+  assert.equal(read({ at: timeOf(0), side: "after" }), undefined, "nothing after the deploy was read");
+  assert.equal(read({ at: timeOf(0), side: "before" }), 120);
+  assert.equal(read({ at: timeOf(0) - 30, side: "after" }, 600, timeOf(0)), undefined, "half a cell is not a zero");
+  assert.equal(read(undefined, 30, timeOf(0)), undefined, "nor is a window that is shorter than a cell");
+});
+
+test("a failed read, every key the app refuses and a refusal on the way have a text that blames nobody", () => {
+  for (const texts of [design.texts.ko, design.texts.en]) {
+    for (const key of ["read_failed", "key_empty", "key_too_long", "key_not_a_key", "key_service_role", "key_secret"]) assert.equal(typeof texts[`error.${key}`], "string", key);
+    assert.doesNotMatch(String(texts["reason.blocked_on_the_way"]), /토큰|Supabase|Vercel|서비스|token|service/i);
+  }
+});
+
+test("the database keeps the name of an AI key and the source of an event, and a coverage may begin unknown", () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(readFileSync(join(STAGE1, "contracts/schema.sql"), "utf8"));
+  const columns = (table: string) => database.prepare(`SELECT name, "notnull" AS required FROM pragma_table_info('${table}')`).all() as { name: string; required: number }[];
+  const has = (table: string, name: string) => columns(table).find((one) => one.name === name)?.required;
+  assert.deepEqual([has("ai_setup", "secret_ref"), has("event", "source_id"), has("coverage", "since_ms")], [0, 1, 0]);
+  database.close();
 });

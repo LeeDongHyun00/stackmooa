@@ -201,11 +201,11 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":13,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":13,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
-        {"edge":"functions@r1>data_api@r2","perMinute":10.2,"errorRatio":0,"latencyMs":117,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>data_api@r2","perMinute":7.8,"errorRatio":0,"latencyMs":143,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"latencyMs":98,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>storage@r2","perMinute":3.6,"errorRatio":0,"latencyMs":170,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"site@r1>functions@r1","perMinute":13,"errorRatio":0,"counts":{"part":0,"of":65},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"functions@r1>data_api@r2","perMinute":10.2,"errorRatio":0,"counts":{"part":0,"of":51},"latencyMs":117,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":7.8,"errorRatio":0,"counts":{"part":0,"of":39},"latencyMs":143,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"counts":{"part":0,"of":16},"latencyMs":98,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>storage@r2","perMinute":3.6,"errorRatio":0,"counts":{"part":0,"of":18},"latencyMs":170,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":18,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
@@ -299,7 +299,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12.4,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":12.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"site@r1>functions@r1","perMinute":12.4,"errorRatio":0,"counts":{"part":0,"of":62},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
         {"edge":"functions@r1>data_api@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
         {"edge":"client>data_api@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
         {"edge":"client>auth@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
@@ -582,11 +582,11 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
-        {"edge":"functions@r1>data_api@r2","perMinute":10,"errorRatio":0,"latencyMs":132,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>data_api@r2","perMinute":8.6,"errorRatio":0,"latencyMs":162,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>storage@r2","perMinute":4.4,"errorRatio":0,"latencyMs":161,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"counts":{"part":0,"of":60},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"functions@r1>data_api@r2","perMinute":10,"errorRatio":0,"counts":{"part":0,"of":50},"latencyMs":132,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8.6,"errorRatio":0,"counts":{"part":0,"of":43},"latencyMs":162,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"counts":{"part":0,"of":15},"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>storage@r2","perMinute":4.4,"errorRatio":0,"counts":{"part":0,"of":22},"latencyMs":161,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":18.6,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}

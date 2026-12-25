@@ -84,8 +84,8 @@
         {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"}
       ],
       "flows": [
-        {"edge":"client>data_api@r2","perMinute":11,"errorRatio":0,"latencyMs":145,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":11,"errorRatio":0,"counts":{"part":0,"of":55},"latencyMs":145,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"counts":{"part":0,"of":15},"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":11,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],

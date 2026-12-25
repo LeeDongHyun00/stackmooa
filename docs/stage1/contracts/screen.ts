@@ -119,6 +119,8 @@ export interface EdgeFlow {
   perMinute: number | null;
   /** 실패(500~599)한 몫. 0~1. 모르면 null이고 0%로 보이지 않는다. 거절한 요청(400~499)은 보통의 답이라 넣지 않는다. */
   errorRatio: number | null;
+  /** errorRatio의 건수. errorRatio를 알 때만 있다. */
+  counts?: Counts;
   latencyMs: number | null;
   /** 답이 오지 않아 끊긴(504) 몫. errorRatio에 이미 들어 있다. 셀 수 있는 길(사이트 → 함수)에만 있다. */
   timeoutRatio?: number;
@@ -284,7 +286,7 @@ export interface Trend {
   metric: string;
   label: Message;
   current: MessageParam | null;
-  /** current가 몇 초 동안의 값인가. 한순간의 값이면 null */
+  /** current가 몇 초 동안의 값인가. 한순간의 값이면 null. 이곳에 같은 지표를 말하는 문제가 열려 있으면 current와 windowSec은 그 문제의 것이다. */
   windowSec: number | null;
   usual: MessageParam | null;
   start: IsoTime;

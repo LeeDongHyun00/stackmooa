@@ -287,6 +287,10 @@
         "basis": {
           "$ref": "#/$defs/FlowBasis"
         },
+        "counts": {
+          "$ref": "#/$defs/Counts",
+          "description": "errorRatio의 건수. errorRatio를 알 때만 있다."
+        },
         "edge": {
           "$ref": "common.schema.json#/$defs/EdgeId"
         },
@@ -1460,7 +1464,7 @@
               "type": "null"
             }
           ],
-          "description": "current가 몇 초 동안의 값인가. 한순간의 값이면 null"
+          "description": "current가 몇 초 동안의 값인가. 한순간의 값이면 null. 이곳에 같은 지표를 말하는 문제가 열려 있으면 current와 windowSec은 그 문제의 것이다."
         }
       },
       "required": [

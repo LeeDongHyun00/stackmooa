@@ -96,7 +96,7 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"},
-        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"counts":{"part":0,"of":40},"latencyMs":140,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":14,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
       "monitor": {"lastCheckedAt":"2026-12-15T05:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":15,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":2}},
