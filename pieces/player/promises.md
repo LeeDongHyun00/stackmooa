@@ -25,7 +25,7 @@ Playing the demo scenes in the app, and pressing what they show. The home screen
 **The window**
 
 15. Hiding or minimizing the window pauses the scene. When the hidden window is thrown away to save memory, or the page loads again, the demo ends and the first screen comes.
-16. The recording scene gives the page exactly 1280×800, centred, once. A window that is moved meanwhile stays where it was put.
+16. The recording scene gives the page exactly 1280×800, centred, once. A window that is moved meanwhile stays where it was put. The submission names one command that tries 15, 16 and 18 with a real window of a build with a name and identifier of its own, and that closes the window and deletes the build's data folder afterwards.
 17. If the screen has no room for that, the window is left alone and the bar says why.
 18. Every way out of the recording scene gives back the old size and place, also a maximized window. The recording size is never remembered as the user's own.
 19. The caption is read out by a screen reader when it changes, and everything can be reached with the keyboard.
@@ -34,8 +34,9 @@ Playing the demo scenes in the app, and pressing what they show. The home screen
 **Fitting in**
 
 21. The demo files are those of `main` after `map-rules`; this branch brings no copy of its own.
-22. The test `what_the_window_presses_reaches_the_scene_that_plays` passes 200 times in a row on Windows while the PC is busy.
+22. The test `what_the_window_presses_reaches_the_scene_that_plays` passes 200 times in a row on Windows while a second program keeps every processor core busy; the submission names the command.
 23. The security settings (CSP, `freezePrototype`, permission files) are as in `main`.
+24. The console of the window shows no error in any scene, from opening it to its end.
 
 **Not promised**
 

@@ -13,7 +13,7 @@ One function that hides what must not be stored or sent, in one line of text (`s
 
 **What is hidden**, when storing and when sending
 
-7. Tokens of Supabase and Vercel in every known shape, JWTs, what follows `Bearer`, private keys (also when the end is cut off), and the keys of the other services named in the code.
+7. Tokens of Supabase and Vercel in every known shape, JWTs, what follows `Bearer`, private keys (also when the end is cut off, and with all its lines when they come in one call), and the keys of the other services named in the code.
 8. Values with a name that says they are secret: `password`, `pass`, `token`, `secret`, `apikey`, cookies, one-time codes, `비밀번호`, and their usual spellings, also in JSON, in JSON inside JSON and encoded for an address.
 9. Passwords in connection strings, whatever stands before them in the line, also an address with a port.
 10. The secret part of webhook and deploy hook addresses: Discord, Slack, Vercel, Teams, Zapier, Telegram.
@@ -26,11 +26,12 @@ One function that hides what must not be stored or sent, in one line of text (`s
 
 **What stays**
 
-17. Names of functions, tables, files and errors, ordinary Korean and English sentences, times, versions, durations and status codes stay as they are.
+17. Names of functions, tables, files and errors, ordinary Korean and English sentences, times, versions, durations and status codes stay as they are. The texts that have to stay are listed in `src-tauri/src/redact/tests.rs`, in the tests `ordinary_sentences_stay`, `names_and_error_words_stay` and `numbers_that_are_no_phone_numbers_stay`.
 
 **Not promised**
 
 - Patterns do not find every secret. A key with nothing in front that says so can pass for a name: fewer than 1 in 200 random keys of 24 letters with digits, about 1 in 50 without. A test holds both limits.
+- The lines of a private key that come one by one, each in a call of its own: the first is hidden, every later one is judged like any key with nothing in front, so a short last line can stay. Whoever stores log lines has to hand over what belongs together in one call.
 - An ordinary word after `token:` or `secret:` without quotes stays, because `token: expired` is an error message.
 - Rare spellings around a short or word-like secret, for example `ALTER DATABASE … SET "app.jwt_secret" TO '…'`, can let it through.
 - It can hide too much: values in `params: […]` and in a failing row go as a whole, a version of four numbers can be taken for an IP address, and some long names in code for a key.

@@ -1,6 +1,6 @@
 # records-condensing: what will be true
 
-The second half of the local records (`src-tauri/src/store/`): making longer cells out of old ones, tidying, the usual values, lists of objects. Builds on `records` and on the schema of `map-rules`. Nothing is connected to a command or a screen yet.
+The second half of the local records (`src-tauri/src/store/`): making longer cells out of old ones, tidying, the usual values, lists of objects. Builds on `records` and `redact` and on the schema of `map-rules`. Nothing is connected to a command or a screen yet.
 
 **Condensing**
 
@@ -10,7 +10,7 @@ The second half of the local records (`src-tauri/src/store/`): making longer cel
 4. Running twice, running after days without the app, or being stopped and started again ends in the same records.
 5. A condensed cell remembers how many seconds were really read. Averages are weighted by it, and "was this span read" goes by it.
 6. What a condensed cell cannot tell is unknown, not guessed: the lowest value, and the average per cell of a count.
-7. Values that arrive late are taken in, and the result does not depend on how they were cut into batches. They wait until none has come for a day, a week at most.
+7. Values that arrive late are taken in, and the result does not depend on how they were cut into batches. They wait beside the longer cells until none has come for a day, a week at most. Meanwhile a reading takes for each stretch of time whichever knows more, never both, and counts only the seconds really read, so a time that is not complete does not look complete.
 8. Half hours are kept only where at least 80 % was read, are made anew when more arrives, and are never counted on top of an hour or finer cells.
 
 **Tidying**
@@ -32,7 +32,7 @@ The second half of the local records (`src-tauri/src/store/`): making longer cel
 
 **Speed and the first half**
 
-20. With 120 series over 90 days, in a release build on a PC that is not busy, tidying never blocks a reading for longer than 100 ms. The submission names size and times.
+20. With 120 series over 90 days, in a release build on a PC that is not busy, tidying never blocks a reading for longer than 100 ms. The command of `records` 27 measures this too; the submission names size and times.
 21. Everything `records` promised still holds, except that lists of objects are now stored.
 
 **Not promised**

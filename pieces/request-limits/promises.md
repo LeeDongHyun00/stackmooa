@@ -14,7 +14,7 @@ Counting requests against the limits (`src-tauri/src/budget/`) and reading from 
 8. A 402 from the logs reports an hourly interval until another answer comes.
 9. A snapshot goes to the caller before the request goes out. Given back at the start, no restart lets a budget go over its cap, however often it happens.
 10. The snapshot restores every share, also `look`, together with rests and slowdowns; absurd or future values in it do no harm.
-11. If the clock of the PC is moved while the app runs, the caller gets a new snapshot, so that a restart after it still keeps the cap.
+11. If the clock of the PC is moved while the app runs, the caller gets a new snapshot, so that a restart after it still keeps the cap. Sleeping and waking counts as such a move only if one of the two clocks stood still; on Windows both go on, and after a long sleep the budget is free again but never above the cap.
 12. Whoever stops waiting leaves the line and holds nobody up.
 
 **Requests**
@@ -25,8 +25,9 @@ Counting requests against the limits (`src-tauri/src/budget/`) and reading from 
 16. Only the paths on an exact list are asked; the list equals the paths in the collector files. A value cannot change the path.
 17. A question about a project without the app's own id for that project is refused before anything is sent.
 18. An answer of more than 8 MB after unpacking is dropped whole, also a packed one that unfolds to more, and is `format_changed`.
-19. An endless, slow, cut or badly packed answer ends within its time with the reason defined for it, and never counts as a success.
+19. An endless, slow, cut or badly packed answer ends within the `timeoutSec` of its collector file (5 to 20 seconds; 5 for the two status pages when they are asked whether the internet works), counted for each try from sending to the last byte. Its reason is `timeout` if it was too slow, `format_changed` if it was too large or badly packed, `provider_error` if it was cut off. It never counts as a success.
 20. After a timeout, a 5xx or a broken connection there are at most two more tries, after about 2 and 8 seconds, each taken from the budget, none that would run into the next regular run. The status pages get one. Nothing else is repeated.
+    A repeat that cannot go before the next regular run is dropped at once, without waiting, and the caller gets the reason and status of the last try. The first try is different: it waits for its place as long as that takes, also past the next regular run, so the schedule must not start a run while the last one still waits. The caller can ask beforehand how long a rest still lasts.
 21. Status and body become the reasons of the contract: 401 is `token_invalid`; a 404 the file does not list is `missing_permission`; other unlisted codes are `provider_error`. A 403 also names the missing permissions.
 22. Without internet the reason is `network_down`, with all repeats on and whichever collector asks first. If nobody can tell, `network_down` is not claimed.
 

@@ -14,7 +14,10 @@ The local records, first half (`src-tauri/src/store/`): taking in what the colle
 **Reading**
 
 7. Every answer is a value or the reason why there is none. Time that was not read is unknown, never 0, also for a split by label.
-8. For all demo scenes and for random batches (late, twice, in any order) the store answers like the reference model in `scripts/stage1/lib/`, except where the submission names a difference.
+8. For all demo scenes and for random batches (late, twice, in any order) the store answers like the reference model in `scripts/stage1/lib/`, with these three differences and no other:
+   - Split by label, a time of which nothing was read is unknown. The model forgives one missing cell even if it is the only one, and says 0.
+   - An average over cells of different length is weighted by time. The model gives every cell the same weight.
+   - Where a half hour and an hour cover the same time, the hour counts. In the model the half hour hides it.
 9. Facts go by their own time. Asked for a moment before the latest one, the answer is unknown.
 10. A silence of more than 3 minutes counts as time the app was off, a shorter one does not.
 
@@ -41,8 +44,8 @@ The local records, first half (`src-tauri/src/store/`): taking in what the colle
 23. Removing a service removes everything that belongs to it and nothing of another one. A removal that stopped halfway never makes an answer 0.
 24. The name of a connection's secret can be read before its row is deleted.
 25. No error text and no log line holds a path of the PC or a stored value.
-26. If `redact` is merged before this piece: a log line can only be stored as `Redacted`, for a service that exists. Otherwise `redact` brings this function.
-27. With 120 series over 90 days, in a release build on a PC that is not busy: one collection is taken in, and the sums of the last hour of all series are read, within 100 ms each, also while something is being written.
+26. A log line can only be stored as `Redacted`, for a service that exists. Whichever of `redact` and `records` is merged second brings this function; the submission says which one it is.
+27. With 120 series over 90 days, in a release build on a PC that is not busy: one collection is taken in, and the sums of the last hour of all series are read, within 100 ms each, also while something is being written. `cargo test --release --lib store::measure -- --ignored --nocapture` makes the data and prints the times.
 
 **Not promised**
 

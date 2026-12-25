@@ -6,9 +6,9 @@ Repairs to the storage of tokens in the vault of the operating system (`src-taur
 2. If the caller goes away before a save has begun, nothing is saved.
 3. If the caller goes away while a save runs, its entry is removed again.
 4. If the caller goes away after the vault has answered but before the answer was read, the entry is removed again.
-5. Promises 2 to 4 hold for an AI key as well, and against the real vault of Windows with saves given up at random moments.
+5. Promises 2 to 4 hold for an AI key as well, and against the real vault of Windows with at least 600 saves given up at random moments. Each of the three moments is hit at least 20 times; the submission names the counts.
 6. An entry whose name the caller has received is never taken back.
-7. If removing such an entry fails, the app log says so with the kind and the start of the entry's id, and it is tried again with the next save or cleaning.
+7. If removing such an entry fails, the app log says so with the kind and the start of the entry's id, and it is tried again with the next save or cleaning. The line holds neither the whole id nor the full name of the entry.
 8. A removal, and the cleaning of leftovers, is done even when nobody waits for the answer. A read nobody waits for is skipped.
 9. Cleaning goes on after an entry that could not be removed, and counts it.
 10. Cleaning removes nothing without the complete list of names in use, nothing written since this start, and no AI key that was saved successfully.
