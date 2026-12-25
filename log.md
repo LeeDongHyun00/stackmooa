@@ -24,7 +24,9 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `home` | 1 | FAIL | | without a jury |
 | 2026-12-25 | `records`, with `store-leftovers` | 2 | PASS | `c68bee7` | one merge for this line and the next two: the last branch holds the other two and `main` |
 | 2026-12-25 | `records-condensing` | 2 | PASS | `c68bee7` | |
-| 2026-12-25 | `engine-leftovers` | 2 | PASS | `c68bee7` | the same files as `bd7ae93`, which passed on GitHub |
+| 2026-12-25 | `engine-leftovers` | 2 | PASS | `c68bee7` | the same files as `bd7ae93`, which passed on GitHub; `main` passed there too |
+| 2026-12-25 | `mutants-paths` | 1 | PASS | with `home` | |
+| 2026-12-25 | `home` | 2 | FAIL | | the jury: 8 of 8 for the new version. One number stands under the wrong period |
 
 ## Decisions of the coordinator
 
@@ -46,3 +48,4 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25, night | No verdict on `records`, `records-condensing`, `engine-leftovers` and `home` waits for the breaks on purpose. | Against `main` the first three change one file there, `scripts/stage1/store-answers.ts`, which nothing breaks and no scene test reads. `home` changes the expected names of two buttons in one test. |
 | 2026-12-25, night | The runs of the breaks on purpose that were still going for merged pieces, for `main` and for `home` are cancelled. | They can find nothing there (line above), and they kept machines busy that other runs wait for. |
 | 2026-12-25, night | **The owner wants the work to stop once `home` is in the app and the coordinator has looked at the window**, before the test with people. No new piece begins. `home` is judged as before: a FAIL still sends it back. | The owner's decision. |
+| 2026-12-25, night | The start (must-keep point 2) is repaired with the next submission of `home`: from the second start on the start animation is shorter. The jury does not vote again for it. | 1276 ms instead of 1000, in `main` as in `home`; 900 ms of it are the animation. No juror saw the start. The owner gets a copy to use when the work stops. |
