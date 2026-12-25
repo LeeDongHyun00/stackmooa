@@ -3,9 +3,11 @@
 
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type {
-  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet, TopologyUpdate,
+  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet,
 } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Aggregation, TargetKind } from "../../../docs/stage1/contracts/rules.ts";
+import { isMapOld, mapOf, remembered as rememberedSeen, type FlowMap, type MapMemory } from "./map.ts";
+import { placeEvents } from "./place-events.ts";
 
 export const MIN_KNOWN_RATIO = 0.8;
 /** 새 값이 이만큼(또는 칸 세 개만큼) 오지 않으면 모름이다. */
@@ -24,7 +26,10 @@ const OBJECTS_STALE_SEC = 2 * DAY;
 export type Value = number | string | boolean | null | undefined;
 
 export interface World {
-  topology: TopologyUpdate;
+  /** Everything the collectors have seen of the places. */
+  memory: MapMemory;
+  /** The map worked out from the memory (map.ts). */
+  topology: FlowMap;
   series: MetricSeries[];
   events: MonitorEvent[];
   facts: FactUpdate[];
@@ -42,10 +47,11 @@ export type CoverageState = CoverageUpdate & { since: string | null };
 export function expireCoverage(world: World, now: number): World {
   const isExpired = (row: CoverageState) =>
     row.capability === "on" && row.reading === "ok" && Boolean(row.staleAfter) && now > seconds(row.staleAfter!);
-  if (!world.coverage.some(isExpired)) return world;
+  const topology = isMapOld(world.memory, now) ? mapOf(world.memory, now) : world.topology;
+  if (!world.coverage.some(isExpired)) return topology === world.topology ? world : { ...world, topology };
   const coverage = world.coverage.map((row): CoverageState =>
     (isExpired(row) ? { ...row, reading: "unavailable", reason: "no_new_data", since: row.staleAfter! } : row));
-  return { ...world, coverage };
+  return { ...world, topology, coverage };
 }
 
 /** "마지막 확인": 홈의 답에 꼭 필요한 항목(대표 항목) 가운데 가장 오래전에 성공한 것의 시각 */
@@ -56,7 +62,7 @@ export function lastCheckedAt(world: World, mainItems: string[]): string | null 
 }
 
 export const EMPTY: World = {
-  topology: { type: "topology", groups: [], nodes: [], edges: [] }, series: [], events: [], facts: [], objects: [], coverage: [],
+  memory: {}, topology: mapOf({}), series: [], events: [], facts: [], objects: [], coverage: [],
 };
 
 function newestBy<T>(items: T[], key: (item: T) => string): T[] {
@@ -76,10 +82,15 @@ function withSince(old: CoverageState[], rows: CoverageUpdate[]): CoverageState[
 export function addItems(world: World, items: IngestItem[]): World {
   const pick = <T extends IngestItem["type"]>(type: T) =>
     items.filter((item): item is Extract<IngestItem, { type: T }> => item.type === type);
+  const seen = pick("topology");
+  const memory = seen.reduce(rememberedSeen, world.memory);
+  const topology = seen.length ? mapOf(memory) : world.topology;
+  const asOf = seen.map((one) => one.asOf).toSorted((a, b) => seconds(b) - seconds(a))[0];
+  const news = asOf ? placeEvents({ nodes: world.topology.nodes, memory: world.memory }, topology.nodes, asOf) : [];
   return {
-    topology: pick("topology").at(-1) ?? world.topology,
+    memory, topology,
     series: [...world.series, ...pick("metric")],
-    events: newestBy([...world.events, ...pick("event")], (event) => event.id),
+    events: newestBy([...world.events, ...news, ...pick("event")], (event) => event.id),
     facts: [...world.facts, ...pick("fact")],
     objects: [...world.objects, ...pick("objects")],
     coverage: newestBy([...world.coverage, ...withSince(world.coverage, pick("coverage"))], coverageKey),
@@ -288,6 +299,18 @@ export function readKnown(world: World, vocabulary: Vocabulary, query: MetricQue
   const known = knownCells(world, vocabulary, query);
   const inside = known.slice(countUntil(known, from), countUntil(known, to)).filter((cell) => cell.from >= from);
   return { sum: inside.reduce((total, cell) => total + cell.value!, 0), knownSec: inside.reduce((total, cell) => total + cell.step, 0) };
+}
+
+/** The sum of one part (one caller, for example) in the cells that were read. */
+export function readPart(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): number {
+  const part = partCells(world, vocabulary, query);
+  return part.slice(countUntil(part, from), countUntil(part, to)).filter((cell) => cell.from >= from).reduce((total, cell) => total + cell.value!, 0);
+}
+
+/** How long the newest cell is. Some providers give only one value an hour. */
+export function stepOf(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): number | null {
+  const known = knownCells(world, vocabulary, query);
+  return known[countUntil(known, now) - 1]?.step ?? null;
 }
 
 /** 어디까지 읽었는가. 이보다 뒤의 빈 시간을 "실패가 없던 시간"으로 세지 않으려고 본다. 새 값이 10분 넘게 오지 않았으면 지금으로 본다. */

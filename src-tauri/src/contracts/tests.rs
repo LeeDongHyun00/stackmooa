@@ -73,11 +73,13 @@ fn stage1_files_survive_a_round_trip_through_rust() {
     round_trip_folder::<rules::RuleFile>("rules");
     round_trip_folder::<collectors::CollectorFile>("collectors");
     round_trip_folder::<demo::DemoScenario>("demo");
+    round_trip_folder::<demo::DemoScenario>("fixtures/map");
     let registry_dir = stage1_dir().join("registry");
     round_trip::<registry::Vocabulary>(&registry_dir.join("vocabulary.json"));
     round_trip::<registry::Budgets>(&registry_dir.join("budgets.json"));
     round_trip::<registry::ItemRegistry>(&registry_dir.join("items.json"));
     round_trip::<registry::PromiseRegistry>(&registry_dir.join("promises.json"));
+    round_trip::<registry::RoadRegistry>(&registry_dir.join("roads.json"));
 }
 
 #[test]

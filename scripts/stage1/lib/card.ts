@@ -1,6 +1,7 @@
 // 노드 카드(H-3)의 추세, 글자 상태와 목록(10-8, 3-5). 무엇을 보일지는 registry/items.json의 card가 정한다.
 
 import type { Message, MessageParam } from "../../../docs/stage1/contracts/common.ts";
+import type { NodeKind } from "../../../docs/stage1/contracts/ingest.ts";
 import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { InventoryObject } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
@@ -8,11 +9,14 @@ import type { CardFact, CardList, Trend } from "../../../docs/stage1/contracts/s
 import type { EngineState } from "./engine.ts";
 import type { Texts } from "./format.ts";
 import { coverageRows, type MonitorInput } from "./monitor.ts";
+import { seen, type Seen } from "./seen.ts";
 import { trendOf } from "./trend.ts";
+import { whyUnknownPlace } from "./verdict.ts";
 import { expireCoverage, nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
 
 export interface CardInput { world: World; vocabulary: Vocabulary; registry: ItemRegistry; texts: Texts; now: number }
 
+const HOUR_SEC = 3600;
 const LEVELS = { ERROR: 3, WARN: 2, INFO: 1 } as const;
 
 function kindOf(world: World, target: string): string {
@@ -27,7 +31,7 @@ function namesFor({ world, registry }: CardInput, target: string): string[] {
 
 /** 이 값을 가진 곳. 돌 자신이 가질 수 있는 값이면 자신이고, 아니면 가장 가까운 곳이다. */
 function sourceOf(input: CardInput, on: Vocabulary["metrics"][number]["on"], target: string): string | undefined {
-  const places = on.flatMap((kind) => (kind === "edge" ? [] : targetsOf(input.world, kind)));
+  const places = on.flatMap((kind) => targetsOf(input.world, kind));
   return places.includes(target) ? target : nearest(input.world, target, places)[0];
 }
 
@@ -91,12 +95,37 @@ export function cardTrends(input: CardInput, target: string): Trend[] {
   });
 }
 
+const DIRECT: NodeKind[] = ["vercel.functions", "supabase.edge_functions", "supabase.database"];
+
+/** Why the app can't tell whether the place exists. */
+function whyUnknown(input: CardInput & MonitorInput, target: string, kind: NodeKind): Message {
+  const reason = whyUnknownPlace(input, target, kind);
+  if (kind === "vercel.functions" && reason !== "not_checked_yet") return { key: "note.functions_unknown" };
+  return { key: kind === "supabase.edge_functions" && reason === "missing_permission" ? "note.edge_functions_unknown" : `reason.${reason}` };
+}
+
+/** A connection that was turned away was not opened. */
+const openedIn = ({ requests, serverErrors, clientErrors }: Seen): number => Math.max(0, requests - serverErrors - clientErrors);
+
+/** What the map leaves out: connections nobody can see, why a place is unknown, and how often realtime was opened. */
+export function cardNotes(input: CardInput & MonitorInput, target: string): Message[] {
+  const node = input.world.topology.nodes.find((one) => one.id === target);
+  if (!node) return [];
+  if (node.presence === "unknown") return [whyUnknown(input, target, node.kind)];
+  const openings = node.kind === "supabase.realtime" && isReadNow(input, "http.requests", target) ? openedIn(seen(input, target, HOUR_SEC)) : 0;
+  return [
+    ...(openings ? [{ key: "note.realtime_openings", params: { count: { type: "count" as const, value: openings } } }] : []),
+    ...(DIRECT.includes(node.kind) ? [{ key: "note.direct_database" }] : []),
+  ];
+}
+
 /** 돌을 눌렀을 때의 카드. 대시보드 주소는 사용자의 프로젝트를 연결해야 알 수 있어 데모에서는 없다. */
 export function cardOf(input: CardInput & MonitorInput, state: EngineState, target: string): DemoDetail {
   const { groups, nodes } = input.world.topology;
   const { label } = [...groups, ...nodes].find((one) => one.id === target)!;
+  const notes = cardNotes(input, target);
   return {
     target, label, trends: cardTrends(input, target), facts: cardFacts(input, target), lists: cardLists(input, target),
-    coverage: coverageRows(input, state, target, kindOf(input.world, target)), consoleUrl: null,
+    coverage: coverageRows(input, state, target, kindOf(input.world, target)), consoleUrl: null, ...(notes.length ? { notes } : {}),
   };
 }

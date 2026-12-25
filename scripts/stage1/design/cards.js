@@ -1,8 +1,8 @@
 // 점검 카드(펼친 것, 접힌 것), 질문, AI 미리보기, 추세, 타임라인.
 
 const CONSOLE_COPY = {
-  ko: { public: "공개해도 되는 데이터인가요?", list: "목록 보기", hide: "목록 접기", decided: "고칠 것", sent: "데모에서는 밖으로 보내지 않아요", send: "보내기", copied: "복사했어요", preview: "이 글을 보내요", masked: "이메일, IP, 토큰은 보내기 전에 가려요. 로그 원문은 넣지 않았어요.", ask: "왜 이런 일이 생겼고, 무엇부터 확인하면 좋을까요? 내 코드와 설정을 모른다는 점을 감안해 확인 순서로 알려 주세요.", resolved: "정상으로 돌아왔어요", table: "표로 보기", chart: "그래프로 보기", nodata: "값을 읽지 못한 구간은 비워 둬요" },
-  en: { public: "Is this data meant to be public?", list: "Show list", hide: "Hide list", decided: "To fix", sent: "Nothing leaves the app in demo mode", send: "Send", copied: "Copied", preview: "This is what will be sent", masked: "Emails, IPs and tokens are masked before sending. Raw logs are not included.", ask: "Why might this be happening, and what should I check first? You cannot see my code or settings, so please give me an order of things to check.", resolved: "Back to normal", table: "View as table", chart: "View as chart", nodata: "Gaps mean the value could not be read" },
+  ko: { public: "일부러 열어 둔 건가요?", list: "목록 보기", hide: "목록 접기", decided: "고칠 것", sent: "데모에서는 밖으로 보내지 않아요", send: "보내기", copied: "복사했어요", preview: "이 글을 보내요", masked: "이메일, IP, 토큰은 보내기 전에 가려요. 로그 원문은 넣지 않았어요.", ask: "왜 이런 일이 생겼고, 무엇부터 확인하면 좋을까요? 내 코드와 설정을 모른다는 점을 감안해 확인 순서로 알려 주세요.", resolved: "정상으로 돌아왔어요", table: "표로 보기", chart: "그래프로 보기", nodata: "값을 읽지 못한 구간은 비워 둬요" },
+  en: { public: "Is it open on purpose?", list: "Show list", hide: "Hide list", decided: "To fix", sent: "Nothing leaves the app in demo mode", send: "Send", copied: "Copied", preview: "This is what will be sent", masked: "Emails, IPs and tokens are masked before sending. Raw logs are not included.", ask: "Why might this be happening, and what should I check first? You cannot see my code or settings, so please give me an order of things to check.", resolved: "Back to normal", table: "View as table", chart: "View as chart", nodata: "Gaps mean the value could not be read" },
 };
 const copy = (name) => CONSOLE_COPY[view.locale][name];
 

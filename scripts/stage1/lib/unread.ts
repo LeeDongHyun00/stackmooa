@@ -80,7 +80,24 @@ function holesOf(input: VerdictInput, { id, kind }: World["topology"]["nodes"][n
 }
 
 export function unreadTimes(input: VerdictInput): Unread[] {
-  return input.world.topology.nodes.filter((node) => node.presence !== "absent" && WATCHED[node.kind]).flatMap((node) => holesOf(input, node));
+  return input.world.topology.nodes.filter((node) => node.presence === "present" && WATCHED[node.kind]).flatMap((node) => holesOf(input, node));
+}
+
+/**
+ * Logs can be read again later, and then the data no longer shows that anything was missing. The app keeps what it said at the time,
+ * so the timeline can tell what was filled in afterwards. Call after every tick.
+ */
+export function rememberUnread(outages: Unread[], input: VerdictInput): Unread[] {
+  const open = unreadTimes(input).filter((one) => one.to === null);
+  const past = outages.filter((one) => (one.to ?? input.now) > input.now - DAY && !open.some(({ target, from }) => target === one.target && (one.to === null || from === one.from)));
+  return [...past.map((one) => ({ ...one, to: one.to ?? input.now })), ...open];
+}
+
+/** The time the place could not be read has values now. */
+function isReadBack(input: VerdictInput, { target, from, to }: Unread): boolean {
+  const node = input.world.topology.nodes.find((one) => one.id === target);
+  if (!node || to === null || !WATCHED[node.kind]) return false;
+  return to - from - lengthIn(readSpans(input, WATCHED[node.kind]!, target), { from, to }) < MIN_UNREAD_SEC;
 }
 
 const duration = (value: number) => ({ type: "duration" as const, value });
@@ -95,31 +112,52 @@ export function partlyUnread(input: VerdictInput): Message | null {
 
 const iso = (time: number): string => new Date(time * 1000).toISOString().replace(".000Z", "Z");
 
-function messageFor(places: Unread[], sec: number, isOver: boolean): Message {
+function messageFor(places: Unread[], sec: number, isOver: boolean, filled = 0): Message {
   const what = places.length > 1 ? { count: { type: "count" as const, value: places.length } } : { node: { type: "node" as const, value: places[0]!.target } };
   const key = `event.unread${isOver ? "" : "_now"}${places.length > 1 ? "_many" : ""}`;
-  return { key, params: isOver ? { duration: duration(sec), ...what } : what };
+  if (!isOver) return { key, params: what };
+  return filled ? { key: `${key}_rest_filled`, params: { duration: duration(sec), ...what, filled: { type: "count", value: filled } } } : { key, params: { duration: duration(sec), ...what } };
 }
 
 /** One line per outage. Time already told by a gap event (app closed, log connection lost) is left out. */
-export function unreadEntries(input: VerdictInput): TimelineEntry[] {
+export function unreadEntries(input: VerdictInput, outages: Unread[] = []): TimelineEntry[] {
   const told = input.world.events.filter((event) => event.kind === "monitor.gap" || event.kind === "stream.gap");
   const isTold = ({ target, from, to }: Unread): boolean => told.some((event) =>
     (event.kind === "monitor.gap" || event.target === target) && seconds(event.at) <= from + SAME_TIME_SEC
     && (event.endAt === null || (to !== null && to <= seconds(event.endAt) + SAME_TIME_SEC)));
   const isSame = (a: Unread, b: Unread): boolean =>
     Math.abs(a.from - b.from) <= SAME_TIME_SEC && (a.to === null ? b.to === null : b.to !== null && Math.abs(a.to - b.to) <= SAME_TIME_SEC);
-  const outages = unreadTimes(input).filter((one) => !isTold(one)).reduce<Unread[][]>((all, one) => {
+  const found = unreadTimes(input);
+  const onMap = new Set(input.world.topology.nodes.filter((one) => one.presence === "present").map((one) => one.id));
+  const overlaps = (hole: Unread, one: Unread): boolean => hole.target === one.target && hole.from < one.to! && (hole.to ?? input.now) > one.from;
+  const ended = outages.filter((one) => one.to !== null && onMap.has(one.target) && !isTold(one) && !found.some((hole) => overlaps(hole, one)));
+  const filled = ended.filter((one) => isReadBack(input, one));
+  // It answers again but no value has come yet, so the data shows no hole between two readings.
+  const groups = [...found, ...ended.filter((one) => !isReadBack(input, one))].filter((one) => !isTold(one)).reduce<Unread[][]>((all, one) => {
     const at = all.findIndex((places) => isSame(places[0]!, one));
     return at < 0 ? [...all, [one]] : all.map((places, i) => (i === at ? [...places, one] : places));
   }, []);
-  return outages.map((places): TimelineEntry => {
+  // The app notices the end later than the data shows it, so the start decides what belongs together. Each filled place is told once.
+  const startsWith = (one: Unread, [first]: Unread[]): boolean => first!.to !== null && Math.abs(first!.from - one.from) <= SAME_TIME_SEC;
+  const filledWith = (places: Unread[]): Unread[] => filled.filter((one) => groups.find((group) => startsWith(one, group)) === places);
+  // Places that were all filled in keep a line too. A line that was shown does not vanish.
+  const alone = filled.filter((one) => !groups.some((places) => filledWith(places).includes(one))).reduce<Unread[][]>((all, one) => {
+    const at = all.findIndex((places) => isSame(places[0]!, one));
+    return at < 0 ? [...all, [one]] : all.map((places, i) => (i === at ? [...places, one] : places));
+  }, []);
+  return [...groups.map((places): TimelineEntry => {
     const { target } = places[0]!;
     const from = Math.min(...places.map((one) => one.from));
     const to = places[0]!.to === null ? null : Math.max(...places.map((one) => one.to!));
     return {
       id: `unread:${target}@${iso(from)}`, kind: "stream.gap", at: iso(from), endAt: to === null ? null : iso(to), target, severity: "info",
-      message: messageFor(places, (to ?? input.now) - from, to !== null), findingId: null, openedAt: null,
+      message: messageFor(places, (to ?? input.now) - from, to !== null, filledWith(places).length), findingId: null, openedAt: null,
     };
-  });
+  }), ...alone.map((places): TimelineEntry => {
+    const { target } = places[0]!;
+    const [from, to] = [Math.min(...places.map((one) => one.from)), Math.max(...places.map((one) => one.to!))];
+    const message: Message = places.length > 1
+      ? { key: "event.unread_filled_many", params: { count: { type: "count", value: places.length } } } : { key: "event.unread_filled", params: { node: { type: "node", value: target } } };
+    return { id: `unread:${target}@${iso(from)}`, kind: "stream.gap", at: iso(from), endAt: iso(to), target, severity: "info", message, findingId: null, openedAt: null };
+  })];
 }

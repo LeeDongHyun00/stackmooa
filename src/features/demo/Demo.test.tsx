@@ -170,7 +170,7 @@ describe("the play bar", () => {
     expect(screen.getByRole("button", { name: "잠시 멈추기" })).toBe(document.activeElement);
     await tell("demo-state", said(1, { playing: false, atMs: 9000 }));
     expect(screen.getByRole("button", { name: "재생하기" })).toBe(document.activeElement);
-    expect(bar().textContent).toContain("새 배포가 연결돼도");
+    expect(bar().textContent).toContain("새 배포가 연결되면");
     expect((await progress()).getAttribute("aria-valuetext")).toBe("0:09 / 0:24");
     await press("재생하기");
     await press("처음부터 보기");
@@ -451,6 +451,6 @@ describe("what the window says about itself", () => {
     expect(caption.getAttribute("aria-live")).toBe("polite");
     await tell("demo-state", stateOf("normal", 1, { picture: 2 }));
     await feed.send("demo", homeOf(stepOf("normal", 1)), 2);
-    expect(caption.textContent).toContain("새 배포가 연결돼도");
+    expect(caption.textContent).toContain("새 배포가 연결되면");
   });
 });

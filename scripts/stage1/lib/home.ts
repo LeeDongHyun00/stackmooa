@@ -1,29 +1,28 @@
 // 홈 화면에 보일 것(한 문장, 흐름, 노드 상태)을 만드는 기준 구현. 뜻은 docs/stage1/02-data-format.md 6장에 있다.
 
-import type { Message } from "../../../docs/stage1/contracts/common.ts";
-import type { FlowEdge, FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
+import type { Message, Severity } from "../../../docs/stage1/contracts/common.ts";
+import type { FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Aggregation } from "../../../docs/stage1/contracts/rules.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
-import type { EdgeFlow, Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
-import { SEVERITY_RANK, type EngineInput, type EngineState } from "./engine.ts";
-import { failingEdge, isFailingNow, isOffline, looksBad, mayStillFail, probeTrouble, seen, type Seen } from "./seen.ts";
+import type { Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./engine.ts";
+import { FLOW_WINDOW_SEC } from "./flow.ts";
+import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, partlyUnread } from "./unread.ts";
-import { isFailing, judgeTarget, unreadable, type Judged } from "./verdict.ts";
-import { expireCoverage, nearest, readEvents, readMetric, readUsual, targetsOf } from "./world.ts";
+import { isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
+import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
-const FLOW_WINDOW_SEC = 300;
 const DEPLOY_NEWS_SEC = 600;
-const TIMEOUT_WINDOW_SEC = 600;
 const FEW_REQUESTS = 100;
 const SITE_OPEN_SEC = 300;
-const SLOW_TIMES = 2;
-const SLOW_MS = 500;
 
 export interface HomeInput extends EngineInput {
   registry: ItemRegistry;
   now: number;
+  /** When the user's day began. Without it nothing is said to have happened "today". */
+  dayStart?: number;
   /** 첫 화면에 필요한 수집이 아직 모두 답하지 않았다. */
   starting?: boolean;
   /** 앱이 꺼져 있던 시간과 되짚은 결과. 사용자가 확인하면 사라진다(D-4, 1-6). */
@@ -35,57 +34,19 @@ function metric(input: HomeInput, name: string, target: string, agg: Aggregation
   return typeof value === "number" ? value : null;
 }
 
-// ── 연결선 ────────────────────────────────────────────────
-
-/** 연결선 자체의 값이 없으면 어느 노드의 요청 수를 빌려 올지 정한다. */
-function borrowed(input: HomeInput, edge: FlowEdge): { target: string; basis: "measured" | "estimated" } | null {
-  const kind = input.world.topology.nodes.find((node) => node.id === edge.to)?.kind;
-  if (kind === "vercel.functions") return { target: edge.to, basis: "measured" };
-  if (kind === "supabase.database") return { target: edge.from, basis: "estimated" };
-  const functions = nearest(input.world, edge.to, targetsOf(input.world, "vercel.functions"))[0];
-  return kind === "vercel.site" && functions ? { target: functions, basis: "estimated" } : null;
-}
-
-function isSlow(input: HomeInput, target: string, latency: number | null): boolean {
-  if ((metric(input, "http.timeouts", target, "sum", TIMEOUT_WINDOW_SEC) ?? 0) > 0) return true;
-  if (latency === null || latency < SLOW_MS) return false;
-  const usual = readUsual(input.world, input.vocabulary, { metric: "http.latency_ms", target }, { windowSec: FLOW_WINDOW_SEC, now: input.now });
-  return usual !== "learning" && latency >= SLOW_TIMES * usual.value;
-}
-
-/** 연결선의 값을 준 노드를 지금 읽고 있는가. 읽지 못하면 끊기기 전의 값이 남아 있어도 지금의 값이 아니다. */
-function isReadable(input: HomeInput, place: string): boolean {
-  const kind = input.world.topology.nodes.find((one) => one.id === place)?.kind;
-  return !kind || unreadable(input, place, kind) === null;
-}
-
-export function flowOf(given: HomeInput, edge: FlowEdge): EdgeFlow {
-  const input = { ...given, world: expireCoverage(given.world, given.now) };
-  const own = metric(input, "http.requests", edge.id, "sum", FLOW_WINDOW_SEC);
-  const found = own === null ? borrowed(input, edge) : { target: edge.id, basis: "measured" as const };
-  const source = found && isReadable(input, found.target === edge.id ? edge.to : found.target) ? found : null;
-  const requests = source && metric(input, "http.requests", source.target, "sum", FLOW_WINDOW_SEC);
-  if (!source || requests === null) return { edge: edge.id, perMinute: null, errorRatio: null, latencyMs: null, windowSec: FLOW_WINDOW_SEC, failing: false, slow: false, basis: "unknown" };
-  const errors = metric(input, "http.server_errors", source.target, "sum", FLOW_WINDOW_SEC);
-  // 요청이 없으면 실패율도 응답 시간도 잴 것이 없다. "0%"나 앞서 잰 시간을 적으면 괜찮다는 말이 된다.
-  const latency = requests > 0 && isReadable(input, edge.to) ? metric(input, "http.latency_ms", edge.to, "avg", FLOW_WINDOW_SEC) : null;
-  return {
-    edge: edge.id,
-    perMinute: Math.round((requests * 600) / FLOW_WINDOW_SEC) / 10,
-    errorRatio: errors === null || requests === 0 ? null : Math.round((errors / requests) * 1000) / 1000,
-    latencyMs: latency === null ? null : Math.round(latency),
-    windowSec: FLOW_WINDOW_SEC,
-    failing: errors !== null && looksBad(requests, errors),
-    slow: isSlow(input, edge.to, latency),
-    basis: source.basis,
-  };
-}
-
 // ── 노드와 묶음 ─────────────────────────────────────────────
 
 /** 미리 챙길 일(주의)은 노드를 물들이지 않는다. 홈은 "지금 괜찮은가"에 답하기 때문이다. */
+const levelOf = ({ nature, severity }: Finding): Severity => (nature === "preventive" && severity === "warning" ? "info" : severity);
+
+/** The most serious one. Of two that are as serious: the one about self, then one about a place inside it, and last one that only touches them. */
+function worstOf(findings: Finding[], self: string, inside: string[] = []): Finding | undefined {
+  const closeness = (finding: Finding) => (targetOf(finding) === self ? 2 : Number(inside.includes(targetOf(finding))));
+  return findings.toSorted((a, b) => SEVERITY_RANK[levelOf(b)] - SEVERITY_RANK[levelOf(a)] || closeness(b) - closeness(a))[0];
+}
+
 function healthOf(findings: Finding[], isUnsure: boolean, hasFailures: boolean): Health {
-  const levels = findings.map((finding) => (finding.nature === "preventive" && finding.severity === "warning" ? "info" : finding.severity));
+  const levels = findings.map(levelOf);
   const worst = levels.toSorted((a, b) => SEVERITY_RANK[b] - SEVERITY_RANK[a])[0];
   if (worst === "critical" || worst === "warning") return worst;
   return isUnsure ? "unknown" : (worst ?? (hasFailures ? "info" : "ok"));
@@ -97,8 +58,17 @@ function counted(key: string, value: number): Message {
   return { key, params: { count: { type: "count", value } } };
 }
 
-const failedSummary = ({ requests, serverErrors, clientErrors }: Seen): Message =>
-  ({ key: "summary.failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: serverErrors + clientErrors } } });
+/** Refused requests (400-499) are not failures. A wrong password is refused, and nothing is broken. */
+const troubleSummary = (trouble: Trouble, { requests, serverErrors, clientErrors }: Seen): Message =>
+  (trouble === "failed" ? { key: "summary.failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: serverErrors } } }
+    : { key: "summary.refused", params: { count: { type: "count", value: requests }, refused: { type: "count", value: clientErrors } } });
+
+/** The first request came today, and the app knows that there was none before. */
+function firstRequest(input: HomeInput, target: string): Message | null {
+  if (input.dayStart === undefined) return null;
+  const event = input.world.events.find((one) => one.message.key === "event.place.first_seen" && one.target === target);
+  return event && seconds(event.at) >= input.dayStart && seconds(event.at) <= input.now ? { key: "summary.first_request", params: { time: { type: "time", value: event.at } } } : null;
+}
 
 /** 1시간 가운데 일부를 읽지 못했으면 읽은 시간만큼만 말한다. */
 function ofLastHour(input: HomeInput, target: string, message: Message): Message {
@@ -111,16 +81,21 @@ function ofLastHour(input: HomeInput, target: string, message: Message): Message
 function requestSummary(input: HomeInput, target: string, judged: Judged): Message {
   if (judged.reason === "requests_stopped") return { key: "summary.stopped" };
   if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
-  const { requests, serverErrors, clientErrors } = seen(input, target, HOUR);
-  if (isFailing(input, target)) {
-    // 노드의 수에는 실패가 없고 들어오는 연결선에만 있으면 그 연결선의 수를 적는다. "0건이 실패했어요"라고 하지 않는다.
-    const edge = serverErrors + clientErrors === 0 ? failingEdge(input, target, FLOW_WINDOW_SEC) : null;
-    if (edge) return ofLastHour(input, edge, failedSummary(seen(input, edge, HOUR)));
-    return ofLastHour(input, target, failedSummary({ requests, serverErrors, clientErrors }));
-  }
+  const hour = seen(input, target, HOUR);
+  const { requests, serverErrors: failed, clientErrors, failedSignIns } = hour;
+  const trouble = troubleOf(input, target);
+  if (trouble) return ofLastHour(input, target, troubleSummary(trouble, hour));
+  const first = judged.verdict === "clear" ? null : firstRequest(input, target);
+  if (first) return first;
   if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
   if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
-  return ofLastHour(input, target, counted(judged.verdict === "clear" && requests >= FEW_REQUESTS ? "summary.requests" : "summary.few", requests));
+  if (judged.verdict !== "clear" || requests < FEW_REQUESTS) return ofLastHour(input, target, counted("summary.few", requests));
+  // 판단은 괜찮아도 실패가 한두 건 있으면 "문제 없어요" 대신 그 수를 적는다.
+  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
+  // Refused requests are ordinary answers, but the card counts them. "No problems" beside that number would contradict it.
+  if (clientErrors > 0) return ofLastHour(input, target, { key: "summary.refused", params: { count: { type: "count", value: requests }, refused: { type: "count", value: clientErrors } } });
+  if (failedSignIns > 0) return ofLastHour(input, target, { key: "summary.sign_ins_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failedSignIns } } });
+  return ofLastHour(input, target, counted("summary.requests", requests));
 }
 
 function databaseSummary(input: HomeInput, target: string, judged: Judged): Message {
@@ -132,6 +107,7 @@ function databaseSummary(input: HomeInput, target: string, judged: Judged): Mess
 }
 
 function summaryOf(input: HomeInput, node: FlowNode, judged: Judged): Message {
+  if (node.presence === "unknown") return PLACE_UNKNOWN;
   if (node.kind === "client") return { key: "summary.client" };
   if (node.kind === "supabase.database") return databaseSummary(input, node.id, judged);
   if (node.kind !== "vercel.site") return requestSummary(input, node.id, judged);
@@ -143,6 +119,8 @@ function summaryOf(input: HomeInput, node: FlowNode, judged: Judged): Message {
 }
 
 const UNREAD: Message = { key: "summary.unavailable" };
+/** Not "can't check right now": the app does not even know whether the place exists. */
+const PLACE_UNKNOWN: Message = { key: "summary.place_unknown" };
 const saysUnread = ({ key }: Message): boolean => key === UNREAD.key;
 
 /** 규칙은 괜찮다고 해도 화면에 적을 값을 읽지 못했으면 괜찮다고 하지 않는다. 인터넷이 끊긴 동안의 사이트가 그렇다. */
@@ -154,8 +132,23 @@ const isAlarm = ({ nature, severity }: Finding): boolean => nature === "incident
 /** 묶음(프로젝트)은 제 항목을 읽지 못하면 그 까닭을, 아니면 안에 있는 것 가운데 가장 못 미더운 판단을 따른다. */
 function groupVerdict(own: Judged, parts: TargetState[]): Judged {
   if (own.verdict === "unavailable") return own;
-  const worst = parts.find((part) => part.verdict === "firing") ?? parts.find((part) => part.verdict === "unavailable") ?? parts.find((part) => part.verdict === "clear");
+  const worst = parts.find((part) => part.verdict === "firing") ?? parts.find((part) => part.verdict === "unavailable")
+    ?? parts.find((part) => part.verdict === "insufficient") ?? parts.find((part) => part.verdict === "clear");
   return worst ? { verdict: worst.verdict, reason: worst.reason } : { verdict: "insufficient", reason: "low_traffic" };
+}
+
+/**
+ * A group says the most serious thing that is open on it or inside it: a problem, a security finding or something to take care of in time.
+ * findings: the open ones on the group or a place inside it. A folded one is put away by the user and stays out, as everywhere else.
+ */
+function likeWorst(group: TargetState, findings: Finding[], inside: string[]): TargetState {
+  const isCalmText = group.summary.key === "summary.group";
+  const worst = worstOf(findings.filter((one) => one.unconfirmedSince === null), group.target, inside);
+  if (!worst) return isCalmText && findings.length ? { ...group, health: "unknown", summary: { key: "summary.unconfirmed" } } : group;
+  const health = levelOf(worst);
+  // Something to take care of in time does not hide that the group can't be read.
+  if (health === "info" && !isCalmText && saysUnread(group.summary)) return group;
+  return { ...group, health: health === "info" && group.verdict === "unavailable" ? "unknown" : health, summary: worst.title, confidence: worst.confidence };
 }
 
 export function statesOf(given: HomeInput, findings: Finding[], state: EngineState): TargetState[] {
@@ -164,16 +157,16 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
   const shown = nodes.filter((node) => node.presence !== "absent");
   const stateFor = (target: string, judged: Judged, calm: Message): TargetState => {
     const mine = findings.filter((finding) => finding.status === "open" && finding.targets.includes(target));
-    const loud = mine.find((finding) => isAlarm(finding) && finding.unconfirmedSince === null);
+    const loud = worstOf(mine.filter((finding) => isAlarm(finding) && finding.unconfirmedSince === null), target);
     const old = mine.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
     const isFiring = mine.some((finding) => finding.nature === "incident" && finding.unconfirmedSince === null);
     const final: Judged = isFiring ? { verdict: "firing", reason: null }
       : old && !isUnsure(judged) ? { verdict: "unavailable", reason: "warming_up" } : unlessUnread(input, judged, calm);
     const isUnread = final.verdict === "unavailable" && !["requests_stopped", "no_rule", "warming_up", "not_checked_yet"].includes(final.reason!);
-    const summary = loud?.title ?? (isUnread ? UNREAD : old ? { key: "summary.unconfirmed" } : calm);
+    const summary = loud?.title ?? (isUnread && calm !== PLACE_UNKNOWN ? UNREAD : old ? { key: "summary.unconfirmed" } : calm);
     return {
       target,
-      health: healthOf(mine.filter((finding) => finding.foldedAt === null && finding.unconfirmedSince === null), isUnsure(final) || saysUnread(summary), isFailing(input, target) || probeTrouble(input, target) !== null),
+      health: healthOf(mine.filter((finding) => finding.foldedAt === null && finding.unconfirmedSince === null), isUnsure(final) || saysUnread(summary), troubleOf(input, target) !== null || probeTrouble(input, target) !== null),
       verdict: final.verdict,
       reason: final.reason,
       confidence: loud?.confidence ?? "confirmed",
@@ -187,7 +180,11 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
   });
   const tops = groups.map((group) => {
     const inside = parts.filter((part) => shown.some((node) => node.id === part.target && node.groupId === group.id));
-    return stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), inside), counted("summary.group", inside.length));
+    // Nobody watches a place that may not exist. It is not counted and does not make the project unsure.
+    const known = inside.filter((part) => !isUnknownPlace(input, part.target));
+    const own = stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), known), counted("summary.group", known.length));
+    const places = inside.map((part) => part.target);
+    return likeWorst(own, findings.filter((one) => one.status === "open" && one.foldedAt === null && one.targets.some((target) => target === group.id || places.includes(target))), places);
   });
   return [...tops, ...parts];
 }
@@ -206,10 +203,10 @@ function unsureHeadline(message: string, detail: Message | null, link: Headline[
 
 const OFFLINE = unsureHeadline("headline.offline", { key: "headline.offline_detail" });
 
-function blindHeadline(blind: TargetState): Headline {
+function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   if (blind.reason === "network_down") return OFFLINE;
   if (blind.reason === "requests_stopped") return unsureHeadline("headline.undecided", { key: "headline.stopped_where", params: node(blind.target) });
-  if (blind.reason === "no_rule") return unsureHeadline("headline.undecided", { key: "headline.failing_where", params: node(blind.target) });
+  if (blind.reason === "no_rule") return unsureHeadline("headline.undecided", { key: troubleOf(input, blind.target) === "refused" ? "headline.refused_where" : "headline.failing_where", params: node(blind.target) });
   if (blind.reason === "warming_up" || blind.reason === "not_checked_yet") return unsureHeadline("headline.undecided", { key: "headline.warming_up_where", params: node(blind.target) });
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
 }
@@ -222,10 +219,19 @@ function isSiteOpen(input: HomeInput): boolean {
 const fewOf = (input: HomeInput, states: TargetState[]): TargetState[] =>
   states.filter((state) => state.verdict === "insufficient" && input.world.topology.nodes.some((one) => one.id === state.target));
 
+/** 요청이 적은 곳에서 본 실패를 몇 건인지 수로 말한다. windowSec: 그 말을 하게 된 구간 */
+function failingFew(input: HomeInput, target: string, windowSec: number): Headline {
+  const { serverErrors: failed, clientErrors: refused } = seen(input, target, windowSec);
+  // 4xx는 잘못 들어온 요청 한 건일 수 있어 서버의 실패가 없을 때만 센다.
+  if (failed === 0 && refused === 0) return unsureHeadline("headline.undecided", { key: "headline.few_requests" });
+  if (failed === 0) return unsureHeadline("headline.undecided", { key: "headline.refused_few_where", params: { ...node(target), refused: { type: "count", value: refused } } });
+  return unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: { ...node(target), failed: { type: "count", value: failed } } });
+}
+
 /** 요청이 적어 판단하지 못하는데 그 적은 요청이 실패하고 있다 */
 function fewFailingHeadline(input: HomeInput, states: TargetState[]): Headline | null {
-  const failing = fewOf(input, states).find((state) => isFailing(input, state.target));
-  return failing ? unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: node(failing.target) }) : null;
+  const failing = fewOf(input, states).find((state) => troubleOf(input, state.target));
+  return failing ? failingFew(input, failing.target, HOUR) : null;
 }
 
 /** 요청이 적어 판단한 곳이 하나도 없다. 보이는 실패나 열린 문제가 없을 때만 부른다. */
@@ -281,28 +287,31 @@ function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[
   if (news) return { tone: "change", message: news.title, detail: later, link: linkTo(news) };
   const trouble = newProbeTrouble(input, states, open, answered);
   if (trouble) return { tone: "change", message: { key: `headline.${trouble}_failing` }, detail: later, link: null };
-  const failing = others.find((state) => isFailingNow(input, state.target) || failingEdge(input, state.target, FLOW_WINDOW_SEC) !== null);
-  if (failing) return { tone: "change", message: { key: "headline.some_failing", params: node(failing.target) }, detail: later, link: null };
+  const troubles = others.map(({ target }) => ({ target, trouble: hasFailingCaller(input, target, FLOW_WINDOW_SEC) ? "failed" as const : troubleNow(input, target) }));
+  const failing = troubles.find((one) => one.trouble === "failed") ?? troubles.find((one) => one.trouble === "refused");
+  if (failing) return { tone: "change", message: { key: failing.trouble === "failed" ? "headline.some_failing" : "headline.some_refused", params: node(failing.target) }, detail: later, link: null };
   const unsure = others.find((state) => mayStillFail(input, state.target));
-  return unsure ? unsureHeadline("headline.undecided", { key: "headline.failing_few_where", params: node(unsure.target) }) : null;
+  return unsure ? failingFew(input, unsure.target, LONG_SEC) : null;
 }
 
 /** 로그인 벽에 막혀 첫 화면을 못 볼 뿐이고 다른 값은 읽고 있는가 */
-const isOnlyWalled = (blind: TargetState[]): boolean =>
-  blind.every((state) => state.reason === "site_blocks_probe" || blindHeadline(state).message.key === "headline.undecided");
+const isOnlyWalled = (input: HomeInput, blind: TargetState[]): boolean =>
+  blind.every((state) => state.reason === "site_blocks_probe" || blindHeadline(input, state).message.key === "headline.undecided");
 
 function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline {
   if (input.starting) return { tone: "starting", message: { key: "headline.starting" }, detail: null, link: null };
   if (isOffline(input)) return OFFLINE;
   const old = open.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
-  const blind = states.filter((state) => state.verdict === "unavailable");
-  const unread = blind.map(blindHeadline).find((one) => one.message.key !== "headline.undecided");
+  const unknownPlaces = states.filter((state) => isUnknownPlace(input, state.target)).length;
+  const blind = states.filter((state) => state.verdict === "unavailable" && !isUnknownPlace(input, state.target));
+  const unread = blind.map((state) => blindHeadline(input, state)).find((one) => one.message.key !== "headline.undecided");
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
   const visible = visibleHeadline(input, states, open, later);
-  if (unread) return visible && isOnlyWalled(blind) ? visible : unread;
-  if (blind[0]) return blindHeadline(blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
+  if (unread) return visible && isOnlyWalled(input, blind) ? visible : unread;
+  if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
   if (visible) return visible;
+  if (unknownPlaces) return unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
   const known = open.find((finding) => finding.acknowledgedAt !== null && isAlarm(finding));
   if (known) return { tone: "change", message: { key: "headline.acknowledged" }, detail: known.title, link: linkTo(known) };
   const few = fewHeadline(input, states);
@@ -322,7 +331,7 @@ function gapMessage({ offGap }: HomeInput): Message | null {
 }
 
 /** 판단하지 못한 까닭만 말하면 챙길 일이 있는 줄 모른다. 까닭 뒤에 그 수를 함께 적는다. */
-const REASONS_WITH_TODO = new Set(["few_requests", "few_requests_rest", "failing_few_where", "failing_where", "stopped_where", "warming_up_where"].map((name) => `headline.${name}`));
+const REASONS_WITH_TODO = new Set(["few_requests", "few_requests_rest", "failing_few_where", "failing_where", "refused_few_where", "refused_where", "stopped_where", "warming_up_where"].map((name) => `headline.${name}`));
 
 function withTodo(headline: Headline, count: number): Headline {
   const { detail } = headline;

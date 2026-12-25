@@ -1,5 +1,6 @@
 // 틀린 엔진이 시험에서 떨어지는가(7-1). 임시 폴더에 복사한 뒤 한 곳씩 일부러 틀리게 고쳐 장면을 돌린다. 저장소의 파일은 고치지 않는다.
-//   node mutants.ts   몇 분 걸린다. 하나라도 살아남으면 종료 코드 1로 끝난다.
+//   node mutants.ts       몇 분 걸린다. 하나라도 살아남으면 종료 코드 1로 끝난다.
+//   node mutants.ts 2/3   셋으로 나눈 것 가운데 둘째만 돌린다. CI가 이렇게 나눠 돌린다.
 
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const AT_ONCE = 6; // 하나가 시험 파일 둘을 함께 돌린다
+const AT_ONCE = 4;
 const LIB = "scripts/stage1/lib/";
 
 interface Mutant { name: string; file: string; from: string; to: string }
@@ -16,7 +17,7 @@ const MUTANTS: Mutant[] = [
   { name: "요청이 끊기면 회복이라고 한다", file: `${LIB}engine.ts`, from: "if (open && rule.recoveredBySuccess && !sawSuccess(context, clearSince))", to: "if (Boolean(0) && open)" },
   { name: "판단하지 못해도 괜찮다고 한다", file: `${LIB}verdict.ts`, from: 'return { verdict: entry.verdict, reason: entry.reason };', to: 'return { verdict: "clear", reason: null };' },
   { name: "못 읽는 동안을 조용했던 시간으로 센다", file: `${LIB}engine.ts`, from: "if (isBlind) {", to: "if (isBlind && !open) {" },
-  { name: "수집이 멈춰도 마지막 상태를 믿는다", file: `${LIB}world.ts`, from: "if (!world.coverage.some(isExpired)) return world;", to: "if (world.coverage.length >= 0 || isExpired) return world;" },
+  { name: "수집이 멈춰도 마지막 상태를 믿는다", file: `${LIB}world.ts`, from: "  if (!world.coverage.some(isExpired)) return topology", to: "  if (world.coverage.length >= 0 || isExpired) return topology" },
   { name: "평소를 1시간 칸으로 쌓는다", file: `${LIB}world.ts`, from: "export const USUAL_STEP_SEC = 1800;", to: "export const USUAL_STEP_SEC = 3600;" },
   { name: "배포 앞뒤를 나누지 않는다", file: "docs/stage1/rules/checks.json", from: '"windowSec": 600, "split": {"at": "deploy", "side": "after"} },\n        "requests"', to: '"windowSec": 600 },\n        "requests"' },
   { name: "꺼지기 전의 문제를 지금 일이라고 한다", file: `${LIB}engine.ts`, from: "if (!entry || now - entry.at <= PAUSED_SEC) return entry;", to: "if (!entry || now >= entry.at) return entry;" },
@@ -35,9 +36,9 @@ const MUTANTS: Mutant[] = [
   { name: "4xx가 많으면 나아졌다고 하지 않는다", file: `${LIB}engine.ts`, from: "successes >= serverErrors", to: 'successes * 2 >= sum("http.requests")' },
   { name: "끝난 에러를 다른 이름으로 새로 알린다", file: `${LIB}engine.ts`, from: "return isLeftover || ", to: "return " },
   { name: "내 인터넷이 끊긴 것을 사이트 탓으로 한다", file: `${LIB}seen.ts`, from: '"last", CONTROL_SEC) === 0', to: '"last", CONTROL_SEC) === -1' },
-  { name: "연결선의 실패를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: " || failingEdge(input, state.target, FLOW_WINDOW_SEC) !== null", to: "" },
+  { name: "연결선의 실패를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: "hasFailingCaller(input, target, FLOW_WINDOW_SEC) ? \"failed\" as const : troubleNow(input, target)", to: "troubleNow(input, target)" },
   { name: "읽지 못하게 돼도 정상화됐다고 알린다", file: `${LIB}notify.ts`, from: " || !isCalm(entry)", to: "" },
-  { name: "끈 규칙이 볼 장애를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: "others.find((state) => isFailingNow(input, state.target) ||", to: 'others.find((state) => state.verdict === "clear" && isFailingNow(input, state.target) ||' },
+  { name: "끈 규칙이 볼 장애를 첫 문장에서 뺀다", file: `${LIB}home.ts`, from: "const troubles = others.map(", to: 'const troubles = others.filter((state) => state.verdict === "clear").map(' },
   { name: "꺼지기 전의 값으로 지난밤을 되짚는다", file: `${LIB}off-gap.ts`, from: "world: fresh, rules: onlyFacts", to: "rules: onlyFacts" },
   { name: "오래 끊긴 곳을 원래 뜸한 곳으로 본다", file: `${LIB}verdict.ts`, from: "query, last - DAY, last)", to: "query, from - DAY, from)" },
   { name: "끈 규칙을 숨긴다", file: `${LIB}verdict.ts`, from: "some((rule) => isOff(input, rule))", to: "some((rule) => isOff(input, rule) && !rule)" },
@@ -60,11 +61,11 @@ const MUTANTS: Mutant[] = [
   { name: "절반 넘게 실패하던 것이 번져도 조용히 있다", file: `${LIB}engine.ts`, from: "  return measure <= 1 && measure >", to: "  return measure < 0 && measure >" },
   { name: "답한 곳이 있으면 다른 곳의 실패를 말하지 않는다", file: `${LIB}home.ts`, from: "  const others = states.filter((state) => !answered.has(state.target));", to: "  const others = answered.size ? [] : states;" },
   { name: "답한 프로젝트 안의 실패를 새로운 문제라고 한다", file: `${LIB}home.ts`, from: "    return [self, ...", to: "    return [self].concat([]) ?? [self, ..." },
-  { name: "로그인 벽이 보이는 실패를 가린다", file: `${LIB}home.ts`, from: "if (unread) return visible && isOnlyWalled(blind) ? visible : unread;", to: "if (unread) return visible && !isOnlyWalled(blind) ? visible : unread;" },
+  { name: "로그인 벽이 보이는 실패를 가린다", file: `${LIB}home.ts`, from: "if (unread) return visible && isOnlyWalled(input, blind) ? visible : unread;", to: "if (unread) return visible && !isOnlyWalled(input, blind) ? visible : unread;" },
   { name: "몇 건뿐이면 모두 4xx여도 넘긴다", file: `${LIB}seen.ts`, from: "requests >= 2 && clientErrors === requests", to: "requests >= 20 && clientErrors === requests" },
   { name: "요청이 적은 곳의 실패를 한 시간만 본다", file: `${LIB}seen.ts`, from: "  return isPlain && ratio", to: "  return !isPlain && ratio" },
   { name: "요청이 적은 곳은 끝난 실패도 이어진다고 한다", file: `${LIB}seen.ts`, from: "const MISSED_TO_END = 4;", to: "const MISSED_TO_END = 4000;" },
-  { name: "늦게 온 빈 끝부분을 0으로 센다", file: `${LIB}seen.ts`, from: "  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);\n  const sum", to: "  const end = input.now;\n  const sum" },
+  { name: "늦게 온 빈 끝부분을 0으로 센다", file: `${LIB}seen.ts`, from: "  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);\n  const sum = (metric: string) => readKnown", to: "  const end = input.now;\n  const sum = (metric: string) => readKnown" },
   { name: "평소와 전 하루를 둘 다 넘어야 끊긴 것으로 본다", file: `${LIB}verdict.ts`, from: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE;", to: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE && isUsedToBeBusy && before.sum >= 24 * 40;" },
   { name: "평소나 전 하루 가운데 하나만 넘어도 끊긴 것으로 본다", file: `${LIB}verdict.ts`, from: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE;", to: "? isUsedToBeBusy : usual.value >= EXPECTED_BEFORE_SILENCE || isUsedToBeBusy;" },
   { name: "덮던 문제가 닫힌 뒤 최근 10분만 본다", file: `${LIB}engine.ts`, from: 'import { isFailingNow } from "./seen.ts";', to: 'import { seen, standsOut, type SeenInput } from "./seen.ts";\nconst isFailingNow = (input: SeenInput, target: string): boolean => standsOut(seen(input, target, 600));' },
@@ -87,14 +88,14 @@ const MUTANTS: Mutant[] = [
   { name: "한 문제보다 앞섰으면 다른 원인보다도 앞에 선다", file: "scripts/stage1/lib/engine.ts", from: "ledOver?.includes(cover.id) === true", to: "ledOver !== undefined" },
   { name: "인터넷이 막 돌아왔는데 사이트 탓을 한다", file: "docs/stage1/rules/external.json", from: "\"min\", \"windowSec\": 120, \"on\": {\"kind\": \"client\"} },", to: "\"last\", \"windowSec\": 300, \"on\": {\"kind\": \"client\"} }," },
   { name: "되다 안 되다 하는 사이트를 정상이라고 한다", file: "scripts/stage1/lib/home.ts", from: " || probeTrouble(input, target) !== null),", to: ")," },
-  { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const blind = states.filter((state) => state.verdict === \"unavailable\");", to: "const blind = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!));" },
+  { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const blind = states.filter((state) => state.verdict === \"unavailable\" &&", to: "const blind = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!) &&" },
   { name: "답한 문제가 짚은 곳을 모두 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];", to: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];\n    if (finding.id) return finding.targets;" },
   { name: "두 배가 될 수 있는 실패율은 두 배만 본다", file: "scripts/stage1/lib/engine.ts", from: "return measure <= 1 && measure > before", to: "return before > 0.5 && measure <= 1 && measure > before" },
   { name: "인터넷이 끊긴 동안의 사이트를 이상 없음이라고 한다", file: `${LIB}home.ts`, from: '(judged.verdict === "clear" && saysUnread(calm) ?', to: '(judged.verdict === "clear" && !judged && saysUnread(calm) ?' },
   { name: "값을 읽지 못한 DB를 정상이라고 한다", file: `${LIB}home.ts`, from: "isUnsure(final) || saysUnread(summary)", to: "isUnsure(final)" },
   { name: "정상화를 기다리다 한 번 못 읽으면 알리지 않는다", file: "scripts/stage1/lib/notify.ts", from: "state[id]?.finding?.acknowledgedAt ? {", to: "state[id]?.finding?.acknowledgedAt || (state[id]?.finding?.status === \"resolved\" && state[id]?.verdict === \"unavailable\") ? {" },
-  { name: "a stream keeps the value read before the cut", file: `${LIB}home.ts`, from: "const source = found && isReadable(input,", to: "const source = found && (found.target ||" },
-  { name: "no requests is shown as 0% failed", file: `${LIB}home.ts`, from: "errorRatio: errors === null || requests === 0 ? null :", to: "errorRatio: errors === null ? null : requests === 0 ? 0 :" },
+  { name: "a stream keeps the value read before the cut", file: `${LIB}flow.ts`, from: "!place || !isReadable(input, place)", to: "!place" },
+  { name: "no requests is shown as 0% failed", file: `${LIB}flow.ts`, from: "errors !== null && requests > 0;", to: "errors !== null;" },
   { name: "a partly read hour is told as the whole hour", file: `${LIB}home.ts`, from: "  return isPart ? {", to: "  return isPart && !message.key ? {" },
   { name: "the headline hides the things to take care of behind few requests", file: `${LIB}home.ts`, from: "withTodo(quietHeadline(input, states, open, later), todo.length)", to: "withTodo(quietHeadline(input, states, open, later), 0)" },
   { name: "the headline does not say that some time was not read", file: `${LIB}home.ts`, from: "gapMessage(input) ?? partlyUnread(input) ??", to: "gapMessage(input) ?? (input.now < 0 ? partlyUnread(input) : null) ??" },
@@ -104,7 +105,7 @@ const MUTANTS: Mutant[] = [
   { name: "time the app was closed is told twice", file: `${LIB}unread.ts`, from: ".filter((one) => !isTold(one))", to: ".filter((one) => !isTold(one) || one)" },
   { name: "one missed reading is called an outage", file: `${LIB}unread.ts`, from: "export const MIN_UNREAD_SEC = 180;", to: "export const MIN_UNREAD_SEC = 60;" },
   { name: "places cut off together get a line each", file: `${LIB}unread.ts`, from: "const SAME_TIME_SEC = 120;", to: "const SAME_TIME_SEC = 0;" },
-  { name: "a rise in severity gets no line of its own", file: `${LIB}steps.ts`, from: "return isWorse ? [...steps, { at: updatedAt, severity, title }] : steps;", to: "return isWorse ? steps : steps;" },
+  { name: "a rise in severity gets no line of its own", file: `${LIB}steps.ts`, from: "if (isWorse) return [...steps, { at: updatedAt, severity, title, worst: told }];", to: "if (isWorse) return steps;" },
   { name: "every change of severity gets a line", file: `${LIB}steps.ts`, from: "steps.every((step) => SEVERITY_RANK[step.severity] < SEVERITY_RANK[severity])", to: "steps.at(-1)!.severity !== severity" },
   { name: "the first line of a problem carries its highest severity", file: `${LIB}timeline.ts`, from: "kind: \"finding.opened\", at, severity, message:", to: "kind: \"finding.opened\", at, severity: finding.peakSeverity, message:" },
   { name: "a list that was never read is called fine", file: `${LIB}monitor.ts`, from: "return [isRead ?", to: "return [isRead || set ?" },
@@ -114,11 +115,149 @@ const MUTANTS: Mutant[] = [
   { name: "an unread item gets a rule's answer", file: `${LIB}monitor.ts`, from: "if (row.capability !== \"on\" || row.reading !== \"ok\") return", to: "if (row.capability !== \"on\") return" },
   { name: "a card does not name the problem its stone shows", file: `${LIB}monitor.ts`, from: "return own.some((row) => row.verdict === \"firing\") ? own :", to: "return own.length ? own :" },
   { name: "a deploy's errors are told as a failed deploy", file: `${LIB}monitor.ts`, from: "return rule.requires.includes(item.id) && usesValueOf(input, rule, item.coverageOn);", to: "return rule.requires.includes(item.id);" },
+  { name: "one failure paints a stream", file: `${LIB}flow.ts`, from: "(errors >= FAILURES_TO_PAINT || isFiring)", to: "(errors >= 1 || isFiring)" },
+  { name: "a firing place with one failure leaves its stream unpainted", file: `${LIB}flow.ts`, from: "(errors >= FAILURES_TO_PAINT || isFiring)", to: "(errors >= FAILURES_TO_PAINT)" },
+  { name: "any firing place paints every stream", file: `${LIB}flow.ts`, from: "state.target === place && state.verdict", to: "state.verdict" },
+  { name: "a place with a failure is called fine", file: `${LIB}home.ts`, from: "if (failed > 0) return ofLastHour", to: "if (failed < 0) return ofLastHour" },
+  { name: "what was filled in later is forgotten", file: `${LIB}unread.ts`, from: "filledWith(places).length)", to: "0)" },
+  { name: "a place is called filled in before a value came", file: `${LIB}unread.ts`, from: "{ from, to }) < MIN_UNREAD_SEC;", to: "{ from, to }) < DAY;" },
+  { name: "a second try counts as a second outage", file: `${LIB}unread.ts`, from: "(one.to === null || from === one.from)", to: "one.to === null" },
+  { name: "the count of few failures looks at the wrong hours", file: `${LIB}home.ts`, from: "failingFew(input, failing.target, HOUR)", to: "failingFew(input, failing.target, 600)" },
+  { name: "an outage that was filled in loses its line", file: `${LIB}unread.ts`, from: "}), ...alone.map(", to: "}), ...alone.slice(alone.length).map(" },
+  { name: "quiet nights without a response time are never learnt", file: `${LIB}monitor.ts`, from: "base.metric === \"http.latency_ms\" ? \"http.requests\" : base.metric", to: "base.metric" },
+  { name: "nine requests are enough to call a place fine", file: "docs/stage1/rules/traffic.json", from: '{"value": "requestsLong", "gte": 10},', to: '{"value": "requestsLong", "gte": 5},' },
+  { name: "a failure needs ten requests to be told", file: "docs/stage1/rules/traffic.json", from: '{ "all": [{"value": "errorsTen", "gte": 1}, {"any": [{"value": "errorsTen", "gte": 3},', to: '{ "all": [{"value": "errorsTen", "gte": 100}, {"any": [{"value": "errorsTen", "gte": 3},' },
+  { name: "few requests hide the things to take care of", file: `${LIB}home.ts`, from: "new Set([\"few_requests\", ", to: "new Set([" },
+  { name: "a few failures hide the things to take care of", file: `${LIB}home.ts`, from: "\"failing_few_where\", \"failing_where\"", to: "\"failing_where\"" },
+  { name: "a late log is called an outage", file: `${LIB}unread.ts`, from: "last.to < now && unreadable(input, id, kind)", to: "last.to < now && (unreadable(input, id, kind) || true)" },
+  { name: "a place nothing was read from is called quiet", file: `${LIB}home.ts`, from: "if (readSec === 0) return UNREAD;", to: "if (readSec < 0) return UNREAD;" },
+  { name: "a hole in the readings hides that the app was closed", file: `${LIB}home.ts`, from: "gapMessage(input) ?? partlyUnread(input) ??", to: "partlyUnread(input) ?? gapMessage(input) ??" },
+  { name: "a check row is fine while one of its rules could not read", file: `${LIB}monitor.ts`, from: "judged.find((one) => one.verdict === \"unavailable\") ?? ", to: "" },
+  { name: "a message replaces what others found", file: `${LIB}map.ts`, from: "[...byProject, ...message.places].reduce((all,", to: "[...byProject, ...message.places].reduce((all, { kind, firstSeenAt, lastSeenAt }) => ({ ...all, [kind]: widen(undefined, firstSeenAt, lastSeenAt) }), {}) ?? [].reduce((all: GroupMemory[\"places\"]," },
+  { name: "the message that came last gives the name", file: `${LIB}map.ts`, from: "if (!before || isAfter(asOf, before.asOf)) return given;", to: "if (!before || asOf) return given;" },
+  { name: "two names of one second depend on the order", file: `${LIB}map.ts`, from: "JSON.stringify([given.label, given.region]) > JSON.stringify([before.label, before.region])", to: "JSON.stringify(given.label) !== \"\"" },
+  { name: "a late read counts as the newest", file: `${LIB}map.ts`, from: ".sort((a, b) => b - a)", to: "" },
+  { name: "the same reply twice counts as two reads", file: `${LIB}map.ts`, from: "[...new Set(times.map((one) => Date.parse(one)))]", to: "times.map((one) => Date.parse(one))" },
+  { name: "one complete list takes a place away", file: `${LIB}map.ts`, from: "one?.before && isAfter(one.before, seen.last)", to: "one && isAfter(one.newest, seen.last)" },
+  { name: "a list read in part counts as complete", file: `${LIB}map.ts`, from: "const reads = complete ?", to: "const reads = complete || !complete ?" },
+  { name: "silence takes a place away", file: `${LIB}map.ts`, from: "decidedBy === \"list\" && reads", to: "reads" },
+  { name: "not found out is called not in use", file: `${LIB}map.ts`, from: "reads.every(Boolean) ? \"absent\" : \"unknown\"", to: "reads.every(Boolean) ? \"absent\" : \"absent\"" },
+  { name: "one of two sources is enough to say not in use", file: `${LIB}map.ts`, from: "reads.every(Boolean) ? \"absent\"", to: "reads.some(Boolean) ? \"absent\"" },
+  { name: "a place that was only called is not there", file: `${LIB}map.ts`, from: "Object.values(calls[kind] ?? {})", to: "Object.values(places[kind] ? calls[kind] ?? {} : {})" },
+  { name: "a place is seen as old as its newest message", file: `${LIB}map.ts`, from: "first: earlier(before.first, first)", to: "first: later(before.first, first)" },
+  { name: "a place was last seen when it was first seen", file: `${LIB}map.ts`, from: "last: later(before.last, last)", to: "last: earlier(before.last, last)" },
+  { name: "two projects of one provider share roads", file: `${LIB}map.ts`, from: "from.groupId === to.groupId ||", to: "from.groupId !== null ||" },
+  { name: "roads go to places that are not in use", file: `${LIB}map.ts`, from: "presence !== \"absent\"", to: "presence !== null" },
+  { name: "a road to an unknown place is called seen", file: `${LIB}map.ts`, from: "isSure ? found.evidence : \"assumed\"", to: "isSure || found ? found.evidence : \"assumed\"" },
+  { name: "callers without a label are called the first kind there is", file: `${LIB}map.ts`, from: "programs.length === 1 && programs[0]!.presence", to: "programs.length > 0 && programs[0]!.presence" },
+  { name: "callers without a label are called the users", file: `${LIB}map.ts`, from: "(onlyProgram(nodes, to)?.id === from.id ?", to: "(onlyProgram(nodes, to)?.id === from.id || from.kind === CLIENT ?" },
+  { name: "a guessed caller is called seen", file: `${LIB}map.ts`, from: "evidence: \"assumed\", firstSeenAt: calls.unknown.first", to: "evidence: \"observed\", firstSeenAt: calls.unknown.first" },
+  { name: "a guessed road stays after the log answered", file: `${LIB}map.ts`, from: "&& isLogMissing ?", to: "&& (isLogMissing || read) ?" },
+  { name: "a guessed road goes to a place nobody knows about", file: `${LIB}map.ts`, from: "to.presence === \"present\" && !Object", to: "!Object" },
+  { name: "there is no guessed road while the log is missing", file: `${LIB}map.ts`, from: "isLogMissing ? { evidence: \"assumed\" } : null", to: "isLogMissing ? null : null" },
+  { name: "everything found in the first look-back is news", file: `${LIB}place-events.ts`, from: "old === \"absent\" && node", to: "old !== \"present\" && node" },
+  { name: "a place from a list says that a request came", file: `${LIB}place-events.ts`, from: "byRequest ? \"event.place.first_seen\"", to: "byRequest || node ? \"event.place.first_seen\"" },
+  { name: "nobody hears that a place is gone", file: `${LIB}place-events.ts`, from: "old === \"present\" && node.presence === \"absent\"", to: "old === \"present\" && node.presence === \"unknown\"" },
+  { name: "the app's own checks count as use", file: `${LIB}from-provider.ts`, from: "Array.from({ length: each }, () => check)", to: "Array.from({ length: 0 * each }, () => check)" },
+  { name: "the app's own checks take away more than there was", file: `${LIB}from-provider.ts`, from: "i < counts.length && counts[i]! > own.filter((one) => one.step === i).length", to: "i < counts.length" },
+  { name: "a check is taken out of every minute", file: `${LIB}from-provider.ts`, from: "(_, i) => own.filter((one) => one.step === i).length", to: "() => own.length" },
+  { name: "a daily total says midnight", file: `${LIB}from-provider.ts`, from: "if (!seen || !isDaily)", to: "if (!seen || isDaily || !isDaily)" },
+  { name: "the last ten minutes count as a whole look-back", file: `${LIB}from-provider.ts`, from: "complete && isDaily, places", to: "complete, places" },
+  { name: "the functions' time is a plain average", file: `${LIB}from-provider.ts`, from: "one.averageMs[i]! * one.requests[i]!, 0) / requests", to: "one.averageMs[i]!, 0) / timed.length" },
+  { name: "only the first function is counted", file: `${LIB}from-provider.ts`, from: "functions.reduce((total, one) => total + one[field][i]!, 0)", to: "functions.slice(0, 1).reduce((total, one) => total + one[field][i]!, 0)" },
+  { name: "a caller nobody could tell is called zero", file: `${LIB}flow.ts`, from: "if (total === null || each.reduce((sum, one) => sum + one.value, 0) < total) return null;", to: "if (total === null) return null;" },
+  { name: "two kinds of functions both say zero", file: `${LIB}flow.ts`, from: "if (!callers.includes(\"unknown\") && unlabelled > 0 && requests === 0) return null;", to: "" },
+  { name: "a guessed number is called measured", file: `${LIB}flow.ts`, from: "isGuessed: unlabelled > 0", to: "isGuessed: unlabelled < 0" },
+  { name: "a borrowed share is told", file: `${LIB}flow.ts`, from: "const hasShare = road.failures === \"counted\" &&", to: "const hasShare =" },
+  { name: "a road without its own failures is painted", file: `${LIB}flow.ts`, from: "road.failures !== \"unknown\" && errors", to: "errors" },
+  { name: "a road without its own time shows a time", file: `${LIB}flow.ts`, from: "road.hasTime && requests > 0", to: "requests > 0" },
+  { name: "a time from before is shown without requests", file: `${LIB}flow.ts`, from: "road.hasTime && requests > 0", to: "road.hasTime" },
+  { name: "a road says five minutes whatever it read", file: `${LIB}flow.ts`, from: "    windowSec, failing, slow: time.slow,", to: "    windowSec: FLOW_WINDOW_SEC, failing, slow: time.slow," },
+  { name: "every road shows the time of all callers", file: `${LIB}flow.ts`, from: "if (!parts.length) return", to: "if (parts) return" },
+  { name: "callers' times are not weighted", file: `${LIB}flow.ts`, from: "sum + one.ms * one.requests, 0) / all", to: "sum + one.ms, 0) / parts.length" },
+  { name: "a timeout is called slow", file: `${LIB}flow.ts`, from: "failing, slow: time.slow,", to: "failing, slow: time.slow || Boolean(timeouts)," },
+  { name: "the share of timeouts is not told", file: `${LIB}flow.ts`, from: "...(timeouts === null ? {} :", to: "...(timeouts !== null ? {} :" },
+  { name: "realtime shows its openings as requests", file: `${LIB}flow.ts`, from: "  if (road.lasting) return { ...none, windowSec, failing, basis: \"measured\" };\n", to: "" },
+  { name: "failures of a few callers are lost among the others", file: `${LIB}seen.ts`, from: "callerGroups(nodes, to).some(", to: "callerGroups(nodes, to).slice(9).some(" },
+  { name: "refused is called failed", file: `${LIB}seen.ts`, from: "badClient(one) ? \"refused\"", to: "badClient(one) ? \"failed\"" },
+  { name: "refusals are told before failures", file: `${LIB}seen.ts`, from: "found.includes(\"failed\") ? \"failed\" : found.includes(\"refused\") ? \"refused\"", to: "found.includes(\"refused\") ? \"refused\" : found.includes(\"failed\") ? \"failed\"" },
+  { name: "an unknown place is fine", file: `${LIB}verdict.ts`, from: "  if (isUnknownPlace(input, target)) return", to: "  if (isUnknownPlace(input, target) && !kind) return" },
+  { name: "an unknown place looks like any other", file: `${LIB}home.ts`, from: "if (node.presence === \"unknown\") return PLACE_UNKNOWN;", to: "" },
+  { name: "an unknown place is counted in its project", file: `${LIB}home.ts`, from: "!isUnknownPlace(input, part.target));", to: "part.target);" },
+  { name: "the headline is calm beside an unknown place", file: `${LIB}home.ts`, from: "if (unknownPlaces) return", to: "if (unknownPlaces < 0) return" },
+  { name: "a new place never says when its first request came", file: `${LIB}home.ts`, from: "const first = judged.verdict === \"clear\" ? null :", to: "const first = judged ? null :" },
+  { name: "a place that may not exist gets the requests without a label", file: `${LIB}map.ts`, from: "programs[0]!.presence === \"present\" ?", to: "programs[0]!.presence !== \"absent\" ?" },
+  { name: "not in use is believed for ever", file: `${LIB}world.ts`, from: "isMapOld(world.memory, now) ?", to: "!world.memory ?" },
+  { name: "a place from a deployment is forgotten after two days", file: `${LIB}map.ts`, from: "absentForSec !== null && collectors.some(", to: "collectors.some(" },
+  { name: "another project's visitors are shown at this site", file: `${LIB}flow.ts`, from: "node.kind === \"vercel.functions\" && node.groupId === endsOf(input, edge).to.groupId", to: "node.kind === \"vercel.functions\" && node.presence === \"present\"" },
+  { name: "the same requests are shown on two roads", file: `${LIB}flow.ts`, from: "  if (hasTwin(nodes, from, to)) return null;\n", to: "" },
+  { name: "one of two possible senders is called seen", file: `${LIB}map.ts`, from: "hasTwin(nodes, from, to) ? \"assumed\" : \"observed\"", to: "hasTwin(nodes, from, to) ? \"observed\" : \"observed\"" },
+  { name: "a log a little behind is called missing", file: `${LIB}map.ts`, from: "const LOG_LATE_MS = 3600 * 1000;", to: "const LOG_LATE_MS = 0;" },
+  { name: "a check just before the next minute makes login used", file: `${LIB}from-provider.ts`, from: "const CLOCK_SLACK_SEC = 60;", to: "const CLOCK_SLACK_SEC = 0;" },
+  { name: "the card does not say that direct connections are not seen", file: `${LIB}card.ts`, from: "...(DIRECT.includes(node.kind) ? [{ key: \"note.direct_database\" }] : [])", to: "" },
+  { name: "a failed check of the app is a user's failure", file: `${LIB}from-provider.ts`, from: "without(counts.serverErrors, \"failed\")", to: "counts.serverErrors" },
+  { name: "a failure is taken without knowing whose it was", file: `${LIB}from-provider.ts`, from: "own.filter((one) => one.answer === answer)", to: "own.filter((one) => one.answer === answer || one.answer === \"none\")" },
+  { name: "refused openings of realtime are left out", file: `${LIB}from-provider.ts`, from: "      series(\"http.client_errors\", target,", to: "      series(\"http.client_errors\", kind === \"supabase.realtime\" ? group.id : target," },
+  { name: "whoever realtime turned away counts as an opening", file: `${LIB}card.ts`, from: "requests - serverErrors - clientErrors", to: "requests - serverErrors + 0 * clientErrors" },
+  { name: "storage is fine while its log can't be read", file: "docs/stage1/registry/items.json", from: "\"mainFor\": [\"supabase.data_api\", \"supabase.storage\", \"supabase.realtime\"]", to: "\"mainFor\": [\"supabase.data_api\"]" },
+  { name: "Flutter is nobody", file: "docs/stage1/collectors/supabase-logs.json", from: "'%supabase-flutter/%', 'phone'", to: "'%nobody/%', 'phone'" },
+  { name: "there are more failures than requests", file: `${LIB}from-provider.ts`, from: "\"failed\"), requests);", to: "\"failed\"), counts.requests);" },
+  { name: "a minute with only the app's check has a time", file: `${LIB}from-provider.ts`, from: "requests: one.requests[step]! })));", to: "requests: row.requests })));" },
+  { name: "requests over the limit are not counted", file: `${LIB}from-provider.ts`, from: "LIMITED_PLACES.includes(kind) ?", to: "LIMITED_PLACES.includes(kind) && !kind ?" },
+  { name: "an old part that comes late is news", file: `${LIB}place-events.ts`, from: "if (isFromBefore(before.memory, node, at)) return [];", to: "" },
+  { name: "a line the log wrote a little late is no news", file: `${LIB}place-events.ts`, from: "const LOG_LAG_MS = 600 * 1000;", to: "const LOG_LAG_MS = -600 * 1000;" },
+  { name: "a group stays fine while something is open in it", file: `${LIB}home.ts`, from: "if (!worst) return isCalmText", to: "if (worst || !worst) return isCalmText" },
+  { name: "a group says what is inside before its own", file: `${LIB}home.ts`, from: "? 2 : Number(inside.includes", to: "? 0 : Number(inside.includes" },
+  { name: "a group says a problem that only touches it", file: `${LIB}home.ts`, from: "2 : Number(inside.includes(targetOf(finding)))", to: "2 : 0" },
+  { name: "a group says the least serious thing", file: `${LIB}home.ts`, from: "SEVERITY_RANK[levelOf(b)] - SEVERITY_RANK[levelOf(a)] || closeness", to: "closeness" },
+  { name: "a group says what the user put away", file: `${LIB}home.ts`, from: "one.status === \"open\" && one.foldedAt === null && one.targets.some((target) => target === group.id", to: "one.status === \"open\" && one.targets.some((target) => target === group.id" },
+  { name: "a group hides that it cannot be read behind something to take care of", file: `${LIB}home.ts`, from: "if (health === \"info\" && !isCalmText && saysUnread(group.summary)) return group;", to: "" },
+  { name: "refused requests are called no problem", file: `${LIB}home.ts`, from: "if (clientErrors > 0) return", to: "if (clientErrors < 0) return" },
+  { name: "a number that is only evidence keeps a rule learning", file: `${LIB}conditions.ts`, from: "learning ||= usual === \"learning\" && judged.has(name);", to: "learning ||= usual === \"learning\";" },
+  { name: "a finished problem keeps what it said last", file: `${LIB}steps.ts`, from: "finding.status === \"resolved\" && worst ?", to: "finding.status !== finding.status && worst ?" },
+  { name: "an open problem shows its old peak", file: `${LIB}steps.ts`, from: "finding.status === \"resolved\" && worst ?", to: "worst ?" },
+  { name: "a finished problem keeps the severity it ended with", file: `${LIB}steps.ts`, from: "severity: finding.peakSeverity, ...worst", to: "...worst" },
+  { name: "the last moment counts as the worst", file: `${LIB}steps.ts`, from: "sizeOf(told) >= sizeOf(last.worst))", to: "true)" },
+  { name: "less free memory counts as better", file: `${LIB}steps.ts`, from: "BETTER_WHEN_HIGH.includes(first.label.key) || ", to: "" },
+  { name: "fewer requests than usual count as better", file: `${LIB}steps.ts`, from: "before !== undefined && now < before", to: "before !== undefined && now < 0" },
+  { name: "a new title keeps the numbers of the old one", file: `${LIB}steps.ts`, from: "last.worst.title.key !== title.key || ", to: "" },
+  { name: "the first moment is not remembered as the worst", file: `${LIB}steps.ts`, from: "title, worst: told }];\n  // Only", to: "title, worst: { title, evidence: [] } }];\n  // Only" },
+  { name: "failed sign-ins are called no problem", file: `${LIB}home.ts`, from: "if (failedSignIns > 0)", to: "if (failedSignIns < 0)" },
+  { name: "a group is fine while a place in it has too few requests", file: `${LIB}home.ts`, from: "    ?? parts.find((part) => part.verdict === \"insufficient\") ?? parts", to: "    ?? parts" },
+  { name: "a card times answers that never were", file: `${LIB}trend.ts`, from: "requests === 0 ? null : read(\"avg\"", to: "requests === -1 ? null : read(\"avg\"" },
+  { name: "three failures in three hours are too few to judge", file: "docs/stage1/rules/traffic.json", from: ", {\"value\": \"errorsLong\", \"gte\": 3}]}] }", to: "]}] }" },
+  { name: "a road is slow because of another caller", file: `${LIB}flow.ts`, from: "isStillSlow(ms, { caller })", to: "isStillSlow(whole)" },
+  { name: "a road is slow without a problem that says so", file: `${LIB}flow.ts`, from: "if (!rule || !kind || !isTold) return false;", to: "if (!rule || !kind) return false;" },
+  { name: "a road stays slow after its answers are fast again", file: `${LIB}flow.ts`, from: "{ ...def, windowSec, dims:", to: "{ ...def, dims:" },
+  { name: "a road is slow only by the limits that open the problem", file: `${LIB}flow.ts`, from: "rule.holdWhen ? [rule.holdWhen] : []", to: "rule.levels.map((level) => level.when)" },
+  { name: "a slow problem on another place makes a road slow", file: `${LIB}flow.ts`, from: "states.some((state) => state.target === target && state.findingIds", to: "states.some((state) => state.findingIds" },
+  { name: "a slow problem about another place makes a road slow", file: `${LIB}flow.ts`, from: "state.findingIds.includes(`${SLOW_RULE}|${target}`)", to: "state.findingIds.some((id) => id.startsWith(`${SLOW_RULE}|`))" },
+  { name: "a road is slow by the usual limits while the usual is learned", file: `${LIB}flow.ts`, from: "const limits = learning ? (rule.learningLevels ?? []).map((level) => level.when) : rule", to: "const limits = rule" },
+  { name: "a road without requests is painted for an incident", file: `${LIB}flow.ts`, from: "looksBad(requests, errors) && (errors >= FAILURES_TO_PAINT || isFiring)", to: "(isFiring || (looksBad(requests, errors) && errors >= FAILURES_TO_PAINT))" },
+  { name: "a place with too few requests is called fine", file: `${LIB}engine.ts`, from: "if (open && rule.holdWhen && rule.recoveredBySuccess) return result", to: "if (rule.holdWhen && rule.recoveredBySuccess) return result" },
+  { name: "older failures of a quiet place are not counted", file: `${LIB}home.ts`, from: "failingFew(input, unsure.target, LONG_SEC)", to: "failingFew(input, unsure.target, HOUR)" },
+  { name: "refused requests of a quiet place are not counted", file: `${LIB}home.ts`, from: "if (failed === 0 && refused === 0) return", to: "if (failed === 0) return" },
+  { name: "a group that cannot be judged looks fine beside something to take care of", file: `${LIB}home.ts`, from: "health === \"info\" && group.verdict === \"unavailable\" ? \"unknown\" : health", to: "health" },
+  { name: "refused requests of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (clientErrors > 0) return ofLastHour(input, target, {", to: "if (clientErrors > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "failed sign-ins of a partly read hour are told as the whole hour", file: `${LIB}home.ts`, from: "if (failedSignIns > 0) return ofLastHour(input, target, {", to: "if (failedSignIns > 0) return ((_: HomeInput, __: string, one: Message) => one)(input, target, {" },
+  { name: "outages are remembered for ever", file: `${LIB}unread.ts`, from: "(one.to ?? input.now) > input.now - DAY && !open", to: "!open" },
+  { name: "time the app was closed is told as filled in", file: `${LIB}unread.ts`, from: "onMap.has(one.target) && !isTold(one) && !found", to: "onMap.has(one.target) && !found" },
+  { name: "a share in the title does not say how bad it was", file: `${LIB}steps.ts`, from: "one.type === \"times\" || one.type === \"percent\"", to: "one.type === \"times\"" },
+  { name: "a check row says the surest answer", file: `${LIB}monitor.ts`, from: "[\"unavailable\", \"learning\", \"insufficient\", \"clear\", \"not_applicable\"]", to: "[\"unavailable\", \"not_applicable\", \"clear\", \"insufficient\", \"learning\"]" },
+  { name: "a number that is only evidence says why a rule does not know", file: `${LIB}conditions.ts`, from: "\"metric\" in def && judged.has(name) ? [def]", to: "\"metric\" in def ? [def]" },
 ];
 
+/** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "scenes.test.ts", "scenes-review.test.ts"], { cwd: join(folder, "scripts/stage1"), stdio: "ignore" });
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts"],
+      { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
+    let line = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const lines = (line + text).split("\n");
+      line = lines.pop()!;
+      if (lines.some((one) => /^\s*not ok /.test(one))) child.kill();
+    });
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
@@ -140,7 +279,15 @@ async function isCaught(mutant: Mutant | null): Promise<boolean> {
   }
 }
 
-const jobs: (Mutant | null)[] = [null, ...MUTANTS];
+/** "2/3": every third one, from the second on. All parts together are all of them. */
+function partOf(all: Mutant[], given = "1/1"): Mutant[] {
+  const [part = 0, parts = 0] = (/^(\d+)\/(\d+)$/.exec(given)?.slice(1) ?? []).map(Number);
+  if (part < 1 || part > parts) throw new Error(`몇 번째인지 1/3처럼 적는다: ${given}`);
+  return all.filter((_, i) => i % parts === part - 1);
+}
+
+const mutants = partOf(MUTANTS, process.argv[2]);
+const jobs: (Mutant | null)[] = [null, ...mutants];
 const results = new Map<Mutant | null, boolean>();
 async function worker(): Promise<void> {
   for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) results.set(job, await isCaught(job));
@@ -149,7 +296,7 @@ await Promise.all(Array.from({ length: AT_ONCE }, worker));
 
 // 고치지 않은 복사본이 떨어지면 복사가 잘못된 것이라 나머지 결과를 믿을 수 없다.
 if (results.get(null)) throw new Error("고치지 않은 엔진이 장면에서 떨어졌다");
-const survivors = MUTANTS.filter((mutant) => !results.get(mutant));
-for (const mutant of MUTANTS) console.log(`${results.get(mutant) ? "✓ 떨어짐" : "✗ 살아남음"}  ${mutant.name}`);
-console.log(`\n${MUTANTS.length}개 가운데 ${MUTANTS.length - survivors.length}개가 떨어졌다`);
+const survivors = mutants.filter((mutant) => !results.get(mutant));
+for (const mutant of mutants) console.log(`${results.get(mutant) ? "✓ 떨어짐" : "✗ 살아남음"}  ${mutant.name}`);
+console.log(`\n${mutants.length}개 가운데 ${mutants.length - survivors.length}개가 떨어졌다`);
 process.exitCode = survivors.length ? 1 : 0;

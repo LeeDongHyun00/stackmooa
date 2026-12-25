@@ -102,6 +102,7 @@ impl Pressed {
             facts: detail.facts,
             lists: detail.lists,
             coverage: detail.coverage,
+            notes: detail.notes,
             console_url: detail.console_url,
         })
     }
