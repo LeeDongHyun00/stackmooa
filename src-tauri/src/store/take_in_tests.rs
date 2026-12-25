@@ -243,7 +243,7 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
         json!({ "type": "fact", "fact": "supabase.plam", "target": "supabase@r2", "value": 1, "at": iso(NOON).unwrap() }),
         json!({ "type": "coverage", "itemId": "SB-4", "target": TARGET, "capability": "on", "reading": "ok", "reason": null,
             "lastSuccessAt": iso(NOON).unwrap(), "lastAttemptAt": iso(NOON).unwrap(), "staleAfter": null }),
-        coverage("ok", NOON, NOON + 3 * DAY + 1),
+        coverage("ok", NOON, NOON + 3 * DAY + 10 * MINUTE + 1),
         coverage("unavailable", NOON, NOON + 400 * DAY),
     ];
     for item in bad {
@@ -251,6 +251,9 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
         assert!(matches!(result, Err(TakeInError::Invalid(_))), "{item}: {result:?}");
         assert!(contents(&store).is_empty());
     }
+    // A clock that was set back a little between the reading and this doesn't cost the batch.
+    let other = TempDir::new();
+    new_store(&other).take_in(batch(NOON, json!([coverage("ok", NOON, NOON + 3 * DAY + 10 * MINUTE)])), NOON).unwrap();
     let mut infinite = batch(NOON, json!([good]));
     if let crate::contracts::ingest::IngestItem::Metric(series) = &mut infinite.batch.items[0] {
         series.values[0] = Some(f64::INFINITY);

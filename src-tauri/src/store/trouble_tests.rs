@@ -67,12 +67,48 @@ fn minutes_that_could_not_be_written_are_not_time_switched_off() {
     assert!(store.alive(NOON + 22 * MINUTE).is_err());
     sql(&store, "DROP TRIGGER trouble;");
     store.alive(NOON + 40 * MINUTE).unwrap();
-    // One minute was lost with the sleep. What can't be known is told as off, never as on.
-    let gap = (NOON + 21 * MINUTE, NOON + 40 * MINUTE);
+    let gap = (NOON + 22 * MINUTE, NOON + 40 * MINUTE);
     assert_eq!(off(&store, 0, i64::MAX, NOON + 40 * MINUTE), [gap]);
     drop(store);
     let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
     assert_eq!(off(&store, 0, i64::MAX, NOON + 41 * MINUTE), [gap], "the same after the next start");
+}
+
+/// Hours without writing, with sleeps and a clock that jumps in between: the store knows all of it and may forget nothing.
+#[test]
+fn what_was_on_between_two_pauses_is_kept_until_it_can_be_written() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let at = |minute: i64| NOON + minute * MINUTE;
+    store.alive(at(0)).unwrap();
+    sql(&store, "CREATE TRIGGER trouble BEFORE INSERT ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    sql(&store, "CREATE TRIGGER more BEFORE UPDATE ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    for minute in (1..=300).chain(310..=320).chain(400..=410) {
+        assert!(store.alive(at(minute)).is_err());
+    }
+    let gaps = [(at(300), at(310)), (at(320), at(400))];
+    assert_eq!(off(&store, 0, i64::MAX, at(411)), gaps, "while it still fails");
+    // The first stretch can be written, the next one not: nothing may be there twice afterwards.
+    sql(&store, "DROP TRIGGER more;");
+    assert!(store.alive(at(411)).is_err());
+    assert_eq!(off(&store, 0, i64::MAX, at(411)), gaps);
+    sql(&store, "DROP TRIGGER trouble;");
+    store.alive(at(412)).unwrap();
+    store.alive(at(413)).unwrap();
+    assert_eq!(count(&store, "monitor_run"), 3);
+    drop(store);
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    assert_eq!(off(&store, 0, i64::MAX, at(414)), gaps, "after the next start");
+    // The clock was ahead and is set back while nothing can be written: the later clock counts, as always.
+    sql(&store, "CREATE TRIGGER trouble BEFORE INSERT ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    for minute in [500, 501, 430, 431] {
+        assert!(store.alive(at(minute)).is_err());
+    }
+    let expected = [gaps[0], gaps[1], (at(413), at(430))];
+    assert_eq!(off(&store, 0, i64::MAX, at(432)), expected);
+    sql(&store, "DROP TRIGGER trouble;");
+    store.alive(at(432)).unwrap();
+    assert_eq!(off(&store, 0, i64::MAX, at(432)), expected);
 }
 
 #[test]
@@ -1034,26 +1070,63 @@ fn leftovers_without_a_byte_are_nothing_lost() {
     assert_eq!((store.secret_refs().unwrap(), store.started_over().unwrap()), (SecretRefs::Known(vec![]), None));
 }
 
-/// Whatever is wrong with the head of the file: if it can't be opened, it is told as broken and can be started over.
+/// Whatever bit is wrong in the head of the file: either the app goes on with it and can write, or it is called broken and can be started over.
 #[test]
 fn a_file_whose_first_page_is_damaged_can_always_be_started_over() {
+    const THREADS: usize = 4;
+    const HEAD: usize = 112;
     let source = TempDir::new();
     let sound = bytes(&filled(&source));
-    for index in 0..112 {
+    let sound = &sound;
+    let try_bit = |byte: usize, bit: usize| {
+        let place = format!("byte {byte}, bit {bit}");
         let dir = TempDir::new();
         let path = dir.path().join("stackmooa.db");
         let mut damaged = sound.clone();
-        damaged[index] = 0xFF - damaged[index];
+        damaged[byte] ^= 1 << bit;
         fs::write(&path, damaged).unwrap();
+        let works = |store: &Store| {
+            store.save_setting("late", &true).unwrap_or_else(|error| panic!("{place}: {error:?}"));
+            store.alive(NOON).unwrap_or_else(|error| panic!("{place}: {error:?}"));
+        };
         match Store::open(&path) {
-            Ok(_) | Err(StoreError::Newer { .. }) => {}
-            Err(StoreError::Corrupt(_)) => {
-                let result = Store::start_over(&Waiting::default(), &path, NOON);
-                assert!(result.is_ok(), "byte {index}: {:?}", result.err());
+            Ok(store) => {
+                works(&store);
+                drop(store);
+                Store::open(&path).unwrap_or_else(|error| panic!("{place}, the next start: {error:?}"));
             }
-            Err(error) => panic!("byte {index}: {error:?}"),
+            Err(StoreError::Newer { .. }) => {}
+            Err(StoreError::Corrupt(_)) => {
+                let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap_or_else(|error| panic!("{place}: {error:?}"));
+                works(&store);
+                assert!(dir.path().join(report.aside).exists(), "{place}");
+            }
+            Err(error) => panic!("{place}: {error:?}"),
         }
-    }
+    };
+    std::thread::scope(|scope| {
+        for thread in 0..THREADS {
+            scope.spawn(move || (thread..HEAD * 8).step_by(THREADS).for_each(|index| try_bit(index / 8, index % 8)));
+        }
+    });
+}
+
+/// Somebody made the file read-only. That is no damage, and nobody has to start over for it.
+#[test]
+fn a_file_that_may_not_be_written_is_not_called_broken() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let set = |is_readonly| {
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(is_readonly);
+        fs::set_permissions(&path, permissions).unwrap();
+    };
+    set(true);
+    let opened = Store::open(&path);
+    assert!(!matches!(opened, Err(StoreError::Corrupt(_))), "{opened:?}");
+    drop(opened);
+    assert!(matches!(Store::start_over(&Waiting::default(), &path, NOON), Err(StartOverError::NotBroken)));
+    set(false);
 }
 
 /// Otherwise a cleaning could remove tokens that are still needed.

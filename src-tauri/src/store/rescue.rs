@@ -17,7 +17,7 @@ use super::copy::copy_table;
 use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
 use super::take_in::{Incoming, TakeInError};
-use super::{Store, StoreError, is_empty, keep_wal, latest_version, locked, migrations, tell_damaged};
+use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, tell_damaged};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
 const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
@@ -289,6 +289,17 @@ pub(super) fn put_leftovers_aside(path: &Path, now: i64) -> Result<bool, StoreEr
     finish(path)
 }
 
+/// What `Store::open` refuses although every page is sound. Whether SQLite would write shows only on a connection that may; nothing is written.
+fn has_sound_head(path: &Path) -> Result<bool, StoreError> {
+    let connection = Connection::open(path)?;
+    keep_wal(&connection, true)?;
+    connection.query_row("PRAGMA user_version", [], |_| Ok(()))?;
+    match check_head(&connection, path) {
+        Err(StoreError::Corrupt(_)) => Ok(false),
+        result => result.map(|()| true),
+    }
+}
+
 /// Opened for reading only, so that nothing is written into the broken file or its `-wal`. The `-shm` holds no data, only an index that SQLite renews.
 pub(super) fn open_broken(path: &Path) -> Result<Source, StartOverError> {
     if is_empty(path)? {
@@ -307,7 +318,13 @@ pub(super) fn open_broken(path: &Path) -> Result<Source, StartOverError> {
         return Err(StartOverError::Newer);
     }
     match source.connection.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0)).map_err(|error| tell_damaged(error.into(), path)) {
-        Ok(result) if result == "ok" => Err(StartOverError::NotBroken),
+        Ok(result) if result == "ok" => {
+            if has_sound_head(path)? {
+                Err(StartOverError::NotBroken)
+            } else {
+                Ok(source)
+            }
+        }
         Ok(_) | Err(StoreError::Corrupt(_)) => Ok(source),
         // Not being able to read it now, for example because it is locked, doesn't make it broken.
         Err(error) => Err(error.into()),

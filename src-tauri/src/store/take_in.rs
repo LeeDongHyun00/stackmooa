@@ -16,7 +16,7 @@ use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestIt
 
 /// The lengths of a cell the table knows, in seconds.
 const STEPS: [u32; 5] = [60, 300, 1800, 3600, 86400];
-/// The clock of a provider may run ahead by this much.
+/// The clock of a provider may run ahead by this much, and ours may be set back by it.
 const AHEAD: i64 = 10 * MINUTE;
 /// The longest a reading may count without a new one: three times the longest pause between two regular runs, which is a day.
 const LONGEST_READING: i64 = 3 * DAY;
@@ -117,7 +117,7 @@ fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
             IngestItem::Coverage(CoverageUpdate { capability: Capability::On, reading: Some(Reading::Ok), stale_after: None, .. }) => {
                 return Err(TakeInError::Invalid("a reading that never runs out"));
             }
-            IngestItem::Coverage(CoverageUpdate { stale_after: Some(end), .. }) if time_of(end)? > now.saturating_add(LONGEST_READING) => {
+            IngestItem::Coverage(CoverageUpdate { stale_after: Some(end), .. }) if time_of(end)? > now.saturating_add(LONGEST_READING + AHEAD) => {
                 return Err(TakeInError::Invalid("a reading that runs out too late"));
             }
             _ => {}

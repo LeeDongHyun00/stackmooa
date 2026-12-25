@@ -14,7 +14,8 @@ pub struct Snapshot<'a> {
     disk: &'a Connection,
     /// Set while the disk is full: the small tables as they would be, and the points the disk doesn't have.
     memory: Option<&'a Connection>,
-    pub(super) awake: Option<Awake>,
+    /// What the app knows of the time it was on, oldest first. Not all of it may be written.
+    pub(super) awake: Vec<Awake>,
 }
 
 /// The latest value of a fact. A `value` of None is "known to be nothing".
@@ -54,7 +55,7 @@ impl Store {
         let mut reader = locked(&self.reader);
         let held = locked(&self.held);
         let disk = reader.transaction()?;
-        let awake = *locked(&self.awake);
+        let awake = locked(&self.awake).clone();
         if let Some(held) = &*held {
             return questions(&Snapshot { disk: &disk, memory: Some(held.memory()), awake });
         }

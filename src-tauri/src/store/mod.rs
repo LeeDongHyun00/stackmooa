@@ -143,8 +143,8 @@ pub struct Store {
     writing: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
-    /// 앱이 켜져 있던 동안. 적지 못한 때도 안다.
-    awake: Mutex<Option<awake::Awake>>,
+    /// 앱이 켜져 있던 동안들. 적지 못한 것은 적을 수 있을 때까지 들고 있다.
+    awake: Mutex<Vec<awake::Awake>>,
     /// 버렸지만 아직 아무에게도 알리지 않은 것.
     given_up: Mutex<Vec<GivenUp>>,
     connection: Mutex<Connection>,
@@ -279,6 +279,7 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
         return Err(StoreError::Newer { found, known });
     }
     check(&connection)?;
+    check_head(&connection, path)?;
     keep_wal(&connection, false)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     if found > 0 && found < known {
@@ -319,6 +320,22 @@ fn latest_version(migrations: &Migrations<'_>) -> Result<usize, StoreError> {
         SchemaVersion::Inside(version) | SchemaVersion::Outside(version) => Ok(version.get()),
         SchemaVersion::NoneSet => Ok(0),
     }
+}
+
+/// 첫 쪽의 머리가 깨졌는데 `quick_check`가 알아채지 못하는 두 가지. 그대로 두면 쓰지도 열지도 못하면서 깨지지 않았다고 한다.
+///
+/// 읽기 전용이 아닌 연결로 한 번 읽은 다음에 부른다.
+fn check_head(connection: &Connection, path: &Path) -> Result<(), StoreError> {
+    // 쓰는 방식의 판이 모르는 것이면 SQLite는 말없이 읽기만 한다. 사용자가 읽기 전용으로 만든 파일은 깨진 것이 아니다.
+    if connection.is_readonly("main")? && fs::OpenOptions::new().write(true).open(path).is_ok() {
+        return Err(StoreError::Corrupt("the head says that nobody can write to the file".to_owned()));
+    }
+    // 이 앱은 표와 판을 한 번에 적는다. 표가 있는데 판이 0이면 판이 깨진 것이다.
+    const TABLES_WITHOUT_VERSION: &str = "SELECT (SELECT user_version FROM pragma_user_version) = 0 AND EXISTS (SELECT 1 FROM sqlite_schema)";
+    if connection.query_row(TABLES_WITHOUT_VERSION, [], |row| row.get(0))? {
+        return Err(StoreError::Corrupt("the version of the tables is missing".to_owned()));
+    }
+    Ok(())
 }
 
 /// 깨진 파일에 덮어쓰지 않도록 쓰기 전에 본다.
