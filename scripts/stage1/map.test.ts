@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Message } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { Caller, FlowEdge, IngestItem, MetricSeries, NodeKind, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
 import type { EdgeFlow, TargetState } from "../../docs/stage1/contracts/screen.ts";
 import { baseline, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
+import { cardNotes } from "./lib/card.ts";
 import { flowOf } from "./lib/flow.ts";
 import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow, type HealthCheck } from "./lib/from-provider.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
@@ -182,6 +182,23 @@ test("users are browsers and phones, server-made pages are the functions", () =>
   assert.deepEqual([road(map, FUNCTIONS, API), road(map, CLIENT, AUTH), road(map, CLIENT, STORAGE)], [undefined, undefined, undefined]);
 });
 
+/** Asks the query itself, line by line, in its order. */
+function callerOf(info: string, agent = ""): string {
+  const { request } = design.collectors.find((one) => one.id === "supabase.logs.edge")!;
+  const lines = request.kind === "logs" ? [...request.sql.matchAll(/headers\.(x_client_info|user_agent)'\] like '(%?)([^%']+)%', '([a-z_]+)'/g)] : [];
+  return lines.find(([, header, anywhere, label]) => { const text = header === "user_agent" ? agent : info; return anywhere ? text.includes(label!) : text.startsWith(label!); })?.[4] ?? "unknown";
+}
+
+test("the libraries for phones are known by their labels", () => {
+  const phones = [
+    "supabase-flutter/3.0.0; platform=Android; platform-version=15; runtime=dart; framework=flutter; framework-version=3.35", "supabase-flutter/1.10.0", "supabase-dart/2.0.0; platform=iOS; runtime=dart",
+    "supabase-kt/3.0.0; platform=Android; platform-version=15; runtime=kotlin", "supabase-kt/2.0.0", "supabase-swift/2.0.0; platform=iOS; runtime=swift", "supabase-js-react-native/2.0.0",
+  ];
+  assert.deepEqual(phones.map((info) => callerOf(info)), phones.map(() => "phone"));
+  assert.equal(callerOf("supabase-flutter/3.0.0; platform=browser; runtime=dart; framework=flutter", "Mozilla/5.0"), "browser", "Flutter in a browser");
+  assert.equal(callerOf("supabase-py/2.0.0"), "unknown", "a label nobody knows is not guessed");
+});
+
 const nameless: [Caller, NodeKind][] = [["unknown", "supabase.data_api"]];
 
 test("a caller without a label is guessed only from the kinds of functions there are", () => {
@@ -191,6 +208,32 @@ test("a caller without a label is guessed only from the kinds of functions there
   assert.deepEqual(guesses(true, true), ["assumed", "assumed"]);
   assert.deepEqual(guesses(false, false), [undefined, undefined]);
   assert.equal(road(mapFrom(readAll(false, false, nameless)), CLIENT, API), undefined, "nor is it called the users");
+});
+
+test("realtime that turns everybody away is not fine and was not opened", () => {
+  const at60 = (clientErrors: number) => {
+    const world = withCalls(false, false, everyMinute({ place: "supabase.realtime", caller: "browser", requests: 4, clientErrors }));
+    const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: expireCoverage(world, T + 3600), now: T + 3600 };
+    const place = statesOf(input, [], {}).find((state) => state.target === REALTIME)!;
+    return { place, opened: cardNotes(input, REALTIME).find((note) => note.key === "note.realtime_openings")?.params?.["count"]?.value };
+  };
+  const refused = at60(4);
+  assert.deepEqual([refused.place.health, refused.place.verdict, refused.opened], ["unknown", "unavailable", undefined]);
+  assert.deepEqual(refused.place.summary, { key: "summary.refused", params: { count: { type: "count", value: 240 }, refused: { type: "count", value: 240 } } });
+  assert.equal(at60(1).opened, 180, "only what was let in was opened");
+});
+
+test("storage and realtime can't be checked when their log can't be read, whatever the status of the project says", () => {
+  const world = withCalls(false, false, everyMinute({ place: "supabase.storage", caller: "browser", requests: 4 }, { place: "supabase.realtime", caller: "browser", requests: 1 }));
+  const answering = Object.fromEntries([STORAGE, REALTIME].map((id) => [`sb-1.service-down|${id}`, { verdict: "clear" as const, reason: null, at: T + 3600, measure: null, pending: {}, clearSince: null, finding: null }]));
+  const states = (isRead: boolean) => {
+    const coverage = world.coverage.map((row) => (row.itemId === "SB-4" && !isRead ? { ...row, capability: "needs_setup" as const, reading: null, reason: "missing_permission" as const } : row));
+    const read = { ...world, coverage };
+    return statesOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: expireCoverage(read, T + 3600), now: T + 3600 }, [], answering)
+      .filter((state) => state.target === STORAGE || state.target === REALTIME).map((state) => [state.health, state.reason, state.summary.key]);
+  };
+  assert.deepEqual(states(false), [["unknown", "missing_permission", "summary.unavailable"], ["unknown", "missing_permission", "summary.unavailable"]]);
+  assert.ok(states(true).every(([health]) => health === "ok"));
 });
 
 const SPAN = { from: T, stepSec: 60, steps: 60 };
@@ -528,6 +571,24 @@ test("a check that failed does not look like a user whose request failed", () =>
   assert.deepEqual(of([{ ...row, requests: 1, serverErrors: 1, p95Ms: 900 }], [check(T + 30)]), [0, 0, 0, undefined], "never more failures than requests, and no time of a check");
 });
 
+test("a failure stays with the users unless the request it belongs to was the app's own", () => {
+  const of = (rows: GatewayRow[], healthChecks: HealthCheck[]) => {
+    const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows, healthChecks, complete: true });
+    return ["http.requests", "http.server_errors", "http.client_errors"].map((metric) => valuesOf(items, metric, AUTH)!.slice(0, 2));
+  };
+  const row = { place: "supabase.auth", caller: "unknown", requests: 1 } as const;
+  for (const answer of ["failed", "none"] as const) assert.deepEqual(of([{ ...row, step: 0 }, { ...row, step: 1, serverErrors: 1 }], [check(T + 30, answer)]), [[0, 1], [0, 1], [0, 0]], answer);
+  assert.deepEqual(of([{ ...row, step: 0 }, { ...row, step: 1, clientErrors: 1 }], [check(T + 30, "refused")]), [[0, 1], [0, 0], [0, 1]]);
+  assert.deepEqual(of([{ ...row, step: 0, requests: 2, serverErrors: 1 }], [check(T + 30, "none")]), [[1, 0], [1, 0], [0, 0]], "the app gave up: nobody knows whose failure it was");
+});
+
+test("a user who fails every other minute is seen beside a check a minute that got no answer", () => {
+  const fails = Array.from({ length: SPAN.steps }, (_, step): GatewayRow => (step % 2 ? { step, place: "supabase.auth", caller: "unknown", requests: 2, serverErrors: 1 } : { step, place: "supabase.auth", caller: "unknown", requests: 1 }));
+  const items = fromGatewayLog({ group: supabase, asOf: T + 3600, span: SPAN, rows: fails, healthChecks: Array.from({ length: SPAN.steps }, (_, step) => check(T + step * 60 + 30, "none")), complete: true });
+  const total = (metric: string) => valuesOf(items, metric, AUTH)!.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+  assert.deepEqual([total("http.requests"), total("http.server_errors")], [30, 30]);
+});
+
 test("requests over the limit are counted for the rule that watches them", () => {
   const items = fromGatewayLog({ group: supabase, asOf: T + 600, span: FEW, rows: [{ step: 2, ...API_CALL, caller: "browser", requests: 9, clientErrors: 7, rateLimited: 6 }], healthChecks: [], complete: true });
   assert.deepEqual(valuesOf(items, "http.rate_limited", API), [0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
@@ -597,7 +658,8 @@ test("places nobody could find out about are counted in the headline and never c
   const memory: MapMemory = Object.fromEntries(Object.entries(base.memory).map(([id, group]) => [id, { ...group, reads: {} }]));
   const world = { ...base, memory, topology: mapOf(memory) };
   const { headline, states, flows } = homeOf(world);
-  assert.deepEqual([headline.tone, headline.message.key, headline.detail], ["unknown", "headline.unknown", { key: "headline.places_unknown", params: { count: { type: "count", value: 2 } } } satisfies Message]);
+  assert.deepEqual([headline.tone, headline.message.key, headline.detail?.key], ["unknown", "headline.partly_fine", "headline.partly_unread_more"]);
+  assert.deepEqual([headline.detail!.params!["node"]!.value, headline.detail!.params!["count"]!.value], [REALTIME, 1]);
   const unknown = states.filter((state) => state.summary.key === "summary.place_unknown");
   assert.deepEqual(unknown.map((state) => [state.target, state.health, state.verdict]), [[REALTIME, "unknown", "unavailable"], [EDGE, "unknown", "unavailable"]]);
   assert.deepEqual([falselyFine(states), oldFlows(flows, states)], [[], []]);
