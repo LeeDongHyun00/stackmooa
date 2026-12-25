@@ -1,7 +1,8 @@
 # home: submission 1
 
-- **Branch:** `feat/home`, **commit** `1808b48f8c14a217e690eb4bcd88d607c56bf4b8`, one commit on `main` at `844d259` (with `player` and `home-data`). [Pull request 20](https://github.com/LeeDongHyun00/stackmooa/pull/20).
-- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51785661289), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51785661267). CI has a new job, "화면 재기": it measures every scene in Edge.
+- **Branch:** `feat/home`, **commit** `cab4a61579d696c339b319f89f8c16c8f2eb2c6a`, two commits on `main` at `844d259` (with `player` and `home-data`). [Pull request 20](https://github.com/LeeDongHyun00/stackmooa/pull/20).
+- **GitHub**, just begun when this was written: [CI](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935781), [mutants](https://github.com/LeeDongHyun00/stackmooa/actions/runs/51787935909). CI has a new job, "화면 재기": it measures every scene in Edge.
+- **The first commit, `1808b48`, was red on GitHub.** One fault was in the screen: with animations switched off, the count of earlier events lay on the next button. The rest were tests: one expected Korean time, one the older names of the AI buttons, one moving dots on a computer without animations. All repaired in the second commit. The browser test now also runs with less motion, and with two-digit hours.
 - **On the PC:** window tests with coverage (96 %), browser test, type check, lint, `validate.ts`, selftests, 28 demo tests in Rust, clippy: passed.
 - **To look at it:** `npx vite`, then `/preview.html?demo=deploy-regression&step=4&locale=ko&theme=light&bar=play`. `bar=play` is the app with its play bar, `bar=off` without. The answers of commands are stand-ins there; in the app they come from Rust.
 
@@ -24,6 +25,7 @@
 ## Different from the drawing
 
 - **English on the map is "13/min", not "13 per min".** In small windows the words were torn apart by their road.
+- The AI buttons are called as in the drawing ("AI에게 물어보기", "AI용으로 복사"), so the test of `home-data` for their names was changed. Line 16 of its promises still holds.
 - In maps narrower than about 1,130 px the places move a little sideways, and the ground of Vercel begins about 10 px further right. Otherwise words cross its edge (promises 30, 31, 35, 38).
 - The way things grow while the scene changes is left out. The new picture simply stands there.
 - An opened place has more words than in the drawing: the roads with their numbers, what is watched, and when each value was read.
