@@ -1,6 +1,6 @@
 //! Which secrets the rows still need, and the row half of removing a service or a connection.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 
 use super::{Store, StoreError, Stored, locked};
 
@@ -35,17 +35,7 @@ impl Store {
     /// The history of a whole service takes seconds, so it goes one series at a time and others get their turn in between.
     /// If the app is stopped meanwhile the service is still there and can be removed again.
     pub fn remove_service(&self, id: &str) -> Result<bool, StoreError> {
-        let series = self.with(|connection| {
-            let mut query = connection.prepare("SELECT id FROM metric_series WHERE service_id = ?1 ORDER BY dims_json <> '{}'")?;
-            let ids = query.query_map([id], |row| row.get(0))?;
-            Ok(ids.collect::<Result<Vec<i64>, _>>()?)
-        })?;
-        // Those without labels go first: they say what was read. If they stayed alone, every label would count as zero.
-        for one in series {
-            let _turn = locked(&self.writing);
-            // Another removal could have been faster, and the number belong to another service by now.
-            self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1 AND service_id = ?2", params![one, id])?))?;
-        }
+        while self.remove_next_series(id)? {}
         let _turn = locked(&self.writing);
         const DELETE: &str = "DELETE FROM service WHERE id = ?1";
         let removed = self.with(|connection| Ok(connection.execute(DELETE, [id])?))?;
@@ -54,6 +44,23 @@ impl Store {
             held.memory().execute(DELETE, [id])?;
         }
         Ok(removed > 0)
+    }
+
+    /// False if none is left.
+    ///
+    /// The series without labels say what was read, so they go first: if they stayed alone, every label would count as zero. A batch that
+    /// comes in between can bring one back. That is why the order is looked up again for every single one.
+    pub(super) fn remove_next_series(&self, id: &str) -> Result<bool, StoreError> {
+        const NEXT: &str = "SELECT id, dims_json <> '{}' FROM metric_series WHERE service_id = ?1 ORDER BY 2, 1 LIMIT 1";
+        let _turn = locked(&self.writing);
+        let next: Option<(i64, bool)> = self.with(|connection| Ok(connection.query_row(NEXT, [id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?))?;
+        let Some((series, has_labels)) = next else { return Ok(false) };
+        // What waits in memory says what was read too. Its batches are not touched.
+        if let Some(held) = locked(&self.held).as_ref().filter(|_| has_labels) {
+            held.memory().execute("DELETE FROM metric_series WHERE service_id = ?1 AND dims_json = '{}'", [id])?;
+        }
+        self.with(|connection| Ok(connection.execute("DELETE FROM metric_series WHERE id = ?1", [series])?))?;
+        Ok(true)
     }
 
     /// The name of the secret of a connection. None if there is no such connection.

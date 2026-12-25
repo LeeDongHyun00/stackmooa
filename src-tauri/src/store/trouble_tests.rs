@@ -1005,6 +1005,40 @@ fn a_removal_that_stopped_halfway_never_answers_zero_for_a_label() {
     assert!(store.remove_service(SERVICE).unwrap());
 }
 
+/// The collectors go on while a service is removed, and what they bring makes the time look read again.
+#[test]
+fn a_batch_in_the_middle_of_a_removal_leaves_no_zero_for_a_label() {
+    for is_full in [false, true] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let labelled = |value: f64| {
+            let mut one = requests(NOON, 60, &[Some(value)]);
+            one["dims"] = json!({ "route": "/orders" });
+            one
+        };
+        store.take_in(batch(NOON, json!([requests(NOON, 60, &[Some(9.0)]), labelled(5.0)])), NOON).unwrap();
+        assert!(store.remove_next_series(SERVICE).unwrap());
+        if is_full {
+            store.fill_up();
+            assert!(store.take_in(many(NOON - DAY, 1.0), NOON).unwrap().is_waiting);
+        }
+        // The time comes again, but not the label: it is known already.
+        let taken = store.take_in(batch(NOON, json!([requests(NOON, 60, &[Some(9.0)])])), NOON).unwrap();
+        assert_eq!(taken.is_waiting, is_full);
+        let query = MetricQuery { dims: [("route".to_owned(), "/orders".to_owned())].into(), ..query() };
+        let span = Span { agg: Aggregation::Sum, window: MINUTE, offset: 0, now: NOON + MINUTE, min_known: 0.8, split: None };
+        // Stopped after any step, it says 5 or nothing.
+        loop {
+            let answer = store.read(|view| view.metric(SERVICE, &query, &span)).unwrap();
+            assert!([Answer::Known(5.0), Answer::Unknown(Why::NotCheckedYet)].contains(&answer), "{is_full}: {answer:?}");
+            if !store.remove_next_series(SERVICE).unwrap() {
+                break;
+            }
+        }
+        assert!(store.remove_service(SERVICE).unwrap());
+    }
+}
+
 #[test]
 fn removing_takes_everything_that_belongs_to_it() {
     let dir = TempDir::new();

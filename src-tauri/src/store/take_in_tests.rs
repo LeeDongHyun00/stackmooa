@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::convert::{MINUTE, iso, millis};
-use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, Skipped, Span, Store, TakeInError, Why};
+use super::convert::{DAY, HOUR, MINUTE, iso, millis};
+use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, ShareQuery, Skipped, Span, Store, TakeInError, Why};
 use crate::contracts::common::IsoTime;
 use crate::contracts::rules::{Aggregation, SplitSide};
 use crate::testing::TempDir;
@@ -37,9 +37,12 @@ pub fn query() -> MetricQuery {
 }
 
 /// The number of requests in the time before `now`.
+fn span(window: i64, now: i64) -> Span {
+    Span { agg: Aggregation::Sum, window, offset: 0, now, min_known: MIN_KNOWN_RATIO, split: None }
+}
+
 pub fn sum(store: &Store, window: i64, now: i64) -> Answer {
-    let span = Span { agg: Aggregation::Sum, window, offset: 0, now, min_known: MIN_KNOWN_RATIO, split: None };
-    store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap()
+    store.read(|view| view.metric(SERVICE, &query(), &span(window, now))).unwrap()
 }
 
 pub fn count(store: &Store, table: &str) -> i64 {
@@ -162,6 +165,63 @@ fn time_that_was_not_read_is_unknown_and_not_zero() {
     assert_eq!(sum(&store, 3 * MINUTE, NOON + 3 * MINUTE), Answer::Unknown(Why::PartlyRead));
     assert_eq!(sum(&store, MINUTE, NOON + 3 * MINUTE), Answer::Known(0.0));
     assert_eq!(sum(&store, MINUTE, NOON + 14 * MINUTE), Answer::Unknown(Why::NoNewData));
+}
+
+/// A deployment at 12:00 while the errors are read up to 11:58, and the last ten minutes of an hour that came as one number.
+#[test]
+fn a_span_shorter_than_a_cell_is_unknown() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.take_in(batch(NOON, json!([requests(NOON - HOUR, 60, &[Some(1.0); 58])])), NOON).unwrap();
+    let after = Span { split: Some((NOON, SplitSide::After)), ..span(10 * MINUTE, NOON) };
+    assert_eq!(store.read(|view| view.metric(SERVICE, &query(), &after)).unwrap(), Answer::Unknown(Why::PartlyRead));
+
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.take_in(batch(NOON, json!([requests(NOON - HOUR, 3600, &[Some(50.0)])])), NOON).unwrap();
+    assert_eq!(sum(&store, 10 * MINUTE, NOON), Answer::Unknown(Why::PartlyRead));
+    assert_eq!(sum(&store, HOUR, NOON), Answer::Known(50.0));
+}
+
+/// Otherwise a deployment gets the blame for failures nobody could see before it.
+#[test]
+fn a_share_before_is_unknown_where_the_failures_were_not_read() {
+    let share = |errors: &[Value]| {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let mut items = vec![requests(NOON - 2 * HOUR, 60, &[Some(10.0); 120])];
+        items.extend(errors.iter().map(|one| {
+            let mut one = one.clone();
+            one["metric"] = json!("http.server_errors");
+            one
+        }));
+        store.take_in(batch(NOON, json!(items)), NOON).unwrap();
+        let asked = ShareQuery {
+            part: "http.server_errors".into(),
+            whole: METRIC.into(),
+            target: TARGET.into(),
+            dims: Labels::new(),
+            before: 30 * MINUTE,
+            at_least: 600.0,
+            within: DAY,
+            now: NOON,
+        };
+        store.read(|view| view.share_before(SERVICE, &asked)).unwrap()
+    };
+    let unread = Answer::Unknown(Why::PartlyRead);
+    let one = [Some(1.0); 120];
+    assert_eq!(share(&[]), unread);
+    // Only for the last 30 minutes, and only for half of the time before.
+    assert_eq!(share(&[requests(NOON - 30 * MINUTE, 60, &one[..30])]), unread);
+    assert_eq!(share(&[requests(NOON - HOUR, 60, &one[..60])]), unread);
+    // An hour that only touches the time before says little about it.
+    assert_eq!(share(&[requests(NOON - 150 * MINUTE, 3600, &[Some(0.0)])]), unread);
+    // A label alone doesn't say that the whole was read.
+    let mut labelled = requests(NOON - 2 * HOUR, 60, &one);
+    labelled["dims"] = json!({ "route": "/orders" });
+    assert_eq!(share(&[labelled]), unread);
+    assert_eq!(share(&[requests(NOON - 2 * HOUR, 60, &one)]), Answer::Known(0.1));
+    assert_eq!(share(&[requests(NOON - 2 * HOUR, 60, &[Some(0.0); 120])]), Answer::Known(0.0));
 }
 
 #[test]

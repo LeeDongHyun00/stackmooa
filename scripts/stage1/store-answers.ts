@@ -42,15 +42,13 @@ const isMany = (world: World, query: MetricQuery): boolean =>
   !query.dims && world.series.some((one) => one.metric === query.metric && one.target === query.target && one.dims);
 
 /**
- * The model forgives one missing cell at a split, even if it is the only one, and then says 0. The store says "unknown".
- * With one added to every value a 0 can only mean that there was no cell. A span shorter than a cell is 0 on purpose: that one answers
- * even if three times of it has to be known.
+ * The model forgives one missing cell at a split, even if it is the only one, and then says 0. It said the same for a span shorter than
+ * a cell. The store says "unknown". With one added to every value a 0 can only mean that there was no cell.
  */
 function isUnread(world: World, query: MetricQuery, span: Parameters<typeof readMetric>[3]): boolean {
-  if (!span.split || span.agg === "last") return false;
+  if (span.agg === "last") return false;
   const whole = kindOf(query.metric) === "count" ? { metric: query.metric, target: query.target } : query;
-  const read = (minKnown?: number) => readMetric(lifted(world), vocabulary, whole, { ...span, agg: "max", minKnown: minKnown ?? span.minKnown });
-  return read() === 0 && read(3) === undefined;
+  return readMetric(lifted(world), vocabulary, whole, { ...span, agg: "max" }) === 0;
 }
 
 const LIFTED = new WeakMap<World, World>();
@@ -86,12 +84,39 @@ function askMetric(world: World, query: MetricQuery, now: number, thin: number) 
 
 const SHARES: [beforeSec: number, atLeast: number, withinSec: number][] = [[0, 20, HOUR], [600, 100, DAY], [HOUR, 500, 7 * DAY]];
 
+const MIN_KNOWN = 0.8;
+
+/**
+ * The model answers 0 for failures nobody has read. The store says "unknown" unless they were read for 80 % of the time in which the
+ * requests were read. Here the length of every cell takes the place of its failures, so the same function adds up time.
+ * A long cell can begin before that time, and the model doesn't say by how much. Where this decides, the answer is null.
+ */
+function areFailuresRead(world: World, asked: Parameters<typeof readShareBefore>[2]): boolean | null {
+  const wholes = (metric: string) => world.series.filter((one) => one.metric === metric && one.target === asked.target && !one.dims);
+  const others = world.series.filter((one) => one.metric !== asked.part || one.target !== asked.target);
+  const timeOf = (metric: string): number => {
+    const lengths = wholes(metric).map((one): MetricSeries => ({
+      ...one, metric: asked.part, ...(asked.dims ? { dims: asked.dims } : {}), values: one.values.map((value) => (value === null ? null : one.stepSec)),
+    }));
+    return Number(readShareBefore({ ...world, series: [...others, ...lengths] }, vocabulary, asked)) * asked.atLeast;
+  };
+  const [read, needed] = [timeOf(asked.part), timeOf(asked.whole)];
+  if (read === 0) return false;
+  const steps = world.series.filter((one) => [asked.part, asked.whole].includes(one.metric) && one.target === asked.target).map((one) => one.stepSec);
+  // Cells of one length never lie across the beginning. The time is only known up to a factor of at most one, so this is on the safe side.
+  const across = new Set(steps).size > 1 ? Math.max(...steps) : 0;
+  if (read - across >= needed * MIN_KNOWN) return true;
+  return read < (needed - across) * MIN_KNOWN ? false : null;
+}
+
 function askShares(world: World, now: number) {
   const places = world.series.filter((one) => one.metric === "http.server_errors").flatMap(({ target, dims }) => [{ target }, ...(dims ? [{ target, dims }] : [])]);
   const single = [...new Map(places.map((place) => [JSON.stringify(place), place])).values()];
-  return single.flatMap((place) => SHARES.map(([beforeSec, atLeast, withinSec]) => {
+  return single.flatMap((place) => SHARES.flatMap(([beforeSec, atLeast, withinSec]) => {
     const asked = { part: "http.server_errors", whole: "http.requests", ...place, beforeSec, atLeast, withinSec, now };
-    return { kind: "share", ...asked, answer: told(readShareBefore(world, vocabulary, asked)) };
+    const share = readShareBefore(world, vocabulary, asked);
+    const isRead = share === undefined || areFailuresRead(world, asked);
+    return isRead === null ? [] : [{ kind: "share", ...asked, answer: told(isRead ? share : undefined) }];
   }));
 }
 
