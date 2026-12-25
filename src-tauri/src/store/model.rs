@@ -331,8 +331,7 @@ fn compare_coverage(got: &[CoverageNow], rows: &[Value]) -> Option<String> {
                 && one.success_ms == time(row, "lastSuccessAt")
                 && one.attempt_ms == time(row, "lastAttemptAt")
                 && one.stale_ms == time(row, "staleAfter").or(Some(NEVER))
-                // Never tried: the model says null, the column can't.
-                && (row["since"].is_null() || Some(iso(one.since_ms).unwrap()) == text(row, "since").map(IsoTime))
+                && one.since_ms == time(row, "since")
         });
         if !is_right {
             return Some(format!("coverage {found:?}, the model says {row}"));
