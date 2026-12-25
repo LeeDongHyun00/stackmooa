@@ -40,14 +40,14 @@ test("처음 켤 때는 돌이 모인 뒤에 색이 번지고, 다 번지면 사
   expect(document.querySelector(".screen")?.hasAttribute("inert")).toBe(false);
 });
 
-test("두 번째부터는 제자리로 가는 부분만 보인다", async () => {
+test("두 번째부터는 제자리로 가는 부분만 짧게 보인다", async () => {
   localStorage.setItem("opened", "1");
   answer();
   setMedia({ still: false });
   const started = holdAnimations();
   render(<App />);
   await settle();
-  expect(started.map((one) => one.duration)).toEqual([760, 900, 900]);
+  expect(started.map((one) => one.duration)).toEqual([340, 400, 400]);
 });
 
 test("없앤 창을 다시 열면 시작 화면 없이 바로 보인다", async () => {

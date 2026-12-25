@@ -36,9 +36,9 @@ function Roads({ title, note, roads, end }: { title: string; note?: string; road
     <>
       <h3>{title}{note && <span>{note}</span>}</h3>
       {roads.map((one) => (
-        <p key={one.id} className="road-line" data-tone={one.sign === "failing" || one.sign === "slow" ? one.sign : "plain"}>
+        <p key={one.id} className="road-line" data-road={one.id} data-tone={one.sign === "failing" || one.sign === "slow" ? one.sign : "plain"}>
           <span>{nameOf(one[end])}{one.assumed && <small> {one.assumed}</small>}</span>
-          <b>{[one.volume, one.label.find((line) => line.isLoud)?.text ?? (one.sign === "slow" && one.latency)].filter(Boolean).join(" · ")}</b>
+          <b>{[one.volume, one.trouble].filter(Boolean).join(" · ")}</b>
         </p>
       ))}
     </>

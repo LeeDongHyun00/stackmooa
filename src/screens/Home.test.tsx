@@ -54,6 +54,31 @@ describe("every scene", () => {
     for (const id of fine) expect(snapshot.states.find((one) => one.target === id)).toMatchObject({ verdict: "clear" });
     expect(document.body.textContent!.includes(`살펴보는 ${watched}곳 모두`)).toBe(snapshot.headline.tone === "calm" && watched > 0 && fine.length === watched);
   });
+
+  test.each(steps)("$name gives every number of a road, in an opened place, the period it was counted over", ({ step }) => {
+    const snapshot = homeOf(step);
+    const { show, t } = speechFor("ko");
+    const over = (sec: number): string => t("home.value_over", { value: { type: "text", value: "" }, duration: { type: "duration", value: sec } }).trim();
+    render(page(snapshot));
+    const lines = new Set<string>();
+    for (const { id } of snapshot.nodes.filter((one) => one.presence !== "absent")) {
+      fireEvent.click(document.querySelector(`[data-focus="place ${id}"]`)!);
+      const period = [...sheet().querySelectorAll("h3")].find((one) => one.textContent!.startsWith(t("home.requests_in")))?.textContent;
+      for (const line of sheet().querySelectorAll<HTMLElement>(".road-line")) {
+        const flow = snapshot.flows.find((one) => one.edge === line.dataset["road"]);
+        const isIn = snapshot.edges.find((one) => one.id === line.dataset["road"])!.to === id;
+        if (isIn && flow) expect(period).toContain(show({ type: "duration", value: flow.windowSec }));
+        // Nothing can be read any more: the old number is not said at all.
+        const problem = flow && (flow.failing || flow.slow) && line.querySelector("b")!.textContent !== t("home.road_unknown") ? flow.problem : null;
+        if (!problem) { expect(line.textContent).not.toContain("동안)"); continue; }
+        lines.add(line.dataset["road"]!);
+        expect([line.dataset["road"], line.textContent]).toEqual([line.dataset["road"], expect.stringContaining(show(problem.value))]);
+        if (problem.windowSec !== null) expect(line.textContent).toContain(over(problem.windowSec));
+      }
+    }
+    const isUnread = snapshot.states.every((one) => placeState(snapshot.nodes.find((node) => node.id === one.target)?.kind ?? "client", one).mark === "unknown");
+    if (!isUnread) for (const { edge, problem, failing, slow } of snapshot.flows) if (problem && (failing || slow)) expect(lines).toContain(edge);
+  });
 });
 
 describe("the frame", () => {

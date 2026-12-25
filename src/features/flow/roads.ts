@@ -18,6 +18,8 @@ export interface RoadContent {
   look: RoadLook;
   sign: SignKind | null;
   label: LabelLine[];
+  /** What is wrong on it, for a list. A problem has its own period, so its number carries it. */
+  trouble: string | null;
   /** Something is wrong on it, so the others step back. */
   isLoud: boolean;
   /** "Users → Site" */
@@ -110,14 +112,18 @@ function roadOf(snapshot: HomeSnapshot, edge: FlowEdge, blind: boolean, speech: 
   const behind = flow?.failing && flow.errorRatio === null ? failingBehind(snapshot, edge) : null;
   const node = behind === null ? null : ({ node: { type: "node", value: behind } } as const);
   const volume = flow ? volumeOf(flow, speech) : t("home.count_unknown");
-  const trouble = (): LabelLine[] => {
-    if (!flow || (!flow.failing && !flow.slow)) return [];
+  const wrong = (): LabelLine[] => {
+    if (blind || !flow || (!flow.failing && !flow.slow)) return [];
     if (flow.failing && flow.problem) return [loud(problemWords(snapshot, flow.problem, speech).short)];
     if (flow.failing && flow.errorRatio !== null) return [loud(t("home.road_failed", { ratio: { type: "percent", value: flow.errorRatio } }))];
     if (flow.failing) return [loud(t("home.road_some_failed")), ...(node ? [quiet(t("home.road_failed_at", node))] : [])];
     const latency = flow.problem?.value.type === "ms" ? flow.problem.value : flow.latencyMs === null ? null : ({ type: "ms", value: flow.latencyMs } as const);
     return latency ? [loud(t("home.road_slow", { latency }))] : [];
   };
+  const troubles = wrong();
+  const worst = troubles.find((line) => line.isLoud)?.text;
+  // The road's own latency is counted as long as the road. Only a number of the problem has the period of the problem.
+  const ofProblem = flow?.failing || flow?.problem?.value.type === "ms" ? flow.problem : null;
   // An open connection that was read needs no words: its sign says it.
   const isOpen = flow?.lasting === true && !isUnreadLasting(flow);
   const said = blind ? t("home.road_unknown") : !isOpen && (hasCount || isAsking) ? volume : null;
@@ -125,7 +131,8 @@ function roadOf(snapshot: HomeSnapshot, edge: FlowEdge, blind: boolean, speech: 
     id: edge.id, from: edge.from, to: edge.to,
     look: blind && !isUnsure ? "blind" : isUnsure ? "unsure" : flow?.failing && (flow.errorRatio !== null || flow.lasting) ? "failing" : flow?.slow ? "slow" : "plain",
     sign: signOf(flow, blind, isAsking),
-    label: [...(blind ? [] : trouble()), ...(said ? [quiet(said)] : [])],
+    label: [...troubles, ...(said ? [quiet(said)] : [])],
+    trouble: worst === undefined ? null : over(speech, worst, ofProblem?.windowSec ?? null),
     isLoud: Boolean(flow?.failing || flow?.slow),
     name: `${nameOf(edge.from)} → ${nameOf(edge.to)}`,
     volume: blind ? t("home.road_unknown") : volume,
