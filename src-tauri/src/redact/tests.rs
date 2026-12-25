@@ -333,7 +333,7 @@ fn does_not_cut_a_mask_in_two() {
 #[test]
 fn long_and_odd_lines_take_no_time() {
     const ENOUGH: std::time::Duration = std::time::Duration::from_secs(20);
-    const PIECES: [&str; 32] = [
+    const PIECES: [&str; 36] = [
         ":",
         "1:",
         "a:",
@@ -367,6 +367,10 @@ fn long_and_odd_lines_take_no_time() {
         "params: [",
         "failed query: ",
         "weak_password:[",
+        "+1 ",
+        "010-1234-",
+        "phone:1 ",
+        "phone ",
     ];
     let start = std::time::Instant::now();
     std::thread::scope(|scope| {
@@ -556,7 +560,7 @@ fn keys_alone_are_nearly_always_found() {
 /// Pieces of every shape in any order, to find texts where one mask makes room for another.
 #[test]
 fn masking_twice_is_masking_once() {
-    const PIECES: [&str; 48] = [
+    const PIECES: [&str; 51] = [
         "a",
         "7",
         "12345",
@@ -598,6 +602,9 @@ fn masking_twice_is_masking_once() {
         "[토큰]",
         "가",
         "password=",
+        "phone:",
+        "+82",
+        "010-1234-5678",
         ")=(",
         "{",
         ",",
@@ -820,4 +827,85 @@ fn a_line_that_never_settles_is_hidden() {
 #[test]
 fn hides_a_private_key_whose_end_was_cut_off() {
     check(&[("-----BEGIN RSA PRIVATE KEY----- MIIabc/def/ghi".into(), "[토큰]")]);
+}
+
+#[test]
+fn masks_phone_numbers() {
+    let numbers = "+821012345678 +82-10-1234-5678 +82(0)10-1234-5678 +1-555-123-4567 +1(555)123-4567 +4917123456789 +12345678 +123456789012345 \
+        %2B821012345678 82-10-1234-5678 010-1234-5678 010.1234.5678 010-12345678 01012345678 011-234-5678 02-123-4567 031-123-4567 (02)123-4567 \
+        070-1234-5678 0171-2345678 555-123-4567 1-555-123-4567 555.123.4567";
+    for number in numbers.split_whitespace() {
+        for (before, after) in [("", ""), ("call ", " 200 45ms"), ("(", ")"), ("번호", "로"), ("\"", "\","), ("line\\n", ".")] {
+            assert_eq!(stored(&format!("{before}{number}{after}")), format!("{before}[전화번호]{after}"), "{number}");
+        }
+    }
+    check(&[
+        ("+82 10 1234 5678 200".into(), "[전화번호] 200"),
+        ("+82 10-1234-5678 2024-05-01".into(), "[전화번호] 2024-05-01"),
+        ("+82 010 1234 5678 200".into(), "[전화번호] 200"),
+        ("+44 20 7946 0958 failed".into(), "[전화번호] failed"),
+        ("+1 (555) 123-4567 failed".into(), "[전화번호] failed"),
+        ("kim+821012345678".into(), "kim[전화번호]"),
+        ("010 1234 5678, 010 - 1234 - 5678".into(), "[전화번호], [전화번호]"),
+        ("06 12 34 56 78 and (555) 123-4567".into(), "[전화번호] and [전화번호]"),
+    ]);
+    assert_eq!(redact("010-1234-5678", Purpose::Store, &[]).masked, [MaskCount { kind: MaskKind::Token, count: 1 }]);
+}
+
+#[test]
+fn masks_whatever_is_called_a_phone_number() {
+    for name in [
+        "phone",
+        "phoneNumber",
+        "phone_number",
+        "user_phone",
+        "telephone",
+        "tel",
+        "user_tel",
+        "userTel",
+        "mobile",
+        "mobile_no",
+        "전화",
+        "전화번호",
+        "휴대폰",
+        "휴대폰 번호",
+    ] {
+        for (before, value, after) in [
+            ("\":\"", "5551234567", "\""),
+            (": ", "12345678", " 200"),
+            ("=", "1234567", ""),
+            (": ", "123 4567", ""),
+            (" = '", "1588-1234", "'"),
+            (" ", "5551234567", ""),
+        ] {
+            assert_eq!(stored(&format!("{name}{before}{value}{after}")), format!("{name}{before}[전화번호]{after}"));
+        }
+    }
+    check(&[
+        ("Key (phone)=(5551234567) already exists.".into(), "Key (phone)=([전화번호]) already exists."),
+        ("전화번호는 5551234567".into(), "전화번호는 [전화번호]"),
+        ("phone: 5551234567 2024-05-01".into(), "phone: [전화번호] 2024-05-01"),
+        ("phone: 5551234567abc".into(), "phone: [전화번호]abc"),
+    ]);
+}
+
+#[test]
+fn numbers_that_are_no_phone_numbers_stay() {
+    check_unchanged(&[
+        "2024-05-01T10:11:12.345+09:00 2024-05-01 10:11:12,345 +0900 GMT+9 2024-05-01",
+        "at 1714557072345 and 1714557072 and 20240501101112 and 20240501-101112",
+        "0.01012345678 1.01012345678 took 12.010 s",
+        "GET /orders 200 123 4567",
+        "(200) 123 4567",
+        "order 12345678901 and 1234-5678-9012 and 1588-1234",
+        "order a01012345678 and 101012345678 and 010123456789",
+        "id 0123-4567-8901abcd",
+        "v16.2.1234 1.2.0+20240501 1.2.0-beta+20240501 1e+12345678 Chrome/120.0.0.0",
+        "0912 20240501 and +15 2024-05-01",
+        "203.0.113.0/24 127.0.0.1:5432 2001:db8:1::/48",
+        "+1234567890123456 rows",
+        "phone_confirmed_at: 2024-05-01 phone: 2024-05-01 tel: 10:11:12",
+        "mobile: 1250ms mobile: 0.1234 mobile: 120.0.6099.230 mobile: 375x812 isMobile=1 mobile 1250 users",
+        "hotel: 12345678 telemetry: 12345678 phone: null",
+    ]);
 }

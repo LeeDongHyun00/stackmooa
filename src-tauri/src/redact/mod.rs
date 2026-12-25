@@ -8,6 +8,7 @@ mod address;
 mod clean;
 mod ids;
 mod named;
+mod phones;
 mod random;
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,7 @@ pub const MAX_CHARS: usize = 2_000;
 const MAX_INPUT: usize = 10 * MAX_CHARS;
 /// Masking or cutting can make a new shape, for example the first half of a long number. Two rounds are usual.
 const MAX_ROUNDS: usize = 20;
-const MASKS: [&str; 4] = [tokens::TOKEN, address::EMAIL, ids::PROJECT, ids::ID];
+const MASKS: [&str; 5] = [tokens::TOKEN, address::EMAIL, ids::PROJECT, ids::ID, phones::PHONE];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -98,7 +99,8 @@ fn hidden(mut counts: Counts) -> Masked {
 }
 
 /// The order matters. Webhooks go first as a whole. A query could take the `@host` of a password or the name of a
-/// secret or a project with it, so it comes after them. Shapes with a name go before "long and random".
+/// secret or a project with it, so it comes after them. Shapes with a name go before "long and random". Phone numbers go last, because base64 can
+/// contain `+` and digits.
 fn mask(text: &str, purpose: Purpose, projects: &[KnownProject<'_>], counts: &mut Counts) -> String {
     let text = tokens::webhooks(text, counts);
     let text = address::passwords(&text, counts);
@@ -110,7 +112,8 @@ fn mask(text: &str, purpose: Purpose, projects: &[KnownProject<'_>], counts: &mu
     let text = address::emails(&text, counts);
     let text = address::ips(&text, counts);
     let text = ids::in_paths(&text, counts);
-    random::long_and_random(&text, counts)
+    let text = random::long_and_random(&text, counts);
+    phones::phones(&text, counts)
 }
 
 #[derive(Debug, Clone, Default)]
