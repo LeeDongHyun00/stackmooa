@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use keyring_core::Error;
@@ -362,6 +363,42 @@ fn an_entry_whose_name_nobody_got_goes_again() {
     assert_eq!(shelf.calls()[0], "write ai-key");
 }
 
+/// The vault has answered, but the caller goes before looking at the answer.
+#[test]
+fn an_entry_whose_name_nobody_read_goes_again() {
+    for is_polled in [false, true] {
+        let shelf = FakeShelf::default();
+        let (go_on, held) = mpsc::channel::<()>();
+        let hold = move || {
+            let _ = held.recv();
+        };
+        let vault = Vault::with_shelf(APP, Box::new(Slow(shelf.clone(), Box::new(hold)))).unwrap();
+        let mut saving = Box::pin(vault.save(SecretKind::Ai, &secret("ai-key")));
+        if is_polled {
+            assert!(saving.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        }
+        drop(go_on);
+        wait(vault.list()).unwrap();
+        assert!(!shelf.entries().is_empty());
+        drop(saving);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !shelf.entries().is_empty() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(shelf.entries().is_empty(), "looked before: {is_polled}");
+    }
+}
+
+#[test]
+fn an_entry_whose_name_was_read_stays() {
+    let shelf = FakeShelf::default();
+    let vault = shelf.vault();
+    let mut saving = Box::pin(vault.save(SecretKind::Ai, &secret("ai-key")));
+    let name = wait(saving.as_mut()).unwrap();
+    drop(saving);
+    assert_eq!(wait(vault.list()).unwrap(), [name]);
+}
+
 /// Five questions from macOS after one refusal would be four too many.
 #[test]
 fn asks_a_store_that_refuses_only_once_and_says_why() {
@@ -427,11 +464,12 @@ fn skips_a_read_nobody_waits_for_any_more() {
     drop(vault.save(SecretKind::Ai, &secret("ai-key")));
     let gone = format!("StackMooa/{APP}/vercel/{}", "1".repeat(32));
     drop(vault.remove(&gone));
+    drop(vault.remove_leftovers(Some(Vec::new())));
     answer.send(()).unwrap();
     wait(holding).unwrap();
     // The last call is in line behind all the others.
     assert_eq!(wait(vault.read(&name)).unwrap_err(), SecretError::NotFound);
-    assert_eq!(calls.calls(), ["names".to_owned(), format!("remove {gone}"), format!("read {name}")]);
+    assert_eq!(calls.calls(), ["names".to_owned(), format!("remove {gone}"), "names".to_owned(), format!("read {name}")]);
 }
 
 /// Reports success, shows the value for a moment and then loses it, once. That is how Windows loses a change when

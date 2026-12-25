@@ -110,14 +110,16 @@ impl Vault {
         self.submit_and_then(unheard, work, |_, _| {})
     }
 
-    /// `then` runs after the answer, so nobody waits for it. It gets the result if the caller was gone.
+    /// `then` runs after the answer, so nobody waits for it. It gets the result if the caller was gone. If the caller goes
+    /// between the answer and reading it, `then` runs once more, with the result.
     fn submit_and_then<T, W, A>(&self, unheard: Unheard, work: W, then: A) -> impl Future<Output = Result<T, SecretError>> + Send + use<T, W, A>
     where
         T: Send + 'static,
         W: FnOnce(&mut Worker) -> Result<T, SecretError> + Send + 'static,
-        A: FnOnce(&mut Worker, Option<T>) + Send + 'static,
+        A: FnOnce(&mut Worker, Option<T>) + Clone + Send + 'static,
     {
         let (reply, answer) = oneshot::channel();
+        let late = then.clone();
         let job = move |worker: &mut Worker| {
             if unheard == Unheard::Skip && reply.is_closed() {
                 return;
@@ -131,11 +133,29 @@ impl Vault {
         };
         // If the thread is gone, the job is dropped together with `reply`, and `answer` tells.
         let _ = self.jobs.send(Box::new(job));
+        let mut answer = Unread { answer, jobs: self.jobs.clone(), then: Some(late) };
         async move {
-            answer.await.unwrap_or_else(|_| {
+            (&mut answer.answer).await.unwrap_or_else(|_| {
                 log::error!("{}", SecretError::Stopped);
                 Err(SecretError::Stopped)
             })
+        }
+    }
+}
+
+/// The caller's end of the line. Dropped with an answer that nobody has read, it gives the result to `then`.
+struct Unread<T: Send + 'static, A: FnOnce(&mut Worker, Option<T>) + Send + 'static> {
+    answer: oneshot::Receiver<Result<T, SecretError>>,
+    jobs: mpsc::Sender<Job>,
+    then: Option<A>,
+}
+
+impl<T: Send + 'static, A: FnOnce(&mut Worker, Option<T>) + Send + 'static> Drop for Unread<T, A> {
+    fn drop(&mut self) {
+        // From here on the worker sees that the caller is gone, so exactly one side has the result.
+        self.answer.close();
+        if let (Ok(Ok(value)), Some(then)) = (self.answer.try_recv(), self.then.take()) {
+            let _ = self.jobs.send(Box::new(move |worker| then(worker, Some(value))));
         }
     }
 }
