@@ -18,7 +18,7 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `records`, with `store-leftovers` | 1 | FAIL | | |
 | 2026-12-25 | `redact` | 2 | PASS | `257d769` | GitHub: passed |
 | 2026-12-25 | `records-condensing` | 1 | FAIL | | |
-| 2026-12-25 | `player` | 1 | PASS | `7d2163e` | in `Cargo.toml` two new lines met at one place, both kept; compiled on the PC before the push. Submission 2 has the very same files, so it needs no verdict; GitHub: running |
+| 2026-12-25 | `player` | 1 | PASS | `7d2163e` | in `Cargo.toml` two new lines met at one place, both kept; compiled on the PC before the push. Submission 2 has the very same files, so it needs no verdict; GitHub: passed |
 | 2026-12-25 | `home-data` | 2 | PASS | | `player` came in between; its builder takes `main` in first |
 
 ## Decisions of the coordinator
