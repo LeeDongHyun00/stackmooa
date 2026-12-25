@@ -69,11 +69,11 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | `vault-leftovers` | `fix/vault-leftovers` (PR 15) | engine | no | |
 | `redact` | `feat/redact` (PR 13) | engine | no | |
 | `records` | `feat/local-records` (PR 14) | engine | no | |
-| `records-condensing` | `feat/records-condensing` | engine | no | `records`, `map-rules` |
+| `records-condensing` | `feat/records-condensing` | engine | no | `redact`, `records`, `map-rules` |
 
-"With `home`": these pieces change words and a bar on the bare screen that `main` shows today. They are merged after tests and code review, and the jury sees everything visible in them as part of `home`. `home` gets both, jury and code review.
+"With `home`": these pieces change words and a bar on the bare screen that `main` shows today. They are merged after tests and code review, and the jury sees everything visible in them as part of `home`. This is the coordinator's exception, and the owner has been told; their verdicts say under "not checked" that no jury has seen what is visible. `home` gets both, jury and code review.
 
-`home-design` has no commit. Its submission names the SHA-256 of its packed folder, and its own checks (`--check`, `--keys`, `--measure`) take the place of the common command. What a drawing cannot show is noted as not checked, not as a "no".
+`home-design` has no commit. Its submission names the SHA-256 of the one packed file that is judged, and its own checks (`--check`, `--keys`, `--measure`) take the place of the common command. What a drawing cannot show is noted as not checked, not as a "no".
 
 ## 1. Criteria first
 
@@ -96,7 +96,7 @@ Meanwhile the builders write `pieces/<piece>/promises.md`: what will be true whe
 
 ## 2. Submit
 
-The builder merges `main` into the branch, runs every check with the common command until all pass, pushes, and writes `pieces/<piece>/submission-<n>.md`. From then on the branch rests until the verdict. If `main` moves on meanwhile, the submitted commit stays: the verifier compares it with the `main` it contains, and step 7 shows whether both fit together.
+The builder merges `main` into the branch, runs every check with the common command until all pass (without start time and processor share, which only the verifier measures), pushes, and writes `pieces/<piece>/submission-<n>.md`. From then on the branch rests until the verdict. If `main` moves on meanwhile, the submitted commit stays: the verifier compares it with the `main` it contains, and step 7 shows whether both fit together.
 
 A submission says:
 - piece, branch, commit, the commit of `main` it contains, pull request
@@ -107,7 +107,7 @@ A submission says:
 
 ## 3. Checks again
 
-The verifier takes the submitted commit into a checkout of its own, runs every check again and compares with `main`. Long runs may be started again on GitHub instead, for exactly this commit. Start time and processor share are measured in turn, `main` and the piece, while nothing else is building.
+The verifier takes the submitted commit into a checkout of its own, runs every check again and compares with `main`. Long runs may be started again on GitHub instead, for exactly this commit. Start time and processor share are measured in turn, `main` and the piece, while nothing else is building: the verifier creates the file `.worktrees/quiet`, waits until running builds have ended, measures and deletes the file. While it exists nobody starts a build or a long test run. A file older than 30 minutes was left behind and may be deleted.
 
 If a single check is worse (a failure, a test gone or skipped without a reason, a value beyond its limit in `criteria/checks.md`), or if a must-keep point is a "no", the piece goes back without jury or review. Verdict: **RETURNED**.
 
@@ -141,8 +141,8 @@ After FAIL or RETURNED the builder repairs the list from the top and submits aga
 
 The coordinator takes only a commit that passed, one piece at a time: merges it into the newest `main` on the PC, runs every check again, looks at the real window, and only then pushes.
 
-- If it conflicts, or something got worse, nothing is pushed. The builder merges `main` and repairs only that, and the verifier repeats step 3. Votes and reviews stay valid when nothing else has changed.
-- If something shows only after the push, the merge is taken back with a revert. The builder then merges `main` and first reverts the revert; otherwise git drops the piece's work.
+- If it conflicts, or something got worse, nothing is pushed, and the coordinator tells the builder what failed. The builder merges `main`, repairs only that and submits again. The verifier repeats step 3 and writes a new verdict. The votes stay valid only if the jury's scenes look the same as before the repair, and one new reviewer reads every line the repair changed by hand.
+- If something shows only after the push, the merge is taken back with a revert. The builder then merges `main` and first reverts the revert, because otherwise git drops the piece's work; after that it goes on as above.
 - After every merge or revert the coordinator tells both builders and the verifier: the piece, the new commit of `main`, and which pieces may go on.
 
 ## 8. Stop
