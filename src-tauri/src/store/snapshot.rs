@@ -3,7 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-use super::convert::{from_json, from_name, iso, name_of};
+use super::awake::Awake;
+use super::convert::{from_json, from_name, iso};
 use super::take_in::Progress;
 use super::{Store, StoreError, locked};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason, TargetId};
@@ -13,6 +14,7 @@ pub struct Snapshot<'a> {
     disk: &'a Connection,
     /// Set while the disk is full: the small tables as they would be, and the points the disk doesn't have.
     memory: Option<&'a Connection>,
+    pub(super) awake: Option<Awake>,
 }
 
 /// The latest value of a fact. A `value` of None is "known to be nothing".
@@ -36,7 +38,8 @@ pub struct CoverageNow {
     pub reading: Option<Reading>,
     pub reason: Option<StatusReason>,
     pub missing_permissions: Vec<String>,
-    pub since_ms: i64,
+    /// When this state began. None if nobody ever tried to read it.
+    pub since_ms: Option<i64>,
     pub success_ms: Option<i64>,
     pub attempt_ms: Option<i64>,
     pub stale_ms: Option<i64>,
@@ -51,11 +54,12 @@ impl Store {
         let mut reader = locked(&self.reader);
         let held = locked(&self.held);
         let disk = reader.transaction()?;
+        let awake = *locked(&self.awake);
         if let Some(held) = &*held {
-            return questions(&Snapshot { disk: &disk, memory: Some(held.memory()) });
+            return questions(&Snapshot { disk: &disk, memory: Some(held.memory()), awake });
         }
         drop(held);
-        questions(&Snapshot { disk: &disk, memory: None })
+        questions(&Snapshot { disk: &disk, memory: None, awake })
     }
 }
 
@@ -111,7 +115,7 @@ impl Snapshot<'_> {
     /// Everything that began between two moments, both included, oldest first.
     pub fn events_between(&self, service: &str, from: i64, to: i64) -> Result<Vec<MonitorEvent>, StoreError> {
         let mut query = self.small().prepare_cached(
-            "SELECT id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms
+            "SELECT id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms, source_id
              FROM event WHERE service_id = ?1 AND at_ms BETWEEN ?2 AND ?3 ORDER BY at_ms, id",
         )?;
         let mut rows = query.query(params![service, from, to])?;
@@ -165,13 +169,11 @@ impl Snapshot<'_> {
 }
 
 fn event_of(row: &Row<'_>) -> Result<MonitorEvent, StoreError> {
-    let id: String = row.get(0)?;
-    let kind = from_name(row.get(1)?)?;
     Ok(MonitorEvent {
         tag: EventTag,
-        source_id: source_of(&id, kind)?,
-        id,
-        kind,
+        id: row.get(0)?,
+        kind: from_name(row.get(1)?)?,
+        source_id: row.get(9)?,
         at: iso(row.get(7)?)?,
         end_at: row.get::<_, Option<i64>>(8)?.map(iso).transpose()?,
         target: TargetId(row.get(2)?),
@@ -180,15 +182,6 @@ fn event_of(row: &Row<'_>) -> Result<MonitorEvent, StoreError> {
         confidence: from_name(row.get(5)?)?,
         message: from_json(&row.get::<_, String>(6)?)?,
     })
-}
-
-/// The table has no column for the source; the contract puts it into the id: `kind:source`, or `kind:source@time` for what can go live again.
-pub(super) fn source_of(id: &str, kind: EventKind) -> Result<String, StoreError> {
-    let name = name_of(&kind)?;
-    let source = id.strip_prefix(&name).and_then(|rest| rest.strip_prefix(':')).unwrap_or(id);
-    let goes_live = matches!(kind, EventKind::DeploymentLive | EventKind::FunctionDeployed);
-    let source = if goes_live { source.rsplit_once('@').map_or(source, |(source, _)| source) } else { source };
-    Ok(source.to_owned())
 }
 
 fn coverage_of(row: &Row<'_>) -> Result<CoverageNow, StoreError> {
@@ -209,7 +202,7 @@ fn coverage_of(row: &Row<'_>) -> Result<CoverageNow, StoreError> {
 fn expired(row: CoverageNow, now: i64) -> CoverageNow {
     match row.stale_ms {
         Some(stale) if now > stale && row.capability == Capability::On && row.reading == Some(Reading::Ok) => {
-            CoverageNow { reading: Some(Reading::Unavailable), reason: Some(StatusReason::NoNewData), since_ms: stale, ..row }
+            CoverageNow { reading: Some(Reading::Unavailable), reason: Some(StatusReason::NoNewData), since_ms: Some(stale), ..row }
         }
         _ => row,
     }

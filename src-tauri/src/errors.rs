@@ -53,7 +53,7 @@ impl From<StoreError> for AppError {
             StoreError::Corrupt(_) => app_error(ErrorCode::StorageCorrupt, "error.storage_corrupt", true),
             StoreError::Full => app_error(ErrorCode::StorageFull, "error.storage_full", true),
             StoreError::Newer { .. } => app_error(ErrorCode::StorageNewer, "error.storage_newer", false),
-            StoreError::BackupMismatch | StoreError::Io(_) | StoreError::Other(_) => internal(),
+            StoreError::BackupMismatch | StoreError::Io(_) | StoreError::Unread(_) | StoreError::Other(_) => internal(),
         }
     }
 }

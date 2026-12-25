@@ -46,10 +46,10 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::config::DbConfig;
-use rusqlite::ffi::{SQLITE_IOERR_SHMSIZE, SQLITE_IOERR_TRUNCATE};
+use rusqlite::ffi::{SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_DATA, SQLITE_IOERR_READ, SQLITE_IOERR_SHMSIZE, SQLITE_IOERR_TRUNCATE};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use rusqlite_migration::{M, Migrations, SchemaVersion};
 
@@ -80,6 +80,9 @@ pub enum StoreError {
     /// 파일의 크기를 바꾸지 못했다. 디스크가 가득 찼을 때도 이렇게 나와 `tell_full`이 가른다.
     #[error("DB 파일에 쓰지 못했다: {0}")]
     Io(String),
+    /// 파일의 한 부분을 읽지 못했다. 디스크가 상했을 때와 잠깐 막혔을 때가 같아서 `tell_damaged`가 가른다.
+    #[error("DB 파일을 읽지 못했다: {0}")]
+    Unread(String),
     #[error("DB를 쓸 수 없다: {0}")]
     Other(String),
 }
@@ -90,9 +93,16 @@ impl From<rusqlite::Error> for StoreError {
         if matches!(extended, Some(SQLITE_IOERR_SHMSIZE | SQLITE_IOERR_TRUNCATE)) {
             return Self::Io(text_of(&error));
         }
+        match extended {
+            Some(SQLITE_IOERR_READ) => return Self::Unread(text_of(&error)),
+            Some(SQLITE_IOERR_CORRUPTFS | SQLITE_IOERR_DATA) => return Self::Corrupt(text_of(&error)),
+            _ => {}
+        }
         match error.sqlite_error_code() {
             Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt(text_of(&error)),
             Some(ErrorCode::DiskFull) => Self::Full,
+            // 첫 쪽에서 표 모양의 판을 적은 칸이 깨지면 SQLite는 이 글만 준다.
+            Some(ErrorCode::Unknown) if text_of(&error) == "unsupported file format" => Self::Corrupt(text_of(&error)),
             _ => Self::Other(text_of(&error)),
         }
     }
@@ -133,11 +143,13 @@ pub struct Store {
     writing: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
+    /// 앱이 켜져 있던 동안. 적지 못한 때도 안다.
+    awake: Mutex<Option<awake::Awake>>,
     /// 버렸지만 아직 아무에게도 알리지 않은 것.
     given_up: Mutex<Vec<GivenUp>>,
     connection: Mutex<Connection>,
     /// 연결이 모두 닫힌 뒤에 지워지도록 맨 끝에 둔다.
-    _open: rescue::OpenMark,
+    open: rescue::OpenMark,
 }
 
 impl Store {
@@ -150,7 +162,7 @@ impl Store {
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         fs::create_dir_all(&folder)?;
         rescue::finish(path)?;
-        let told = |error| tell_full(error, || is_full(&folder));
+        let told = |error| tell_damaged(tell_full(error, || is_full(&folder)), path);
         create_if_missing(path, migrations).map_err(told)?;
         let connection = connect(path, migrations).map_err(told)?;
         let reader = open_reader(path).map_err(told)?;
@@ -159,9 +171,10 @@ impl Store {
             reader: Mutex::new(reader),
             writing: Mutex::new(()),
             held: Mutex::new(None),
+            awake: Mutex::default(),
             given_up: Mutex::default(),
             connection: Mutex::new(connection),
-            _open: rescue::OpenMark::new(path),
+            open: rescue::OpenMark::new(path),
         })
     }
 
@@ -181,7 +194,7 @@ impl Store {
     fn with<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
         // 다른 스레드가 쓰다가 멈췄어도 SQLite의 트랜잭션은 되돌려져 있어 이어서 써도 된다.
         let mut connection = locked(&self.connection);
-        work(&mut connection).map_err(|error| tell_full(error, || is_full(&self.folder)))
+        work(&mut connection).map_err(|error| tell_damaged(tell_full(error, || is_full(&self.folder)), self.open.path()))
     }
 }
 
@@ -195,6 +208,24 @@ fn tell_full(error: StoreError, is_full: impl FnOnce() -> bool) -> StoreError {
         StoreError::Io(_) if is_full() => StoreError::Full,
         other => other,
     }
+}
+
+/// 읽지 못한 까닭이 상한 디스크면 깨진 파일이다. 잠깐 막힌 것이면 그대로 둔다. 멀쩡한 파일을 깨졌다고 하면 안 된다.
+fn tell_damaged(error: StoreError, path: &Path) -> StoreError {
+    let StoreError::Unread(text) = error else { return error };
+    let cannot_read = |part: &&str| {
+        let read = fs::File::open(rescue::beside(path, part)).and_then(|mut file| std::io::copy(&mut file, &mut std::io::sink()));
+        read.is_err_and(|error| error.raw_os_error().is_some_and(is_damage))
+    };
+    if ["", "-wal"].iter().any(|part| cannot_read(&part)) { StoreError::Corrupt(text) } else { StoreError::Unread(text) }
+}
+
+/// 운영체제가 디스크의 그 자리를 읽을 수 없다고 할 때의 번호
+fn is_damage(code: i32) -> bool {
+    // CRC, SECTOR_NOT_FOUND, READ_FAULT, DEVICE_HARDWARE_ERROR, IO_DEVICE, FILE_CORRUPT, DISK_CORRUPT
+    const WINDOWS: [i32; 7] = [23, 27, 30, 483, 1117, 1392, 1393];
+    const EIO: i32 = 5;
+    if cfg!(windows) { WINDOWS.contains(&code) } else { code == EIO }
 }
 
 fn is_full(folder: &Path) -> bool {
@@ -211,6 +242,10 @@ fn create_if_missing(path: &Path, migrations: &Migrations<'_>) -> Result<(), Sto
     if path.try_exists()? {
         return if is_empty(path)? { Err(StoreError::Corrupt("the file is empty".to_owned())) } else { Ok(()) };
     }
+    // 파일 없이 남은 WAL은 읽을 수 없지만 지우지도 않는다.
+    if rescue::put_leftovers_aside(path, clock_ms())? {
+        return Ok(());
+    }
     let unfinished = rescue::beside(path, ".new");
     let remove = |file: &Path| ["-wal", "-journal", "-shm", ""].iter().try_for_each(|part| rescue::remove_if_there(&rescue::beside(file, part)));
     remove(&unfinished)?;
@@ -220,6 +255,12 @@ fn create_if_missing(path: &Path, migrations: &Migrations<'_>) -> Result<(), Sto
     // 사라진 파일이 남긴 WAL을 SQLite가 새 파일에 섞지 못하게 한다. 파일 없이는 읽을 수도 없다.
     remove(path)?;
     rescue::move_file(&unfinished, path)
+}
+
+/// 옆으로 치운 파일의 이름에만 쓴다. 이 PC의 시계가 틀려도 된다.
+fn clock_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn is_empty(path: &Path) -> Result<bool, StoreError> {

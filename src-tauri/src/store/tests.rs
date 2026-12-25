@@ -147,7 +147,7 @@ fn a_full_disk_is_called_full_even_when_sqlite_only_says_io_error() {
         assert!(matches!(tell_full(failed(code), || true), StoreError::Full));
         assert!(matches!(tell_full(failed(code), || false), StoreError::Io(_)));
     }
-    assert!(matches!(tell_full(failed(SQLITE_IOERR_READ), || true), StoreError::Other(_)));
+    assert!(matches!(tell_full(failed(SQLITE_IOERR_READ), || true), StoreError::Unread(_)));
     let dir = TempDir::new();
     assert!(!is_full(dir.path()));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

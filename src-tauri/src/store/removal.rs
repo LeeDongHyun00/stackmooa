@@ -24,8 +24,10 @@ impl Store {
             return Ok(SecretRefs::NotKnown);
         }
         self.with(|connection| {
-            let mut query = connection
-                .prepare("SELECT secret_ref FROM connection UNION SELECT secret_ref FROM channel WHERE secret_ref IS NOT NULL ORDER BY secret_ref")?;
+            let mut query = connection.prepare(
+                "SELECT secret_ref FROM connection UNION SELECT secret_ref FROM channel WHERE secret_ref IS NOT NULL
+                 UNION SELECT secret_ref FROM ai_setup WHERE secret_ref IS NOT NULL ORDER BY secret_ref",
+            )?;
             let names = query.query_map([], |row| row.get(0))?;
             Ok(SecretRefs::Known(names.collect::<Result<_, _>>()?))
         })

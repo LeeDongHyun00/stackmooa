@@ -44,6 +44,57 @@ fn a_silence_of_more_than_three_minutes_is_time_switched_off() {
     assert_eq!(off(&store, 0, i64::MAX, start + 12 * MINUTE), [(start + 2 * MINUTE, start + 12 * MINUTE)]);
 }
 
+/// The app was on, only nothing could be written.
+#[test]
+fn minutes_that_could_not_be_written_are_not_time_switched_off() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.alive(NOON).unwrap();
+    // One trouble after the other: the disk is full, and once it has room writing fails for another reason.
+    store.fill_up();
+    store.alive(NOON + MINUTE).unwrap();
+    make_room(&store);
+    sql(&store, "CREATE TRIGGER trouble BEFORE UPDATE ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    for minute in 2..=20 {
+        assert!(store.alive(NOON + minute * MINUTE).is_err());
+    }
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 21 * MINUTE), [], "also while it still fails");
+    sql(&store, "DROP TRIGGER trouble;");
+    store.alive(NOON + 21 * MINUTE).unwrap();
+    assert_eq!(count(&store, "monitor_run"), 1);
+    // The PC slept while writing failed: that is a gap all the same.
+    sql(&store, "CREATE TRIGGER trouble BEFORE UPDATE ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    assert!(store.alive(NOON + 22 * MINUTE).is_err());
+    sql(&store, "DROP TRIGGER trouble;");
+    store.alive(NOON + 40 * MINUTE).unwrap();
+    // One minute was lost with the sleep. What can't be known is told as off, never as on.
+    let gap = (NOON + 21 * MINUTE, NOON + 40 * MINUTE);
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 40 * MINUTE), [gap]);
+    drop(store);
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 41 * MINUTE), [gap], "the same after the next start");
+}
+
+#[test]
+fn the_first_minutes_count_from_the_start_even_if_nothing_could_be_written_then() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.alive(NOON - HOUR).unwrap();
+    drop(store);
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    sql(&store, "CREATE TRIGGER trouble BEFORE INSERT ON monitor_run BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    for minute in 0..10 {
+        assert!(store.alive(NOON + minute * MINUTE).is_err());
+    }
+    let gap = (NOON - HOUR, NOON);
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 10 * MINUTE), [gap]);
+    sql(&store, "DROP TRIGGER trouble;");
+    store.alive(NOON + 10 * MINUTE).unwrap();
+    drop(store);
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 11 * MINUTE), [gap]);
+}
+
 // ── Stopped in the middle ────────────────────────────────
 
 const KILLED: &str = "STACKMOOA_TEST_KILLED_STORE";
@@ -610,7 +661,8 @@ const FILLED: &str = "
     INSERT INTO setting VALUES ('locale', '\"en\"'), ('records.other', '1');
     INSERT INTO intent_answer VALUES ('service-1', 'advisors.security', 'k', 'intended', 'WARN', 0);
     INSERT INTO rule_off VALUES ('service-1', 'SB-4', 0);
-    INSERT INTO finding_ack VALUES ('service-1', 'f', 'warning', NULL, 0);";
+    INSERT INTO finding_ack VALUES ('service-1', 'f', 'warning', NULL, 0);
+    INSERT INTO ai_setup (id, provider, model, secret_ref, updated_ms) VALUES (1, 'openai', 'm', 'secret-3', 0);";
 
 /// A closed store with something in every table that is carried over, and an older shape of one of them.
 fn filled(dir: &TempDir) -> PathBuf {
@@ -894,17 +946,17 @@ fn starting_over_keeps_what_the_user_set_up_and_puts_the_broken_file_aside() {
     assert_eq!(bytes(&dir.path().join(&report.aside)), broken);
     assert!(report.tables.iter().all(|table| table.is_complete), "{report:?}");
     let kept: Vec<usize> = report.tables.iter().map(|table| table.rows).collect();
-    assert_eq!(kept, [1, 1, 1, 2, 2, 1, 1, 1]);
+    assert_eq!(kept, [1, 1, 1, 2, 1, 2, 1, 1, 1]);
     assert_eq!(store.setting::<String>("locale").unwrap().as_deref(), Some("en"));
     assert_eq!(store.setting::<i64>("records.other").unwrap(), None, "notes about the old data are gone");
-    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-1".into(), "secret-2".into()]));
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-1".into(), "secret-2".into(), "secret-3".into()]));
     assert_eq!(sum(&store, HOUR, NOON), Answer::Unknown(Why::NotCheckedYet));
     store.take_in(many(NOON, 1.0), NOON).unwrap();
 }
 
 #[test]
 fn secrets_stay_unknown_for_good_once_their_rows_were_lost() {
-    for (table, is_known) in [("connection", false), ("channel", false), ("setting", false), ("rule_off", true)] {
+    for (table, is_known) in [("connection", false), ("channel", false), ("ai_setup", false), ("setting", false), ("rule_off", true)] {
         let dir = TempDir::new();
         let path = filled(&dir);
         damage(&path, table);
@@ -918,6 +970,89 @@ fn secrets_stay_unknown_for_good_once_their_rows_were_lost() {
         let (store, _) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
         assert_eq!(store.secret_refs().unwrap() != SecretRefs::NotKnown, is_known, "{table}, after a second time");
         assert!(dir.path().join(format!("stackmooa.db.broken-{}", NOON + 1)).exists(), "the first one is not overwritten");
+    }
+}
+
+/// An AI without a key has no name, and that is no name that got lost.
+#[test]
+fn the_key_of_the_chosen_ai_counts_among_the_secrets_in_use() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec![]));
+    sql(&store, "INSERT INTO ai_setup (id, provider, model, secret_ref, updated_ms) VALUES (1, 'gemini', 'm', NULL, 0)");
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec![]));
+    sql(&store, "UPDATE ai_setup SET secret_ref = 'key-1'");
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["key-1".into()]));
+}
+
+/// The names of the secrets were in the lost file, and the `-wal` may hold the last writes.
+#[test]
+fn what_a_lost_file_left_goes_aside_and_its_secrets_count_as_unknown() {
+    for part in ["-wal", "-journal"] {
+        let dir = TempDir::new();
+        let path = dir.path().join("stackmooa.db");
+        fs::write(dir.path().join(format!("stackmooa.db{part}")), "the last writes").unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{part}");
+        let report = store.started_over().unwrap().expect("the start without the old file is told");
+        assert!(report.tables.iter().all(|table| table.rows == 0 && !table.is_complete));
+        assert_eq!(fs::read_to_string(dir.path().join(format!("{}{part}", report.aside))).unwrap(), "the last writes");
+        store.save_setting("locale", &"en").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.setting::<String>("locale").unwrap().as_deref(), Some("en"));
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{part}, at the next start");
+    }
+}
+
+/// The app died after some of the leftovers were moved.
+#[test]
+fn dying_while_the_leftovers_go_aside_forgets_nothing() {
+    for moved in 0..=2 {
+        let dir = TempDir::new();
+        let path = dir.path().join("stackmooa.db");
+        for part in ["-wal", "-shm"] {
+            fs::write(dir.path().join(format!("stackmooa.db{part}")), "left").unwrap();
+        }
+        let fresh = rescue::prepare(&Connection::open_in_memory().unwrap(), &path, NOON).unwrap();
+        for part in ["-wal", "-shm"].into_iter().take(moved) {
+            rescue::move_file(&dir.path().join(format!("stackmooa.db{part}")), &fresh.aside_part(&path, part)).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{moved}");
+        assert!(dir.path().join(format!("stackmooa.db.broken-{NOON}-wal")).exists(), "{moved}");
+    }
+}
+
+#[test]
+fn leftovers_without_a_byte_are_nothing_lost() {
+    let dir = TempDir::new();
+    for part in ["-wal", "-shm"] {
+        fs::write(dir.path().join(format!("stackmooa.db{part}")), "").unwrap();
+    }
+    let store = new_store(&dir);
+    assert_eq!((store.secret_refs().unwrap(), store.started_over().unwrap()), (SecretRefs::Known(vec![]), None));
+}
+
+/// Whatever is wrong with the head of the file: if it can't be opened, it is told as broken and can be started over.
+#[test]
+fn a_file_whose_first_page_is_damaged_can_always_be_started_over() {
+    let source = TempDir::new();
+    let sound = bytes(&filled(&source));
+    for index in 0..112 {
+        let dir = TempDir::new();
+        let path = dir.path().join("stackmooa.db");
+        let mut damaged = sound.clone();
+        damaged[index] = 0xFF - damaged[index];
+        fs::write(&path, damaged).unwrap();
+        match Store::open(&path) {
+            Ok(_) | Err(StoreError::Newer { .. }) => {}
+            Err(StoreError::Corrupt(_)) => {
+                let result = Store::start_over(&Waiting::default(), &path, NOON);
+                assert!(result.is_ok(), "byte {index}: {:?}", result.err());
+            }
+            Err(error) => panic!("byte {index}: {error:?}"),
+        }
     }
 }
 
@@ -1091,7 +1226,7 @@ fn removing_takes_everything_that_belongs_to_it() {
     assert!(!store.remove_connection("c1").unwrap());
     assert_eq!(store.connection_secret("c1").unwrap(), None);
     assert_eq!(count(&store, "resource"), 0);
-    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-2".into()]));
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-2".into(), "secret-3".into()]));
     assert!(store.remove_service(SERVICE).unwrap());
     assert!(!store.remove_service(SERVICE).unwrap());
     for table in ["metric_series", "metric_point", "intent_answer", "rule_off", "finding_ack"] {

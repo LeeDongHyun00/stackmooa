@@ -17,12 +17,12 @@ use super::copy::copy_table;
 use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
 use super::take_in::{Incoming, TakeInError};
-use super::{Store, StoreError, is_empty, keep_wal, latest_version, locked, migrations};
+use super::{Store, StoreError, is_empty, keep_wal, latest_version, locked, migrations, tell_damaged};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
-const CARRIED: [&str; 8] = ["service", "connection", "resource", "channel", "setting", "intent_answer", "rule_off", "finding_ack"];
+const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
-const NAMES_SECRETS: [&str; 3] = ["connection", "channel", "setting"];
+const NAMES_SECRETS: [&str; 4] = ["connection", "channel", "ai_setup", "setting"];
 const REPORT: &str = "records.started_over";
 /// Everything that belongs to a file. The main file is moved last and back first, so its journals never lie beside a foreign one.
 const PARTS: [&str; 4] = ["-wal", "-journal", "-shm", ""];
@@ -180,6 +180,10 @@ impl OpenMark {
         Self(path)
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
     fn is_open(path: &Path) -> bool {
         locked(&OPEN).contains(&real(path))
     }
@@ -266,6 +270,25 @@ fn nothing_left() -> Result<Source, StoreError> {
     Ok(Source { connection: Connection::open_in_memory()?, _copy: None })
 }
 
+/// The file is gone, but a journal of it is still there. That goes aside like a broken file: it may hold the last writes, and the names
+/// of the secrets were in the lost file. False if nothing was left.
+pub(super) fn put_leftovers_aside(path: &Path, now: i64) -> Result<bool, StoreError> {
+    let mut is_left = false;
+    for part in ["-wal", "-journal"] {
+        is_left |= match fs::metadata(beside(path, part)) {
+            Ok(file) => file.len() > 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+    }
+    if !is_left {
+        return Ok(false);
+    }
+    log::warn!("the file with everything stored is gone: what was left of it goes aside and a new one begins");
+    prepare(&nothing_left()?.connection, path, now)?;
+    finish(path)
+}
+
 /// Opened for reading only, so that nothing is written into the broken file or its `-wal`. The `-shm` holds no data, only an index that SQLite renews.
 pub(super) fn open_broken(path: &Path) -> Result<Source, StartOverError> {
     if is_empty(path)? {
@@ -283,7 +306,7 @@ pub(super) fn open_broken(path: &Path) -> Result<Source, StartOverError> {
     if version.is_ok_and(|version| usize::try_from(version).is_ok_and(|version| version > known)) {
         return Err(StartOverError::Newer);
     }
-    match source.connection.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0)).map_err(StoreError::from) {
+    match source.connection.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0)).map_err(|error| tell_damaged(error.into(), path)) {
         Ok(result) if result == "ok" => Err(StartOverError::NotBroken),
         Ok(_) | Err(StoreError::Corrupt(_)) => Ok(source),
         // Not being able to read it now, for example because it is locked, doesn't make it broken.

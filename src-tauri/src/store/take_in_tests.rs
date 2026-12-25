@@ -239,11 +239,12 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
         changed("stepSec", json!(61)),
         changed("start", json!("yesterday")),
         changed("dims", json!({ "unheard_of": "x" })),
-        event("deployment.live:other@1", "dpl", NOON),
         fact("pro", NOON + 11 * MINUTE),
         json!({ "type": "fact", "fact": "supabase.plam", "target": "supabase@r2", "value": 1, "at": iso(NOON).unwrap() }),
         json!({ "type": "coverage", "itemId": "SB-4", "target": TARGET, "capability": "on", "reading": "ok", "reason": null,
             "lastSuccessAt": iso(NOON).unwrap(), "lastAttemptAt": iso(NOON).unwrap(), "staleAfter": null }),
+        coverage("ok", NOON, NOON + 3 * DAY + 1),
+        coverage("unavailable", NOON, NOON + 400 * DAY),
     ];
     for item in bad {
         let result = store.take_in(batch(NOON, json!([good, item])), NOON);
@@ -294,11 +295,43 @@ fn coverage_keeps_since_and_runs_out() {
     for (reading, at) in [("ok", NOON), ("ok", NOON + 10), ("unavailable", NOON + 20), ("ok", NOON + 30)] {
         store.take_in(batch(NOON, json!([coverage(reading, at, at + 100)])), NOON).unwrap();
         let since = if at == NOON + 10 { NOON } else { at };
-        assert_eq!(read(at).since_ms, since);
+        assert_eq!(read(at).since_ms, Some(since));
     }
     let name = |row: super::CoverageNow| (super::convert::name_of(&row.reading).unwrap(), row.since_ms);
-    assert_eq!(name(read(NOON + 130)), ("ok".to_owned(), NOON + 30));
-    assert_eq!(name(read(NOON + 131)), ("unavailable".to_owned(), NOON + 130));
+    assert_eq!(name(read(NOON + 130)), ("ok".to_owned(), Some(NOON + 30)));
+    assert_eq!(name(read(NOON + 131)), ("unavailable".to_owned(), Some(NOON + 130)));
+}
+
+/// "Since when" is unknown until somebody tried. A made-up time would be told on the screen.
+#[test]
+fn a_place_nobody_tried_to_read_has_no_beginning() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let mut never = coverage("ok", NOON, NOON);
+    for name in ["reading", "reason", "lastSuccessAt", "lastAttemptAt", "staleAfter"] {
+        never[name] = Value::Null;
+    }
+    let since = || store.read(|view| view.coverage(SERVICE, NOON)).unwrap().remove(0).since_ms;
+    store.take_in(batch(NOON, json!([never])), NOON).unwrap();
+    assert_eq!(since(), None);
+    store.take_in(batch(NOON, json!([coverage("ok", NOON + 5, NOON + 100)])), NOON).unwrap();
+    assert_eq!(since(), Some(NOON + 5));
+}
+
+/// The id is not a place to read the source from: another collector can build it in another way.
+#[test]
+fn an_event_keeps_the_source_it_was_given() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let sources = || {
+        let events = store.read(|view| view.events_between(SERVICE, 0, i64::MAX)).unwrap();
+        events.into_iter().map(|event| (event.id, event.source_id)).collect::<Vec<_>>()
+    };
+    let id = "deployment.live:dpl@1";
+    store.take_in(batch(NOON, json!([event(id, "a:b@c", NOON)])), NOON).unwrap();
+    assert_eq!(sources(), [(id.to_owned(), "a:b@c".to_owned())]);
+    store.take_in(batch(NOON, json!([event(id, "dpl", NOON)])), NOON).unwrap();
+    assert_eq!(sources(), [(id.to_owned(), "dpl".to_owned())]);
 }
 
 #[test]
