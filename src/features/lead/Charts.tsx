@@ -19,7 +19,7 @@ interface BarsProps {
 
 /** Bars on one scale. A minute that could not be read stays empty. */
 export function Bars({ values, failed, usual = null, mark = null, least = 2 }: BarsProps) {
-  const most = Math.max(1, usual ?? 0, ...values.map((one) => one ?? 0));
+  const most = Math.max(1, usual ?? 0, ...[...values, ...(failed ?? [])].map((one) => one ?? 0));
   const step = WIDTH / values.length;
   const tall = (value: number): number => (value === 0 ? 0 : Math.max(least, (value / most) * HEIGHT));
   const bar = (value: number | null, i: number, kind: string) => (value ? <rect key={`${kind} ${i}`} data-bar={kind} x={i * step + step * 0.13} width={step * 0.74} y={HEIGHT - tall(value)} height={tall(value)} /> : null);

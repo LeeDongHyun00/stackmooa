@@ -23,20 +23,20 @@ export function Told({ serviceId, snapshot, finding }: ToldProps) {
       {doubts.map((one) => <p key={one}>{one}</p>)}
       <Question serviceId={serviceId} finding={finding} />
       <Intended serviceId={serviceId} finding={finding} />
-      <Actions serviceId={serviceId} snapshot={snapshot} finding={finding} />
+      <Actions serviceId={serviceId} finding={finding} />
     </section>
   );
 }
 
 /** Put away, or answered as intended. It can be brought back. */
-export function Away({ serviceId, snapshot, findings }: Omit<ToldProps, "finding"> & { findings: Finding[] }) {
+export function Away({ serviceId, findings }: { serviceId: string; findings: Finding[] }) {
   const { t, say } = useSpeech();
   if (findings.length === 0) return null;
   return (
     <details className="away">
       <summary>{t("ui.put_away", { count: { type: "count", value: findings.length } })}</summary>
       {findings.map((one) => (
-        <section key={`${one.id} ${one.startedAt}`} className="told"><h3>{say(one.title)}</h3><Intended serviceId={serviceId} finding={one} />{one.status === "open" && <Actions serviceId={serviceId} snapshot={snapshot} finding={one} />}</section>
+        <section key={`${one.id} ${one.startedAt}`} className="told"><h3>{say(one.title)}</h3><Intended serviceId={serviceId} finding={one} />{one.status === "open" && <Actions serviceId={serviceId} finding={one} />}</section>
       ))}
     </details>
   );

@@ -487,6 +487,11 @@
     "other": "{node} · {count} requests in the {duration} we could check of the last hour, {failed} failed"
   },
   "home.hour_requests": "{node} requests · over 1 hour",
+  "home.hour_requests_part": {
+    "by": "count",
+    "one": "{node} · {count} request in the {duration} we could check of the last hour",
+    "other": "{node} · {count} requests in the {duration} we could check of the last hour"
+  },
   "home.noticed": "Noticed at {time}",
   "home.opens": "{node} itself opens",
   "home.peak_per_minute": "up to {count}/min",

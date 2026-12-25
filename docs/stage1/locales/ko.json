@@ -351,6 +351,7 @@
   "home.hour_none": "{node} · 한 시간 동안 요청이 없었어요",
   "home.hour_part": "{node} · 최근 1시간 중 확인한 {duration} 동안 요청 {count}건, 실패 {failed}건",
   "home.hour_requests": "{node} 요청 · 1시간 동안",
+  "home.hour_requests_part": "{node} · 최근 1시간 중 확인한 {duration} 동안 요청 {count}건",
   "home.noticed": "{time}에 알아챘어요",
   "home.opens": "{node} 자체는 열려요",
   "home.peak_per_minute": "분당 최대 {count}건",

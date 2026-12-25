@@ -76,6 +76,13 @@ export function measure(): string[] {
     const box = one.getBoundingClientRect();
     if (stage && (box.left < stage.left - 1 || box.right > stage.right + 1 || box.top < stage.top - 1 || box.bottom > stage.bottom + 1)) faults.push(`map: ${nameOf(one)} leaves the map`);
     for (const other of words.slice(i + 1)) if (meets(box, other.getBoundingClientRect(), 2)) faults.push(`map: ${nameOf(one)} lies on ${nameOf(other)}`);
+    // A photo has wide empty edges. The thing in it, by the frame of clay.ts: 1.84 units wide and 1.72 high, on the middle of its plate.
+    if (one.matches(".road-label")) for (const photo of all("img.clay")) {
+      const { left, top, width, height } = photo.getBoundingClientRect();
+      const unit = height / 3.4;
+      const [x, y] = [left + width / 2 - 0.3 * unit, top + height / 2 + 0.52 * unit];
+      if (meets(box, { left: x - 0.92 * unit, right: x + 0.92 * unit, top: y - 1.72 * unit, bottom: y })) faults.push(`map: ${nameOf(one)} lies on a thing`);
+    }
     for (const inner of all("span", one)) if (inner.scrollWidth > inner.clientWidth + 1 && inner.clientWidth > 0) faults.push(`map: ${nameOf(one)} is shortened`);
   });
 

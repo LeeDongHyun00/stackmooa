@@ -135,7 +135,7 @@ function sizeOf(plan: Plan, places: readonly MapPlace[], roads: readonly MapRoad
   const stepsOf = (isTurning: boolean): number[] => chain.slice(1).map((_, i) => {
     if (i + 1 === doorStep && (jumps.length > 0 || (isStraight && below.length > 0))) return (isTurning ? 2.35 : 1.95) - 0.35 * tight;
     if (i + 2 === chain.length && isGathering) return 1.6;
-    return i === 0 ? 1.12 + 0.15 * tight : 1 + 0.1 * tight;
+    return i === 0 ? 1.12 + 0.15 * tight : 1 + 0.13 * tight;
   });
   const endsOf = (u: number): [number, number] => [Math.max(PLATE * u + 22, width * 0.066), width - Math.max(PLATE * u + 40, width * 0.074)];
   const gapOf = (u: number, isTurning: boolean): number => {

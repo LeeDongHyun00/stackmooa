@@ -79,6 +79,9 @@ describe("the hour of a place", () => {
     expect(hour({ requests: requests.map((one, i) => (i < 30 ? null : one)) })).toContain("확인한 30분 동안");
     expect(hour({ requests: requests.map(() => 0) })).toContain("요청이 없었어요");
     expect(hour({ failures: null })).not.toContain("실패");
+    const half = hour({ failures: null, requests: requests.map((one, i) => (i < 30 ? null : one)) });
+    expect(half).toContain("확인한 30분 동안");
+    expect(half).not.toContain("실패");
   });
 });
 

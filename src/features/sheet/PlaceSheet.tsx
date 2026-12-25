@@ -20,8 +20,10 @@ import { Away, Told } from "./Told.tsx";
 
 export interface OpenedProps { serviceId: string; snapshot: HomeSnapshot; id: string; onClose: () => void }
 
-/** Requests that are counted, and what failed of them, share one scale: failures are part of the requests. */
-const FAILED = /error|timeout/;
+/** Drawn in the colour of failures. A refused request is a normal answer. */
+const FAILED = new Set(["http.server_errors", "http.timeouts", "db.errors"]);
+/** Failed requests are part of the requests, so they share one scale with them. An error of the database is none. */
+const isPartOfRequests = (metric: string): boolean => FAILED.has(metric) && metric.startsWith("http.");
 /** In a chart of 32 px, one failure is this high in its 60 units. */
 const LEAST = 5;
 
@@ -45,8 +47,11 @@ function Roads({ title, note, roads, end }: { title: string; note?: string; road
 
 function TrendLine({ content: { name, value, period, usual, growth, graph, isUnread, isEstimated, metric }, all }: { content: TrendContent; all: Trend[] }) {
   const { t } = useSpeech();
-  const isFailed = FAILED.test(metric);
-  const requests = isFailed ? all.find((one) => one.metric === "http.requests" && one.values.length === graph?.values.length) : undefined;
+  const isFailed = FAILED.has(metric);
+  const own = all.find((one) => one.metric === metric);
+  const requests = isPartOfRequests(metric) ? all.find((one) => one.metric === "http.requests" && one.start === own?.start && one.stepSec === own.stepSec && one.values.length === own.values.length) : undefined;
+  // A step whose failures are unknown stays empty. Its requests alone would look like a step without failures.
+  const behind = graph?.values.map((one, i) => (isFailed ? (one === null ? null : requests?.values[i] ?? null) : one)) ?? [];
   return (
     <div className="trend" data-unread={isUnread} data-graph={graph !== null}>
       <span className="trend-name">{name}{isEstimated && ` (${t("ui.estimated")})`}</span>
@@ -54,7 +59,7 @@ function TrendLine({ content: { name, value, period, usual, growth, graph, isUnr
       <span className="trend-note">{period.map((one, i) => <When key={i} stamp={one} />)}{usual && <span>{usual}</span>}{growth && <span>{growth}</span>}</span>
       {graph && (
         <figure aria-label={`${name}. ${graph.label}`}>
-          <Bars values={isFailed && !requests ? [] : requests?.values ?? graph.values} failed={isFailed ? graph.values : undefined} usual={isFailed ? null : graph.view.usual} least={LEAST} />
+          <Bars values={behind} failed={isFailed ? graph.values : undefined} usual={isFailed ? null : graph.view.usual} least={LEAST} />
           <figcaption className="chart-axis"><span>{graph.from}</span>{/* The note beside it already says when a slow value was read last. */}{!graph.view.isSlow && <span>{graph.to}</span>}</figcaption>
         </figure>
       )}
@@ -126,7 +131,7 @@ export function PlaceSheet({ serviceId, snapshot, id, onClose }: OpenedProps) {
       {error && <div className="unread"><p>{detail ? t("node_card.old_values", { duration: { type: "duration", value: Math.max(0, (Date.parse(snapshot.asOf) - Date.parse(receivedAt)) / 1000) } }) : t("node_card.unread_details")}</p><Refused error={error} /><button type="button" className="home-second" aria-disabled={isRetrying} onClick={isRetrying ? undefined : retry}>{t("action.retry")}</button></div>}
       {!detail && !error && <p className="hint">{t("node_card.loading")}</p>}
       {detail && detailSections(detail, clock, speech).map((one, i) => <Details key={`${one.type} ${i}`} section={one} detail={detail} />)}
-      <Away serviceId={serviceId} snapshot={snapshot} findings={away.filter(isHere)} />
+      <Away serviceId={serviceId} findings={away.filter(isHere)} />
     </Sheet>
   );
 }

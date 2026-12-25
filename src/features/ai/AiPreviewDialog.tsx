@@ -4,12 +4,10 @@ import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { type TextKey, useSpeech } from "../../i18n/texts.ts";
 import { call, toAppError } from "../../ipc/client.ts";
 import "./ai.css";
+import type { Asking } from "./asking.ts";
 
-interface AiPreviewDialogProps {
-  /** ask: a text to be sent to an AI. copy: a text to be copied. */
-  kind: "ask" | "copy";
+interface AiPreviewDialogProps extends Asking {
   mode: HomeSnapshot["mode"];
-  about: FindingRef;
   onClose: () => void;
 }
 

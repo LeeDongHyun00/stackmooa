@@ -48,7 +48,7 @@ function First({ problem, answer, serviceId, snapshot, onOpen }: Omit<BandProps,
         <p className="impact">{much && <span className="much">{much} </span>}<span className="harm">{harm}</span></p>
         {answer.second.map((one) => <p key={one} className="impact">{one}</p>)}
         {answer.works && <p className="works"><StateMark mark="ok" size={15} /><span>{answer.works}</span></p>}
-        <Actions serviceId={serviceId} snapshot={snapshot} finding={finding} onMore={() => onOpen(placeOfProblem(snapshot, problem))} />
+        <Actions serviceId={serviceId} finding={finding} onMore={() => onOpen(placeOfProblem(snapshot, problem))} />
       </div>
       {finding.question
         ? <Question key={keyOf(finding)} serviceId={serviceId} finding={finding} isShort />

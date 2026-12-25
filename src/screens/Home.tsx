@@ -4,6 +4,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import type { HomeSnapshot, TimelineEntry } from "../../docs/stage1/contracts/screen.ts";
 import { DemoBadge } from "../components/DemoBadge.tsx";
 import { Symbol } from "../design/Logo.tsx";
+import { AiPreviewDialog } from "../features/ai/AiPreviewDialog.tsx";
+import { AskContext, type Asking } from "../features/ai/asking.ts";
 import { FlowMap } from "../features/flow/FlowMap.tsx";
 import { FlowTable } from "../features/flow/FlowTable.tsx";
 import { Band } from "../features/lead/Band.tsx";
@@ -70,6 +72,7 @@ export function Home({ serviceId, snapshot, name, tools, notices }: HomeProps) {
   const control = useOpened(root, snapshot);
   const { opened, open, toggle, close } = control;
   const [isTable, setIsTable] = useState(false);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const { isStill, isStopped, onStop } = useStill();
   const { groups, nodes, headline, findings } = snapshot;
   const named = useMemo(() => withNames(speech, [...groups, ...nodes]), [speech, groups, nodes]);
@@ -78,32 +81,40 @@ export function Home({ serviceId, snapshot, name, tools, notices }: HomeProps) {
   useGapSeen(serviceId, snapshot, opened);
   const isOpen = (target: Opened): boolean => isSame(opened, target);
   const openEvent = (event: TimelineEntry): void => open(placeOfEvent(snapshot, event.target) ?? { kind: "today" });
+  const endAsking = (): void => {
+    setAsking(null);
+    // The button that opened the text may be gone by now.
+    if (document.activeElement === document.body) root.current?.querySelector("main")?.focus();
+  };
   const onKey = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented || !opened || (event.target as Element).closest("dialog")) return;
     close();
   };
   return (
     <SpeechContext value={named}>
-      {/* The key closes what is open. Nothing here is pressed. */}
-      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
-      <div className="home" ref={root} onKeyDown={onKey}>
-        <div className="home-frame" data-asking={isAsking} data-open={opened !== null}>
-          <header className="appbar" data-own-frame={hasOwnFrame()} data-tauri-drag-region="deep">
-            <span className="home-logo"><Symbol /><span className="for-ears">StackMooa</span></span>
-            {snapshot.mode === "demo" && <><b className="home-service">{name ?? named.t("demo.service")}</b><DemoBadge /></>}
-            <LastChecked snapshot={snapshot} isOpen={isOpen({ kind: "monitor" })} onPress={() => toggle({ kind: "monitor" })} />
-            <div className="home-tools">{tools}</div>
-          </header>
-          <main tabIndex={-1}>
-            <Announcer snapshot={snapshot} />
-            <Band serviceId={serviceId} snapshot={snapshot} onOpen={toggle} size={size} />
-            <div className="notices" aria-live="polite">{notices}</div>
-            <div className="stage" ref={stage}>{isTable ? <FlowTable snapshot={snapshot} /> : <FlowMap snapshot={snapshot} opened={opened} onOpen={toggle} isStill={isStill} room={room} homeWidth={size.width} />}</div>
-            {opened && <OpenedSheet key={keyOfOpened(opened)} serviceId={serviceId} snapshot={snapshot} control={{ ...control, opened }} />}
-          </main>
-          <Today snapshot={snapshot} onEvent={openEvent} onAll={() => toggle({ kind: "today" })} isGuide={isOpen({ kind: "guide" })} onGuide={() => toggle({ kind: "guide" })} isTable={isTable} onTable={() => setIsTable(!isTable)} isStopped={isStopped} onStop={onStop} />
+      <AskContext value={setAsking}>
+        {/* The key closes what is open. Nothing here is pressed. */}
+        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
+        <div className="home" ref={root} onKeyDown={onKey}>
+          <div className="home-frame" data-asking={isAsking} data-open={opened !== null}>
+            <header className="appbar" data-own-frame={hasOwnFrame()} data-tauri-drag-region="deep">
+              <span className="home-logo"><Symbol /><span className="for-ears">StackMooa</span></span>
+              {snapshot.mode === "demo" && <><b className="home-service">{name ?? named.t("demo.service")}</b><DemoBadge /></>}
+              <LastChecked snapshot={snapshot} isOpen={isOpen({ kind: "monitor" })} onPress={() => toggle({ kind: "monitor" })} />
+              <div className="home-tools">{tools}</div>
+            </header>
+            <main tabIndex={-1}>
+              <Announcer snapshot={snapshot} />
+              <Band serviceId={serviceId} snapshot={snapshot} onOpen={toggle} size={size} />
+              <div className="notices" aria-live="polite">{notices}</div>
+              <div className="stage" ref={stage}>{isTable ? <FlowTable snapshot={snapshot} /> : <FlowMap snapshot={snapshot} opened={opened} onOpen={toggle} isStill={isStill} room={room} homeWidth={size.width} />}</div>
+              {opened && <OpenedSheet key={keyOfOpened(opened)} serviceId={serviceId} snapshot={snapshot} control={{ ...control, opened }} />}
+            </main>
+            <Today snapshot={snapshot} onEvent={openEvent} onAll={() => toggle({ kind: "today" })} isGuide={isOpen({ kind: "guide" })} onGuide={() => toggle({ kind: "guide" })} isTable={isTable} onTable={() => setIsTable(!isTable)} isStopped={isStopped} onStop={onStop} />
+          </div>
+          {asking && <AiPreviewDialog {...asking} mode={snapshot.mode} onClose={endAsking} />}
         </div>
-      </div>
+      </AskContext>
     </SpeechContext>
   );
 }

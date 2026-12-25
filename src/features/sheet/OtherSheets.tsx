@@ -51,7 +51,7 @@ export function GroupSheet({ serviceId, snapshot, id, onClose, onOpen }: Leading
         <button key={one.id} type="button" className="part" onClick={() => onOpen({ kind: "place", id: one.id })}>{one.mark ? <StateMark mark={one.mark} tone={one.tone} /> : <i />}<b>{one.name}</b><span>{one.word}</span></button>
       ))}
       {unused.length > 0 && <><h3>{t("home.unused")}</h3>{unused.map((one) => <p key={one.id} className="spare">{nameOf(one.id)}</p>)}</>}
-      <Away serviceId={serviceId} snapshot={snapshot} findings={away.filter(isHere)} />
+      <Away serviceId={serviceId} findings={away.filter(isHere)} />
     </Sheet>
   );
 }

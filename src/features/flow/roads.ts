@@ -54,7 +54,12 @@ function problemWords(snapshot: HomeSnapshot, { findingId, value }: RoadProblem,
   return { short: words, long: words };
 }
 
-function volumeOf({ perMinute, basis, lasting }: EdgeFlow, { t }: Speech): string {
+/** A road that stays open carries no number, so only its basis tells whether it could be read. */
+const isUnreadLasting = ({ lasting, basis }: EdgeFlow): boolean => lasting === true && basis === "unknown";
+
+function volumeOf(flow: EdgeFlow, { t }: Speech): string {
+  const { perMinute, basis, lasting } = flow;
+  if (isUnreadLasting(flow)) return t("home.road_unknown");
   if (lasting) return t("home.guide_open");
   if (perMinute === null) return t("home.count_unknown");
   return t(basis === "estimated" ? "home.per_minute_estimated" : "ui.per_minute", { count: { type: "count", value: perMinute } });
@@ -84,11 +89,11 @@ function failingBehind({ edges, flows }: HomeSnapshot, { to }: FlowEdge): string
   return edges.find((one) => one.from === to && flows.some((flow) => flow.edge === one.id && flow.failing))?.to ?? null;
 }
 
-function signOf(flow: EdgeFlow | undefined, isAsking: boolean): SignKind | null {
-  if (!flow) return isAsking ? "unknown" : null;
-  if (flow.lasting) return "lasting";
-  if (flow.perMinute === null) return isAsking ? "unknown" : null;
+function signOf(flow: EdgeFlow | undefined, blind: boolean, isAsking: boolean): SignKind | null {
+  if (blind) return null;
+  if (!flow || isUnreadLasting(flow) || (flow.perMinute === null && !flow.lasting)) return isAsking ? "unknown" : null;
   if (flow.failing) return "failing";
+  if (flow.lasting) return "lasting";
   if (flow.slow) return "slow";
   // Nobody came: a road without a sign.
   return flow.perMinute === 0 ? null : "ok";
@@ -113,12 +118,14 @@ function roadOf(snapshot: HomeSnapshot, edge: FlowEdge, blind: boolean, speech: 
     const latency = flow.problem?.value.type === "ms" ? flow.problem.value : flow.latencyMs === null ? null : ({ type: "ms", value: flow.latencyMs } as const);
     return latency ? [loud(t("home.road_slow", { latency }))] : [];
   };
-  const said = blind ? t("home.road_unknown") : hasCount || isAsking ? volume : null;
+  // An open connection that was read needs no words: its sign says it.
+  const isOpen = flow?.lasting === true && !isUnreadLasting(flow);
+  const said = blind ? t("home.road_unknown") : !isOpen && (hasCount || isAsking) ? volume : null;
   return {
     id: edge.id, from: edge.from, to: edge.to,
-    look: blind && !isUnsure ? "blind" : isUnsure ? "unsure" : flow?.failing && flow.errorRatio !== null ? "failing" : flow?.slow ? "slow" : "plain",
-    sign: signOf(flow, isAsking),
-    label: flow?.lasting ? [] : [...trouble(), ...(said ? [quiet(said)] : [])],
+    look: blind && !isUnsure ? "blind" : isUnsure ? "unsure" : flow?.failing && (flow.errorRatio !== null || flow.lasting) ? "failing" : flow?.slow ? "slow" : "plain",
+    sign: signOf(flow, blind, isAsking),
+    label: [...(blind ? [] : trouble()), ...(said ? [quiet(said)] : [])],
     isLoud: Boolean(flow?.failing || flow?.slow),
     name: `${nameOf(edge.from)} → ${nameOf(edge.to)}`,
     volume: blind ? t("home.road_unknown") : volume,

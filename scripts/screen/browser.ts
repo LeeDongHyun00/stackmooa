@@ -73,8 +73,11 @@ export async function openPage(): Promise<Page> {
   onEvent(({ method, params }) => {
     if (method === "Runtime.exceptionThrown") heard.push(JSON.stringify(params).slice(0, 400));
     if (method === "Runtime.consoleAPICalled" && ["error", "warning", "assert"].includes(String(params?.["type"]))) heard.push(JSON.stringify(params?.["args"]).slice(0, 400));
+    // What the browser itself says, for example about a wrong attribute. A missing icon of the preview is none of the screen's business.
+    const entry = params?.["entry"] as { level: string; text: string; url?: string } | undefined;
+    if (method === "Log.entryAdded" && entry && ["error", "warning"].includes(entry.level) && !entry.url?.endsWith("/favicon.ico")) heard.push(`${entry.text} ${entry.url ?? ""}`.slice(0, 400));
   });
-  await Promise.all([send("Page.enable"), send("Runtime.enable")]);
+  await Promise.all([send("Page.enable"), send("Runtime.enable"), send("Log.enable")]);
   // A Windows Server has its animations switched off, and then the page rightly stands still.
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const run: Page["run"] = async (work, ...args) => {

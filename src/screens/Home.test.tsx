@@ -365,6 +365,35 @@ describe("an opened thing", () => {
     expect(chart.querySelectorAll("[data-bar='all']").length).toBeGreaterThan(chart.querySelectorAll("[data-bar='failed']").length);
   });
 
+  test("errors of the database have bars of their own, and a minute without them stays empty beside its requests", async () => {
+    const chart = (name: string): { all: number; failed: number[] } => {
+      const figure = [...sheet().querySelectorAll("figure")].find((one) => one.getAttribute("aria-label")!.startsWith(`${name}.`))!;
+      return { all: figure.querySelectorAll("[data-bar='all']").length, failed: [...figure.querySelectorAll("[data-bar='failed']")].map((one) => Number(one.getAttribute("x"))) };
+    };
+    const step = stepOf("duplicate-requests", 4);
+    answer(details("duplicate-requests", 4));
+    const { unmount } = render(page(homeOf(step)));
+    await userEvent.click(document.querySelector("[data-focus^='place database']")!);
+    const label = detailOf(step, homeOf(step).nodes.find((one) => one.kind === "supabase.database")!.id)!.trends.find((one) => one.metric === "db.errors")!.label;
+    await within(sheet()).findAllByText(speechFor("ko").say(label));
+    const { failed } = chart(speechFor("ko").say(label));
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.every(Number.isFinite)).toBe(true);
+    unmount();
+
+    const trouble = stepOf("deploy-regression", 3);
+    const functions = homeOf(trouble).nodes.find((one) => one.kind === "vercel.functions")!.id;
+    const found = detailOf(trouble, functions)!;
+    const requests = found.trends.find((one) => one.metric === "http.requests")!;
+    const errors = found.trends.find((one) => one.metric === "http.server_errors")!;
+    const read = requests.values.filter((one, i) => one && i >= 5).length;
+    answer({ target_detail: () => ({ ...found, trends: found.trends.map((one) => (one === errors ? { ...one, values: one.values.map((value, i) => (i < 5 ? null : value)) } : one)) }) });
+    render(page(homeOf(trouble)));
+    await userEvent.click(document.querySelector("[data-focus^='place functions']")!);
+    await within(sheet()).findByText(speechFor("ko").say(errors.label));
+    expect(chart(speechFor("ko").say(errors.label)).all).toBe(read);
+  });
+
   test("a provider lists its places, and leads to them", async () => {
     render(page(calm));
     await press("Supabase");
@@ -401,4 +430,19 @@ test("the arrows can be stopped and stay stopped on the next visit", async () =>
   first.unmount();
   render(page(calm));
   expect(screen.getByRole("button", { name: "화살표 재생" })).toBeTruthy();
+});
+
+test("the text for an AI stays with its problem when a graver one comes, and when it ends", async () => {
+  const trouble = at("deploy-regression", 3);
+  const [first] = trouble.findings;
+  const asked = answer({ ...details("deploy-regression", 3), ai_preview: ({ findingId }) => ({ previewId: "p", text: `about ${findingId}`, masked: [] }) });
+  const { rerender } = render(page(trouble));
+  await userEvent.click(document.querySelector(".band .action-copy")!);
+  expect(await screen.findByText(`about ${first!.id}`)).toBeTruthy();
+  const graver: Finding = { ...first!, id: "graver", severity: "critical", startedAt: "2026-12-15T05:00:00Z" };
+  for (const findings of [[graver, { ...first!, severity: "warning" as const }], []]) {
+    rerender(page({ ...trouble, findings }));
+    expect(screen.getByText(`about ${first!.id}`)).toBeTruthy();
+  }
+  expect(asked.filter((one) => one.name === "ai_preview")).toHaveLength(1);
 });

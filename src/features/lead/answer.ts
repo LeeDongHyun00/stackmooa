@@ -158,9 +158,10 @@ export function hourContent({ place, start, stepSec, requests, failures, usualPe
   const read = requests.filter((one) => one !== null).length * stepSec;
   const all = count(sum(requests));
   const line = (): string => {
-    if (failures === null) return `${t("home.hour_requests", { node })}: ${show(all)}`;
+    const duration = { type: "duration", value: read } as const;
+    if (failures === null) return read < HOUR ? t("home.hour_requests_part", { node, count: all, duration }) : `${t("home.hour_requests", { node })}: ${show(all)}`;
     const values = { node, count: all, failed: count(failures) };
-    if (read < HOUR) return t("home.hour_part", { ...values, duration: { type: "duration", value: read } });
+    if (read < HOUR) return t("home.hour_part", { ...values, duration });
     return sum(requests) === 0 ? t("home.hour_none", { node }) : t("home.hour", values);
   };
   const usual = usualPerMinute === null ? null : (usualPerMinute * stepSec) / 60;

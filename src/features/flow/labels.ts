@@ -90,6 +90,9 @@ function roadFaults(box: Box, road: Line, { world: { roads, roadWidth }, names, 
 export const faultsOf = (box: Box, road: Line, taken: readonly Box[], obstacles: Obstacles): string[] =>
   [...boxFaults(box, taken, obstacles), ...roadFaults(box, road, obstacles)];
 
+/** Where no spot is free: words on a thing or on other words cannot be read, words at the edge of a road can. */
+const weightOf = (faults: readonly string[]): number => faults.reduce((sum, one) => sum + (one.startsWith("covers") || one.startsWith("leaves") || one.startsWith("crosses") ? 4 : 1), 0);
+
 /** Only the few that are looked at are worked out. */
 interface Candidate { partsOf: () => PlacedLabel[]; cost: number }
 
@@ -99,7 +102,7 @@ const inTwo = (lines: LabelLine[], cost: number, first: (some: LabelLine[]) => P
 
 function candidatesOf(road: Signed, sign: SignSpot, { world }: Obstacles): Candidate[] {
   const { fonts, roadWidth } = world;
-  const free = road.points.flatMap((point, i) => (road.own[i] && i % 2 === 0 ? [{ point, angle: angleAt(road.points, i) }] : []));
+  const free = road.points.flatMap((point, i) => (road.own[i] ? [{ point, angle: angleAt(road.points, i) }] : []));
   const spots = [{ point: [sign.x, sign.y] as Point, angle: sign.angle }, ...free];
   return waysToBreak(road.label).flatMap((lines) => spots.flatMap(({ point: [x, y], angle }): Candidate[] => {
     const cost = Math.hypot(x - sign.x, y - sign.y) + (lines.length - road.label.length) * COST.line;
@@ -135,9 +138,9 @@ export function placeLabels(roads: readonly Signed[], world: LabelWorld): Map<st
     let [best, least]: [PlacedLabel[] | null, number] = [null, Infinity];
     for (const { partsOf } of candidatesOf(road, road.sign!, obstacles)) {
       const parts = partsOf();
-      const rough = parts.reduce((sum, part) => sum + boxFaults(part, taken, obstacles).length, 0);
+      const rough = parts.reduce((sum, part) => sum + weightOf(boxFaults(part, taken, obstacles)), 0);
       if (rough >= least) continue;
-      const faults = parts.reduce((sum, part) => sum + roadFaults(part, road, obstacles).length, rough);
+      const faults = parts.reduce((sum, part) => sum + weightOf(roadFaults(part, road, obstacles)), rough);
       if (faults < least) [best, least] = [parts, faults];
       if (faults === 0) break;
     }
