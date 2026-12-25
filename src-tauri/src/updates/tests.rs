@@ -314,17 +314,16 @@ fn installs_even_when_the_saved_file_cannot_be_written() {
 #[test]
 fn installs_while_a_check_is_still_waiting_for_the_server() {
     let dir = TempDir::new();
-    let slow = Arc::new(AtomicBool::new(false));
-    let is_slow = Arc::clone(&slow);
+    // 시험이 쥐고 있는 동안 서버가 답하지 않는다.
+    let answers = Arc::new(StdMutex::new(()));
+    let allowed = Arc::clone(&answers);
     let server = serve(move |_, base| {
-        if is_slow.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_secs(2));
-        }
+        drop(allowed.lock().unwrap());
         (200, release(NEWER, base))
     });
     let app = app(&dir, Some(&server));
     keep(&app);
-    slow.store(true, Ordering::Relaxed);
+    let held_back = answers.lock().unwrap();
     let handle = app.handle().clone();
     let checking = tauri::async_runtime::spawn(async move { look(&handle).await });
     while app.state::<Updates>().checking.try_lock().is_ok() {
@@ -332,6 +331,9 @@ fn installs_while_a_check_is_still_waiting_for_the_server() {
     }
     install_with(app.handle(), |_| Ok(())).unwrap();
     assert!(!checking.inner().is_finished(), "확인을 기다리지 않고 설치했다");
+    drop(held_back);
+    // 설치 파일이 없는 서버라서 내려받기는 실패한다. 답을 받고 끝나기만 하면 된다.
+    drop(block(checking).unwrap());
 }
 
 #[test]
@@ -344,9 +346,28 @@ fn stops_looking_when_updates_are_not_set_up() {
 #[test]
 fn shows_the_window_once_after_a_clicked_update() {
     let dir = TempDir::new();
-    let store = Store::open(&dir.path().join("a.db")).unwrap();
-    assert!(!take_show_after_update(&store));
-    store.save_setting(SHOW_AFTER_UPDATE, &true).unwrap();
-    assert!(take_show_after_update(&store));
-    assert!(!take_show_after_update(&store));
+    let server = serve(|_, base| (200, release(NEWER, base)));
+    let app = app(&dir, Some(&server));
+    // 다음에 켜진 앱이 하는 대로 묻는다.
+    let shows = || take_show_after_update(&*app.state::<AppState>().store().unwrap());
+    let fail = || install_with(app.handle(), |_| Err(tauri_plugin_updater::Error::InvalidUpdaterFormat)).unwrap_err();
+    assert!(!shows());
+
+    keep(&app);
+    // Windows에서는 설치 프로그램이 앱을 끝내므로 설치하기 전에 적혀 있어야 한다.
+    let mut noted = false;
+    install_with(app.handle(), |_| {
+        noted = app.state::<AppState>().store().unwrap().setting(SHOW_AFTER_UPDATE).unwrap() == Some(true);
+        Ok(())
+    })
+    .unwrap();
+    assert!(noted && shows());
+    assert!(!shows(), "한 번만 보인다");
+
+    keep(&app);
+    fail();
+    assert!(!shows(), "설치하지 못했고 앱은 그대로 켜져 있다");
+    app.state::<Updates>().cleaned_up.store(true, Ordering::Relaxed);
+    fail();
+    assert!(shows(), "트레이까지 정리한 앱은 곧 다시 켜진다");
 }
