@@ -35,6 +35,7 @@ Branch `feat/home-data`, after `player`. Builder: window. The sentences that sta
 22. An event keeps its source; the start of a coverage may be unknown.
 23. Limits are given per route, and no read needs more tries than its limit allows; a test compares both numbers for every route.
 24. A span of time of which nothing was read gives "unknown", never 0, also when a rule splits it at a deploy.
+28. A 403 whose body is no error of the provider's API says in both languages that something on the way refused the request. It blames neither the token nor the provider. The documents say the same: `01-architecture.md`, chapter 5, no longer counts every other 403 as a missing permission. This follows the decision on `request-limits`.
 
 **The rest stays**
 25. Against `main` no problem opens, closes or is announced at another minute, except where line 1 now gives a verdict; the submission lists each of these.
