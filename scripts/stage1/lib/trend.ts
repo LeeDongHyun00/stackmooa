@@ -96,7 +96,11 @@ function currentOf(input: TrendInput, entry: MetricEntry, target: string, step: 
     }
   }
   if (entry.kind === "count") return { value: read("sum", Math.max(HOUR, step)), windowSec: Math.max(HOUR, step) };
-  if (AVERAGED.includes(entry.name)) return { value: read("avg", FIVE_MINUTES), windowSec: FIVE_MINUTES };
+  if (AVERAGED.includes(entry.name)) {
+    // The map counts the same five minutes. Without a request in them there is no answer to time.
+    const requests = readMetric(input.world, input.vocabulary, { metric: "http.requests", target }, { agg: "sum", windowSec: FIVE_MINUTES, offsetSec: 0, now: input.now });
+    return { value: requests === 0 ? null : read("avg", FIVE_MINUTES), windowSec: FIVE_MINUTES };
+  }
   return { value: read("last", Math.max(STALE_FLOOR_SEC, 2 * step)), windowSec: null };
 }
 

@@ -14,7 +14,7 @@
   ],
   "callers": [
     {"caller": "browser", "place": "client", "labels": ["createBrowserClient", "platform=browser", "supabase-js-web/", "Mozilla/"]},
-    {"caller": "phone", "place": "client", "labels": ["framework=react-native", "supabase-js-react-native/", "supabase-swift/"]},
+    {"caller": "phone", "place": "client", "labels": ["framework=react-native", "supabase-js-react-native/", "supabase-swift/", "framework=flutter", "supabase-flutter/", "supabase-kt/", "platform=Android", "platform=iOS"]},
     {"caller": "server_page", "place": "vercel.functions", "labels": ["createServerClient", "platform=vercel-edge-runtime"]},
     {"caller": "edge_function", "place": "supabase.edge_functions", "labels": ["platform=edge-runtime"]},
     {"caller": "unknown", "place": null, "labels": []}

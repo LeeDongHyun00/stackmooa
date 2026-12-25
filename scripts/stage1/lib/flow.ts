@@ -3,14 +3,15 @@
 import type { Caller, FlowEdge, FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { EdgeFlow, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import { evaluate, readValues } from "./conditions.ts";
 import { callersFrom, hasTwin, programsFor, ROADS, roadEntry } from "./map.ts";
 import { looksBad } from "./seen.ts";
 import { unreadable, type VerdictInput } from "./verdict.ts";
-import { expireCoverage, readMetric, readUsual, stepOf, type MetricQuery } from "./world.ts";
+import { expireCoverage, readMetric, stepOf, type MetricQuery } from "./world.ts";
 
 export const FLOW_WINDOW_SEC = 300;
-const SLOW_TIMES = 2;
-const SLOW_MS = 500;
+/** The only definition of "slow". Its limits stand in the rule file. */
+const SLOW_RULE = "sb-4.slow";
 /** Failures it takes to paint a road. One or two stay in the ratio only. */
 const FAILURES_TO_PAINT = 3;
 
@@ -78,24 +79,36 @@ function count(input: FlowInput, edge: FlowEdge, place: string, windowSec: numbe
   return requests === null ? null : { requests, errors: read(input, "http.server_errors", place, windowSec), isGuessed: false };
 }
 
-/** The road's own time, or the place's if the log does not split it. Each compared with its own usual. */
-function timeOf(input: FlowInput, edge: FlowEdge, windowSec: number): { latency: number | null; slow: boolean } {
+/**
+ * A road is slow only while the place at its end has that problem open, and its own answers are still slow by the limits that keep the problem open.
+ * So the map never says "slow" without a sentence that says it too. dims: only the answers to this caller, compared with its own usual.
+ */
+function isSlow(input: FlowInput, target: string, states: TargetState[], windowSec: number, dims?: Record<string, string>): boolean {
+  const rule = input.rules.find((one) => one.id === SLOW_RULE);
+  const kind = input.world.topology.nodes.find((one) => one.id === target)?.kind;
+  const isTold = states.some((state) => state.target === target && state.findingIds.includes(`${SLOW_RULE}|${target}`));
+  if (!rule || !kind || !isTold) return false;
+  // The same limits, but over the minutes the road shows. Otherwise it would stay slow beside a response time that is fine again.
+  const now = Object.fromEntries(Object.entries(rule.values).map(([name, def]) => [name, "metric" in def ? { ...def, windowSec, dims: { ...def.dims, ...dims } } : def]));
+  const { values, learning } = readValues({ world: input.world, vocabulary: input.vocabulary, texts: input.texts, rule: { ...rule, values: now }, kind, target, group: null, now: input.now });
+  const limits = learning ? (rule.learningLevels ?? []).map((level) => level.when) : rule.holdWhen ? [rule.holdWhen] : [];
+  return limits.some((limit) => evaluate(limit, values) === true);
+}
+
+/** The road's own time, or the place's if the log does not split it. */
+function timeOf(input: FlowInput, edge: FlowEdge, states: TargetState[], windowSec: number): { latency: number | null; slow: boolean } {
   const road = roadEntry(input.world.topology.nodes, edge)!;
-  const isSlow = (latency: number, dims?: Record<string, string>): boolean | null => {
-    const usual = readUsual(input.world, input.vocabulary, { metric: "http.latency_ms", target: edge.to, dims }, { windowSec: FLOW_WINDOW_SEC, now: input.now });
-    return usual === "learning" ? null : latency >= SLOW_MS && latency >= SLOW_TIMES * usual.value;
-  };
+  const isStillSlow = (latency: number | null, dims?: Record<string, string>): boolean => latency !== null && isSlow(input, edge.to, states, windowSec, dims);
   const whole = read(input, "http.latency_ms", edge.to, windowSec);
-  const wholeSlow = whole !== null && (isSlow(whole) ?? false);
-  if (road.source !== "callers") return { latency: whole, slow: wholeSlow };
+  if (road.source !== "callers") return { latency: whole, slow: isStillSlow(whole) };
   const { from, to } = endsOf(input, edge);
   const parts = callersFrom(input.world.topology.nodes, from, to).flatMap((caller) => {
     const [ms, requests] = [read(input, "http.latency_ms", edge.to, windowSec, caller), read(input, "http.requests", edge.to, windowSec, caller) ?? 0];
     return ms !== null && requests > 0 ? [{ caller, ms, requests }] : [];
   });
-  if (!parts.length) return { latency: whole, slow: wholeSlow };
+  if (!parts.length) return { latency: whole, slow: isStillSlow(whole) };
   const all = parts.reduce((sum, one) => sum + one.requests, 0);
-  return { latency: parts.reduce((sum, one) => sum + one.ms * one.requests, 0) / all, slow: parts.some(({ caller, ms }) => isSlow(ms, { caller }) ?? wholeSlow) };
+  return { latency: parts.reduce((sum, one) => sum + one.ms * one.requests, 0) / all, slow: parts.some(({ caller, ms }) => isStillSlow(ms, { caller })) };
 }
 
 const thousandth = (value: number): number => Math.round(value * 1000) / 1000;
@@ -117,7 +130,7 @@ export function flowOf(given: FlowInput, edge: FlowEdge, states: TargetState[]):
   // Without requests there is nothing to measure. "0%" or a time from before would say that all is fine.
   const hasShare = road.failures === "counted" && errors !== null && requests > 0;
   const timeouts = road.failures === "counted" && requests > 0 ? read(input, "http.timeouts", place, windowSec) : null;
-  const time = road.hasTime && requests > 0 && isReadable(input, edge.to) ? timeOf(input, edge, windowSec) : { latency: null, slow: false };
+  const time = road.hasTime && requests > 0 && isReadable(input, edge.to) ? timeOf(input, edge, states, windowSec) : { latency: null, slow: false };
   return {
     edge: edge.id,
     perMinute: Math.round((requests * 600) / windowSec) / 10,

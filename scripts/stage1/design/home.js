@@ -167,7 +167,7 @@ function draw() {
   nodeKinds = Object.fromEntries(current.topology.nodes.map((node) => [node.id, node.kind]));
   badge.textContent = word("ui.demo_badge");
   connect.textContent = word("action.connect");
-  service.textContent = word("demo.service");
+  service.textContent = current.service ? say(current.service) : word("demo.service");
   checked.textContent = word("ui.last_checked", { duration: { type: "duration", value: DEMO_CHECKED_SEC } });
   flood(top.tone, cause?.targets[0]);
   if (live.textContent !== say(top.message)) live.textContent = say(top.message);
