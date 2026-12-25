@@ -172,7 +172,9 @@ function readSource(context: RuleContext, def: Extract<ValueDef, { fact: string 
   if ("metric" in def) return readMetricValue(context, def, target, values);
   const events = readEvents(world, def.event, target, def.withinSec, now);
   if (def.read === "count") return events.length;
-  if (def.read === "open") return events.filter((event) => event.endAt === null || seconds(event.endAt) > now).length;
+  const open = events.filter((event) => event.endAt === null || seconds(event.endAt) > now);
+  if (def.read === "open") return open.length;
+  if (def.read === "openSec") return open.length ? Math.max(...open.map((event) => now - seconds(event.at))) : null;
   return events.length ? Math.min(...events.map((event) => now - seconds(event.at))) : null;
 }
 

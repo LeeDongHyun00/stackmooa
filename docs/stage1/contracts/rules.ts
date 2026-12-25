@@ -32,7 +32,7 @@ export type Split = { at: string; side: SplitSide };
 export type UsualPick = "max" | "min";
 
 /** count: 개수, ageSec: 가장 최근 것이 몇 초 전인지, open: 아직 끝나지 않은 것의 개수 */
-export type EventRead = "count" | "ageSec" | "open";
+export type EventRead = "count" | "ageSec" | "open" | "openSec";
 
 export type CoverageRead = "count" | "ageSec";
 
@@ -182,6 +182,8 @@ export interface Rule {
   recoveredBySuccess?: boolean;
   /** 이 종류의 대상은 이 규칙이 "이상 없음"이라고 해야 "문제 없어요"를 붙일 수 있다. scope의 일부일 수 있고, 한 종류를 정하는 규칙은 하나뿐이다. */
   decides?: NodeKind[];
+  /** 문제가 시작한 지 몇 초인지 알려 주는 값. 자료가 시작을 아는 규칙에만 있다(Finding.beganAt). */
+  began?: string;
   /** "확인했어요"라고 답한 뒤 이 값이 답할 때의 두 배가 되거나, 실패율이 20%포인트 넘게 오르고 성공한 몫이 절반 아래로 줄면 더 나빠진 것으로 보고 다시 알린다. */
   worseBy?: string;
   /** 조건이 풀린 채 이만큼 지나면 "정상화됨"(A-4) */

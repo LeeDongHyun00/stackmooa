@@ -47,6 +47,7 @@ fn screen_of(step: DemoStep) -> HomeSnapshot {
         states: shown.states,
         findings: shown.findings,
         timeline: shown.timeline,
+        glance: shown.glance,
         monitor: shown.monitor,
     }
 }

@@ -145,13 +145,24 @@
       "type": "string"
     },
     "EventRead": {
-      "description": "count: 개수, ageSec: 가장 최근 것이 몇 초 전인지, open: 아직 끝나지 않은 것의 개수",
-      "enum": [
-        "count",
-        "ageSec",
-        "open"
+      "anyOf": [
+        {
+          "enum": [
+            "count",
+            "ageSec",
+            "open"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "아직 끝나지 않은 것 가운데 가장 먼저 시작한 것이 시작한 지 몇 초인가",
+          "enum": [
+            "openSec"
+          ],
+          "type": "string"
+        }
       ],
-      "type": "string"
+      "description": "count: 개수, ageSec: 가장 최근 것이 몇 초 전인지, open: 아직 끝나지 않은 것의 개수"
     },
     "EvidenceCompareDef": {
       "additionalProperties": false,
@@ -354,6 +365,10 @@
         "basis": {
           "$ref": "#/$defs/Basis",
           "description": "기준값을 어디서 가져왔는지. 화면에는 보이지 않는다."
+        },
+        "began": {
+          "description": "문제가 시작한 지 몇 초인지 알려 주는 값. 자료가 시작을 아는 규칙에만 있다(Finding.beganAt).",
+          "type": "string"
         },
         "confidence": {
           "$ref": "common.schema.json#/$defs/Confidence"

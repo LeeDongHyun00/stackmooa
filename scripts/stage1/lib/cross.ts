@@ -185,6 +185,7 @@ function checkReferences(rule: Rule): string[] {
   const params: ParamDef[] = [
     ...rule.evidence.flatMap((one) => [one.value, ...(one.compare ? [one.compare.value] : [])]),
     ...Object.values(rule.title.params ?? {}), ...Object.values(rule.learningTitle?.params ?? {}), ...Object.values(rule.impact.params ?? {}),
+    ...(rule.began ? [{ type: "duration" as const, value: `$${rule.began}` }] : []),
   ];
   const extra = rule.worseBy && !names.includes(rule.worseBy) ? [`rules ${rule.id}: worseBy에 없는 값 ${rule.worseBy}`] : [];
   const inParams = params.map((one) => String(one.value)).filter((value) => value.startsWith("$") && value !== "$self").map((value) => value.slice(1));
@@ -200,7 +201,8 @@ function checkRuleTexts(rule: Rule, design: Design): string[] {
   // 끝났을 때는 제목의 짝(.resolved)을 쓴다. 제목에 넘기는 값만 쓸 수 있다.
   const toResolved = (key: string) => key.replace(/\.title$/, ".resolved");
   const recovery: MessageDef = { ...rule.title, key: toResolved(rule.title.key), ...(rule.title.fallbackKey ? { fallbackKey: toResolved(rule.title.fallbackKey) } : {}) };
-  const defs: MessageDef[] = [rule.title, ...(rule.learningTitle ? [rule.learningTitle] : []), recovery, rule.impact, ...rule.evidence.flatMap((one) => [one.label, ...(one.compare ? [one.compare.label] : [])]), ...(rule.question ? [rule.question.prompt] : [])];
+  const doubt: MessageDef[] = rule.confidence === "suspected" ? [{ key: `rule.${rule.id}.doubt` }] : [];
+  const defs: MessageDef[] = [...doubt, rule.title, ...(rule.learningTitle ? [rule.learningTitle] : []), recovery, rule.impact, ...rule.evidence.flatMap((one) => [one.label, ...(one.compare ? [one.compare.label] : [])]), ...(rule.question ? [rule.question.prompt] : [])];
   const at = `rules ${rule.id}`;
   const errors = defs.flatMap((def) => {
     const given = Object.keys(def.params ?? {});

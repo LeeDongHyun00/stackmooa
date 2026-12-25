@@ -2,11 +2,12 @@
 // make-demo.ts는 이 답을 파일에 적고, validate.ts는 파일에 적힌 답과 다시 비교한다.
 
 import type { DemoScenario, DemoStep } from "../../../docs/stage1/contracts/demo.ts";
-import type { Finding, Headline, TargetState, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
+import type { Finding, Glance, Headline, TargetState, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { cardOf } from "./card.ts";
 import type { Answers } from "./conditions.ts";
 import { tick, visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
 import { flowOf } from "./flow.ts";
+import { glanceOf } from "./glance.ts";
 import { headlineOf, statesOf } from "./home.ts";
 import type { Design } from "./load.ts";
 import { monitorOf } from "./monitor.ts";
@@ -31,7 +32,7 @@ export type GivenStep = Omit<DemoStep, "expected">;
 export interface Moment { design: Design; world: World; state: EngineState; steps: Steps; outages: Unread[]; answers: Answers; now: number }
 
 /** 사용자가 누르면 달라지는 칸 */
-export interface Shown { headline: Headline; states: TargetState[]; findings: Finding[]; timeline: TimelineEntry[] }
+export interface Shown { headline: Headline; states: TargetState[]; findings: Finding[]; timeline: TimelineEntry[]; glance: Glance }
 
 export const engineOf = ({ design, world, answers }: Moment): EngineInput =>
   ({ world, vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, answers });
@@ -41,7 +42,8 @@ export function shownAt(moment: Moment): Shown {
   const input = { ...engineOf(moment), registry: design.registry, now, dayStart: dayStartOf(now) };
   const findings = visibleFindings(input, state).map((finding) => atItsWorst(finding, steps));
   const states = statesOf(input, findings, state);
-  return { headline: headlineOf(input, findings, states), states, findings, timeline: timelineOf(world, findings, now, { steps, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
+  const glance = glanceOf(input, states, findings);
+  return { headline: headlineOf(input, findings, states), states, findings, glance, timeline: timelineOf(world, findings, now, { steps, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
 }
 
 /** 다음 단계의 자료를 더하고 1분씩 돌린다. */
@@ -69,7 +71,7 @@ function expectedAt(moment: Moment): Expected {
   const { groups, nodes, edges } = input.world.topology;
   const shown = shownAt(moment);
   return {
-    groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states)), monitor: monitorOf(input), ...shown,
+    groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states, shown.findings)), monitor: monitorOf(input), ...shown,
     touched: touchedOf(moment), details: shown.states.map(({ target }) => cardOf(input, state, target)),
   };
 }

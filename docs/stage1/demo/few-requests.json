@@ -224,6 +224,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.221}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:00:00Z","stepSec":60,"requests":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -359,6 +360,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.21}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:15:00Z","stepSec":60,"requests":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -494,6 +496,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.218}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-14T18:25:00Z","stepSec":60,"requests":[0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"failures":0,"usualPerMinute":0,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [

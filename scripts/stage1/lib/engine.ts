@@ -4,7 +4,7 @@
 import type { Message, MessageParam, Severity, StatusReason, Verdict } from "../../../docs/stage1/contracts/common.ts";
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { MessageDef, ParamDef, Rule } from "../../../docs/stage1/contracts/rules.ts";
-import type { Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
+import type { Counts, Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
 import {
   answerFor, evaluate, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type Answers, type RuleContext, type Values,
 } from "./conditions.ts";
@@ -128,6 +128,8 @@ function judge(context: RuleContext, open: boolean): Judgement {
 function param(def: ParamDef, context: RuleContext, values: Values): MessageParam | null {
   const name = typeof def.value === "string" && def.value.startsWith("$") ? def.value.slice(1) : null;
   const value = name === null ? def.value : name === "self" ? context.target : values[name];
+  // A rule knows how long ago something was. A sentence says when.
+  if (def.type === "time" && typeof value === "number") return { type: "time", value: iso(context.now - value) };
   return value === undefined || value === null ? null : ({ type: def.type, value } as MessageParam);
 }
 
@@ -154,6 +156,18 @@ export function windowOf(rule: Rule, { value }: ParamDef): number | null {
   return "event" in def && def.read === "count" ? def.withinSec : null;
 }
 
+/** "30 of 124" for a share of requests. A share alone looks the same for 1 of 2 and 100 of 200. */
+function countsOf(rule: Rule, { type, value }: ParamDef, values: Values): Counts | null {
+  const def = type === "percent" && typeof value === "string" ? rule.values[value.slice(1)] : undefined;
+  if (!def || !("divide" in def)) return null;
+  const [part, of] = def.divide.map((name) => values[name]);
+  return typeof part === "number" && typeof of === "number" ? { part, of } : null;
+}
+
+function withCounts<T extends object>(told: T, counts: Counts | null): T & { counts?: Counts } {
+  return counts ? { ...told, counts } : told;
+}
+
 function evidenceOf(context: RuleContext, values: Values, opened: Evidence[] | null): Evidence[] {
   return context.rule.evidence.flatMap((def) => {
     const value = param(def.value, context, values);
@@ -162,10 +176,10 @@ function evidenceOf(context: RuleContext, values: Values, opened: Evidence[] | n
     // 비교값은 문제가 열린 순간의 것을 그대로 둔다. 비교 구간이 문제 구간으로 밀려 들어오기 때문이다.
     const before = opened?.find((item) => item.label.key === label.key)?.compare;
     const fresh = def.compare && param(def.compare.value, context, values);
-    const compare = before ?? (fresh ? { label: message(def.compare!.label, context, values), value: fresh, windowSec: windowOf(context.rule, def.compare!.value) } : undefined);
+    const compare = before ?? (fresh ? withCounts({ label: message(def.compare!.label, context, values), value: fresh, windowSec: windowOf(context.rule, def.compare!.value) }, countsOf(context.rule, def.compare!.value, values)) : undefined);
     const source = context.rule.values[String(def.value.value).slice(1)];
     const from = source && "metric" in source ? { metric: source.metric, target: targetFor(context, source.on)! } : {};
-    return [{ label, value, windowSec: windowOf(context.rule, def.value), ...(compare ? { compare } : {}), ...from }];
+    return [{ ...withCounts({ label, value, windowSec: windowOf(context.rule, def.value) }, countsOf(context.rule, def.value, values)), ...(compare ? { compare } : {}), ...from }];
   });
 }
 
@@ -261,10 +275,25 @@ export function keepAcks(acks: Acks, state: EngineState, now: number): Acks {
   return Object.fromEntries(Object.entries(acks).filter(([id, ack]) => !dropped.has(id) && (going.has(id) || isChronic(ack))));
 }
 
+/** The times in a title are those of the start. A deploy that comes later did not cause what was there before it. */
+function titleOf(context: RuleContext, { values, learning }: Judgement, previous: Finding | null): Message {
+  const { rule } = context;
+  const fresh = message(learning && rule.learningTitle ? rule.learningTitle : rule.title, context, values);
+  if (!previous || previous.title.key !== fresh.key) return fresh;
+  const times = Object.fromEntries(Object.entries(previous.title.params ?? {}).filter(([, param]) => param.type === "time"));
+  return Object.keys(times).length ? { ...fresh, params: { ...fresh.params, ...times } } : fresh;
+}
+
+function beganAt({ rule, now }: RuleContext, values: Values): string | null {
+  const age = rule.began ? values[rule.began] : null;
+  return typeof age === "number" ? iso(now - age) : null;
+}
+
 interface Opening { severity: Severity; previous: Finding | null; startedAt: number; reopened: number }
 
-function build(context: RuleContext, { values, learning }: Judgement, { severity, previous, startedAt, reopened }: Opening): Finding {
+function build(context: RuleContext, judged: Judgement, { severity, previous, startedAt, reopened }: Opening): Finding {
   const { rule, world, target, now } = context;
+  const { values } = judged;
   const start = previous ? seconds(previous.startedAt) : startedAt;
   return {
     id: stateKey(context),
@@ -276,14 +305,16 @@ function build(context: RuleContext, { values, learning }: Judgement, { severity
     confidence: rule.confidence,
     status: "open",
     targets: rule.highlight.flatMap((ref) => (ref === "self" ? [target] : targetsOf(world, ref.kind))),
-    title: message(learning && rule.learningTitle ? rule.learningTitle : rule.title, context, values),
+    title: titleOf(context, judged, previous),
     recovery: null,
     impact: message(rule.impact, context, values),
+    doubt: rule.confidence === "suspected" ? { key: `rule.${rule.id}.doubt` } : null,
     evidence: evidenceOf(context, values, previous?.evidence ?? null),
     docs: rule.docs,
     question: questionOf(context),
     relatedEventIds: relatedDeploys(context, start),
     startedAt: iso(start),
+    beganAt: previous?.beganAt ?? beganAt(context, values),
     updatedAt: iso(now),
     resolvedAt: null,
     // 접어 둔 뒤 등급이 오르면 저절로 다시 나온다.

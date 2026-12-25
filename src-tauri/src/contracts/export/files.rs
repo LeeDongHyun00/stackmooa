@@ -68,9 +68,9 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             file: "screen",
             about: "화면이 받는 것. 화면은 이 형식만 알고, 공급자 API의 모양은 모른다.",
             types: types!(cfg, screen:
-                EvidenceCompare, Evidence, Answer = "ANSWERS", QuestionSubject, QuestionMode, IntentQuestion, FindingStatus, Finding, FlowBasis,
+                Counts, EvidenceCompare, Evidence, Answer = "ANSWERS", QuestionSubject, QuestionMode, IntentQuestion, FindingStatus, Finding, FlowBasis, RoadProblem,
                 EdgeFlow, Health = "HEALTHS", TargetState, Tone = "TONES", HeadlineLink, Headline, FindingEventKind, TimelineKind, TimelineEntry,
-                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
+                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, PlaceHour, UnreadPlace, Glance, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
                 CardList, TargetDetail),
         },
         Module {

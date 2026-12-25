@@ -96,6 +96,8 @@ pub enum EventRead {
     Count,
     AgeSec,
     Open,
+    /// 아직 끝나지 않은 것 가운데 가장 먼저 시작한 것이 시작한 지 몇 초인가
+    OpenSec,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
@@ -418,6 +420,10 @@ pub struct Rule {
     #[ts(optional)]
     #[schemars(length(min = 1))]
     pub decides: Option<Vec<NodeKind>>,
+    /// 문제가 시작한 지 몇 초인지 알려 주는 값. 자료가 시작을 아는 규칙에만 있다(Finding.beganAt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub began: Option<String>,
     /// "확인했어요"라고 답한 뒤 이 값이 답할 때의 두 배가 되거나, 실패율이 20%포인트 넘게 오르고 성공한 몫이 절반 아래로 줄면 더 나빠진 것으로 보고 다시 알린다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

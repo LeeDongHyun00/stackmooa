@@ -97,6 +97,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":3,"fine":["data_api@r2","auth@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[55,55,55,55,55,55,55,55,55,55,55,55],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [

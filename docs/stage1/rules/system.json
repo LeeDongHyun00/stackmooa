@@ -41,6 +41,7 @@
       },
       "levels": [{"severity": "info", "when": {"value": "since", "gte": 1800}, "forSec": 0}],
       "holdWhen": {"value": "items", "gte": 1},
+      "began": "since",
       "recoveredWhen": {"value": "blocked", "eq": 0},
       "recoverSec": 300,
       "title": { "key": "rule.a-6.no-data.title", "params": {"node": {"type": "node", "value": "$self"}} },

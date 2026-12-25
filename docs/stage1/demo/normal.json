@@ -224,6 +224,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.209}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":60,"requests":[19,18,18,19,18,17,17,17,17,17,17,16,17,17,17,18,19,18,18,18,16,17,16,17,16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18],"failures":1,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -360,6 +361,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.227}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:04:00Z","stepSec":60,"requests":[18,17,17,17,17,17,17,16,17,17,17,18,19,18,18,18,16,17,16,17,16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18,15,17,18,15],"failures":1,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [
         {"id":"deployment.live:demo-101@1797314460","kind":"deployment.live","at":"2026-12-15T06:01:00Z","endAt":"2026-12-15T06:01:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],
@@ -497,6 +499,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.223}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:24:00Z","stepSec":60,"requests":[16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18,15,17,18,15,17,15,19,18,18,17,19,16,20,21,15,18,19,18,20,16,18,18,20,18],"failures":0,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [
         {"id":"deployment.live:demo-101@1797314460","kind":"deployment.live","at":"2026-12-15T06:01:00Z","endAt":"2026-12-15T06:01:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

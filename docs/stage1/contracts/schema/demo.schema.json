@@ -91,6 +91,9 @@
           },
           "type": "array"
         },
+        "glance": {
+          "$ref": "screen.schema.json#/$defs/Glance"
+        },
         "groups": {
           "items": {
             "$ref": "ingest.schema.json#/$defs/FlowGroup"
@@ -141,6 +144,7 @@
         "states",
         "findings",
         "timeline",
+        "glance",
         "touched",
         "details"
       ],
@@ -268,6 +272,9 @@
           },
           "type": "array"
         },
+        "glance": {
+          "$ref": "screen.schema.json#/$defs/Glance"
+        },
         "headline": {
           "$ref": "screen.schema.json#/$defs/Headline"
         },
@@ -297,7 +304,8 @@
         "headline",
         "states",
         "findings",
-        "timeline"
+        "timeline",
+        "glance"
       ],
       "type": "object"
     },

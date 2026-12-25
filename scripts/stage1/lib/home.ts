@@ -8,6 +8,7 @@ import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./engine.ts";
 import { FLOW_WINDOW_SEC } from "./flow.ts";
+import { isFine, unreadPlaces, watchedPlaces } from "./glance.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, partlyUnread } from "./unread.ts";
 import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
@@ -182,7 +183,7 @@ export function statesOf(given: HomeInput, findings: Finding[], state: EngineSta
     const inside = parts.filter((part) => shown.some((node) => node.id === part.target && node.groupId === group.id));
     // Nobody watches a place that may not exist. It is not counted and does not make the project unsure.
     const known = inside.filter((part) => !isUnknownPlace(input, part.target));
-    const own = stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), known), counted("summary.group", known.length));
+    const own = stateFor(group.id, groupVerdict(judgeTarget(input, state, group.id, `group.${group.provider}`), known), counted("summary.group", known.filter((part) => part.verdict !== "not_applicable").length));
     const places = inside.map((part) => part.target);
     return likeWorst(own, findings.filter((one) => one.status === "open" && one.foldedAt === null && one.targets.some((target) => target === group.id || places.includes(target))), places);
   });
@@ -209,6 +210,17 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   if (blind.reason === "no_rule") return unsureHeadline("headline.undecided", { key: troubleOf(input, blind.target) === "refused" ? "headline.refused_where" : "headline.failing_where", params: node(blind.target) });
   if (blind.reason === "warming_up" || blind.reason === "not_checked_yet") return unsureHeadline("headline.undecided", { key: "headline.warming_up_where", params: node(blind.target) });
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
+}
+
+/** Everything that could be read is fine. That is worth saying, but not as "fine": the rest is named, with the reason. */
+function partlyFine(input: HomeInput, states: TargetState[]): Headline | null {
+  const unread = unreadPlaces(input, states);
+  const [first] = unread;
+  const read = watchedPlaces(input, states).filter(({ target }) => !unread.some((one) => one.place === target));
+  if (!first || !read.length || !read.every(isFine)) return null;
+  const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
+  const more = unread.length - 1;
+  return unsureHeadline("headline.partly_fine", more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params });
 }
 
 function isSiteOpen(input: HomeInput): boolean {
@@ -309,10 +321,10 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
   const visible = visibleHeadline(input, states, open, later);
-  if (unread) return visible && isOnlyWalled(input, blind) ? visible : unread;
+  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
   if (visible) return visible;
-  if (unknownPlaces) return unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
+  if (unknownPlaces) return partlyFine(input, states) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
   const known = open.find((finding) => finding.acknowledgedAt !== null && isAlarm(finding));
   if (known) return { tone: "change", message: { key: "headline.acknowledged" }, detail: known.title, link: linkTo(known) };
   const few = fewHeadline(input, states);

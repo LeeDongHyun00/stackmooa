@@ -105,7 +105,7 @@
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
       "monitor": {"lastCheckedAt":null,"offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":15,"unavailable":1,"needsSetup":1,"unsupported":0,"notApplicable":0}},
-      "headline": {"tone":"unknown","message":{"key":"headline.unknown"},"detail":{"key":"headline.places_unknown","params":{"count":{"type":"count","value":2}}},"link":null},
+      "headline": {"tone":"unknown","message":{"key":"headline.partly_fine"},"detail":{"key":"headline.partly_unread_more","params":{"node":{"type":"node","value":"functions@r1"},"reason":{"type":"message","value":{"key":"reason.provider_error"}},"count":{"type":"count","value":1}}},"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"supabase@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":3}}},"findingIds":[]},
@@ -118,6 +118,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":4,"fine":["site@r1","data_api@r2","auth@r2","database@r2"],"opens":[],"unread":[{"place":"functions@r1","reason":"provider_error"},{"place":"edge_functions@r2","reason":"missing_permission"}],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[40,40,40,40,40,40,40,40,40,40,40,40],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
       "timeline": [
         {"id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

@@ -3,7 +3,7 @@
 
 import type { IsoTime, CheckId, TargetId, Message, Label } from "./common.ts";
 import type { IngestItem, FlowGroup, FlowNode, FlowEdge } from "./ingest.ts";
-import type { Finding, EdgeFlow, TargetState, Headline, TimelineEntry, MonitorStatus, Trend, CoverageRow, CardFact, CardList } from "./screen.ts";
+import type { Finding, EdgeFlow, TargetState, Headline, TimelineEntry, MonitorStatus, Glance, Trend, CoverageRow, CardFact, CardList } from "./screen.ts";
 
 /** 데모의 서비스. 명령의 serviceId에 이것을 넣는다. */
 export const DEMO_SERVICE_ID = "demo";
@@ -40,6 +40,7 @@ export interface DemoTouched {
   states: TargetState[];
   findings: Finding[];
   timeline: TimelineEntry[];
+  glance: Glance;
 }
 
 /** TargetDetail에서 state와 findings를 뺀 것. 둘은 지금 고른 화면에서 가져온다. */
@@ -66,6 +67,7 @@ export interface DemoExpected {
   states: TargetState[];
   findings: Finding[];
   timeline: TimelineEntry[];
+  glance: Glance;
   /** 접거나 "의도했어요"라고 답했을 때의 화면. 누를 것이 없으면 빈 목록 */
   touched: DemoTouched[];
   /** 돌을 눌렀을 때의 카드 */
