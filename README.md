@@ -61,7 +61,8 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 |---|---|---|---|---|
 | `home-design`, `ci-windows`, `map-rules` with `demo-data`, `home-data` | done | window | | |
 | `request-limits`, `vault-leftovers`, `redact`, `player` | done | engine | | |
-| `home` | `feat/home` | window | visible | |
+| `home` | `feat/home` (PR 20) | window | visible | |
+| `mutants-paths` | `ci/mutants-paths` | window | low | |
 | `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
 | `records-condensing` | `feat/records-condensing` (PR 18) | engine | middle | `records` |
 | `engine-leftovers` | `fix/engine-leftovers` | engine | middle | `records-condensing` |
