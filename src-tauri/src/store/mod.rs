@@ -17,6 +17,7 @@ mod model;
 mod objects;
 mod removal;
 mod rescue;
+mod samples;
 mod settings;
 mod snapshot;
 mod take_in;
@@ -36,6 +37,7 @@ pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Sp
 pub use objects::{ObjectNow, ObjectsNow};
 pub use removal::SecretRefs;
 pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
+pub use samples::LogSample;
 pub use settings::Stored;
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};

@@ -9,10 +9,11 @@ use super::condense::Condensing;
 use super::convert::{DAY, MINUTE};
 use super::metrics::usual_of;
 use super::vocabulary::kind_of;
-use super::{Store, StoreError};
+use super::{Store, StoreError, locked};
 
 const KEEP: i64 = 90 * DAY;
 const KEEP_HALF_HOURS: i64 = 35 * DAY;
+const KEEP_LOG_SAMPLES: i64 = 7 * DAY;
 const DAYS_OF_A_WEEK: i64 = 7;
 /// The UTC day whose tidying is finished.
 const TIDIED: &str = "records.tidied_day";
@@ -69,14 +70,19 @@ impl Store {
         self.save_setting(TIDIED, &day)
     }
 
-    /// One short transaction, then a chance for others.
-    fn piece<T>(&self, work: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
+    /// One short transaction, then a chance for others. It takes turns with the batches: once one of them has to wait, nothing more is tidied.
+    pub(super) fn piece<T>(&self, work: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
+        let turn = locked(&self.writing);
+        if self.waiting_since().is_some() {
+            return Err(StoreError::Full);
+        }
         let result = self.with(|connection| {
             let transaction = connection.transaction()?;
             let result = work(&transaction)?;
             transaction.commit()?;
             Ok(result)
         });
+        drop(turn);
         std::thread::sleep(PAUSE);
         result
     }
@@ -101,8 +107,10 @@ fn remove_old_points(connection: &Connection, series: i64, now: i64) -> Result<(
 
 /// What is still going on or still there has no end and stays.
 fn remove_old_records(connection: &Connection, now: i64) -> Result<(), StoreError> {
-    for (table, end) in [("event", "end_ms"), ("inventory_object", "gone_ms"), ("monitor_run", "alive_ms")] {
-        connection.execute(&format!("DELETE FROM {table} WHERE {end} < ?1"), [now - KEEP])?;
+    for (table, end, keep) in
+        [("event", "end_ms", KEEP), ("inventory_object", "gone_ms", KEEP), ("monitor_run", "alive_ms", KEEP), ("log_sample", "at_ms", KEEP_LOG_SAMPLES)]
+    {
+        connection.execute(&format!("DELETE FROM {table} WHERE {end} < ?1"), [now - keep])?;
     }
     Ok(())
 }

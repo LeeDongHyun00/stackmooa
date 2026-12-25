@@ -10,7 +10,7 @@ use super::convert::{DAY, HOUR, MINUTE, iso};
 use super::take_in_tests::{NOON, SERVICE, batch, count, new_store, query, requests, sum};
 use super::tidy::tidied_day;
 use super::trouble_tests::many;
-use super::{Answer, Labels, MetricQuery, Span, Store, Why};
+use super::{Answer, Labels, MetricQuery, Span, Store, StoreError, Why};
 use crate::contracts::rules::{Aggregation, UsualPick};
 use crate::testing::TempDir;
 
@@ -536,6 +536,17 @@ fn a_full_disk_is_no_reason_to_delete_anything_early() {
 }
 
 // ── Lists ────────────────────────────────────────────────
+
+/// The disk can fill up between two pieces of a tidying that has begun.
+#[test]
+fn a_tidying_stops_as_soon_as_batches_wait() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    assert!(store.take_in(many(NOON, 1.0), NOON).unwrap().is_waiting);
+    let result = store.piece(|_| -> Result<(), _> { panic!("nothing may be deleted now") });
+    assert!(matches!(result, Err(StoreError::Full)));
+}
 
 #[test]
 fn an_empty_list_an_unread_one_and_an_old_one_are_told_apart() {

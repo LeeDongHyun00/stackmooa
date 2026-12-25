@@ -9,9 +9,7 @@ use serde_json::Value;
 use super::convert::{iso, millis, name_of};
 use super::{Answer, CoverageNow, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Snapshot, Span, Store, Why};
 use crate::contracts::common::{IsoTime, ItemId};
-use crate::contracts::ingest::{
-    CoverageUpdate, EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind,
-};
+use crate::contracts::ingest::{CoverageUpdate, EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind};
 use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
 use crate::testing::TempDir;
 
