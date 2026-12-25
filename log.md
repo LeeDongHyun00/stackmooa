@@ -25,8 +25,10 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `records`, with `store-leftovers` | 2 | PASS | `c68bee7` | one merge for this line and the next two: the last branch holds the other two and `main` |
 | 2026-12-25 | `records-condensing` | 2 | PASS | `c68bee7` | |
 | 2026-12-25 | `engine-leftovers` | 2 | PASS | `c68bee7` | the same files as `bd7ae93`, which passed on GitHub; `main` passed there too |
-| 2026-12-25 | `mutants-paths` | 1 | PASS | with `home` | |
+| 2026-12-25 | `mutants-paths` | 1 | PASS | `f88c342` | one push for this line, `home` 3 and `stage-3-papers` |
 | 2026-12-25 | `home` | 2 | FAIL | | the jury: 8 of 8 for the new version. One number stands under the wrong period |
+| 2026-12-25 | `home` | 3 | PASS | `13dcbc1` | the coordinator looked at the real window, built from the same files: see the last decision |
+| 2026-12-25 | `stage-3-papers` | 1 | PASS | `d07f06b` | papers only |
 
 ## Decisions of the coordinator
 
@@ -49,3 +51,5 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25, night | The runs of the breaks on purpose that were still going for merged pieces, for `main` and for `home` are cancelled. | They can find nothing there (line above), and they kept machines busy that other runs wait for. |
 | 2026-12-25, night | **The owner wants the work to stop once `home` is in the app and the coordinator has looked at the window**, before the test with people. No new piece begins. `home` is judged as before: a FAIL still sends it back. | The owner's decision. |
 | 2026-12-25, night | The start (must-keep point 2) is repaired with the next submission of `home`: from the second start on the start animation is shorter. The jury does not vote again for it. | 1276 ms instead of 1000, in `main` as in `home`; 900 ms of it are the animation. No juror saw the start. The owner gets a copy to use when the work stops. |
+| 2026-12-25, night | The pull requests 2, 4, 5 and 8 are closed without merging; their branches stay. | `home` replaces all four. |
+| 2026-12-25, night | **The coordinator has looked at the real window**, built from the files that are in `main`, in Korean at 1280×800: first start, second start frame by frame, settings, the list of scenes, five scenes, two opened places, the text for an AI, dark, 900×600. It also opened with a data file of the version of 2026-12-24, and a changed setting was still there after the next start. No error in the console. | One small thing for later: under the small chart of an opened place the two times run into each other. Not looked at: English, four of the nine scenes, the recording size, the tray. |

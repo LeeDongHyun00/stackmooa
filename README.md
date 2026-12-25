@@ -4,6 +4,8 @@ The owner set these rules on 2026-12-25 and made the checking lighter the same e
 
 This branch holds only papers: criteria, promises, submissions, verdicts. It is never merged into `main`.
 
+**The work rests since 2026-12-25, night.** The owner wanted it to stop before the test with people. Everything in the table of pieces is in `main`; no piece is open. Whoever takes it up again begins with the last rows of `log.md` and the "can wait" lines of the verdicts.
+
 **The repository is public.** No names, e-mail addresses, paths of a PC, links to private pages, session ids or values measured on a real service in any paper.
 
 In all papers `main` means `origin/main` after a `git fetch`.
@@ -59,10 +61,8 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 
 | Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
-| `home-design`, `ci-windows`, `map-rules` with `demo-data`, `home-data` | done | window | | |
+| `home-design`, `ci-windows`, `map-rules` with `demo-data`, `home-data`, `mutants-paths`, `home`, `stage-3-papers` | done | window | | |
 | `request-limits`, `vault-leftovers`, `redact`, `player`, `records` with `store-leftovers`, `records-condensing`, `engine-leftovers` | done | engine | | |
-| `home` | `feat/home` (PR 20) | window | visible | |
-| `mutants-paths` | `ci/mutants-paths` (PR 21) | window | low | |
 
 "Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
 
