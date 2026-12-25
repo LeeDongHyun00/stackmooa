@@ -15,7 +15,7 @@ Branch `feat/demo-data` (PR 3). Builder: window. "Scene" means one of the nine d
 8. The timeline shows each outage of reading once, and tells apart what was filled in later and what never was.
 
 **Fine is said only with grounds**
-9. A place is called fine only with at least 10 requests in ten minutes, one hour or three hours. One exception, as on `main`: the minute in which an open problem closes.
+9. A place is called fine only with at least 10 requests in ten minutes, one hour or three hours. One exception, as on `main`: the minute in which an open problem closes. The submission lists every scene and step where that happens; a test fails for any other.
 10. Three failures in ten minutes, one hour or three hours, one of them in the last ten minutes, are enough to judge a place with fewer than 10 requests. This holds also when all three only fit into three hours.
 11. A place with failures, refused requests or failed sign-ins gives their number and does not say "no problems".
 12. A group says the most serious thing open on it or in it, and is not called fine while a place in it has too few requests to judge.
@@ -24,7 +24,7 @@ Branch `feat/demo-data` (PR 3). Builder: window. "Scene" means one of the nine d
 **Slow and failing mean one thing**
 14. A road is slow only while the place at its end has an open "slower than usual" problem **and** the last five minutes are still over the limits that keep that problem open. A place without a response time, or another place's problem, never makes it slow.
 15. While the usual is still being learned, the fixed limits for learning decide about "slow".
-16. A road is painted as failing only with at least three failures or an open incident at the place its numbers come from.
+16. A road is painted as failing only with at least three failures or, with fewer visible failures, an open incident at the place its numbers come from. A road without requests is never painted, also when that place has an open incident: the place itself carries the mark.
 
 **Problems keep their truth over time**
 17. A timeline entry says what was true at its time; every rise in severity has an entry of its own.

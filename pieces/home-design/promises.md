@@ -5,9 +5,10 @@ A drawing, no code of the app: version 2 against version 1. Builder: window. The
 **The answer**
 1. The first thing on the screen says in one sentence whether the service is all right, and its background shows how serious it is.
 2. On a calm day it says what that rests on: how many places are watched and fine, equal to the ticks on the map, and the requests and failures of one named place.
-3. In trouble it says what is wrong, how many of how many requests failed, what visitors may notice, and what still works.
-4. One problem has one number and one period in the answer, on the road and in the opened place. Another period always carries its own label.
-5. At 1280×800 it says when the app noticed, and that the link with the deploy is not certain.
+3. In trouble it says what is wrong at every size. How many of how many requests failed, it says in every drawn moment at every size of `--check` with failures, except `busy-1` in English at 1260×660, where only the share is left.
+   What visitors may notice and what still works, it says for one problem at 1280×800 and larger, and for two problems at 1920×1080 and larger. Below that one or both go. Whether people understand it is for the jury.
+4. One problem has one number and one period in the answer, on the road and in the opened place. Another period always carries its own label. Exception: the road from the users to the site says "some fail", while its opened view, the table and its name for a screen reader say that the failures are unknown.
+5. It says when the app noticed, and that the link with the deploy is not certain. Exception: `busy-1` in English drops the second half at 960×576, 960×640, 1260×660 and 1280×800.
 6. If something could not be read, the answer says so and never uses the calm form.
 7. Open tables are asked about ("on purpose?") and not judged.
 8. No text tells how to repair something; there are ways to an AI and to the official documentation.
@@ -29,6 +30,10 @@ A drawing, no code of the app: version 2 against version 1. Builder: window. The
 20. In the calm moments measured by `--measure` (up to eight places) the motion takes at most 10 % of one processor core, and a press shows within 50 ms (`--measure`).
 21. It runs under the app's security rules without an error in the console.
 
+**Both languages, two problems**
+22. Korean and English say the same in every moment.
+23. With two problems, both titles, their marks and the times the app noticed them can be read at every size from 960×576.
+
 **Known gaps of version 2, not promised**
 - At 200 % zoom (640×400) the failing roads lose their arrows and their number, while healthy roads keep their arrows. The answer still gives the number. The piece `home` has to do better.
 - The long shared road from the users to Supabase carries no arrow; the arrows begin where it forks.
@@ -36,8 +41,7 @@ A drawing, no code of the app: version 2 against version 1. Builder: window. The
 - The title "right after the deploy" sounds more certain than the small line beside it.
 - The last hour behind the calm proof is made up for the drawing: "0 failed" is fixed text and "usual" is the average of that same hour.
 - Events that do not fit into the strip of today are left out without a count; `busy-1` has four and shows two.
-- The road from the users to the site shows "some fail", while its name for a screen reader, its opened view and the table say that failures are unknown.
-- When room is short, the answer drops the note that the cause is not certain, and in the worst case also the counts.
+- When room is short, the answer drops sentences without a way to reach them; lines 3 and 5 name where.
 - Processor share was never measured with nine places or in trouble.
 - `--check`, `--keys` and `--measure` notice none of these.
 - The buttons for an AI, the documentation, the answers to a question and the second problem are drawn but do nothing.

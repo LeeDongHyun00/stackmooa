@@ -40,7 +40,7 @@ Branch `feat/map-rules` (PR 11), after `demo-data`. Builder: window. Rules, cont
 
 **The rest stays**
 25. The rules for places and roads are data in `registry/roads.json`, and `validate.ts` fails when an entry is missing or disagrees with the collectors.
-26. The nine scenes keep their headlines, problems, timelines and place texts against `demo-data`. Only places, roads, their values and the notes on cards differ.
+26. The nine scenes keep their headlines, problems, timelines and place texts against `demo-data`. Only places, roads, their values and the notes on cards differ. The submission lists every one that differs, by scene and step.
 27. There are twelve map fixtures that the app's tests can load, made by the script byte for byte.
 28. `docs/PRD.md` A-14 asks the same question about open tables as the app.
 29. The English and Korean words for things to take care of early mean the same.
@@ -48,4 +48,4 @@ Branch `feat/map-rules` (PR 11), after `demo-data`. Builder: window. Rules, cont
 
 Not promised: "slow" on roads to the site, functions, login and storage. The rule covers only the Data API and Edge Functions.
 
-Not proven by any test: the labels of the callers were read in public code and never seen in a real log. That is the first thing to try when real collectors are built.
+Could not be checked, and will stand so in the submission: lines 10 to 12 rest on the labels of the callers. These were read in public code and never seen in a real log. That is the first thing to try when real collectors are built.

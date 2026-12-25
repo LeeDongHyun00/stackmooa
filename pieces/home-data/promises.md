@@ -11,7 +11,7 @@ Branch `feat/home-data`, after `player`. Builder: window. The sentences that sta
 4. Every problem has one value and one period, the same in the answer, on the road and in the opened place. A test compares them in every scene.
 5. Every rate comes with its counts ("30 of 124"), also in the comparison with before.
 6. A problem gives the time the app noticed it. A beginning is given only where the data knows it, as a value of its own.
-7. A title does not say "just" about a deploy that is more than a few minutes old; it gives the time.
+7. A title does not say "just" about a deploy that is more than 5 minutes old; it gives the time.
 8. "Suspected" says what is suspected, the link with the deploy, and not that the failures are.
 
 **Calm, partly read, still working**
@@ -24,16 +24,16 @@ Branch `feat/home-data`, after `player`. Builder: window. The sentences that sta
 
 **Words**
 15. Every new sentence of the designer's list that states something exists in Korean and English and means the same in both.
-16. The names of the two AI actions tell them apart, and it is clear that asking changes nothing.
+16. The names of the two AI actions tell them apart. One sentence says that asking changes nothing: "물어봐도 서비스는 바뀌지 않아요" / "Asking doesn't change anything in your service".
 17. The opened Data API gives the official name and a plain one; the map keeps the official name.
 18. No sentence tells how to repair something.
 
 **For the engine**
-19. A 404 from Supabase has a meaning in every collector that can get one.
+19. A 404 from Supabase has a meaning in every collector that can get one. It stands under `onStatus` in `docs/stage1/collectors/`, `validate.ts` fails where it is missing, and the submission lists collector and meaning.
 20. A read that failed and a key the app refuses each have a text.
 21. The name of an AI key has a place in the database, so that a leftover in the vault can be found.
 22. An event keeps its source; the start of a coverage may be unknown.
-23. Limits are given per route, and no read needs more tries than its limit allows.
+23. Limits are given per route, and no read needs more tries than its limit allows; a test compares both numbers for every route.
 24. A span of time of which nothing was read gives "unknown", never 0, also when a rule splits it at a deploy.
 
 **The rest stays**
