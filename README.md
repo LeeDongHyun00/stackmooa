@@ -1,6 +1,8 @@
 # How work gets into StackMooa
 
-The owner set these rules on 2026-12-25; the coordinator wrote them down. They replace every earlier rule about teams and judging. This branch holds only papers: criteria, promises, submissions, verdicts. It is never merged into `main`.
+The owner set these rules on 2026-12-25 and made the checking lighter the same evening, because it took too long and wasted too much: **nothing is checked just because a step has ended. A check runs when it can find something new, once, and where it costs least.** Where `criteria/` or an older paper asks for more, this paper wins.
+
+This branch holds only papers: criteria, promises, submissions, verdicts. It is never merged into `main`.
 
 **The repository is public.** No names, e-mail addresses, paths of a PC, links to private pages, session ids or values measured on a real service in any paper.
 
@@ -12,7 +14,7 @@ In all papers `main` means `origin/main` after a `git fetch`.
 
 **Compared with** the version before it. For the home screen the verifier also notes in the verdict, without a vote, where the owner's reference design is still better. Jurors never see the reference.
 
-**Must-keep points.** Yes or no, checked before anybody judges. One "no", and the piece goes back. A point that `main` itself misses today counts only for the piece that is meant to repair it; every other piece must not make it worse.
+**Must-keep points.** Yes or no. One "no", and the piece goes back. A piece is looked at only for the points it can touch; all of them are gone through once, for `home`. A point that `main` itself misses today counts only for the piece that is meant to repair it.
 
 1. Every check passes on Windows, and the window's console shows no error.
 2. From the second start on, the first screen (not the start animation) stands within 1 second. What opens or moves is drawn 60 times a second, the small signs on the roads at least 24 times. Motion takes at most 10 % of one processor core.
@@ -39,8 +41,8 @@ For the home screen also:
 |---|---|---|
 | **window**, builder | what people see and read: the window, the demo data, the rules and their sentences, the documents | gives a verdict |
 | **engine**, builder | what runs behind it: the Rust code, the release scripts | gives a verdict |
-| **verifier** | writes and tries the criteria, runs the checks again, calls jurors and reviewers, writes the verdict | builds, repairs or votes |
-| **coordinator** | splits the work, merges what has passed, checks `main` after it, looks at the real window. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
+| **verifier** | reads what GitHub ran, calls reviewers and jurors as deep as the risk asks for, writes the verdict | builds, repairs or votes; repeats a run that GitHub has done |
+| **coordinator** | splits the work, merges what has passed, looks at the run on `main` after it, and at the real window when something visible has come in. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
 | **owner** | decides the direction, and everything in the list above | |
 
 ## Files and branches
@@ -56,103 +58,89 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 - If a change of the contract breaks code of the engine, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
 - Whoever needs something from the other side asks its builder directly.
 
-| Piece | Branch | Builder | Jury | Waits for |
+| Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
-| `ci-windows` | `chore/ci-windows` | window | no | |
-| `home-design` | none, it is a drawing: version 3 against version 1 | window | **yes** | |
-| `demo-data` | `feat/demo-data` (PR 3) | window | with `home` | |
-| `map-rules` | `feat/map-rules` (PR 11) | window | with `home` | `demo-data` |
-| `player` | `feat/demo-player` (PR 7) | engine | with `home` | `map-rules` |
-| `home-data` | `feat/home-data` | window | with `home` | `player` |
-| `home` | `feat/home` | window | **yes**, against the last finished home screen in the app (`feat/home-redesign`) | `home-design`, `home-data` |
-| `request-limits` | `feat/request-limits` (PR 12) | engine | no | |
-| `vault-leftovers` | `fix/vault-leftovers` (PR 15) | engine | no | |
-| `redact` | `feat/redact` (PR 13) | engine | no | |
-| `records` | `feat/local-records` (PR 14) | engine | no | |
-| `records-condensing` | `feat/records-condensing` | engine | no | `redact`, `records`, `map-rules` |
-| `store-leftovers` | `fix/store-leftovers` | engine | no | `records` |
+| `home-design`, `ci-windows` | done | window | | |
+| `map-rules`, with `demo-data` in it | `feat/map-rules` (PR 11, contains PR 3) | window | middle | |
+| `player` | `feat/demo-player` (PR 7) | engine | middle | `map-rules` |
+| `home-data` | `feat/home-data` | window | middle | `player` |
+| `home` | `feat/home` | window | visible | `home-data` |
+| `request-limits` | `feat/request-limits` (PR 12) | engine | only its repair is left | |
+| `vault-leftovers` | `fix/vault-leftovers` (PR 15) | engine | only its repair is left | |
+| `redact` | `feat/redact` (PR 13) | engine | high | |
+| `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
+| `records-condensing` | `feat/records-condensing` | engine | middle | `redact`, `records`, `map-rules` |
 
-"With `home`": these pieces change words and a bar on the bare screen that `main` shows today. They are merged after tests and code review, and the jury sees everything visible in them as part of `home`. This is the coordinator's exception, and the owner has been told; their verdicts say under "not checked" that no jury has seen what is visible. `home` gets both, jury and code review.
+"Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
 
-`home-design` has no commit. Its submission names the SHA-256 of the one packed file that is judged, and its own checks (`--check`, `--keys`, `--measure`) take the place of the common command. What a drawing cannot show is noted as not checked, not as a "no".
+`map-rules`, `player` and `home-data` change words and a bar on the bare screen that `main` shows today. The jury sees all of it as part of `home`; their verdicts say under "not checked" that no jury has seen what is visible. The owner has been told.
 
-## 1. Criteria first
+## 1. How much is checked
 
-Before anything is built, the verifier writes down what is checked, what the jurors are asked and what the reviewers look for (`criteria/`), and tries it on versions that were broken on purpose.
+**One complete run per piece, on GitHub,** for the commit that is submitted. It takes about 12 minutes and costs the PC nothing; on the PC, with its owner and three sessions using it, the same run took 85. Nobody repeats it: not the builder, not the verifier, not the coordinator.
 
-- **Checks.** A test removed, a slower start, an error in the console: the check command has to report each.
-- **Code review.** A finished part of the code with at least five planted faults that no test notices. The reviewers together have to find four, and every one that loses data, lets a secret out or calls something fine that is not.
-- **Jury.** Six pairs, eight new jurors each. One fault in each broken copy, two of the faults of a kind that the criteria do not mention.
-  - Three pairs show the drawn home screen against a broken copy of itself: a glaring fault, a middling one, one that is hard to see.
-  - Two pairs show the version before it against a copy of the new one with a serious fault. A real new version differs everywhere and could win in spite of a fault.
-  - One pair shows the same version twice.
+**On the PC only what the change can have broken:** type check, lint, and the tests of the files it touches. No complete run, no scenes, timing, random or breaks on purpose, no installer, unless GitHub has shown a fault that has to be hunted down here.
 
-  A fault is found when at least three jurors name it and the broken copy would not pass by step 4. Against the glaring fault the sound version also has to pass. With the same version twice neither side may pass, and fewer than three jurors may name a defect on one side only. Defects that both sides share do not count here.
+**The depth follows the risk.**
 
-If a fault is missed, the criteria change, not the fault. Then new jurors or reviewers try the missed kinds again with new faults, and one found kind with them. Every try stays on record, also the failed ones. After the third try that did not hold the verifier tells the coordinator, who asks the owner.
+| Risk | Which | Besides the run on GitHub |
+|---|---|---|
+| low | papers, workflows, tests, words | the verifier reads the difference |
+| middle | code that shows demo data, or that nothing calls yet | one reviewer |
+| high | tokens, keys, personal data, deleting | two reviewers; the verifier breaks up to five promises, those about secrets, loss and false comfort |
+| visible | the home screen | one reviewer, eight jurors, the console, start time and processor share |
 
-Checks and code review release all pieces except `home-design` and `home`; these two also need the jury's trial. The coordinator says when. If one part of a trial has to wait, the work may begin, but no verdict may rest on a criterion that has not been tried: until then no PASS.
+**Start time and processor share are measured once,** for `home`, when the PC is quiet; the open part of the trial, a slower start, is tried then. No other piece waits for it.
 
-Meanwhile the builders write `pieces/<piece>/promises.md`: what will be true when the piece is done, one line each. The verifier tells them which line cannot be checked, or what is missing. That is no round and has no verdict.
+The criteria stand and have been tried (`criteria/`). They are tried again only if they change.
 
 ## 2. Submit
 
-The builder merges `main` into the branch, runs every check with the common command until all pass (without start time and processor share, which only the verifier measures), pushes, and writes `pieces/<piece>/submission-<n>.md`. From then on the branch rests until the verdict. If `main` moves on meanwhile, the submitted commit stays: the verifier compares it with the `main` it contains, and step 7 shows whether both fit together.
+The builder merges `main` into the branch, runs the quick checks, pushes, and writes `pieces/<piece>/submission-<n>.md`, half a page: branch and commit, the run on GitHub, what is different, the test that proves each promise that matters most, **what could not be checked** and known weaknesses. Nothing has to be broken on purpose for it. If GitHub turns red, the builder repairs that first. Then the next piece begins.
 
-A submission says:
-- piece, branch, commit, the commit of `main` it contains, pull request
-- what is different, and how to see it
-- the result of every check
-- for each promise the test that proves it, and whether that test failed when the promise was broken on purpose
-- **what could not be checked**, and known weaknesses
+New pieces need promises only for what a user would notice, and for secrets, loss and false comfort: ten lines at most. The promises that exist stay as they are.
 
-## 3. Checks again
+## 3. Verify
 
-The verifier takes the submitted commit into a checkout of its own, runs every check again and compares with `main`. Long runs may be started again on GitHub instead, for exactly this commit. Start time and processor share are measured in turn, `main` and the piece, while nothing else is building: the verifier creates the file `.worktrees/quiet`, waits until running builds have ended, measures and deletes the file. While it exists nobody starts a build or a long test run. A file older than 30 minutes was left behind and may be deleted. A piece that changes nothing that goes into the program (no code, no text, picture or style of the app, no setting of the build) is not measured; the verdict says so.
+The verifier looks at GitHub's jobs for the submitted commit: all green, and no test gone or skipped against `main` without a reason. Reviewers may begin while GitHub is still running.
 
-If a single check is worse (a failure, a test gone or skipped without a reason, a value beyond its limit in `criteria/checks.md`), or if a must-keep point is a "no", the piece goes back without jury or review. Verdict: **RETURNED**.
+- A reviewer is a new agent, works alone, and gets the code and its promises, not the builder's explanations.
+- A finding counts only if the verifier has made it happen, or can name the line and the input that make it happen.
+- **It stops the piece only if** it breaks a must-keep point, loses data, lets a secret out, calls something fine that is not, blames the wrong one, or ends the app. Everything else goes on the list in the verdict and is taken along with a later piece; the piece passes.
+- **After a FAIL** only the points that stopped the piece are looked at again: the repair, and the test that shows it. One new reviewer reads the changed lines only if the repair went well beyond them.
 
-`home` is also measured against the drawing that has passed: places, colours and words in the same scenes. A difference that the submission does not name and explain is a "no".
+`home` is also compared with the drawing that has passed: places, colours and words in the same scenes. A difference that the submission does not name and explain is a "no".
 
-## 4. What can be seen: eight jurors
+## 4. What people see: eight jurors
+
+Only for `home`, once its checks and its review are through.
 
 - Eight new agents for every submission. None has seen the project, this branch or another juror's answer. Each is an expert with ten years in a field that fits the piece. The eight cover at least four fields, and at least two of them run a small online service themselves.
-- They compare the new version with the one before it: the last one that passed or, if none has, the one in the table. A version that failed is never the other side. Same scenes, moment, window size, language and theme, side by side. For every juror the side is drawn at random.
+- They compare the new version with the one before it: the last one that passed or, if none has, the last finished home screen in the app (`feat/home-redesign`). A version that failed is never the other side. Same scenes, moment, window size, language and theme, side by side. For every juror the side is drawn at random.
 - They are not told how it was made, what was changed or why, what it aims at, which one is new, or how many votes it takes. File names, times and texts give nothing away. They hear in two sentences what kind of app it is, the same for both sides.
 - Each answers alone: what each side tells about the service; left, right or no difference; every defect, on which side, and whether it would stop a release; what they could not see.
 - **Eight of eight for the new version: passed. Seven: one more juror is called, and eight of nine pass. Six or fewer: failed.** "No difference" is not a vote for the new version.
 - **Failed as well, whatever the votes, if three or more jurors say that the new version has a defect that would stop a release.** It need not be the same defect.
-- The key is opened after the eighth answer. A ninth juror gets a packet made in the same way. Nobody is asked twice or persuaded. An agent that ends without an answer, or has opened anything outside its packet, is replaced by a new one, and the verdict says so.
+- The key is opened after the eighth answer. Nobody is asked twice or persuaded. An agent that ends without an answer, or has opened anything outside its packet, is replaced by a new one, and the verdict says so.
 
-## 5. What cannot be seen: tests and code review
+## 5. Verdict
 
-No jury. The piece passes when step 3 holds and nothing has to be fixed after this:
+`pieces/<piece>/verdict-<n>.md`, one page: PASS or FAIL and the commit it is about; the votes, if there was a jury, with the side of the new version for every juror; what stopped the piece, the largest first (where, how to see it, why it matters); the list of what can wait; what was not checked. It says that jurors and reviewers are AI, and which model.
 
-- At least two new agents review the code, each alone: one from the field of the piece, one for security and failures. They get the code and its promises, not the builder's explanations.
-- The verifier breaks 15 promises of its own choice, or all if the piece has fewer, one at a time. An important promise that can be broken without a test noticing has to be fixed.
-- A finding counts only if the verifier has made it happen, or can name the line and the input that make it happen.
+After a FAIL the builder repairs what stopped the piece, from the top, and submits again. A point that is wrong, or against a decision of the owner, is answered in the next submission instead.
 
-## 6. Verdict
+## 6. Merge
 
-`pieces/<piece>/verdict-<n>.md`: PASS, FAIL or RETURNED and the commit it is about; the checks against `main`; the votes, with the side of the new version for every juror; what has to be fixed, the largest first (where, how to see it, why it matters); what was not checked. It says that jurors and reviewers are AI, and which model.
+The coordinator takes only commits that passed, several at once where they fit, merges them into the newest `main` and pushes.
 
-After FAIL or RETURNED the builder repairs the list from the top and submits again. A point that is wrong, or against a decision of the owner, is answered in the next submission instead.
+- If `main` has moved since the run on GitHub, the merged state is compiled on the PC before the push (type check, `cargo check`).
+- **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
+- The coordinator looks at the real window when something visible has come in: with `home`, and before a release.
+- After every merge or revert the coordinator tells both builders and the verifier: the piece and the new commit of `main`.
 
-## 7. Merge
+## 7. Stop
 
-The coordinator takes only a commit that passed, one piece at a time: merges it into the newest `main` on the PC, runs every check again, looks at the real window, and only then pushes.
-
-- If it conflicts, or something got worse, nothing is pushed, and the coordinator tells the builder what failed. The builder merges `main`, repairs only that and submits again. The verifier repeats step 3 and writes a new verdict. The votes stay valid only if the jury's scenes look the same as before the repair, and one new reviewer reads every line the repair changed by hand.
-- If something shows only after the push, the merge is taken back with a revert. The builder then merges `main` and first reverts the revert, because otherwise git drops the piece's work; after that it goes on as above.
-- After every merge or revert the coordinator tells both builders and the verifier: the piece, the new commit of `main`, and which pieces may go on.
-
-## 8. Stop
-
-The verifier writes STOPPED at the top of the verdict and tells the builder and the coordinator, who asks the owner, when
-- a piece has not passed three times in a row (FAIL or RETURNED), or
-- it hardly gets better: the first point of the last verdict is still there or hardly better, and the builder has not shown that it was wrong; or a second failed jury gave the new version at most one vote more than the first, and no fewer jurors named a defect that would stop a release.
-
-The builder leaves that piece until the coordinator writes, and goes on with another.
+The verifier writes STOPPED at the top of the verdict and tells the builder and the coordinator, who asks the owner, when a piece has failed three times in a row, or when it hardly gets better: the first point of the last verdict is still there, and the builder has not shown that it was wrong; or a second failed jury gave the new version at most one vote more than the first. The builder leaves that piece until the coordinator writes, and goes on with another.
 
 ## Papers
 
