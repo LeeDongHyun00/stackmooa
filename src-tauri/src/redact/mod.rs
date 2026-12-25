@@ -99,8 +99,8 @@ fn hidden(mut counts: Counts) -> Masked {
 }
 
 /// The order matters. Webhooks go first as a whole. A query could take the `@host` of a password or the name of a
-/// secret or a project with it, so it comes after them. Shapes with a name go before "long and random". Phone numbers go last, because base64 can
-/// contain `+` and digits.
+/// secret or a project with it, so it comes after them. Shapes with a name go before "long and random". Phone numbers
+/// go last, because base64 can contain `+` and digits.
 fn mask(text: &str, purpose: Purpose, projects: &[KnownProject<'_>], counts: &mut Counts) -> String {
     let text = tokens::webhooks(text, counts);
     let text = address::passwords(&text, counts);
