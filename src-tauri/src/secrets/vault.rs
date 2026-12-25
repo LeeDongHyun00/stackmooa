@@ -25,7 +25,7 @@ pub struct Vault {
 /// What became of the entries that no row refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cleanup {
-    /// Without the complete list of names nothing is removed.
+    /// Without the complete list of names no entry is removed that somebody could know.
     ListUnknown,
     /// `failed` entries stay until the next time.
     Done { removed: usize, failed: usize },
@@ -36,10 +36,13 @@ struct Worker {
     owner: Owner,
     /// Entries of this start of the app. Their row may be on its way.
     written: HashSet<String>,
-    /// Entries that may exist although nobody got their name: saving failed, or the caller was gone. They are removed
-    /// right away, and if that fails, with the next save or cleaning. This list ends with the app. After that an AI key
-    /// can stay, because the database has no place for its name yet; the log then says so.
+    /// Entries that may exist although nobody got their name: saving failed, or the caller was gone. They go as soon as the
+    /// store works, at the latest with a cleaning. This list ends with the app, and after that nobody finds an AI key any
+    /// more, because the database has no place for its name yet. The log names every entry that a failed save or
+    /// a refused removal may have left, but not one that was written just before the app ended.
     unsaved: Vec<Name>,
+    /// Whether the store took the last save. One that has just refused isn't asked again at once.
+    took_last: bool,
 }
 
 /// Whether a job is still done when its caller has stopped waiting
@@ -57,7 +60,7 @@ impl Vault {
     }
 
     pub(super) fn with_shelf(identifier: &str, shelf: Box<dyn Shelf>) -> Result<Self, SecretError> {
-        let mut worker = Worker { shelf, owner: Owner::new(identifier)?, written: HashSet::new(), unsaved: Vec::new() };
+        let mut worker = Worker { shelf, owner: Owner::new(identifier)?, written: HashSet::new(), unsaved: Vec::new(), took_last: true };
         let (jobs, line) = mpsc::channel::<Job>();
         let work = move || line.into_iter().for_each(|job| job(&mut worker));
         let started = thread::Builder::new().name("secrets".to_owned()).spawn(work);
@@ -74,7 +77,9 @@ impl Vault {
             move |worker| worker.save(kind, &value),
             |worker, unheard| {
                 worker.unsaved.extend(unheard.and_then(|name| Name::parse(&worker.owner, &name)));
-                worker.remove_unsaved();
+                if worker.took_last {
+                    worker.remove_unsaved();
+                }
             },
         )
     }
@@ -98,8 +103,9 @@ impl Vault {
     /// Removes entries that were written before a crash and never got their row. `in_use` is every `secret_ref`
     /// of the database, or `None` if it couldn't be read completely.
     /// Entries of this start stay, and AI keys too: the database has no place for their names yet.
+    /// Entries nobody got the name of always go, also without the list, and count like the others.
     pub fn remove_leftovers(&self, in_use: Option<Vec<String>>) -> impl Future<Output = Result<Cleanup, SecretError>> + Send + use<> {
-        self.submit(Unheard::Do, move |worker| in_use.map_or(Ok(Cleanup::ListUnknown), |in_use| worker.remove_leftovers(&in_use)))
+        self.submit(Unheard::Do, move |worker| worker.remove_leftovers(in_use.as_deref()))
     }
 
     fn submit<T, W>(&self, unheard: Unheard, work: W) -> impl Future<Output = Result<T, SecretError>> + Send + use<T, W>
@@ -163,22 +169,27 @@ impl<T: Send + 'static, A: FnOnce(&mut Worker, Option<T>) + Send + 'static> Drop
 impl Worker {
     fn save(&mut self, kind: SecretKind, value: &SecretString) -> Result<String, SecretError> {
         let name = Name::new(&self.owner, kind)?;
-        if let Err(error) = self.shelf.write(&name, value.expose_secret()) {
+        let written = self.shelf.write(&name, value.expose_secret()).map_err(SecretError::from);
+        self.took_last = written.is_ok();
+        if let Err(error) = written {
             // The value may be there all the same, for example if only looking at it failed.
+            log::error!("the entry of a failed save may still be there, {}: {error}", name.short());
             self.unsaved.push(name);
-            return Err(error.into());
+            return Err(error);
         }
         self.written.insert(name.to_string());
         Ok(name.to_string())
     }
 
-    /// One attempt for each. An entry that was never written counts as removed.
+    /// Stops at the first refusal: on macOS each question can be a dialog. The next time begins with another entry.
     fn remove_unsaved(&mut self) {
-        for name in std::mem::take(&mut self.unsaved) {
+        while let Some(name) = self.unsaved.first() {
             if let Err(error) = self.remove(&name.to_string()) {
-                log::error!("the entry of a failed save may still be there, {}: {error}", name.short());
-                self.unsaved.push(name);
+                log::error!("an entry whose name nobody got stays, {}: {error}", name.short());
+                self.unsaved.rotate_left(1);
+                return;
             }
+            self.unsaved.remove(0);
         }
     }
 
@@ -201,22 +212,34 @@ impl Worker {
         Ok(self.shelf.names(&self.owner)?)
     }
 
-    fn remove_leftovers(&mut self, in_use: &[String]) -> Result<Cleanup, SecretError> {
-        self.remove_unsaved();
+    fn remove_leftovers(&mut self, in_use: Option<&[String]>) -> Result<Cleanup, SecretError> {
+        if in_use.is_none() && self.unsaved.is_empty() {
+            return Ok(Cleanup::ListUnknown);
+        }
+        let names = self.names()?;
+        // What the store doesn't have was never written or is gone.
+        self.unsaved.retain(|name| names.contains(name));
         let (mut removed, mut failed) = (0, 0);
-        for name in self.names()?.into_iter().filter(|name| name.kind != SecretKind::Ai).map(|name| name.to_string()) {
-            if in_use.contains(&name) || self.written.contains(&name) {
-                continue;
-            }
-            match self.remove(&name) {
-                Ok(()) => removed += 1,
+        let leftovers: Vec<_> = names.into_iter().filter(|name| self.is_leftover(name, in_use)).collect();
+        for name in leftovers {
+            match self.remove(&name.to_string()) {
+                Ok(()) => {
+                    self.unsaved.retain(|unsaved| *unsaved != name);
+                    removed += 1;
+                }
                 Err(error) => {
-                    log::error!("a leftover stays: {error}");
+                    log::error!("a leftover stays, {}: {error}", name.short());
                     failed += 1;
                 }
             }
         }
-        Ok(Cleanup::Done { removed, failed })
+        Ok(if in_use.is_some() { Cleanup::Done { removed, failed } } else { Cleanup::ListUnknown })
+    }
+
+    fn is_leftover(&self, name: &Name, in_use: Option<&[String]>) -> bool {
+        let text = name.to_string();
+        let has_no_row = in_use.is_some_and(|in_use| !in_use.contains(&text));
+        self.unsaved.contains(name) || has_no_row && name.kind != SecretKind::Ai && !self.written.contains(&text)
     }
 
     /// A name from a broken or foreign database must not reach an entry of another program.

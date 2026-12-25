@@ -316,16 +316,15 @@ fn a_failed_save_leaves_no_entry_behind() {
     let error = wait(vault.save(SecretKind::Ai, &secret("ai-key"))).unwrap_err();
     assert_eq!(error, SecretError::Unavailable("locked meanwhile".to_owned()));
     assert_eq!(shelf.calls()[0], "write ai-key");
-    // The entry goes after the answer. This is in line behind it.
-    wait(vault.list()).unwrap();
     assert!(shelf.entries().is_empty());
 }
 
 #[test]
 fn removes_the_entry_of_a_failed_save_as_soon_as_the_store_works_again() {
-    let again: [fn(&Vault) -> usize; 2] = [
+    let again: [fn(&Vault) -> usize; 3] = [
         |vault| wait(vault.save(SecretKind::Ai, &secret("second"))).map(|_| 1).unwrap(),
         |vault| wait(vault.remove_leftovers(Some(Vec::new()))).map(|_| 0).unwrap(),
+        |vault| wait(vault.remove_leftovers(None)).map(|_| 0).unwrap(),
     ];
     for use_again in again {
         let shelf = FakeShelf::default();
@@ -338,6 +337,87 @@ fn removes_the_entry_of_a_failed_save_as_soon_as_the_store_works_again() {
         wait(vault.list()).unwrap();
         let left: Vec<_> = shelf.entries().into_values().collect();
         assert_eq!(left, ["second"][..expected]);
+    }
+}
+
+/// Lists and writes, but doesn't let go of these values.
+struct Clinging {
+    shelf: FakeShelf,
+    to: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Clinging {
+    fn vault(shelf: &FakeShelf, to: &[&'static str]) -> (Vault, Arc<Mutex<Vec<&'static str>>>) {
+        let to = Arc::new(Mutex::new(to.to_vec()));
+        (Vault::with_shelf(APP, Box::new(Self { shelf: shelf.clone(), to: Arc::clone(&to) })).unwrap(), to)
+    }
+}
+
+impl Shelf for Clinging {
+    fn write(&self, name: &Name, value: &str) -> keyring_core::Result<()> {
+        self.shelf.write(name, value)
+    }
+
+    fn read(&self, name: &Name) -> keyring_core::Result<String> {
+        self.shelf.read(name)
+    }
+
+    fn remove(&self, name: &Name) -> keyring_core::Result<()> {
+        let value = self.shelf.entries().get(&name.to_string()).cloned().unwrap_or_default();
+        if self.to.lock().unwrap().contains(&value.as_str()) {
+            return Err(Error::PlatformFailure("refused".into()));
+        }
+        self.shelf.remove(name)
+    }
+
+    fn names(&self, owner: &Owner) -> keyring_core::Result<Vec<Name>> {
+        self.shelf.names(owner)
+    }
+}
+
+/// Saves, and goes before looking at the answer.
+fn save_for_nobody(vault: &Vault, kind: SecretKind, value: &str) {
+    let saving = vault.save(kind, &secret(value));
+    wait(vault.list()).unwrap();
+    drop(saving);
+    wait(vault.list()).unwrap();
+}
+
+/// "Nothing failed" would tell the person that a key they gave up is gone.
+#[test]
+fn a_cleaning_counts_the_entries_nobody_got_the_name_of() {
+    let shelf = FakeShelf::default();
+    let (vault, clings) = Clinging::vault(&shelf, &["token", "ai-key"]);
+    save_for_nobody(&vault, SecretKind::Vercel, "token");
+    save_for_nobody(&vault, SecretKind::Ai, "ai-key");
+    let clean = || wait(vault.remove_leftovers(Some(Vec::new()))).unwrap();
+    assert_eq!([clean(), clean()], [Cleanup::Done { removed: 0, failed: 2 }; 2]);
+    assert_eq!(shelf.entries().len(), 2);
+    clings.lock().unwrap().clear();
+    assert_eq!([clean(), clean()], [Cleanup::Done { removed: 2, failed: 0 }, Cleanup::Done { removed: 0, failed: 0 }]);
+    // What is gone isn't asked for again.
+    let asked = shelf.calls().len();
+    wait(vault.save(SecretKind::Vercel, &secret("next"))).unwrap();
+    wait(vault.list()).unwrap();
+    assert_eq!(shelf.calls()[asked..], ["write next", "names"]);
+    wait(vault.remove(&wait(vault.list()).unwrap()[0])).unwrap();
+    assert!(shelf.entries().is_empty());
+}
+
+#[test]
+fn an_entry_that_stays_keeps_none_of_the_others() {
+    for lets_go in ["first", "second"] {
+        let shelf = FakeShelf::default();
+        let (vault, clings) = Clinging::vault(&shelf, &["first", "second"]);
+        save_for_nobody(&vault, SecretKind::Ai, "first");
+        save_for_nobody(&vault, SecretKind::Ai, "second");
+        clings.lock().unwrap().retain(|value| *value != lets_go);
+        for _ in 0..2 {
+            wait(vault.save(SecretKind::Ai, &secret("other"))).unwrap();
+        }
+        wait(vault.list()).unwrap();
+        let left: Vec<_> = shelf.entries().into_values().filter(|value| value != "other").collect();
+        assert_eq!(left, [if lets_go == "first" { "second" } else { "first" }]);
     }
 }
 
@@ -414,6 +494,24 @@ fn asks_a_store_that_refuses_only_once_and_says_why() {
     assert_eq!(count("write other"), 1);
 }
 
+/// On macOS each question can be one more dialog.
+#[test]
+fn a_store_that_refuses_every_save_is_asked_once_for_each() {
+    let shelf = FakeShelf::default();
+    let vault = shelf.vault();
+    shelf.fail_with(|| Error::PlatformFailure("User canceled the operation.".into()));
+    let mut asked = 0;
+    let mut questions = |work: &dyn Fn()| {
+        work();
+        let before = std::mem::replace(&mut asked, shelf.calls().len());
+        asked - before
+    };
+    let save = || assert!(wait(vault.save(SecretKind::Ai, &secret("token"))).is_err());
+    assert_eq!([(); 5].map(|()| questions(&save)), [1; 5]);
+    assert_eq!(questions(&|| assert!(wait(vault.remove_leftovers(Some(Vec::new()))).is_err())), 1);
+    assert_eq!(questions(&|| assert!(wait(vault.remove_leftovers(None)).is_err())), 1);
+}
+
 /// Keeps something else than what it was given.
 struct Garbling(FakeShelf);
 
@@ -440,7 +538,7 @@ fn only_the_same_value_counts_as_saved() {
     let shelf = FakeShelf::default();
     let vault = Vault::with_shelf(APP, Box::new(Sure { shelf: Garbling(shelf.clone()), pause: Duration::ZERO })).unwrap();
     assert!(matches!(wait(vault.save(SecretKind::Vercel, &secret("token"))), Err(SecretError::Unavailable(_))));
-    wait(vault.list()).unwrap();
+    assert_eq!(wait(vault.remove_leftovers(Some(Vec::new()))).unwrap(), Cleanup::Done { removed: 1, failed: 0 });
     assert!(shelf.entries().is_empty());
 }
 
