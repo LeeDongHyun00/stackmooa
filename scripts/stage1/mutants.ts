@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const AT_ONCE = 6; // 하나가 시험 파일 둘을 함께 돌린다
+const AT_ONCE = 4;
 const LIB = "scripts/stage1/lib/";
 
 interface Mutant { name: string; file: string; from: string; to: string }
@@ -173,9 +173,17 @@ const MUTANTS: Mutant[] = [
   { name: "a number that is only evidence says why a rule does not know", file: `${LIB}conditions.ts`, from: "\"metric\" in def && judged.has(name) ? [def]", to: "\"metric\" in def ? [def]" },
 ];
 
+/** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "scenes.test.ts", "scenes-review.test.ts"], { cwd: join(folder, "scripts/stage1"), stdio: "ignore" });
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts"],
+      { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
+    let line = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const lines = (line + text).split("\n");
+      line = lines.pop()!;
+      if (lines.some((one) => /^\s*not ok /.test(one))) child.kill();
+    });
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
