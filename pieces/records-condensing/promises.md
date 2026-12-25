@@ -15,10 +15,10 @@ The second half of the local records (`src-tauri/src/store/`): making longer cel
 
 **Tidying**
 
-9. Kept are: hours, days, events and the times the app was on for 90 days, half hours for 35 days, objects for 90 days after they went. An event without an end stays as long as it runs.
+9. Kept are: hours, days, events and the times the app was on for 90 days, half hours for 35 days, objects for 90 days after they went, log lines for 7 days. An event without an end stays as long as it runs.
 10. The daily part runs once per UTC day, however often it is called.
 11. After a break of more than two days nothing is deleted before the next day, so that a wrong clock costs no records.
-12. While the disk is full, tidying deletes nothing and says that it did not run.
+12. While the disk is full, tidying deletes nothing and says that it did not run. If a batch begins to wait halfway, it stops there.
 13. The table of usual values says the same as working them out from the half hours, by the rule of the reference model.
 14. Taking in and tidying at the same time lose nothing.
 15. A new series does not take over how far a removed one was condensed.
@@ -29,6 +29,10 @@ The second half of the local records (`src-tauri/src/store/`): making longer cel
 17. A list goes by its own time; an older one that arrives later replaces nothing that a newer one said.
 18. A partial list says nothing about what it does not name, so nothing counts as gone because of it.
 19. For every object the first and the last time it was seen are known.
+
+**Log lines**
+
+22. Only text that went through `redact` can be stored as a log line, and only for a service that exists.
 
 **Speed and the first half**
 
