@@ -14,7 +14,7 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `request-limits` | 3 | PASS | `d8541c4` | compiled on the PC before the push; GitHub: passed |
 | 2026-12-25 | `redact` | 1 | FAIL | | |
 | 2026-12-25 | `home-data` | 1 | FAIL | | |
-| 2026-12-25 | `map-rules`, with `demo-data` | 2 | PASS | `67f571c` | compiled on the PC before the push; GitHub: running |
+| 2026-12-25 | `map-rules`, with `demo-data` | 2 | PASS | `67f571c` | compiled on the PC before the push; GitHub: passed |
 
 ## Decisions of the coordinator
 
