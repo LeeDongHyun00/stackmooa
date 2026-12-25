@@ -226,7 +226,9 @@ fn only_one_file_talks_to_the_providers() {
         }
         // This scan would not see code that comes in from elsewhere.
         let included = usize::from(source.path == "lib.rs" && source.count("include ! ( \" command_names . rs \" )") == 1);
-        assert!(source.count("include") == included && source.count("# [ path") == 0, "{}", source.path);
+        // The word alone can also stand in a text.
+        let renamed = [": : include", "include as"].map(|code| source.count(code)).iter().sum::<usize>();
+        assert!(source.count("include !") == included && renamed == 0 && source.count("# [ path") == 0, "{}", source.path);
     }
     assert_eq!(source(ADDRESS).count("reqwest"), 1);
     assert_eq!(source(ADDRESS).count("use reqwest : : Url ;"), 1);
