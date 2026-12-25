@@ -61,13 +61,12 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
 | `home-design`, `ci-windows`, `map-rules` with `demo-data` | done | window | | |
-| `request-limits`, `vault-leftovers` | done | engine | | |
+| `request-limits`, `vault-leftovers`, `redact` | done | engine | | |
 | `player` | `feat/demo-player` (PR 7) | engine | middle | |
 | `home-data` | `feat/home-data` | window | middle | `player` |
 | `home` | `feat/home` | window | visible | `home-data` |
-| `redact` | `feat/redact` (PR 13) | engine | high | |
 | `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
-| `records-condensing` | `feat/records-condensing` | engine | middle | `redact`, `records` |
+| `records-condensing` | `feat/records-condensing` (PR 18) | engine | middle | `records` |
 
 "Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
 
@@ -134,7 +133,7 @@ The coordinator takes only commits that passed, several at once where they fit, 
 - If `main` has moved since the run on GitHub, the merged state is compiled on the PC before the push (type check, `cargo check`).
 - **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
 - The coordinator looks at the real window when something visible has come in: with `home`, and before a release.
-- After every merge or revert the coordinator tells both builders and the verifier: the piece and the new commit of `main`.
+- After a merge or revert the coordinator tells the builder whose work builds on it: the piece and the new commit of `main`.
 
 ## 7. Stop
 
