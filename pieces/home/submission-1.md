@@ -44,7 +44,7 @@
 
 - **The real app window with this screen**: only the preview. Start time and processor share there (19, 20) are yours to measure.
 - That opening and moving is drawn 60 times a second (20).
-- A comparison with the drawing pixel by pixel. Places were compared by eye and by their numbers at 1280×800.
+- Whether every place stands within 4 px of the drawing (promise 1). No test keeps that; the pictures were compared by eye.
 - macOS, a real screen reader, a PC without a graphics card.
 
 ## Changed outside the window's files
