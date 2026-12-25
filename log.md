@@ -5,8 +5,9 @@ One line for every verdict and merge. Written by the coordinator.
 | Date | Piece | Round | Verdict | Merged as | `main` after it |
 |---|---|---|---|---|---|
 | 2026-12-25 | `home-design` | 1 | PASS | nothing to merge, a drawing | unchanged |
-| 2026-12-25 | `ci-windows` | 1 | PASS | `e2d590e` | the tree is the one the verifier checked, bit for bit; all checks again on GitHub: running |
+| 2026-12-25 | `ci-windows` | 1 | PASS | `e2d590e` | the tree is the one the verifier checked, bit for bit; all checks again on GitHub: passed |
 | 2026-12-25 | `request-limits` | 1 | FAIL | | |
+| 2026-12-25 | `vault-leftovers` | 1 | FAIL | | |
 
 ## Decisions of the coordinator
 
