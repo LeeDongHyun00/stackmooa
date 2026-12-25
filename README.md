@@ -54,16 +54,14 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 | **window** | `src/`, `docs/`, `scripts/stage0/`, `scripts/stage1/`, `scripts/build-icons.ts`, `.github/`, every file in the root, and the contract: `src-tauri/src/contracts/`, `src-tauri/migrations/`, `scripts/write-contracts.ts` |
 | **engine** | the rest of `src-tauri/`, `scripts/release/`, `scripts/update-test/`, and one script: `scripts/stage1/store-answers.ts` |
 
-- `feat/demo-player` is older than this split and holds files of the window. The window's builder goes on writing its files. What that branch still changes in them after it has taken in `map-rules` belongs to the branch from then until it is merged.
 - If a change of the contract breaks code of the engine, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
 - Whoever needs something from the other side asks its builder directly.
 
 | Piece | Branch | Builder | Risk | Merged after |
 |---|---|---|---|---|
 | `home-design`, `ci-windows`, `map-rules` with `demo-data` | done | window | | |
-| `request-limits`, `vault-leftovers`, `redact` | done | engine | | |
-| `player` | `feat/demo-player` (PR 7) | engine | middle | |
-| `home-data` | `feat/home-data` | window | middle | `player` |
+| `request-limits`, `vault-leftovers`, `redact`, `player` | done | engine | | |
+| `home-data` | `feat/home-data` (PR 17) | window | middle | |
 | `home` | `feat/home` | window | visible | `home-data` |
 | `records`, with `store-leftovers` in it | `feat/local-records` (PR 14) | engine | middle | |
 | `records-condensing` | `feat/records-condensing` (PR 18) | engine | middle | `records` |

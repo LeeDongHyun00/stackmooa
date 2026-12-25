@@ -17,6 +17,8 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `map-rules`, with `demo-data` | 2 | PASS | `67f571c` | compiled on the PC before the push; GitHub: passed |
 | 2026-12-25 | `records`, with `store-leftovers` | 1 | FAIL | | |
 | 2026-12-25 | `redact` | 2 | PASS | `257d769` | GitHub: passed |
+| 2026-12-25 | `records-condensing` | 1 | FAIL | | |
+| 2026-12-25 | `player` | 1 | PASS | `7d2163e` | in `Cargo.toml` two new lines met at one place, both kept; compiled on the PC before the push; GitHub: running |
 
 ## Decisions of the coordinator
 
