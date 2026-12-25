@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import texts from "../../../docs/stage1/locales/ko.json";
@@ -15,6 +15,7 @@ const tryDemo = () => screen.findByRole("button", { name: "데모로 둘러보�
 /** The words of a scene belong to its file and may change. */
 const titleOf = (id: string): string => (texts as Record<string, string>)[`demo.${id}.title`] ?? id;
 const sceneOf = (id: string): RegExp => new RegExp(titleOf(id));
+const sitePlace = () => [...document.querySelectorAll(".flow-place")].find((one) => one.querySelector(".flow-name")?.textContent === "사이트")!;
 const welcome = "아직 지켜보는 서비스가 없어요";
 
 async function openDemo(more: Parameters<typeof answer>[0] = {}) {
@@ -423,25 +424,37 @@ describe("what the window says about itself", () => {
     expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain("화면이 작아 창 크기를 바꾸지 않았어요. 녹화용 크기는 1280×800이에요.");
   });
 
-  test("the demo mark stands on the left, where no drawer covers it, and in the card of a place", async () => {
+  test("the demo mark stands on the left of the header, and what is opened stands beside the map and leaves it alone", async () => {
     const { feed } = await openDemo();
     await feed.send("demo", homeOf(first));
     const mark = screen.getByText("데모 데이터");
-    expect(mark.parentElement?.contains(screen.getByRole("button", { name: "데모 끝내기" }))).toBe(false);
-    expect(mark.closest(".home-tools")).toBe(mark.closest(".appbar")?.firstElementChild);
-    await userEvent.click(within(screen.getByRole("main").parentElement!).getByRole("button", { name: "사이트" }));
-    expect(within(await screen.findByRole("dialog")).getByText("데모 데이터")).toBeTruthy();
+    expect(mark.compareDocumentPosition(screen.getByRole("button", { name: "데모 끝내기" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(mark.closest(".appbar")).toBeTruthy();
+    await userEvent.click(sitePlace());
+    expect((await screen.findByRole("complementary", { name: "사이트" })).closest("main")).toBe(screen.getByRole("main"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("데모 데이터")).toBe(mark);
   });
 
   test("a new scene starts with nothing opened from the old one", async () => {
     const { feed } = await openDemo();
     await feed.send("demo", homeOf(first));
-    await userEvent.click(within(screen.getByRole("main").parentElement!).getByRole("button", { name: "사이트" }));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await userEvent.click(sitePlace());
+    expect(await screen.findByRole("complementary", { name: "사이트" })).toBeTruthy();
     await tell("demo-state", newScene("traffic-surge"));
     await feed.send("demo", homeOf(stepOf("traffic-surge", 0)), 2);
     expect(screen.getByRole("region", { name: "데모 재생" }).textContent).toContain(titleOf("traffic-surge"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  test("a scene about another service shows the name of that service", async () => {
+    const service = DEMOS.find((one) => one.id === "pause-risk")!.service!;
+    const { feed } = await openDemo();
+    await feed.send("demo", homeOf(first));
+    expect(document.querySelector(".home-service")?.textContent).toBe(texts["demo.service"]);
+    await tell("demo-state", newScene("pause-risk"));
+    await feed.send("demo", homeOf(stepOf("pause-risk", 0)), 2);
+    expect(document.querySelector(".home-service")?.textContent).toBe((texts as Record<string, string>)[service.key]);
   });
 
   test("the caption is read out when it changes", async () => {

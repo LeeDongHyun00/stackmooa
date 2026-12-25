@@ -1,0 +1,163 @@
+/* The answer: one sentence and one colour over the whole width. With problems, each has a field of its own. */
+.band { position: relative; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--undecided); }
+.band[data-shared="true"] { grid-template-columns: minmax(0, 1fr) calc(var(--side) + var(--pad)); }
+.home :is(.band, .answer, .beside-field, .its-number)[data-tone="calm"] { --soft: #35524f; --bar: var(--bar-calm); background: var(--calm); }
+.home :is(.band, .answer)[data-tone="blind"] { --soft: var(--ink); --bar: #5d737d55; background: var(--blind); }
+.home :is(.band, .answer, .beside-field, .its-number)[data-tone="critical"] { --soft: #571a12; --red: #8d1207; --hover: #ffffff40; --bar: var(--bar-trouble); background: var(--critical); }
+.home :is(.band, .answer, .beside-field, .its-number)[data-tone="warning"] { --soft: #523800; --amber: #6d4100; --red: #8d1207; --hover: #ffffff50; --bar: var(--bar-trouble); background: var(--warning); }
+html[data-theme="dark"] .home :is(.band, .answer, .beside-field, .its-number)[data-tone="calm"] { --soft: #c3dcd6; }
+html[data-theme="dark"] .home :is(.band, .answer)[data-tone="blind"] { --bar: #a9bbc366; }
+html[data-theme="dark"] .home :is(.band, .answer, .beside-field, .its-number)[data-tone="critical"] { --soft: #f6cfc9; --red: #ffb8ae; --on: #5a150d; --hover: #ffffff1f; }
+html[data-theme="dark"] .home :is(.band, .answer, .beside-field, .its-number)[data-tone="warning"] { --soft: #f2dcaa; --amber: #ffd683; --red: #ffb8ae; --on: #4b3205; --hover: #ffffff1f; }
+
+.band .answer { --bar: var(--bar-plain); min-width: 0; min-height: 0; padding: var(--top) var(--pad) 0; }
+.answer h1 { font-weight: 800; letter-spacing: -.03em; line-height: 1.16; }
+.answer:not(.says) h1 { margin-top: 2px; font-size: var(--title); text-wrap: balance; }
+.answer:not(.says) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; column-gap: 28px; }
+.answer-title { min-width: 0; }
+.answer-what { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; min-height: 0; padding-bottom: 12px; }
+.impact { margin-top: 1px; line-height: 21px; text-wrap: pretty; }
+.works { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 14px; line-height: 20px; }
+.works .state-mark { color: inherit !important; }
+.answer-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 8px; }
+.answer-actions .icon { width: 15px; height: 15px; }
+.answer-actions .short, .answer-actions .action-more { display: none; }
+.refused { color: var(--red); font-size: 14px; font-weight: 600; }
+
+.meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--small); line-height: 20px; color: var(--soft); white-space: nowrap; }
+.meta b { font-size: var(--body); font-weight: 750; color: var(--ink); }
+.meta .doubt::before { content: "·"; margin-right: 7px; }
+
+.numbers { grid-area: 1 / 2 / 3; display: flex; align-items: flex-end; gap: 28px; padding-bottom: 14px; }
+.proof { display: grid; padding-bottom: 2px; white-space: nowrap; }
+.proof strong { font-size: var(--number); line-height: 1.08; font-weight: 800; letter-spacing: -.03em; }
+.proof .label { font-size: var(--small); line-height: 18px; color: var(--soft); }
+.proof .label b { color: var(--ink); }
+.numbers .chart { width: 372px; }
+.band[data-shared="true"] .numbers .chart { width: 284px; }
+.band[data-shared="true"] .chart-title { overflow: hidden; text-overflow: ellipsis; }
+.band[data-shared="true"] .key-all { display: none; }
+
+.chart { display: block; color: var(--ink); }
+.chart-keys { display: flex; align-items: center; gap: 14px; font-size: var(--small); line-height: 16px; white-space: nowrap; }
+.chart-title { margin-right: auto; color: var(--soft); }
+:is(.key-all, .key-failed, .key-usual) { display: flex; align-items: center; gap: 5px; }
+.key-usual { color: var(--soft); }
+:is(.key-all, .key-failed)::before { content: ""; width: 9px; height: 9px; background: var(--red); }
+.key-all::before { background: var(--bar); }
+.key-usual::before { content: ""; width: 16px; border-top: 1.6px dashed var(--ink); }
+.bars { display: block; width: 100%; height: 76px; margin-top: 4px; overflow: visible; }
+.bars [data-bar="all"] { fill: var(--bar, var(--bar-sheet)); }
+.bars [data-bar="failed"] { fill: var(--red); }
+.bars-line { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.chart-axis { position: relative; display: flex; justify-content: space-between; margin-top: 4px; font-size: var(--small); line-height: 18px; color: var(--soft); }
+.chart-axis b { position: absolute; transform: translateX(-50%); color: var(--ink); }
+
+/* Without a problem: the sentence, and one hour of the busiest place. */
+.says { display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+.claim { min-width: 0; padding-bottom: 14px; }
+.says h1 { display: flex; align-items: center; gap: .3em; font-size: var(--headline); letter-spacing: -.035em; }
+.says h1 .state-mark { width: .7em; height: .7em; }
+.second-line { margin-top: 6px; font-size: 17px; }
+.home-frame .hour-line { display: none; align-items: center; min-height: 40px; margin: -6px 0 0 -8px; padding: 0 8px; border-radius: 8px; color: var(--soft); font-size: 15px; }
+.home-frame .hour-line:hover { text-decoration: underline; }
+.home-frame .hour-proof { flex: none; align-self: flex-end; width: 436px; margin: 0 -8px 14px; padding: 6px 8px; border-radius: 10px; color: var(--soft); }
+.hour-proof:hover { background: var(--hover); }
+.hour-proof .bars { height: 64px; }
+
+/* "Is this on purpose?" */
+.answer .question { grid-area: 2 / 2; align-self: end; padding-bottom: 16px; }
+.answer[data-asks="true"] .answer-title { grid-column: 1 / -1; }
+.asked { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.asked strong { font-weight: 750; }
+.home-frame .question:is([data-left="1"], [data-left="2"]) .subject-turn { display: none; }
+.home-frame .subject-turn { margin: -14px 0 -6px; padding-right: 0; color: var(--soft); }
+.subjects { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.subjects li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }
+.answers { display: flex; gap: 6px; }
+.home code { overflow-wrap: anywhere; font: 650 var(--small) var(--font-family); }
+.subject-names { margin-bottom: 6px; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+.answer .subject-names { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer .subjects code { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.question-note { margin-top: 5px; font-size: var(--small); line-height: 18px; color: var(--soft); }
+.band[data-shared="true"] .answer[data-asks="true"] h1 { margin-top: 0; font-size: 30px; }
+.band[data-shared="true"] .answer[data-asks="true"] .impact { font-size: 13px; line-height: 17px; }
+.band[data-shared="true"] .answer[data-asks="true"] .answer-what { padding-bottom: 10px; }
+.band[data-shared="true"] .answer[data-asks="true"] .action-docs .long { display: none; }
+.band[data-shared="true"] .answer[data-asks="true"] .action-docs .short { display: inline; }
+
+/* The other problems */
+.beside { display: grid; grid: auto-flow minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; margin-top: var(--top); }
+.home-frame .beside-field { position: relative; display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 48px 0 20px; }
+.beside-field + .beside-field { box-shadow: 0 1.5px #ffffff66 inset; }
+.beside-field:hover { text-decoration: underline; text-underline-offset: 4px; }
+.beside-field strong { font-weight: 700; line-height: 1.35; text-wrap: balance; }
+.beside[data-count="1"] strong { margin-top: 4px; font-size: 18px; }
+.beside-field .icon { position: absolute; right: 18px; top: calc(50% - 9px); }
+
+/* What gives way when the words are longer than the room. "More" leads to all of it. */
+.band:is([data-given="1"], [data-given="2"], [data-given="3"]) .action-more { display: inline-flex; }
+.band:is([data-given="1"], [data-given="2"], [data-given="3"]) :is(.action-copy, .action-docs) { display: none; }
+.band[data-shared="true"][data-given="1"] .numbers .chart, .band[data-shared="true"]:is([data-given="2"], [data-given="3"]) .numbers .chart { display: none; }
+.band:is([data-given="2"], [data-given="3"]) .works { display: none; }
+.band[data-given="3"] .harm { display: none; }
+
+@container home (max-width: 1100px) {
+  .answer:not(.says) { column-gap: 18px; }
+  .answer .answer-actions .action-more { display: inline-flex; }
+  .answer .answer-actions :is(.action-copy, .action-docs) { display: none; }
+  .numbers .chart { display: none; }
+  .band :is(.numbers, .question) { padding-bottom: 12px; }
+  .second-line { font-size: 15px; }
+  .home-frame .hour-proof { display: none; }
+  .home-frame .hour-line { display: flex; }
+  .answer[data-asks="true"] h1, .band[data-shared="true"] .answer[data-asks="true"] h1 { font-size: 24px; }
+  .answer .subjects li:not([data-now="true"]) { display: none; }
+  .home-frame .answer .question[data-left="2"] .subject-turn { display: inline-flex; }
+  .band[data-shared="true"] { grid-template-columns: minmax(0, 1fr) var(--side); }
+  .band[data-shared="true"] .answer[data-asks="true"] { column-gap: 12px; }
+  .band[data-shared="true"] .answer[data-asks="true"] :is(.answer-actions, .answers) { gap: 4px; }
+  .home-frame .band[data-shared="true"] .answer[data-asks="true"] :is(.home-main, .home-second, .home-choice) { padding: 0 8px; font-size: 14px; }
+  .home-frame .beside-field { padding: 0 38px 0 16px; }
+  .beside-field .icon { right: 12px; }
+  .beside[data-count="1"] strong { font-size: 16px; }
+  .beside:not([data-count="1"]) .since { display: none; }
+  .beside:not([data-count="1"]) strong { line-height: 1.25; }
+}
+@container home (min-width: 1100.1px) and (max-height: 720px) { .band .bars { height: 68px; } .hour-proof .bars { height: 58px; } }
+@container home (min-width: 1700px) and (min-height: 1000px) {
+  .impact { margin-top: 8px; font-size: 19px; line-height: 1.4; }
+  .band :is(.answer-what, .numbers, .question) { padding-bottom: 32px; }
+  .numbers .chart { width: 520px; }
+  .band[data-shared="true"] .numbers .chart { width: 372px; }
+  .numbers .bars { height: 140px; }
+  .second-line { font-size: 22px; }
+  .beside[data-count="1"] strong { font-size: 24px; }
+  .beside[data-count="2"] strong { font-size: 20px; }
+  .home-frame .hour-proof { width: 616px; margin-bottom: 30px; }
+  .hour-proof .bars { height: 120px; }
+  .band[data-shared="true"] .answer[data-asks="true"] h1 { font-size: 46px; }
+}
+@container home (max-width: 800px) or (max-height: 540px) {
+  .band, .band[data-shared="true"] { display: block; }
+  .band .answer, .answer:not(.says) { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 8px var(--pad) 18px; }
+  .band :is(.answer-what, .claim, .numbers, .question) { padding-bottom: 0; }
+  .answer-actions { flex-wrap: wrap; margin-top: 10px; }
+  .home-frame .band .numbers { align-self: stretch; }
+  .home-frame .band .numbers .chart { display: block; flex: 1; width: auto; max-width: 420px; }
+  .answer .question { align-self: stretch; }
+  .answer .subjects li:not([data-now="true"]) { display: flex; }
+  .home-frame .answer .question[data-left="2"] .subject-turn { display: none; }
+  .answer .subjects li { flex-wrap: wrap; }
+  .meta { flex-wrap: wrap; white-space: normal; }
+  .beside { display: block; margin: 0; }
+  .home-frame .beside-field { width: 100%; min-height: 64px; padding: 10px 48px 10px var(--pad); }
+}
+@media (forced-colors: active) {
+  .band .answer, .beside-field { border: 1px solid CanvasText; }
+  .home :is(.bars, .key-all::before, .key-failed::before) { forced-color-adjust: none; }
+  .bars [data-bar="all"] { fill: Canvas; stroke: CanvasText; vector-effect: non-scaling-stroke; }
+  .bars [data-bar="failed"], .key-failed::before { fill: CanvasText; background: CanvasText; }
+  .key-all::before { background: Canvas; outline: 1px solid CanvasText; }
+  .bars-line { stroke: CanvasText; }
+}

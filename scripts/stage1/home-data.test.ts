@@ -269,8 +269,8 @@ test("every sentence of the home screen is there in both languages with the same
 
 test("the two AI actions have names of their own, and one sentence says that asking changes nothing", () => {
   const { ko, en } = design.texts;
-  assert.deepEqual([ko["action.ask_ai"], ko["action.copy_for_ai"], ko["ui.ai_unchanged"]], ["여기서 AI에게 물어보기", "다른 AI에 붙여 넣을 글 복사", "물어봐도 서비스는 바뀌지 않아요"]);
-  assert.deepEqual([en["action.ask_ai"], en["action.copy_for_ai"], en["ui.ai_unchanged"]], ["Ask AI here", "Copy text for another AI", "Asking doesn't change anything in your service"]);
+  assert.deepEqual([ko["action.ask_ai"], ko["action.copy_for_ai"], ko["ui.ai_unchanged"]], ["AI에게 물어보기", "AI용으로 복사", "물어봐도 서비스는 바뀌지 않아요"]);
+  assert.deepEqual([en["action.ask_ai"], en["action.copy_for_ai"], en["ui.ai_unchanged"]], ["Ask AI", "Copy for AI", "Asking doesn't change anything in your service"]);
 });
 
 // ── For the engine ──────────────────────────────────────────────────

@@ -6,10 +6,16 @@ import type { HomeSnapshot, TargetDetail } from "../../docs/stage1/contracts/scr
 
 const files = import.meta.glob<DemoScenario>("../../docs/stage1/demo/*.json", { eager: true, import: "default" });
 
+/** Services that no scene has: every place at once, nothing readable, two of a kind */
+const maps = import.meta.glob<DemoScenario>("../../docs/stage1/fixtures/map/*.json", { eager: true, import: "default" });
+
 export const DEMOS: DemoScenario[] = Object.values(files);
+export const MAPS: DemoScenario[] = Object.values(maps);
+/** Everything that the home screen is tested with */
+export const TESTED: DemoScenario[] = [...DEMOS, ...MAPS];
 
 export function stepOf(demoId: string, index: number): DemoStep {
-  const step = DEMOS.find((demo) => demo.id === demoId)?.steps[index];
+  const step = TESTED.find((demo) => demo.id === demoId)?.steps[index];
   if (!step) throw new Error(`데모에 없는 단계: ${demoId} ${index}`);
   return step;
 }
@@ -17,8 +23,8 @@ export function stepOf(demoId: string, index: number): DemoStep {
 /** Rust가 장면의 한 단계에서 보내는 소식. run과 picture는 정하지 않으면 1이다. */
 export function stateOf(demoId: string, index: number, change: Partial<DemoState> = {}): DemoState {
   const { atMs, caption } = stepOf(demoId, index);
-  const { title, durationMs } = DEMOS.find((demo) => demo.id === demoId)!;
-  return { run: 1, picture: 1, id: demoId, title, durationMs, playing: true, atMs, caption, tooSmallFor: null, ...change };
+  const { title, service = null, durationMs } = TESTED.find((demo) => demo.id === demoId)!;
+  return { run: 1, picture: 1, id: demoId, title, service, durationMs, playing: true, atMs, caption, tooSmallFor: null, ...change };
 }
 
 /** Rust가 보이는 차례대로 */

@@ -9,8 +9,10 @@ import { useSpeech } from "../i18n/texts.ts";
 const ROLL = "cubic-bezier(.3, .05, .2, 1)";
 const GATHER_MS = 1200;
 const NAME = { duration: 420, delay: 900 };
-const GLIDE_MS = 760;
-const FLOOD_MS = 900;
+/** 로고가 제자리로 가는 시간과 색이 번지는 시간 */
+const LEAVE = { glide: 760, flood: 900 };
+/** 두 번째부터는 1초 안에 첫 화면이 다 보여야 한다. 창이 뜨고 설정을 읽는 데 0.4초쯤 든다. */
+const LEAVE_SHORT = { glide: 340, flood: 400 };
 /** 색은 시작 화면(10) 위로, 로고(12) 아래로 번진다. */
 const ABOVE_SPLASH = 11;
 type Step = [offset: number, transform: string, opacity: number];
@@ -47,8 +49,8 @@ export function Splash({ behind, isReady, isShort, isStill, onDone }: SplashProp
     if (!canLeave) return;
     const target = behind.current?.querySelector(".appbar .symbol");
     if (isStill || !behind.current || !symbol.current || !target) return onDone();
-    return playAll(leave(symbol.current, target, behind.current), onDone);
-  }, [canLeave, isStill, behind, onDone]);
+    return playAll(leave(symbol.current, target, behind.current, isShort ? LEAVE_SHORT : LEAVE), onDone);
+  }, [canLeave, isShort, isStill, behind, onDone]);
 
   return (
     <>
@@ -85,14 +87,14 @@ function gather(symbol: SVGSVGElement, name: SVGSVGElement): Animation[] {
 }
 
 /** 로고가 앱 머리로 옮겨 가고, 그 자리에서 다음 화면의 색이 번진다. */
-function leave(symbol: SVGSVGElement, target: Element, behind: HTMLElement): Animation[] {
+function leave(symbol: SVGSVGElement, target: Element, behind: HTMLElement, { glide, flood }: typeof LEAVE): Animation[] {
   const [from, to] = [symbol.getBoundingClientRect(), target.getBoundingClientRect()];
   const spot = `${from.left + from.width / 2}px ${from.top + from.height / 2}px`;
   const landed = `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width})`;
   // 끝난 모습을 유지해야 시작 화면이 치워지기 전에 다시 비치지 않는다. 치워질 때 playAll이 거둔다.
   return [
-    symbol.animate([{ transform: "none" }, { transform: landed, color: getComputedStyle(target).color }], { duration: GLIDE_MS, easing: ROLL, fill: "forwards" }),
-    target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: FLOOD_MS }),
-    behind.animate([{ clipPath: `circle(0px at ${spot})`, zIndex: ABOVE_SPLASH }, { clipPath: `circle(${Math.hypot(innerWidth, innerHeight)}px at ${spot})`, zIndex: ABOVE_SPLASH }], { duration: FLOOD_MS, easing: ROLL, fill: "both" }),
+    symbol.animate([{ transform: "none" }, { transform: landed, color: getComputedStyle(target).color }], { duration: glide, easing: ROLL, fill: "forwards" }),
+    target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: flood }),
+    behind.animate([{ clipPath: `circle(0px at ${spot})`, zIndex: ABOVE_SPLASH }, { clipPath: `circle(${Math.hypot(innerWidth, innerHeight)}px at ${spot})`, zIndex: ABOVE_SPLASH }], { duration: flood, easing: ROLL, fill: "both" }),
   ];
 }

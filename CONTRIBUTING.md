@@ -56,7 +56,7 @@ cargo test --locked
 ## 코드 규칙
 
 - **화면 코드는 TypeScript만 받는다.** `.js`·`.jsx` 파일은 받지 않는다. `strict` 모드 타입 검사를 통과해야 병합한다. `any`는 이유를 주석으로 남긴 경우만 허용한다.
-- 올리기 전에 `npm run typecheck`, `npm run lint`, `npm run coverage`를 돌린다. 앞의 둘은 `scripts/`도 본다.
+- 올리기 전에 `npm run typecheck`, `npm run lint`, `npm run coverage`를 돌린다. 앞의 둘은 `scripts/`도 본다. 홈 화면의 모양을 바꿨으면 `node --test scripts/screen/screen.test.ts`도 돌린다. Edge를 창 없이 열어 모든 장면에서 잘리거나 겹치는 것을 잰다(Windows, 4분쯤).
 - 화면과 Rust 사이에 주고받는 명령·데이터는 타입으로 정의한다.
 - 감시 수집·알림 판단·저장은 Rust 쪽에서 한다. Rust 코드는 `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo-deny`를 통과해야 한다. Rust의 판은 `src-tauri/rust-toolchain.toml`에 고정했고, `rustup`이 그 판을 저절로 쓴다.
 - 알림 규칙과 점검 규칙은 코드가 아니라 데이터(JSON)로 정의한다. 새 점검을 추가할 때는 판단 근거 숫자, 영향 문구, 공식 문서 링크를 함께 넣는다. 해결 방법은 쓰지 않는다.

@@ -1,7 +1,7 @@
 /* The home screen keeps its own layout and only gets a little shorter. */
 .demo { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
 /* Otherwise its least height would cover the top of the bar in the smallest window. */
-.demo > .frame { min-height: 0; }
+.demo > .home { min-height: 0; }
 
 .play-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); min-height: 64px; padding: var(--space-2) var(--layout-pad); border-top: 1px solid var(--line); background: var(--surface); }
 /* Takes no room while it is empty, but stays in the page so that a screen reader hears what comes into it. */

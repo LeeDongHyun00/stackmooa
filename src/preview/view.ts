@@ -2,7 +2,7 @@
 //   /preview.html?demo=open-table&step=2&locale=en&theme=dark&motion=reduced&bar=off
 
 import type { Locale, Motion, Theme } from "../../docs/stage1/contracts/ipc.ts";
-import { DEMOS } from "../test/home.ts";
+import { TESTED } from "../test/home.ts";
 
 export interface View {
   demo: string;
@@ -11,20 +11,20 @@ export interface View {
   locale: Locale;
   theme: Theme;
   motion: Motion;
-  /** 아래의 고르는 줄. 사진을 찍을 때 끈다. */
-  bar: "on" | "off";
+  /** 아래의 줄. on은 고르는 줄, play는 앱의 재생 줄이고 앱 머리의 버튼도 함께 보인다. */
+  bar: "on" | "off" | "play";
 }
 
-export const CHOICES = { locale: ["ko", "en"], theme: ["system", "light", "dark"], motion: ["system", "reduced"], bar: ["on", "off"] } as const;
+export const CHOICES = { locale: ["ko", "en"], theme: ["system", "light", "dark"], motion: ["system", "reduced"], bar: ["on", "off", "play"] } as const;
 
 const oneOf = <Value extends string>(values: readonly Value[], wanted: string | null): Value => values.find((value) => value === wanted) ?? values[0]!;
 
-export const stepCount = (demo: string): number => DEMOS.find((one) => one.id === demo)?.steps.length ?? 1;
+export const stepCount = (demo: string): number => TESTED.find((one) => one.id === demo)?.steps.length ?? 1;
 
 /** 모르는 값은 처음 값으로 바꾼다. */
 export function readView(search: string): View {
   const query = new URLSearchParams(search);
-  const demo = oneOf(["normal", ...DEMOS.map((one) => one.id)], query.get("demo"));
+  const demo = oneOf(["normal", ...TESTED.map((one) => one.id)], query.get("demo"));
   const step = Math.trunc(Number(query.get("step"))) || 1;
   return {
     demo, step: Math.min(Math.max(step, 1), stepCount(demo)),

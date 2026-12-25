@@ -44,6 +44,7 @@ impl Playing {
             picture: self.picture,
             id: self.scene.id.clone(),
             title: self.scene.title.clone(),
+            service: self.scene.service.clone(),
             duration_ms: self.scene.duration_ms,
             playing: self.since.is_some(),
             at_ms,
@@ -141,6 +142,7 @@ mod tests {
             wanted.extend(wanted.last().copied());
             assert_eq!(seen, wanted, "{}: every step once, then the end", scene.id);
             let end = playing.state(now + MS * 5000);
+            assert_eq!((&end.title, &end.service), (&scene.title, &scene.service));
             assert_eq!((end.playing, end.at_ms, &end.caption), (false, scene.duration_ms, &scene.steps.last().unwrap().caption));
         }
     }

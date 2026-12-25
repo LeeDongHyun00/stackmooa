@@ -19,10 +19,7 @@
 .notices:not(:empty) { margin-top: var(--space-5); }
 .shore { grid-area: 3 / 2 / 4 / 5; align-self: end; padding-bottom: var(--space-4); }
 
-/* 홈. 흐름도는 오른쪽에, 오늘 있었던 일은 물가 아래에 놓인다. 안쪽의 모양은 기능마다 자기 파일에서 정한다. */
 .home-tools { display: flex; align-items: center; gap: var(--space-3); }
-.home-flow { z-index: 1; grid-area: 2 / 4; min-width: 0; min-height: 0; margin: 6px 0 16px; }
-.home-today { z-index: 1; grid-area: 3 / 2 / 4 / 5; min-width: 0; min-height: 0; padding-top: 18px; }
 .demo-badge { display: inline-flex; align-items: center; min-height: 28px; padding: 3px 12px; border: 1.5px dashed var(--ink); border-radius: 8px; font: var(--font-label) var(--font-family); white-space: nowrap; }
 
 /* 첫 화면의 그림. 물건은 그림의 오른쪽 58%에만 있고 나머지는 빈 바탕이라, 빈 곳은 왼쪽 글 뒤로 넘긴다. 원본(1727px)보다 크게 늘리지 않는다. */
