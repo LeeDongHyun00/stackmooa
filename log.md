@@ -8,6 +8,9 @@ One line for every verdict and merge. Written by the coordinator.
 | 2026-12-25 | `ci-windows` | 1 | PASS | `e2d590e` | the tree is the one the verifier checked, bit for bit; all checks again on GitHub: passed |
 | 2026-12-25 | `request-limits` | 1 | FAIL | | |
 | 2026-12-25 | `vault-leftovers` | 1 | FAIL | | |
+| 2026-12-25 | `map-rules`, with `demo-data` | 1 | FAIL | | |
+| 2026-12-25 | `request-limits` | 2 | FAIL | | |
+| 2026-12-25 | `vault-leftovers` | 2 | PASS | `6afe8f5` | GitHub: running |
 
 ## Decisions of the coordinator
 
