@@ -2,6 +2,7 @@
 // 0분에 그 일이 시작되고 60분 안에 열려야 한다. 평소 7일이 필요한 규칙은 past를 준다.
 
 import type { IngestItem, InventoryObject, MonitorEvent } from "../../../docs/stage1/contracts/ingest.ts";
+import { seenMessage } from "./from-provider.ts";
 import { coverage, daily, fact, gaugeNow, NODE, SUPABASE, topology, VERCEL } from "./demo-data.ts";
 import { count, deploy, design, http, stamp, timeOf, traffic, worldOf, type Setup, type Traffic } from "./scenes.ts";
 import type { World } from "./world.ts";
@@ -89,11 +90,16 @@ export const RULE_SCENES: Record<string, Scene> = {
   "a-11.vercel-incident": { more: [happened("provider.incident", VERCEL, "SB-7", null)] },
 };
 
+/** The places the demo shop does not have, seen here all the same. */
+function unusedPlaces(): IngestItem[] {
+  const seen = { firstSeenAt: stamp(FROM), lastSeenAt: stamp(FROM) };
+  return [seenMessage("supabase.logs.edge", { id: SUPABASE, provider: "supabase" }, timeOf(FROM), true, [{ kind: "supabase.realtime", ...seen }, { kind: "supabase.edge_functions", ...seen }])];
+}
+
 /** 안 쓰는 곳까지 모두 있는 서비스. Edge Functions와 실시간 규칙도 돌게 한다. */
 function everything(): IngestItem[] {
-  const graph = topology();
   const rows = coverage(design.registry, timeOf(FROM), false).map((row) => ({ ...row, capability: "on" as const, reading: "ok" as const, reason: null, lastSuccessAt: stamp(FROM) }));
-  return [{ ...graph, nodes: graph.nodes.map((node) => ({ ...node, presence: "present" as const })) }, ...rows, fact("supabase.has_edge_functions", SUPABASE, true, timeOf(FROM)),
+  return [...topology(timeOf(FROM)), ...unusedPlaces(), ...rows, fact("supabase.has_edge_functions", SUPABASE, true, timeOf(FROM)),
     ...http(NODE.edgeFunctions, FROM, TO, steady(20)), ...http(NODE.auth, FROM, TO, steady(20))];
 }
 

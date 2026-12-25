@@ -2,6 +2,7 @@
 // src-tauri/src/contracts/registry.rs에서 만든 파일. 직접 고치지 않는다. 다시 만들기: npm run contracts
 
 import type { ItemId, CheckId, StatusReason } from "./common.ts";
+import type { NodeKind, Provider, EdgeEvidence, Caller } from "./ingest.ts";
 import type { TargetKind, BasisLevel } from "./rules.ts";
 
 export interface Vocabulary {
@@ -19,13 +20,11 @@ export type MetricKind = "count" | "gauge";
 
 export type Unit = "bool" | "ms" | "days" | "hours" | "count" | "bytes" | "ratio";
 
-export type MetricTarget = TargetKind | "edge";
-
 export interface MetricEntry {
   name: string;
   kind: MetricKind;
   unit: Unit;
-  on: MetricTarget[];
+  on: TargetKind[];
   /** 값을 나누는 꼬리표의 이름 */
   dims: string[];
   /** 이 꼬리표가 붙은 값은 전체를 대표하지 않는다. 꼬리표를 묻지 않은 읽기에서는 뺀다. */
@@ -139,4 +138,87 @@ export interface CheckEntry {
   /** 판단에 쓰는 감시 항목 */
   items: ItemId[];
   screens: ScreenName[];
+}
+
+/** 어떤 곳이 흐름도에 있고, 어떤 길이 언제 생기고, 길의 숫자를 어디서 가져오는가. 모형 엔진과 문서와 Rust 엔진이 함께 읽는다. */
+export interface RoadRegistry {
+  schemaVersion: 1;
+  /** 누가 불렀는지 알려 주는 수집. 이것을 읽지 못하는 동안만 쓰고 있는 곳에 짐작한 길을 둔다. */
+  callsFrom: string;
+  places: PlaceEntry[];
+  callers: CallerEntry[];
+  /** 이 순서대로 보낸다. */
+  roads: RoadEntry[];
+  /** 그리지 않기로 한 길과 그 까닭 */
+  notDrawn: NotDrawnEntry[];
+  ownChecks: OwnCheckEntry[];
+}
+
+/**
+ * always: 늘 있다. project: 프로젝트가 연결되어 있으면 있다. list: 공급자의 목록이나 배포가 정한다.
+ * request: 어느 프로젝트에나 딸려 오므로 요청을 봐야 쓰는 곳이다.
+ */
+export type DecidedBy = "always" | "project" | "list" | "request";
+
+export interface PlaceEntry {
+  kind: NodeKind;
+  /** 어느 공급자의 프로젝트 안에 있는가. 사용자는 null */
+  provider: Provider | null;
+  decidedBy: DecidedBy;
+  /** 이 수집이 모두 온전히 읽고도 못 찾아야 "없다"고 한다. 그 밖의 수집은 있다는 것만 알려 줄 수 있다. */
+  collectors: string[];
+  /** 온전히 읽은 지 이만큼 지나면 "없다"를 더는 믿지 않고 "알 수 없다"고 한다. null이면 다음 배포까지 그대로다. */
+  absentForSec: number | null;
+}
+
+export interface CallerEntry {
+  caller: Caller;
+  /** 이 요청이 떠난 곳. null이면 알 수 없어, 흐름도에 있는 함수 종류(functions, edge_functions)가 하나일 때만 그곳으로 짐작한다. */
+  place: NodeKind | null;
+  /** 꼬리표를 알아보는 법. 수집 SQL이 같은 글자를 쓰는지 형식 검사가 본다. */
+  labels: string[];
+}
+
+/** always: 두 끝이 흐름도에 있으면 있다. called: 로그에서 그 요청을 봐야 있다. */
+export type RoadWhen = "always" | "called";
+
+/**
+ * 길의 숫자를 어디서 가져오는가.
+ * callers: 받는 곳의 값을 부른 쪽으로 나눈 것. to: 받는 곳의 합계. from: 보내는 곳의 합계(추정). functions: 함수의 합계(추정). none: 알 수 없음
+ */
+export type RoadSource = "callers" | "to" | "from" | "functions" | "none";
+
+/** counted: 숫자와 같은 곳에서 센다. some: 일부가 실패한다는 것만 안다. unknown: 모른다 */
+export type RoadFailures = "counted" | "some" | "unknown";
+
+export interface RoadEntry {
+  from: NodeKind;
+  to: NodeKind;
+  when: RoadWhen;
+  /** 두 끝이 확실할 때의 값. 한쪽이라도 있는지 모르면 assumed다. */
+  evidence: EdgeEvidence;
+  source: RoadSource;
+  /** 숫자가 잰 것인가. false면 "추정"을 붙인다. */
+  measured: boolean;
+  failures: RoadFailures;
+  hasTime: boolean;
+  /** 한 번 열어 두고 오래 쓰는 길 */
+  lasting?: boolean;
+  note: string;
+}
+
+/** details: 카드에서만 말한다. never: 있을 수 없는 길이라 말하지도 않는다. */
+export type NotDrawn = "details" | "never";
+
+export type NotDrawnEntry = { from: NodeKind; to: NodeKind; told: NotDrawn; note: string };
+
+/** 앱이 스스로 만드는 요청. 수집기가 요청 수에서 빼고, 뺀 수를 http.own_checks에 남긴다. */
+export interface OwnCheckEntry {
+  /** 요청을 만드는 수집 */
+  by: string;
+  /** 그 요청이 섞이는 수집 */
+  countedIn: string;
+  place: NodeKind;
+  /** 한 번 부를 때 섞이는 요청 수 */
+  requests: number;
 }

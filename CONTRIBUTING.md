@@ -27,6 +27,8 @@ npm run tauri -- dev
 
 창을 닫아도 앱은 트레이에 남는다. 끝내려면 트레이 아이콘의 메뉴에서 "끝내기"를 누른다.
 
+macOS에서도 빌드할 수 있지만, Windows판을 완성할 때까지 CI는 Windows만 본다. macOS용 코드를 고쳤으면 어떤 기기에서 무엇을 확인했는지 PR에 적는다.
+
 `cargo` 명령은 `src-tauri` 폴더에서 돌린다.
 
 ```sh

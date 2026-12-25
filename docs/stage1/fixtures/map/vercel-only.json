@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "vercel-only",
+  "title": {"key":"demo.fixture.title"},
+  "summary": {"key":"demo.fixture.summary"},
+  "checkId": null,
+  "seed": 0,
+  "durationMs": 10000,
+  "startAt": "2026-12-15T06:00:00Z",
+  "steps": [
+    {
+      "atMs": 0,
+      "asOf": "2026-12-15T06:00:00Z",
+      "caption": {"key":"demo.fixture.title"},
+      "ingest": [
+        {"type":"topology","collector":"vercel.projects","group":{"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},"asOf":"2026-12-15T06:00:00Z","complete":true,"places":[],"calls":[]},
+        {"type":"topology","collector":"vercel.deployment_detail","group":{"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}},"asOf":"2026-12-15T06:00:00Z","complete":true,"places":[{"kind":"vercel.functions","firstSeenAt":"2026-12-15T06:00:00Z","lastSeenAt":"2026-12-15T06:00:00Z"}],"calls":[]},
+        {"type":"event","id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","sourceId":"fixture-1","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","itemId":"OP-1","severity":"info","confidence":"confirmed","message":{"key":"event.deployment.live"}},
+        {"type":"fact","fact":"dns.status","target":"site@r1","value":"ok","at":"2026-12-15T06:00:00Z"},
+        {"type":"metric","metric":"probe.ok","target":"site@r1","start":"2026-12-15T05:31:00Z","stepSec":60,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
+        {"type":"metric","metric":"probe.total_ms","target":"site@r1","start":"2026-12-15T05:31:00Z","stepSec":60,"values":[130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130,130],"quality":"measured"},
+        {"type":"metric","metric":"http.requests","target":"functions@r1","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60],"quality":"measured"},
+        {"type":"metric","metric":"http.server_errors","target":"functions@r1","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
+        {"type":"metric","metric":"http.client_errors","target":"functions@r1","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
+        {"type":"metric","metric":"http.timeouts","target":"functions@r1","start":"2026-12-15T04:00:00Z","stepSec":300,"values":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"quality":"measured"},
+        {"type":"coverage","itemId":"IN-1","target":"site@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null},
+        {"type":"coverage","itemId":"IN-2","target":"site@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null},
+        {"type":"coverage","itemId":"IN-3","target":"site@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null},
+        {"type":"coverage","itemId":"AP-4","target":"functions@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null},
+        {"type":"coverage","itemId":"SE-5","target":"site@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null},
+        {"type":"coverage","itemId":"OP-1","target":"vercel@r1","capability":"on","reading":"ok","reason":null,"lastSuccessAt":"2026-12-15T05:59:50Z","lastAttemptAt":"2026-12-15T05:59:50Z","staleAfter":null}
+      ],
+      "expected": {
+      "groups": [
+        {"id":"vercel@r1","provider":"vercel","label":{"key":"node.group.vercel"}}
+      ],
+      "nodes": [
+        {"id":"client","kind":"client","groupId":null,"label":{"key":"node.client"},"presence":"present"},
+        {"id":"site@r1","kind":"vercel.site","groupId":"vercel@r1","label":{"key":"node.vercel.site"},"presence":"present","firstSeenAt":"2026-12-15T06:00:00Z","lastSeenAt":"2026-12-15T06:00:00Z"},
+        {"id":"functions@r1","kind":"vercel.functions","groupId":"vercel@r1","label":{"key":"node.vercel.functions"},"presence":"present","firstSeenAt":"2026-12-15T06:00:00Z","lastSeenAt":"2026-12-15T06:00:00Z"}
+      ],
+      "edges": [
+        {"id":"client>site@r1","from":"client","to":"site@r1","evidence":"observed"},
+        {"id":"site@r1>functions@r1","from":"site@r1","to":"functions@r1","evidence":"observed"}
+      ],
+      "flows": [
+        {"edge":"client>site@r1","perMinute":12,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
+        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0}
+      ],
+      "monitor": {"lastCheckedAt":"2026-12-15T05:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":6,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":0}},
+      "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
+      "states": [
+        {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
+        {"target":"client","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.client"},"findingIds":[]},
+        {"target":"site@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.site","params":{"load":{"type":"ms","value":130}}},"findingIds":[]},
+        {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":720}}},"findingIds":[]}
+      ],
+      "findings": [],
+      "timeline": [
+        {"id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
+      ],
+      "touched": [],
+      "details": [
+        {"target":"vercel@r1","label":{"key":"node.group.vercel"},"trends":[],"facts":[{"fact":"vercel.plan","label":{"key":"fact.vercel.plan"},"value":null,"at":null}],"lists":[],"coverage":[{"itemId":"OP-1","target":"vercel@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"clear","verdictReason":null}],"consoleUrl":null},
+        {"target":"client","label":{"key":"node.client"},"trends":[{"metric":"probe.total_ms","label":{"key":"metric.probe.total_ms"},"current":{"type":"ms","value":130},"windowSec":null,"usual":null,"start":"2026-12-15T05:30:00Z","stepSec":300,"values":[130,130,130,130,130,130],"perDay":null,"quality":"measured"}],"facts":[],"lists":[],"coverage":[{"itemId":"IN-1","target":"site@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"clear","verdictReason":null}],"consoleUrl":null},
+        {"target":"site@r1","label":{"key":"node.vercel.site"},"trends":[{"metric":"probe.total_ms","label":{"key":"metric.probe.total_ms"},"current":{"type":"ms","value":130},"windowSec":null,"usual":null,"start":"2026-12-15T05:30:00Z","stepSec":300,"values":[130,130,130,130,130,130],"perDay":null,"quality":"measured"}],"facts":[{"fact":"dns.status","label":{"key":"fact.dns.status"},"value":{"type":"term","value":"ok"},"at":"2026-12-15T06:00:00Z"},{"fact":"vercel.plan","label":{"key":"fact.vercel.plan"},"value":null,"at":null}],"lists":[{"set":"exposed.files","label":{"key":"set.exposed.files"},"groups":null,"at":null}],"coverage":[{"itemId":"IN-1","target":"site@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"unavailable","verdictReason":"not_checked_yet"},{"itemId":"IN-2","target":"site@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"unavailable","verdictReason":"not_checked_yet"},{"itemId":"IN-3","target":"site@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"clear","verdictReason":null},{"itemId":"SE-5","target":"site@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"unavailable","verdictReason":"not_checked_yet"},{"itemId":"OP-1","target":"vercel@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"clear","verdictReason":null}],"consoleUrl":null},
+        {"target":"functions@r1","label":{"key":"node.vercel.functions"},"trends":[{"metric":"http.requests","label":{"key":"metric.http.requests"},"current":{"type":"count","value":720},"windowSec":3600,"usual":null,"start":"2026-12-15T05:00:00Z","stepSec":60,"values":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"perDay":null,"quality":"measured"},{"metric":"http.server_errors","label":{"key":"metric.http.server_errors"},"current":{"type":"count","value":0},"windowSec":3600,"usual":null,"start":"2026-12-15T05:00:00Z","stepSec":60,"values":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"perDay":null,"quality":"measured"},{"metric":"http.timeouts","label":{"key":"metric.http.timeouts"},"current":{"type":"count","value":0},"windowSec":3600,"usual":null,"start":"2026-12-15T05:00:00Z","stepSec":60,"values":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"perDay":null,"quality":"measured"}],"facts":[],"lists":[],"coverage":[{"itemId":"AP-4","target":"functions@r1","capability":"on","reading":"ok","reason":null,"missingPermissions":[],"lastSuccessAt":"2026-12-15T05:59:50Z","verdict":"unavailable","verdictReason":"warming_up"}],"consoleUrl":null,"notes":[{"key":"note.direct_database"}]}
+      ]
+      }
+    }
+  ]
+}

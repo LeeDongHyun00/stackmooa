@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "callsFrom": "supabase.logs.edge",
+  "places": [
+    {"kind": "client", "provider": null, "decidedBy": "always", "collectors": [], "absentForSec": null},
+    {"kind": "vercel.site", "provider": "vercel", "decidedBy": "project", "collectors": [], "absentForSec": null},
+    {"kind": "vercel.functions", "provider": "vercel", "decidedBy": "list", "collectors": ["vercel.deployment_detail"], "absentForSec": null},
+    {"kind": "supabase.data_api", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.auth", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.storage", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.realtime", "provider": "supabase", "decidedBy": "request", "collectors": ["supabase.usage_daily", "supabase.logs.edge"], "absentForSec": 172800},
+    {"kind": "supabase.edge_functions", "provider": "supabase", "decidedBy": "list", "collectors": ["supabase.functions"], "absentForSec": 172800},
+    {"kind": "supabase.database", "provider": "supabase", "decidedBy": "project", "collectors": [], "absentForSec": null}
+  ],
+  "callers": [
+    {"caller": "browser", "place": "client", "labels": ["createBrowserClient", "platform=browser", "supabase-js-web/", "Mozilla/"]},
+    {"caller": "phone", "place": "client", "labels": ["framework=react-native", "supabase-js-react-native/", "supabase-swift/", "framework=flutter", "supabase-flutter/", "supabase-kt/", "platform=Android", "platform=iOS"]},
+    {"caller": "server_page", "place": "vercel.functions", "labels": ["createServerClient", "platform=vercel-edge-runtime"]},
+    {"caller": "edge_function", "place": "supabase.edge_functions", "labels": ["platform=edge-runtime"]},
+    {"caller": "unknown", "place": null, "labels": []}
+  ],
+  "roads": [
+    {"from": "client", "to": "vercel.site", "when": "always", "evidence": "observed", "source": "functions", "measured": false, "failures": "some", "hasTime": false, "note": "함수에 온 요청 수를 빌려 온다. 미리 만들어 둔 화면의 방문 수는 Vercel이 주지 않아 함수가 없으면 모른다. 앱이 직접 연 시간은 길이 아니라 사이트의 카드에 적는다"},
+    {"from": "vercel.site", "to": "vercel.functions", "when": "always", "evidence": "observed", "source": "to", "measured": true, "failures": "counted", "hasTime": false, "note": "Vercel의 실시간 로그에서 센다. 504는 실패에 넣고 그 몫을 따로 적는다. 로그에 걸린 시간이 없다"},
+    {"from": "vercel.functions", "to": "supabase.data_api", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "서버에서 만드는 화면의 꼬리표로 알아본다"},
+    {"from": "client", "to": "supabase.data_api", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "브라우저와 전화 앱"},
+    {"from": "vercel.functions", "to": "supabase.auth", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "앱의 헬스 확인이 섞는 로그인 요청을 뺀 뒤에 본다"},
+    {"from": "client", "to": "supabase.auth", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "거절한 로그인(400~499)은 실패로 세지 않고 로그인의 글에 적는다"},
+    {"from": "vercel.functions", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "서버에서 만드는 화면의 꼬리표로 알아본다"},
+    {"from": "client", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "브라우저와 전화 앱"},
+    {"from": "client", "to": "supabase.realtime", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": false, "lasting": true, "note": "한 번 열어 두고 오래 쓰는 길 하나다. 길에는 수를 적지 않고, 연 횟수는 카드에만 적는다. 웹소켓을 여는 요청만 센다"},
+    {"from": "client", "to": "supabase.edge_functions", "when": "always", "evidence": "assumed", "source": "to", "measured": false, "failures": "counted", "hasTime": true, "note": "통계가 누가 불렀는지 알려 주지 않는다. 배포하고 아무도 부르지 않았으면 0인 길을 그린다"},
+    {"from": "supabase.edge_functions", "to": "supabase.data_api", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
+    {"from": "supabase.edge_functions", "to": "supabase.auth", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
+    {"from": "supabase.edge_functions", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
+    {"from": "supabase.data_api", "to": "supabase.database", "when": "always", "evidence": "observed", "source": "from", "measured": false, "failures": "unknown", "hasTime": false, "note": "요청마다 데이터베이스에 묻는다. 데이터베이스가 준 실패와 시간은 볼 수 없다"},
+    {"from": "supabase.auth", "to": "supabase.database", "when": "always", "evidence": "observed", "source": "from", "measured": false, "failures": "unknown", "hasTime": false, "note": "요청마다 데이터베이스에 묻는다"},
+    {"from": "supabase.storage", "to": "supabase.database", "when": "always", "evidence": "observed", "source": "none", "measured": false, "failures": "unknown", "hasTime": false, "note": "파일의 목록과 권한이 데이터베이스에 있다. 모든 요청이 그것을 묻지는 않아 수는 모른다"},
+    {"from": "supabase.realtime", "to": "supabase.database", "when": "always", "evidence": "assumed", "source": "none", "measured": false, "failures": "unknown", "hasTime": false, "note": "채팅처럼 쓰면 데이터베이스가 필요 없을 수 있다"}
+  ],
+  "notDrawn": [
+    {"from": "vercel.functions", "to": "supabase.database", "told": "details", "note": "Prisma나 Drizzle처럼 바로 연결하면 앱이 읽는 어느 로그에도 남지 않는다"},
+    {"from": "supabase.edge_functions", "to": "supabase.database", "told": "details", "note": "바로 연결하면 앱이 읽는 어느 로그에도 남지 않는다"},
+    {"from": "vercel.functions", "to": "supabase.edge_functions", "told": "details", "note": "v0.1에서는 읽지 않는다"},
+    {"from": "vercel.site", "to": "supabase.storage", "told": "details", "note": "사진을 줄여 보여 줄 때 묻는다. v0.1에서는 읽지 않는다"},
+    {"from": "supabase.database", "to": "vercel.functions", "told": "details", "note": "데이터가 바뀔 때 저절로 부르는 요청. v0.1에서는 읽지 않는다"},
+    {"from": "supabase.database", "to": "supabase.edge_functions", "told": "details", "note": "데이터가 바뀔 때 저절로 부르는 요청. v0.1에서는 읽지 않는다"},
+    {"from": "supabase.auth", "to": "vercel.functions", "told": "details", "note": "로그인할 때 저절로 부르는 요청. v0.1에서는 읽지 않는다"},
+    {"from": "supabase.auth", "to": "supabase.edge_functions", "told": "details", "note": "로그인할 때 저절로 부르는 요청. v0.1에서는 읽지 않는다"},
+    {"from": "client", "to": "supabase.database", "told": "never", "note": "브라우저가 데이터베이스에 바로 연결할 수 없다"},
+    {"from": "client", "to": "vercel.functions", "told": "never", "note": "사이트를 거치지 않고 함수로 가는 길은 없다"}
+  ],
+  "ownChecks": [
+    {"by": "supabase.health", "countedIn": "supabase.logs.edge", "place": "supabase.auth", "requests": 1},
+    {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.auth", "requests": 1},
+    {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.data_api", "requests": 1},
+    {"by": "supabase.health", "countedIn": "supabase.usage_daily", "place": "supabase.auth", "requests": 1},
+    {"by": "supabase.health", "countedIn": "supabase.usage_daily", "place": "supabase.data_api", "requests": 1}
+  ]
+}

@@ -32,7 +32,10 @@ export type Provider = "supabase" | "vercel";
 
 export type FlowGroup = { id: GroupId; provider: Provider; label: Label; region?: string };
 
-/** 함수가 없는 Vercel 프로젝트는 functions 노드가 absent다. absent 노드는 그리지 않고 권한 점검에 "해당 없음"으로 남긴다. */
+/**
+ * present: 있다. absent: 없거나 아직 쓰지 않는다(그리지 않는다). unknown: 권한이나 답이 없어 있는지 알 수 없다(투명한 점선으로 그린다).
+ * 무엇이 있고 없음을 정하는지는 registry/roads.json의 decidedBy에 있다. 조용한 것은 없는 것이 아니다.
+ */
 export type Presence = "present" | "absent" | "unknown";
 
 export interface FlowNode {
@@ -41,18 +44,65 @@ export interface FlowNode {
   groupId: GroupId | null;
   label: Label;
   presence: Presence;
+  /** 이곳을 처음 본 때. 요청이 정하는 곳은 첫 요청, 목록이 정하는 곳은 목록에서 처음 읽은 때다. 한 번도 못 봤으면 없다. */
+  firstSeenAt?: IsoTime;
+  lastSeenAt?: IsoTime;
 }
 
-/** observed: 로그나 응답으로 본 길(실선). assumed: 구성으로 짐작한 길(점선) */
+/**
+ * observed: 로그에서 봤거나, 공급자의 구조상 늘 있는 길. assumed: 길이 정말 있는지 앱이 확신하지 못한다(투명한 점선).
+ * 길이 있는지와 숫자를 아는지는 다른 일이다. 숫자를 몰라도 본 길은 observed다.
+ */
 export type EdgeEvidence = "observed" | "assumed";
 
-export type FlowEdge = { id: EdgeId; from: NodeId; to: NodeId; evidence: EdgeEvidence };
+export interface FlowEdge {
+  id: EdgeId;
+  from: NodeId;
+  to: NodeId;
+  evidence: EdgeEvidence;
+  /** 로그에서 이 길의 요청을 처음과 마지막으로 본 때. 구조로만 아는 길에는 없다. */
+  firstSeenAt?: IsoTime;
+  lastSeenAt?: IsoTime;
+}
 
+/**
+ * Supabase에 누가 물었는가. 공식 도구가 x-client-info에 남기는 꼬리표로 나눈다.
+ * server_page: 서버에서 만드는 화면. unknown: 꼬리표가 없거나 모르는 프로그램. 어느 곳에서 떠나는 길인지는 registry/roads.json에 있다.
+ */
+export const CALLERS = ["browser", "phone", "server_page", "edge_function", "unknown"] as const;
+export type Caller = (typeof CALLERS)[number];
+
+export type SeenPlace = { kind: NodeKind; firstSeenAt: IsoTime; lastSeenAt: IsoTime };
+
+export interface SeenCall {
+  caller: Caller;
+  to: NodeKind;
+  firstSeenAt: IsoTime;
+  lastSeenAt: IsoTime;
+}
+
+export type SeenGroup = { id: GroupId; provider: Provider; label?: Label; region?: string };
+
+/**
+ * 수집기 하나가 프로젝트 하나에서 본 것. 지도 전체가 아니라 본 것만 적고, 받는 쪽이 모두 합쳐 지도를 만든다(02-data-format.md 6장).
+ * 나눠 오거나, 늦게 오거나, 두 번 오거나, 순서가 바뀌어도 같은 지도가 된다.
+ */
 export interface TopologyUpdate {
   type: "topology";
-  groups: FlowGroup[];
-  nodes: FlowNode[];
-  edges: FlowEdge[];
+  /** 보낸 수집 정의의 ID(collectors/*.json) */
+  collector: string;
+  /** 어느 프로젝트의 것인가. 이름과 지역은 아는 수집기만 적는다. */
+  group: SeenGroup;
+  /** 공급자에게 물은 때 */
+  asOf: IsoTime;
+  /**
+   * true: 목록을 끝까지 읽었거나, 되짚기로 한 기간(roads.json의 lookBackSec)을 빠짐없이 읽었다.
+   * false면 적힌 것만 믿고, 빠진 것을 없다고 보지 않는다. 실패한 조회는 메시지를 보내지 않는다.
+   */
+  complete: boolean;
+  /** 앱이 스스로 만든 요청만 있던 곳은 넣지 않는다. */
+  places: SeenPlace[];
+  calls: SeenCall[];
 }
 
 /** estimated: 보정하거나 짐작한 값. 화면에 "추정"을 붙인다. */
@@ -81,7 +131,7 @@ export interface MetricSeries {
 /** database.schema_changed와 settings.changed는 자리만 있다. 수집은 v0.2에서 한다(10-10). */
 export const EVENT_KINDS = [
   "deployment.live", "deployment.pending", "deployment.failed", "function.deployed", "project.status_changed", "provider.incident",
-  "monitor.gap", "stream.gap", "database.schema_changed", "settings.changed",
+  "place.first_seen", "place.gone", "monitor.gap", "stream.gap", "database.schema_changed", "settings.changed",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
