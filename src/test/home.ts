@@ -1,6 +1,7 @@
 // 데모 파일의 한 단계를 Rust가 보낼 화면으로 바꾼다. 시험과 미리보기(src/preview)가 쓴다.
 
 import type { DemoScenario, DemoStep } from "../../docs/stage1/contracts/demo.ts";
+import type { DemoState, DemoSummary } from "../../docs/stage1/contracts/ipc.ts";
 import type { HomeSnapshot, TargetDetail } from "../../docs/stage1/contracts/screen.ts";
 
 const files = import.meta.glob<DemoScenario>("../../docs/stage1/demo/*.json", { eager: true, import: "default" });
@@ -12,6 +13,20 @@ export function stepOf(demoId: string, index: number): DemoStep {
   if (!step) throw new Error(`데모에 없는 단계: ${demoId} ${index}`);
   return step;
 }
+
+/** Rust가 장면의 한 단계에서 보내는 소식. run과 picture는 정하지 않으면 1이다. */
+export function stateOf(demoId: string, index: number, change: Partial<DemoState> = {}): DemoState {
+  const { atMs, caption } = stepOf(demoId, index);
+  const { title, durationMs } = DEMOS.find((demo) => demo.id === demoId)!;
+  return { run: 1, picture: 1, id: demoId, title, durationMs, playing: true, atMs, caption, tooSmallFor: null, ...change };
+}
+
+/** Rust가 보이는 차례대로 */
+const ORDER = ["normal", "deploy-regression", "duplicate-requests", "open-table", "pause-risk", "traffic-surge", "few-requests", "lost-connection", "recording"];
+
+export const SCENES: DemoSummary[] = DEMOS
+  .map(({ id, title, summary, durationMs, recording }) => ({ id, title, summary, durationMs, recording: recording ?? null }))
+  .toSorted((one, other) => ORDER.indexOf(one.id) - ORDER.indexOf(other.id));
 
 /** 아무것도 누르지 않았을 때의 화면 */
 export function homeOf({ asOf, expected }: DemoStep): HomeSnapshot {

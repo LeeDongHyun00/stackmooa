@@ -113,7 +113,7 @@ fn ipc_module(cfg: &Config) -> Module {
             ErrorCode = "ERROR_CODES", AppError, Locale, Theme, Motion, Settings, SettingsChange, ServiceSettings, Platform, OpenScreen, AppStart,
             ProjectChoice, ConnectionCheck, ConnectionStatus, ExpirySource, Connection, SuggestionWhy, ServiceSuggestion, ServiceCandidates,
             ServiceSummary, RuleSwitch, BlindSpot, FindingRef, WebhookKind, AlertChannel, AiProvider = "AI_PROVIDERS", AiSetup, MaskKind, MaskCount,
-            AiPreview, AiChunk, AiRequest, LogSample, UpdateInfo, UpdateWithdrawn, StillOpen, DemoSummary, DemoState, DemoAction, ConnectionChanged),
+            AiPreview, AiChunk, AiRequest, LogSample, UpdateInfo, UpdateWithdrawn, StillOpen, HomeUpdate, DemoSummary, DemoState, DemoAction, ConnectionChanged),
     }
 }
 

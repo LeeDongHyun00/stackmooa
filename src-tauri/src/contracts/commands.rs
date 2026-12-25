@@ -12,10 +12,10 @@ use super::common::{EdgeId, IsoTime, ItemId, NodeId, TargetId};
 use super::ingest::Provider;
 use super::ipc::{
     AiChunk, AiPreview, AiProvider, AiRequest, AiSetup, AlertChannel, AppEvent, AppStart, BlindSpot, Connection, ConnectionChanged, ConnectionCheck,
-    DemoAction, DemoState, DemoSummary, FindingRef, LogSample, RuleSwitch, ServiceCandidates, ServiceSettings, ServiceSummary, Settings, SettingsChange,
-    StillOpen, UpdateInfo, UpdateWithdrawn, WebhookKind,
+    DemoAction, DemoState, DemoSummary, FindingRef, HomeUpdate, LogSample, RuleSwitch, ServiceCandidates, ServiceSettings, ServiceSummary, Settings,
+    SettingsChange, StillOpen, UpdateInfo, UpdateWithdrawn, WebhookKind,
 };
-use super::screen::{Answer, CoverageRow, Finding, HomeSnapshot, TargetDetail, TimelineEntry, Trend};
+use super::screen::{Answer, CoverageRow, Finding, TargetDetail, TimelineEntry, Trend};
 
 /// @tauri-apps/api의 Channel. 계속 오는 자료에 쓴다.
 pub struct Channel<T>(PhantomData<T>);
@@ -100,7 +100,7 @@ commands! {
     : coverage_recheck { serviceId: String, itemIds: Vec<ItemId> } -> Vec<CoverageRow>;
 
     /// 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지).
-    : home_subscribe { serviceId: String, updates: Channel<HomeSnapshot> } -> ();
+    : home_subscribe { serviceId: String, updates: Channel<HomeUpdate> } -> ();
     : target_detail { serviceId: String, target: TargetId } -> TargetDetail;
     /// dims를 주면 그 꼬리표의 값만(예: 경로 하나) 돌려준다.
     : trend { serviceId: String, metric: String, target: TargetId, dims: Option<BTreeMap<String, String>>, spanSec: u32 } -> Trend;

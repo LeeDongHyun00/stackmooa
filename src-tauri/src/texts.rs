@@ -1,11 +1,15 @@
 //! 창 밖(트레이, 운영체제 알림)에 쓰는 문장. 화면과 같은 문구 파일을 읽는다.
 
+mod format;
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde_json::Value;
 
 use crate::contracts::ipc::Locale;
+
+pub use format::Speech;
 
 type Texts = HashMap<String, Value>;
 
@@ -16,13 +20,16 @@ fn read(json: &str) -> Texts {
     serde_json::from_str(json).unwrap_or_default()
 }
 
-/// 채울 자리가 없는 문장만 쓴다. 없는 키는 키를 그대로 보여 눈에 띄게 한다.
+fn texts_of(locale: Locale) -> &'static Texts {
+    match locale {
+        Locale::Ko => &KO,
+        Locale::En => &EN,
+    }
+}
+
+/// 채울 자리가 없는 문장만 쓴다. 값을 채울 문장은 Speech가 만든다. 없는 키는 키를 그대로 보여 눈에 띄게 한다.
 pub fn text(locale: Locale, key: &'static str) -> &'static str {
-    let texts = match locale {
-        Locale::Ko => &*KO,
-        Locale::En => &*EN,
-    };
-    texts.get(key).and_then(Value::as_str).unwrap_or(key)
+    texts_of(locale).get(key).and_then(Value::as_str).unwrap_or(key)
 }
 
 #[cfg(test)]
