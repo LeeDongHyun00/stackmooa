@@ -18,7 +18,7 @@ The second half of the local records (`src-tauri/src/store/`): making longer cel
 9. Kept are: hours, days, events and the times the app was on for 90 days, half hours for 35 days, objects for 90 days after they went, log lines for 7 days. An event without an end stays as long as it runs.
 10. The daily part runs once per UTC day, however often it is called.
 11. After a break of more than two days, and after a clock that went back, only what was already too old at the time before the break is deleted. The new time counts once the clock has run for a full day (24 hours, not until midnight). So a clock that is wrong for less than a day costs no records, also if it is wrong twice in a row. The very first tidying deletes nothing.
-12. While the disk is full, tidying deletes nothing and says that it did not run. If a batch begins to wait halfway, it stops there.
+12. While the disk is full, tidying deletes nothing and says that it did not run. If a batch begins to wait halfway, it stops there. A single batch of more than 200,000 values never waits: it is given up alone and reported, its cursor is not stored, and nothing else goes for it. This adds to `records` 13.
 13. The table of usual values says the same as working them out from the half hours, by the rule of the reference model.
 14. Taking in and tidying at the same time lose nothing.
 15. A new series does not take over how far a removed one was condensed.
