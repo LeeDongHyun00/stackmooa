@@ -1,20 +1,24 @@
 //! Taking in one batch of a collector, whole or not at all.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::condense::Condensing;
-use super::convert::{json_of, millis, name_of};
+use super::convert::{MINUTE, from_json, json_of, millis, name_of};
+use super::full::GivenUp;
 use super::objects::write_objects;
 use super::snapshot::source_of;
-use super::vocabulary::kind_of;
+use super::vocabulary::{is_fact, kind_of};
 use super::{Store, StoreError};
-use crate::contracts::common::IsoTime;
+use crate::contracts::common::{Capability, IsoTime, Reading};
 use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind};
 
 /// The lengths of a cell the table knows, in seconds.
 const STEPS: [u32; 5] = [60, 300, 1800, 3600, 86400];
+/// The clock of a provider may run ahead by this much.
+const AHEAD: i64 = 10 * MINUTE;
 
 /// One batch and where the collector goes on. Both are stored together: a cursor ahead of its data would lose the data.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +29,8 @@ pub struct Incoming {
 }
 
 /// The state of one collector for one target.
+///
+/// To go on, take what `Snapshot::progress` gave, or what was sent last, and use `on_to`: a cursor is only stored if it follows the stored one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
     pub collector_id: String,
@@ -32,22 +38,37 @@ pub struct Progress {
     pub next_ms: i64,
     /// Up to where it has read, earlier counter values.
     pub cursor: serde_json::Value,
+    /// The cursor this one follows; null at the start. If batches in between were given up it no longer fits,
+    /// and the stored cursor stays so that the lost part is fetched again.
+    pub follows: serde_json::Value,
     pub failures: u32,
 }
 
+impl Progress {
+    /// The state after another step that ended at `cursor`.
+    #[must_use]
+    pub fn on_to(self, cursor: serde_json::Value, next_ms: i64, failures: u32) -> Self {
+        Self { follows: self.cursor, cursor, next_ms, failures, ..self }
+    }
+}
+
 /// What became of a batch that was not refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TakenIn {
     pub skipped: Skipped,
     /// The disk is full: the batch is only in memory for now.
     pub is_waiting: bool,
+    /// Earlier batches that were thrown away because the disk stayed full. Told once, by whichever call comes next.
+    pub given_up: Vec<GivenUp>,
 }
 
-/// What of a batch was not stored.
+/// Parts of a batch that were not stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Skipped {
     /// The map comes with a later piece. The cursor of the collector is stored all the same.
     pub topology: usize,
+    /// The progress was not stored because it doesn't follow the stored one: read `Snapshot::progress` again.
+    pub progress: bool,
 }
 
 /// Why nothing of a batch was stored.
@@ -78,8 +99,25 @@ impl Store {
         if incoming.batch.source.kind == SourceKind::Demo {
             return Err(TakeInError::Demo);
         }
-        self.write_or_hold(incoming, now)
+        check(&incoming.batch, now)?;
+        self.write_or_hold(Arc::new(incoming), now)
     }
+}
+
+/// Refuses what would stay wrong for a long time without anybody noticing.
+fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
+    for item in &batch.items {
+        match item {
+            // Facts go by their own time: one from the future would keep out every right one until then.
+            IngestItem::Fact(fact) if time_of(&fact.at)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
+            // Without an end the place would look fine for ever once the collector stops.
+            IngestItem::Coverage(CoverageUpdate { capability: Capability::On, reading: Some(Reading::Ok), stale_after: None, .. }) => {
+                return Err(TakeInError::Invalid("a reading that never runs out"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Writes everything of a batch. The caller opens the transaction and commits.
@@ -109,7 +147,7 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
         write_coverage(connection, service_id, update, sent)?;
     }
     if let Some(progress) = progress {
-        write_progress(connection, service_id, progress)?;
+        skipped.progress = !write_progress(connection, service_id, progress)?;
     }
     Ok(skipped)
 }
@@ -124,6 +162,9 @@ fn optional_time(time: Option<&IsoTime>) -> Result<Option<i64>, TakeInError> {
 
 fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries, sent: i64) -> Result<(), TakeInError> {
     let kind = kind_of(&series.metric)?.ok_or(TakeInError::Invalid("the name of a metric"))?;
+    if series.dims.iter().flatten().any(|(label, _)| !kind.dims.contains(label)) {
+        return Err(TakeInError::Invalid("the name of a label"));
+    }
     if !STEPS.contains(&series.step_sec) {
         return Err(TakeInError::Invalid("the length of a cell"));
     }
@@ -161,6 +202,9 @@ fn series_id(connection: &Connection, service_id: &str, series: &MetricSeries) -
 
 /// Facts go by their own time: one that arrives late never replaces a newer one.
 fn write_fact(connection: &Connection, service_id: &str, fact: &FactUpdate) -> Result<(), TakeInError> {
+    if !is_fact(&fact.fact)? {
+        return Err(TakeInError::Invalid("the name of a fact"));
+    }
     let mut upsert = connection.prepare_cached(
         "INSERT INTO fact (service_id, fact, target_id, domain, value_json, changed_ms, seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
          ON CONFLICT (service_id, fact, target_id, domain) DO UPDATE SET
@@ -227,13 +271,22 @@ fn write_coverage(connection: &Connection, service_id: &str, update: &CoverageUp
     Ok(())
 }
 
-fn write_progress(connection: &Connection, service_id: &str, progress: &Progress) -> Result<(), TakeInError> {
+/// False if the progress doesn't follow the stored one. Storing it would lose what lies in between.
+fn write_progress(connection: &Connection, service_id: &str, progress: &Progress) -> Result<bool, TakeInError> {
+    let Progress { collector_id, target_id, next_ms, cursor, follows, failures } = progress;
+    let mut query = connection.prepare_cached("SELECT cursor_json FROM collector_state WHERE service_id = ?1 AND collector_id = ?2 AND target_id = ?3")?;
+    let stored: Option<String> = query.query_row([service_id, collector_id, target_id], |row| row.get(0)).optional()?;
+    let stored = stored.unwrap_or_else(|| "null".to_owned());
+    // The text of a number can change by being read and written, so the same value counts too. The same step sent twice is fine.
+    let is_stored = |one: &serde_json::Value| Ok::<_, StoreError>(stored == json_of(one)? || from_json::<serde_json::Value>(&stored)? == *one);
+    if !is_stored(follows)? && !is_stored(cursor)? {
+        return Ok(false);
+    }
     let mut upsert = connection.prepare_cached(
         "INSERT INTO collector_state (service_id, collector_id, target_id, next_ms, cursor_json, failures) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (service_id, collector_id, target_id) DO UPDATE SET
              next_ms = excluded.next_ms, cursor_json = excluded.cursor_json, failures = excluded.failures",
     )?;
-    let Progress { collector_id, target_id, next_ms, cursor, failures } = progress;
     upsert.execute(params![service_id, collector_id, target_id, next_ms, cursor.to_string(), failures])?;
-    Ok(())
+    Ok(true)
 }

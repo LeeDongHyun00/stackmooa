@@ -86,16 +86,15 @@ fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     autostart::leave_login_to_us();
     let state = AppState::new(app.path().app_local_data_dir()?.join(DB_FILE));
-    let saved = state.settings();
-    if let Err(error) = &saved {
+    if let Err(error) = state.settings() {
         log::error!("저장된 자료를 열지 못했다: {error}");
     }
-    let locale = state.settings_or_default().locale;
+    let (locale, wants_autostart) = (state.settings_or_default().locale, state.wants_autostart());
     app.manage(state);
     menu::set_locale(app, locale)?;
     tray::create(app, locale)?;
-    // 개발판은 등록하지 않는다. 저장된 뜻을 읽지 못했으면 껐을 수도 있어 그대로 둔다.
-    if !tauri::is_dev() && saved.is_ok_and(|settings| settings.autostart) {
+    // 개발판은 등록하지 않는다.
+    if !tauri::is_dev() && wants_autostart {
         autostart::restore(app);
     }
     #[cfg(windows)]

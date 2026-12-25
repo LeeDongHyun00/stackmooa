@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use super::convert::{DAY, HOUR, MINUTE, iso};
 use super::rescue::{self, Fresh};
 use super::take_in_tests::{NOON, SERVICE, add_service, batch, count, new_store, query, requests, sum};
-use super::{Answer, Incoming, OffTime, Progress, SecretRefs, StartOverError, Store, StoreError, TakeInError, Why};
+use super::{
+    Answer, GivenUp, Incoming, MetricQuery, OffTime, Progress, SecretRefs, Span, StartOverError, Store, StoreError, TakeInError, Waited, Waiting, Why,
+};
+use crate::contracts::rules::Aggregation;
 use crate::testing::TempDir;
 
 // ── Switched off ─────────────────────────────────────────
@@ -47,7 +50,7 @@ const KILLED: &str = "STACKMOOA_TEST_KILLED_STORE";
 const PER_BATCH: usize = 400;
 
 fn numbered(index: i64) -> Incoming {
-    let progress = Progress { collector_id: "c".into(), target_id: "t".into(), next_ms: index, cursor: Value::Null, failures: 0 };
+    let progress = Progress { collector_id: "c".into(), target_id: "t".into(), next_ms: index, cursor: Value::Null, follows: Value::Null, failures: 0 };
     let start = NOON + index * PER_BATCH as i64 * MINUTE;
     Incoming { progress: Some(progress), ..batch(NOON, json!([requests(start, 60, &[Some(1.0); PER_BATCH])])) }
 }
@@ -133,10 +136,14 @@ fn a_full_disk_is_bridged_in_memory_and_written_in_order_later() {
     assert_eq!(count(&store, "metric_point"), 1);
     assert_eq!(off(&store, 0, i64::MAX, NOON + MINUTE), []);
 
+    // Longer than the silence that means "switched off".
+    for minute in 2..=8 {
+        store.alive(NOON + minute * MINUTE).unwrap();
+    }
     make_room(&store);
-    store.alive(NOON + MINUTE + 59_999).unwrap();
+    store.alive(NOON + 8 * MINUTE + 59_999).unwrap();
     assert!(store.waiting_since().is_some(), "tried once a minute");
-    store.alive(NOON + 2 * MINUTE).unwrap();
+    store.alive(NOON + 9 * MINUTE).unwrap();
     assert_eq!(store.waiting_since(), None);
     assert_eq!(count(&store, "metric_point"), 501);
     assert_eq!(sum(&store, 501 * MINUTE, NOON), expected);
@@ -144,7 +151,7 @@ fn a_full_disk_is_bridged_in_memory_and_written_in_order_later() {
     let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
     assert_eq!(sum(&store, 501 * MINUTE, NOON), expected);
     assert_eq!(count(&store, "monitor_run"), 1);
-    assert_eq!(off(&store, 0, i64::MAX, NOON + 2 * MINUTE), []);
+    assert_eq!(off(&store, 0, i64::MAX, NOON + 9 * MINUTE), []);
 }
 
 /// The number of rows on the disk itself.
@@ -162,9 +169,16 @@ fn everything_that_waits_is_read_and_wins_over_the_disk() {
             { "type": "event", "id": format!("deployment.live:{name}@1"), "kind": "deployment.live", "sourceId": name, "at": time, "endAt": null,
                 "target": "site@r1", "itemId": null, "severity": "info", "confidence": "confirmed", "message": { "key": "event.deployment.live", "params": {} } },
             { "type": "coverage", "itemId": "SB-4", "target": "data_api@r2", "capability": "on", "reading": "ok", "reason": null,
-                "lastSuccessAt": time, "lastAttemptAt": time, "staleAfter": null },
+                "lastSuccessAt": time, "lastAttemptAt": time, "staleAfter": iso(at + DAY).unwrap() },
         ]);
-        let progress = Progress { collector_id: "c".into(), target_id: "t".into(), next_ms: at, cursor: json!(name), failures: 0 };
+        let progress = Progress {
+            collector_id: "c".into(),
+            target_id: "t".into(),
+            next_ms: at,
+            cursor: json!(name),
+            follows: if name == "old" { Value::Null } else { json!("old") },
+            failures: 0,
+        };
         Incoming { progress: Some(progress), ..batch(at, items) }
     };
     let look = |store: &Store| {
@@ -196,23 +210,55 @@ fn everything_that_waits_is_read_and_wins_over_the_disk() {
     assert_eq!(look(&store), new);
 }
 
+fn sql(store: &Store, text: &str) {
+    store.with(|connection| Ok(connection.execute_batch(text)?)).unwrap();
+}
+
 #[test]
-fn trouble_with_what_waits_loses_neither_it_nor_the_next_batch() {
+fn other_trouble_is_told_as_what_it_is_and_what_waits_stays() {
     let dir = TempDir::new();
     let store = new_store(&dir);
     store.fill_up();
     store.take_in(many(NOON, 1.0), NOON).unwrap();
     make_room(&store);
-    let sql = |text: &str| store.with(|connection| Ok(connection.execute_batch(text)?)).unwrap();
-    sql("CREATE TRIGGER trouble BEFORE INSERT ON metric_point BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
+    sql(&store, "CREATE TRIGGER trouble BEFORE INSERT ON metric_point BEGIN SELECT RAISE(ABORT, 'trouble'); END;");
     let next = many(NOON + 500 * MINUTE, 1.0);
-    assert!(store.take_in(next, NOON + MINUTE).unwrap().is_waiting);
-    store.alive(NOON + 2 * MINUTE).unwrap();
+    // Every call is told, not only one a minute, also long after the two hours.
+    for now in [NOON + MINUTE, NOON + MINUTE + 1, NOON + 9 * HOUR] {
+        assert!(matches!(store.take_in(next.clone(), now), Err(TakeInError::Store(StoreError::Other(_)))));
+        assert!(matches!(store.alive(now), Err(StoreError::Other(_))));
+    }
+    assert_eq!(store.waiting_since(), Some(NOON));
+    assert_eq!(sum(&store, HOUR, NOON), Answer::Known(60.0));
     assert_eq!(count(&store, "metric_point"), 0);
-    sql("DROP TRIGGER trouble;");
+    sql(&store, "DROP TRIGGER trouble;");
     // The clock is set back meanwhile. That must not stop the trying.
-    store.alive(NOON - HOUR).unwrap();
+    let taken = store.take_in(next, NOON - HOUR).unwrap();
+    assert!(!taken.is_waiting && taken.given_up.is_empty());
     assert_eq!((store.waiting_since(), count(&store, "metric_point")), (None, 1000));
+}
+
+#[test]
+fn a_file_that_breaks_while_the_disk_is_full_is_told_as_broken() {
+    // Before anything waits a small table is read, afterwards the points are written.
+    for (table, waits_before) in [("event", false), ("metric_point", true)] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        store.take_in(many(NOON - DAY, 1.0), NOON).unwrap();
+        store.with(|connection| Ok(connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?)).unwrap();
+        store.fill_up();
+        if waits_before {
+            assert!(store.take_in(many(NOON, 1.0), NOON).unwrap().is_waiting);
+            make_room(&store);
+        }
+        store.with(|connection| Ok(connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?)).unwrap();
+        damage_open(&dir.path().join("stackmooa.db"), table);
+        sql(&store, "PRAGMA shrink_memory");
+        let taken = store.take_in(many(NOON, 1.0), NOON + MINUTE);
+        assert!(matches!(taken, Err(TakeInError::Store(StoreError::Corrupt(_)))), "{table}: {taken:?}");
+        assert_eq!(store.waiting_since().is_some(), waits_before, "{table}");
+        assert_eq!(store.close().is_empty(), !waits_before, "{table}");
+    }
 }
 
 #[test]
@@ -246,7 +292,8 @@ fn several_threads_lose_nothing_while_the_disk_fills_up_and_empties() {
                 for index in 0..EACH {
                     let start = NOON + (writer * EACH + index) * 500 * MINUTE;
                     let place = format!("writer-{writer}");
-                    let progress = Progress { collector_id: "c".into(), target_id: place.clone(), next_ms: index, cursor: Value::Null, failures: 0 };
+                    let progress =
+                        Progress { collector_id: "c".into(), target_id: place.clone(), next_ms: index, cursor: Value::Null, follows: Value::Null, failures: 0 };
                     store.take_in(Incoming { progress: Some(progress), ..many(start, 1.0) }, NOON + index * MINUTE).unwrap();
                     let last = store.read(|view| view.progress(SERVICE, "c", &place)).unwrap();
                     assert_eq!(last.map(|progress| progress.next_ms), Some(index), "the cursor is never behind");
@@ -296,6 +343,199 @@ fn what_waits_longer_than_two_hours_is_given_up_and_counts_as_not_read() {
     make_room(&store);
     store.alive(NOON + 2 * HOUR + 2 * MINUTE).unwrap();
     assert_eq!((store.waiting_since(), count(&store, "metric_point")), (None, 1000));
+}
+
+#[test]
+fn what_fits_after_a_long_sleep_is_written_and_not_given_up() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    make_room(&store);
+    assert_eq!(store.alive(NOON + 10 * HOUR).unwrap(), []);
+    assert_eq!((store.waiting_since(), count(&store, "metric_point")), (None, 500));
+}
+
+#[test]
+fn after_the_clock_was_set_back_the_two_hours_count_from_then() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    let earlier = NOON - DAY;
+    assert_eq!(store.alive(earlier).unwrap(), []);
+    assert_eq!(store.alive(earlier + 2 * HOUR).unwrap(), []);
+    assert_eq!(store.alive(earlier + 2 * HOUR + MINUTE).unwrap().len(), 1);
+}
+
+/// One step of a collector: 500 values, an event and a fact.
+fn step(progress: Progress, start: i64, name: &str) -> Incoming {
+    let time = iso(start).unwrap();
+    let mut incoming = batch(
+        start,
+        json!([
+            requests(start, 60, &[Some(1.0); 500]),
+            { "type": "event", "id": format!("deployment.live:{name}@1"), "kind": "deployment.live", "sourceId": name, "at": time, "endAt": null,
+                "target": "site@r1", "itemId": null, "severity": "info", "confidence": "confirmed", "message": { "key": "event.deployment.live", "params": {} } },
+            { "type": "fact", "fact": "supabase.plan", "target": format!("supabase@{}", progress.collector_id), "value": name, "at": time },
+        ]),
+    );
+    incoming.progress = Some(progress);
+    incoming
+}
+
+#[test]
+fn a_collector_that_lost_a_batch_goes_back_to_the_cursor_on_the_disk() {
+    let begin = |name: &str| Progress { collector_id: name.into(), target_id: "t".into(), next_ms: 0, cursor: Value::Null, follows: Value::Null, failures: 0 };
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let cursor = |name: &str| store.read(|view| view.progress(SERVICE, name, "t")).unwrap().map(|progress| progress.cursor);
+    let events = || store.read(|view| view.events_between(SERVICE, 0, i64::MAX)).unwrap().into_iter().map(|event| event.source_id).collect::<Vec<_>>();
+    let plan = |name: &str| store.read(|view| view.fact(SERVICE, "supabase.plan", &format!("supabase@{name}"), i64::MAX)).unwrap().unwrap().value;
+    let known = |from| store.read(|view| view.known_sum(SERVICE, &query(), from, from + 500 * MINUTE)).unwrap().sum;
+    let [day_1, day_2, day_3, day_4] = [4, 3, 2, 1].map(|back| NOON - back * DAY);
+
+    let stored = begin("a").on_to(json!(1), 0, 0);
+    store.take_in(step(stored.clone(), day_1, "stored"), NOON).unwrap();
+    store.fill_up();
+    let lost = stored.on_to(json!(2), 0, 0);
+    assert!(store.take_in(step(lost.clone(), day_2, "lost"), NOON).unwrap().is_waiting);
+    let after = lost.on_to(json!(3), 0, 0);
+    store.take_in(step(after.clone(), day_3, "after"), NOON + HOUR).unwrap();
+    store.take_in(step(begin("b").on_to(json!(7), 0, 0), day_4, "other"), NOON + HOUR).unwrap();
+    assert_eq!((cursor("a"), cursor("b")), (Some(json!(3)), Some(json!(7))));
+
+    let told = store.alive(NOON + 2 * HOUR + MINUTE).unwrap();
+    assert_eq!(told, [GivenUp { service_id: SERVICE.into(), batches: 1, values: 502, from: day_2, to: day_2 + 500 * MINUTE }]);
+    assert_eq!(store.alive(NOON + 2 * HOUR + 2 * MINUTE).unwrap(), [], "told once");
+    assert_eq!((cursor("a"), cursor("b")), (Some(json!(1)), Some(json!(7))));
+    assert_eq!(events(), ["stored", "after", "other"]);
+    assert_eq!((known(day_2), known(day_3)), (0.0, 500.0));
+    assert_eq!(serde_json::to_value(plan("a")).unwrap(), json!("after"));
+
+    // A step that was under way doesn't know of it. Its data is taken, its cursor isn't.
+    let taken = store.take_in(step(after.on_to(json!(4), 0, 0), day_4, "under way"), NOON + 2 * HOUR + 3 * MINUTE).unwrap();
+    assert!(taken.is_waiting && taken.skipped.progress);
+    assert_eq!(cursor("a"), Some(json!(1)));
+
+    make_room(&store);
+    store.alive(NOON + 2 * HOUR + 4 * MINUTE).unwrap();
+    assert_eq!((store.waiting_since(), cursor("a"), cursor("b")), (None, Some(json!(1)), Some(json!(7))));
+    let again = store.read(|view| view.progress(SERVICE, "a", "t")).unwrap().unwrap().on_to(json!(4), 0, 0);
+    let taken = store.take_in(step(again, day_2, "lost"), NOON + 3 * HOUR).unwrap();
+    assert!(!taken.is_waiting && !taken.skipped.progress);
+    assert_eq!((cursor("a"), events().len(), known(day_2)), (Some(json!(4)), 5, 500.0));
+}
+
+#[test]
+fn the_latest_fact_outlives_the_batch_it_came_with() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let fact = |value: &str, at: i64| json!({ "type": "fact", "fact": "supabase.plan", "target": "supabase@r2", "value": value, "at": iso(at).unwrap() });
+    let read = || {
+        let found = store.read(|view| view.fact(SERVICE, "supabase.plan", "supabase@r2", NOON + DAY)).unwrap().unwrap();
+        (serde_json::to_value(found.value).unwrap(), found.changed_ms, found.seen_ms)
+    };
+    store.take_in(batch(NOON, json!([fact("pro", NOON - 9), fact("pro", NOON - 7)])), NOON).unwrap();
+    store.fill_up();
+    let large = many(NOON, 1.0);
+    store.take_in(large, NOON).unwrap();
+    store.take_in(batch(NOON, json!([fact("free", NOON - 5), fact("free", NOON - 3)])), NOON).unwrap();
+    assert_eq!(store.alive(NOON + 3 * HOUR).unwrap().len(), 1);
+    assert_eq!(read(), (json!("free"), NOON - 5, NOON - 3));
+    make_room(&store);
+    store.alive(NOON + 4 * HOUR).unwrap();
+    assert_eq!(store.waiting_since(), None);
+    assert_eq!(read(), (json!("free"), NOON - 5, NOON - 3));
+}
+
+#[test]
+fn a_fact_that_went_back_to_its_old_value_keeps_the_time_of_that() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let fact = |value: &str, at: i64| json!({ "type": "fact", "fact": "supabase.plan", "target": "supabase@r2", "value": value, "at": iso(at).unwrap() });
+    let changed = || store.read(|view| view.fact(SERVICE, "supabase.plan", "supabase@r2", NOON + DAY)).unwrap().unwrap().changed_ms;
+    store.take_in(batch(NOON, json!([fact("pro", NOON)])), NOON).unwrap();
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    // Too large for the little room that is left, so its fact is given up with it.
+    let mut large = many(NOON, 2.0);
+    large.batch.items.push(serde_json::from_value(fact("free", NOON + MINUTE)).unwrap());
+    store.take_in(large, NOON + MINUTE).unwrap();
+    store.take_in(batch(NOON, json!([fact("pro", NOON + HOUR)])), NOON + HOUR).unwrap();
+    assert_eq!(store.alive(NOON + 2 * HOUR + MINUTE).unwrap()[0].batches, 2);
+    make_room(&store);
+    store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!((store.waiting_since(), changed()), (None, NOON + HOUR));
+}
+
+#[test]
+fn a_small_batch_behind_a_large_one_is_written_if_it_fits() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.take_in(batch(NOON, json!([requests(NOON - DAY, 60, &[Some(1.0)])])), NOON).unwrap();
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    // Only replaces a value that is there.
+    assert!(store.take_in(batch(NOON, json!([requests(NOON - DAY, 60, &[Some(5.0)])])), NOON).unwrap().is_waiting);
+    let told = store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!(told.iter().map(|one| (one.batches, one.values)).collect::<Vec<_>>(), [(1, 500)]);
+    assert_eq!(sum(&store, MINUTE, NOON - DAY + MINUTE), Answer::Known(5.0));
+}
+
+#[test]
+fn what_was_given_up_is_added_up_for_each_service() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    add_service(&store, "service-2");
+    store.fill_up();
+    // Each covers the 500 minutes before its time.
+    for (service, end) in [(SERVICE, NOON), ("service-2", NOON - DAY), (SERVICE, NOON - 2 * DAY), (SERVICE, NOON + DAY)] {
+        store.take_in(Incoming { service_id: service.into(), ..many(end, 1.0) }, NOON).unwrap();
+    }
+    let lost = |service: &str, batches: usize, from: i64, to: i64| GivenUp { service_id: service.into(), batches, values: batches * 500, from, to };
+    let expected = [lost(SERVICE, 3, NOON - 2 * DAY - 500 * MINUTE, NOON + DAY), lost("service-2", 1, NOON - DAY - 500 * MINUTE, NOON - DAY)];
+    assert_eq!(store.alive(NOON + 3 * HOUR).unwrap(), expected);
+}
+
+#[test]
+fn what_was_given_up_is_told_even_if_the_store_is_closed_first() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    store.take_in(many(NOON, 1.0), NOON).unwrap();
+    // The call that gives up fails itself and so can't tell.
+    let bad = batch(NOON, json!([requests(NOON, 61, &[Some(1.0)])]));
+    assert!(store.take_in(bad, NOON + 3 * HOUR).is_err());
+    let waiting = store.close();
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    store.take_back(&waiting, NOON + 3 * HOUR);
+    let told = store.alive(NOON + 3 * HOUR).unwrap();
+    assert_eq!(told.iter().map(|one| (one.batches, one.values)).collect::<Vec<_>>(), [(1, 500)]);
+}
+
+#[test]
+fn too_many_values_are_given_up_before_the_two_hours_unless_they_fit() {
+    const LARGE: usize = 45_000;
+    let large = |index: i64| batch(NOON, json!([requests(NOON + index * LARGE as i64 * MINUTE, 60, &vec![Some(1.0); LARGE])]));
+    for has_room in [false, true] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        store.fill_up();
+        for index in 0..4 {
+            let taken = store.take_in(large(index), NOON).unwrap();
+            assert!(taken.is_waiting && taken.given_up.is_empty());
+        }
+        if has_room {
+            make_room(&store);
+        }
+        // Not a minute since the last try, but too many.
+        let taken = store.take_in(large(4), NOON + 1).unwrap();
+        assert_eq!(taken.is_waiting, !has_room);
+        let first = GivenUp { service_id: SERVICE.into(), batches: 1, values: LARGE, from: NOON, to: NOON + LARGE as i64 * MINUTE };
+        assert_eq!(taken.given_up, if has_room { vec![] } else { vec![first] });
+        assert_eq!(count(&store, "metric_point"), if has_room { 5 * LARGE as i64 } else { 0 });
+    }
 }
 
 #[test]
@@ -395,7 +635,7 @@ fn a_file_that_is_refused_keeps_every_byte_and_its_wal() {
     assert!(before.1.len() > 4096);
     assert!(matches!(Store::open(&path), Err(StoreError::Corrupt(_))));
     assert_eq!((bytes(&path), bytes(&wal)), before);
-    let (new, report) = Store::start_over(None, &path, NOON).unwrap();
+    let (new, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
     assert_eq!(new.setting::<bool>("late").unwrap(), Some(true), "what is only in the -wal is carried over");
     let aside = dir.path().join(&report.aside);
     assert_eq!((bytes(&aside), bytes(&dir.path().join(format!("{}-wal", report.aside)))), before);
@@ -418,11 +658,184 @@ fn a_store_that_breaks_while_it_runs_goes_aside_as_it_is() {
     store.save_setting("late", &true).unwrap();
     damage_open(&path, "notification");
     let before = (bytes(&path), bytes(&dir.path().join("stackmooa.db-wal")));
-    let (new, report) = Store::start_over(Some(store), &path, NOON).unwrap();
+    let (new, report) = Store::start_over(&store.close(), &path, NOON).unwrap();
     assert_eq!(new.setting::<bool>("late").unwrap(), Some(true));
     assert_eq!(new.started_over().unwrap().as_ref(), Some(&report));
     let aside = |part: &str| bytes(&dir.path().join(format!("{}{part}", report.aside)));
     assert_eq!((aside(""), aside("-wal")), before);
+}
+
+#[test]
+fn starting_over_takes_along_what_waits_and_says_how_much() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let later = NOON + 500 * MINUTE;
+    let store = Store::open(&path).unwrap();
+    add_service(&store, "gone");
+    store.fill_up();
+    store.take_in(many(later, 1.0), NOON).unwrap();
+    store.take_in(Incoming { service_id: "gone".into(), ..many(NOON, 1.0) }, NOON).unwrap();
+    make_room(&store);
+    sql(&store, "DELETE FROM service WHERE id = 'gone'");
+    let waiting = store.close();
+    assert!(matches!(Store::start_over(&waiting, &path, NOON), Err(StartOverError::NotBroken)));
+    // Nothing is lost by the refusal.
+    let store = Store::open(&path).unwrap();
+    let waited = Waited { batches: 2, values: 1000, lost_batches: 1 };
+    assert_eq!(store.take_back(&waiting, NOON), waited);
+    assert_eq!(sum(&store, HOUR, later), Answer::Known(60.0));
+    drop(store);
+    damage(&path, "metric_point");
+    let (store, report) = Store::start_over(&waiting, &path, NOON).unwrap();
+    assert_eq!(report.waited, waited);
+    assert_eq!(store.started_over().unwrap(), Some(report));
+    assert_eq!(sum(&store, HOUR, later), Answer::Known(60.0));
+}
+
+#[test]
+fn nothing_is_started_over_while_a_store_has_the_file_open() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let stores = [Store::open(&path).unwrap(), Store::open(&path).unwrap()];
+    damage_open(&path, "metric_point");
+    let [first, second] = stores;
+    let waiting = first.close();
+    assert!(matches!(Store::start_over(&waiting, &path, NOON), Err(StartOverError::StillOpen)));
+    assert!(!names(&dir).iter().any(|name| name.contains("fresh") || name.contains("broken")));
+    second.close();
+    Store::start_over(&waiting, &path, NOON).unwrap();
+}
+
+/// Reads and changes a page of a closed file.
+fn change_page(path: &Path, page: u32, change: impl FnOnce(&mut [u8])) {
+    let mut all = bytes(path);
+    let start = (page as usize - 1) * 4096;
+    change(&mut all[start..start + 4096]);
+    fs::write(path, all).unwrap();
+}
+
+fn root_page(path: &Path, table: &str) -> u32 {
+    let connection = Connection::open(path).unwrap();
+    connection.query_row("SELECT rootpage FROM sqlite_schema WHERE name = ?1", [table], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn rows_behind_a_damaged_page_are_found_from_the_other_end() {
+    const ROWS: usize = 400;
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let store = Store::open(&path).unwrap();
+    let settings: Vec<(String, Value)> = (0..ROWS).map(|index| (format!("k{index:03}"), "x".repeat(200).into())).collect();
+    store.save_settings(&settings.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>()).unwrap();
+    drop(store);
+    // The root holds the numbers of the pages with the rows. One in the middle is destroyed.
+    let root = root_page(&path, "setting");
+    let mut middle = 0;
+    change_page(&path, root, |page| {
+        assert_eq!(page[0], 5, "a root with pages below it");
+        let cells = u16::from_be_bytes([page[3], page[4]]) as usize;
+        let at = 12 + 2 * (cells / 2);
+        let cell = u16::from_be_bytes([page[at], page[at + 1]]) as usize;
+        middle = u32::from_be_bytes(page[cell..cell + 4].try_into().unwrap());
+    });
+    change_page(&path, middle, |page| page.fill(0xAB));
+    let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
+    let kept = report.tables.iter().find(|kept| kept.table == "setting").unwrap();
+    assert!(!kept.is_complete && kept.rows > ROWS / 2 && kept.rows < ROWS, "{kept:?}");
+    for name in ["k000", "k399"] {
+        assert!(store.setting::<String>(name).unwrap().is_some(), "{name}");
+    }
+}
+
+#[test]
+fn damage_that_hides_rows_without_an_error_is_noticed() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let root = root_page(&path, "channel");
+    // The page says it has one row less than it has.
+    change_page(&path, root, |page| page[4] -= 1);
+    let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
+    let kept = report.tables.iter().find(|kept| kept.table == "channel").unwrap();
+    assert_eq!((kept.rows, kept.is_complete), (1, false));
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown);
+}
+
+#[test]
+fn a_locked_table_is_not_taken_for_a_damaged_one() {
+    let dir = TempDir::new();
+    let path = dir.path().join("locked.db");
+    let locker = Connection::open(&path).unwrap();
+    locker.execute_batch("CREATE TABLE service (id TEXT PRIMARY KEY, name TEXT, created_ms INTEGER); INSERT INTO service VALUES ('s', 'Shop', 0);").unwrap();
+    let to = super::in_memory().unwrap();
+    // Once the table is known only the reading of the rows meets the lock.
+    for knows_table in [false, true] {
+        let from = Connection::open(&path).unwrap();
+        from.busy_timeout(Duration::ZERO).unwrap();
+        if knows_table {
+            from.query_row("SELECT count(*) FROM service", [], |_| Ok(())).unwrap();
+        }
+        locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(super::copy::copy_table(&from, &to, "service").is_err(), "{knows_table}");
+        locker.execute_batch("ROLLBACK").unwrap();
+        assert!(super::copy::copy_table(&from, &to, "service").unwrap().trouble.is_none());
+    }
+}
+
+/// The files as they are if the app dies in the middle of a change without a `-wal`.
+fn died_with_a_journal(dir: &TempDir) -> PathBuf {
+    let path = filled(dir);
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN; UPDATE metric_point SET value = 2; DELETE FROM channel;").unwrap();
+    let died = dir.path().join("died.db");
+    for part in ["", "-journal"] {
+        fs::copy(dir.path().join(format!("stackmooa.db{part}")), dir.path().join(format!("died.db{part}"))).unwrap();
+    }
+    died
+}
+
+#[test]
+fn a_broken_file_with_an_unfinished_journal_can_be_started_over() {
+    let dir = TempDir::new();
+    let path = died_with_a_journal(&dir);
+    let root = root_page(&dir.path().join("stackmooa.db"), "notification");
+    change_page(&path, root, |page| page.fill(0xAB));
+    let journal = dir.path().join("died.db-journal");
+    let before = (bytes(&path), bytes(&journal));
+    let raw = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(raw.query_row("SELECT count(*) FROM channel", [], |_| Ok(())).is_err(), "SQLite can't read it without writing");
+    drop(raw);
+    let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
+    assert_eq!(count(&store, "channel"), 2, "the unfinished change is undone");
+    assert!(report.tables.iter().all(|table| table.is_complete), "{report:?}");
+    let aside = dir.path().join(&report.aside);
+    assert_eq!((bytes(&aside), bytes(&dir.path().join(format!("{}-journal", report.aside)))), before);
+    assert!(!names(&dir).iter().any(|name| name.contains("reading") || name.contains("unfinished")));
+}
+
+#[test]
+fn a_file_that_was_put_aside_before_is_never_overwritten() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    damage(&path, "metric_point");
+    let source = rescue::open_broken(&path).unwrap();
+    let fresh = rescue::prepare(&source.connection, &path, NOON).unwrap();
+    drop(source);
+    let aside = fresh.aside_part(&path, "");
+    fs::write(&aside, "an older one").unwrap();
+    let before = bytes(&path);
+    assert!(Store::open(&path).is_err());
+    assert_eq!((bytes(&path), bytes(&aside)), (before, b"an older one".to_vec()));
+}
+
+#[test]
+fn an_error_never_tells_a_path_of_this_pc() {
+    let dir = TempDir::new();
+    let folder = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+    // A folder can't be opened as a file.
+    let errors = [Store::open(dir.path()).unwrap_err().to_string(), super::open_reader(&dir.path().join("missing.db")).unwrap_err().to_string()];
+    for error in errors {
+        assert!(!error.contains(&folder) && !error.contains("missing"), "{error}");
+    }
 }
 
 #[test]
@@ -432,7 +845,7 @@ fn starting_over_keeps_what_the_user_set_up_and_puts_the_broken_file_aside() {
     damage(&path, "metric_point");
     let broken = bytes(&path);
 
-    let (store, report) = Store::start_over(None, &path, NOON).unwrap();
+    let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
 
     assert_eq!(report.aside, format!("stackmooa.db.broken-{NOON}"));
     assert_eq!(bytes(&dir.path().join(&report.aside)), broken);
@@ -452,17 +865,34 @@ fn secrets_stay_unknown_for_good_once_their_rows_were_lost() {
         let dir = TempDir::new();
         let path = filled(&dir);
         damage(&path, table);
-        let (store, report) = Store::start_over(None, &path, NOON).unwrap();
+        let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
         let lost: Vec<&str> = report.tables.iter().filter(|kept| !kept.is_complete).map(|kept| kept.table.as_str()).collect();
         // A project without its connection has no place in the new file either.
         assert_eq!(lost, if table == "connection" { vec!["connection", "resource"] } else { vec![table] });
         assert_eq!(store.secret_refs().unwrap() != SecretRefs::NotKnown, is_known, "{table}");
         drop(store);
         damage(&path, "metric_point");
-        let (store, _) = Store::start_over(None, &path, NOON).unwrap();
+        let (store, _) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
         assert_eq!(store.secret_refs().unwrap() != SecretRefs::NotKnown, is_known, "{table}, after a second time");
         assert!(dir.path().join(format!("stackmooa.db.broken-{}", NOON + 1)).exists(), "the first one is not overwritten");
     }
+}
+
+/// Otherwise a cleaning could remove tokens that are still needed.
+#[test]
+fn a_mark_about_lost_secrets_that_cannot_be_understood_counts_as_set() {
+    let dir = TempDir::new();
+    let path = filled(&dir);
+    let store = Store::open(&path).unwrap();
+    assert_ne!(store.secret_refs().unwrap(), SecretRefs::NotKnown);
+    for odd in [json!("yes"), json!(1), json!(null)] {
+        store.save_setting(super::removal::SECRETS_LOST, &odd).unwrap();
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{odd}");
+    }
+    drop(store);
+    damage(&path, "metric_point");
+    let (store, _) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
+    assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "also after starting over");
 }
 
 #[test]
@@ -473,7 +903,7 @@ fn a_file_that_is_no_database_goes_aside_with_everything_beside_it() {
     for (part, text) in &parts {
         fs::write(dir.path().join(format!("stackmooa.db{part}")), text).unwrap();
     }
-    let (store, report) = Store::start_over(None, &path, NOON).unwrap();
+    let (store, report) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
     assert!(report.tables.iter().all(|table| !table.is_complete && table.rows == 0));
     assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown);
     drop(store);
@@ -493,7 +923,7 @@ fn dying_while_starting_over_never_leaves_a_new_file_beside_an_old_wal() {
             fs::write(dir.path().join(format!("stackmooa.db{part}")), "").unwrap();
         }
         let source = rescue::open_broken(&path).unwrap();
-        let fresh: Fresh = rescue::prepare(&source, &path, NOON).unwrap();
+        let fresh: Fresh = rescue::prepare(&source.connection, &path, NOON).unwrap();
         drop(source);
         // The app dies after this many of the old files were moved.
         for part in ["-wal", "-shm", ""].into_iter().take(moved) {
@@ -517,7 +947,7 @@ fn dying_before_the_new_file_is_complete_changes_nothing() {
     assert_eq!(count(&store, "metric_point"), 500);
     drop(store);
     damage(&path, "metric_point");
-    let (store, _) = Store::start_over(None, &path, NOON).unwrap();
+    let (store, _) = Store::start_over(&Waiting::default(), &path, NOON).unwrap();
     assert_eq!(count(&store, "channel"), 2);
 }
 
@@ -525,13 +955,13 @@ fn dying_before_the_new_file_is_complete_changes_nothing() {
 fn a_sound_or_a_newer_file_is_not_started_over() {
     let dir = TempDir::new();
     let path = filled(&dir);
-    assert!(matches!(Store::start_over(None, &path, NOON), Err(StartOverError::NotBroken)));
+    assert!(matches!(Store::start_over(&Waiting::default(), &path, NOON), Err(StartOverError::NotBroken)));
     damage(&path, "metric_point");
     let newer = Connection::open(&path).unwrap();
     newer.pragma_update(None, "user_version", 99).unwrap();
     drop(newer);
     let before = bytes(&path);
-    assert!(matches!(Store::start_over(None, &path, NOON), Err(StartOverError::Newer)));
+    assert!(matches!(Store::start_over(&Waiting::default(), &path, NOON), Err(StartOverError::Newer)));
     assert_eq!(bytes(&path), before);
 }
 
@@ -542,24 +972,47 @@ fn a_file_in_use_is_left_as_it_was() {
     let dir = TempDir::new();
     let path = filled(&dir);
     damage(&path, "metric_point");
-    let user = Store::open_with(&dir.path().join("other.db"), &super::migrations()).unwrap();
     let open = Connection::open(&path).unwrap();
     let before = bytes(&path);
-    assert!(matches!(Store::start_over(Some(user), &path, NOON), Err(StartOverError::Store(_))));
+    assert!(matches!(Store::start_over(&Waiting::default(), &path, NOON), Err(StartOverError::Store(_))));
     assert_eq!(bytes(&path), before);
     assert!(!names(&dir).iter().any(|name| name.contains("fresh") || name.contains("broken")));
     drop(open);
-    Store::start_over(None, &path, NOON).unwrap();
+    Store::start_over(&Waiting::default(), &path, NOON).unwrap();
 }
 
 // ── Removing ─────────────────────────────────────────────
 
 #[test]
+fn a_removal_that_stopped_halfway_never_answers_zero_for_a_label() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let mut labelled = requests(NOON, 60, &[Some(5.0)]);
+    labelled["dims"] = json!({ "route": "/orders" });
+    store.take_in(batch(NOON, json!([requests(NOON, 60, &[Some(9.0)]), labelled])), NOON).unwrap();
+    let ask = || {
+        let query = MetricQuery { dims: [("route".to_owned(), "/orders".to_owned())].into(), ..query() };
+        let span = Span { agg: Aggregation::Sum, window: MINUTE, offset: 0, now: NOON + MINUTE, min_known: 0.8, split: None };
+        store.read(|view| view.metric(SERVICE, &query, &span)).unwrap()
+    };
+    assert_eq!(ask(), Answer::Known(5.0));
+    // The second of the two fails.
+    sql(&store, "CREATE TRIGGER stop BEFORE DELETE ON metric_series WHEN (SELECT count(*) FROM metric_series) < 2 BEGIN SELECT RAISE(ABORT, 'stop'); END;");
+    assert!(store.remove_service(SERVICE).is_err());
+    assert_eq!(count(&store, "metric_series"), 1);
+    assert_eq!(ask(), Answer::Unknown(Why::NotCheckedYet));
+    sql(&store, "DROP TRIGGER stop;");
+    assert!(store.remove_service(SERVICE).unwrap());
+}
+
+#[test]
 fn removing_takes_everything_that_belongs_to_it() {
     let dir = TempDir::new();
     let store = Store::open(&filled(&dir)).unwrap();
-    assert_eq!(store.remove_connection("c1").unwrap().as_deref(), Some("secret-1"));
-    assert_eq!(store.remove_connection("c1").unwrap(), None);
+    assert_eq!(store.connection_secret("c1").unwrap().as_deref(), Some("secret-1"));
+    assert!(store.remove_connection("c1").unwrap());
+    assert!(!store.remove_connection("c1").unwrap());
+    assert_eq!(store.connection_secret("c1").unwrap(), None);
     assert_eq!(count(&store, "resource"), 0);
     assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-2".into()]));
     assert!(store.remove_service(SERVICE).unwrap());

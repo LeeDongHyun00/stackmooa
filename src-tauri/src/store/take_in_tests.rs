@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::convert::{MINUTE, iso, millis};
 use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, Skipped, Span, Store, TakeInError, Why};
 use crate::contracts::common::IsoTime;
-use crate::contracts::rules::Aggregation;
+use crate::contracts::rules::{Aggregation, SplitSide};
 use crate::testing::TempDir;
 
 pub const SERVICE: &str = "service-1";
@@ -96,7 +96,8 @@ fn the_same_batch_twice_changes_nothing() {
         coverage("ok", NOON, NOON + 1),
         coverage("unavailable", NOON + 1, NOON + 2),
     ]);
-    let cursor = Progress { collector_id: "c".into(), target_id: TARGET.into(), next_ms: NOON, cursor: json!({ "seen": 5 }), failures: 1 };
+    let cursor =
+        Progress { collector_id: "c".into(), target_id: TARGET.into(), next_ms: NOON, cursor: json!({ "seen": 5 }), follows: Value::Null, failures: 1 };
     let incoming = Incoming { progress: Some(cursor.clone()), ..batch(NOON, items) };
     store.take_in(incoming.clone(), NOON).unwrap();
     let before = contents(&store);
@@ -104,6 +105,42 @@ fn the_same_batch_twice_changes_nothing() {
     assert_eq!(contents(&store), before);
     assert_eq!(before.len(), 1 + 2 + 1 + 1 + 1 + 1, "an unknown cell has no row");
     assert_eq!(store.read(|view| view.progress(SERVICE, "c", TARGET)).unwrap(), Some(cursor));
+}
+
+#[test]
+fn a_cursor_is_only_stored_if_it_follows_the_stored_one() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let start = Progress { collector_id: "c".into(), target_id: TARGET.into(), next_ms: 0, cursor: Value::Null, follows: Value::Null, failures: 0 };
+    let send = |progress: &Progress| {
+        let incoming = Incoming { progress: Some(progress.clone()), ..batch(NOON, json!([requests(NOON, 60, &[Some(1.0)])])) };
+        store.take_in(incoming, NOON).unwrap().skipped.progress
+    };
+    let stored = || store.read(|view| view.progress(SERVICE, "c", TARGET)).unwrap();
+    let first = start.on_to(json!({ "counted": 0.1 }), 1, 0);
+    let second = first.clone().on_to(json!({ "counted": 1.0 / 3.0 }), 2, 0);
+    assert!(send(&second), "the first step is missing");
+    assert_eq!(stored(), None);
+    assert!(!send(&first));
+    assert!(!send(&second));
+    // Went on from what was read back, and only the failures counted up.
+    let third = stored().unwrap().on_to(second.cursor.clone(), 3, 1);
+    assert!(!send(&third));
+    assert!(send(&first), "a step back would read everything in between again");
+    assert_eq!(stored().map(|progress| (progress.cursor, progress.next_ms, progress.failures)), Some((second.cursor, 3, 1)));
+}
+
+#[test]
+fn a_split_span_of_which_nothing_was_read_is_unknown() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.take_in(batch(NOON, json!([requests(NOON, 300, &[Some(4.0)])])), NOON).unwrap();
+    let ask = |at, side| {
+        let span = Span { agg: Aggregation::Sum, window: 5 * MINUTE, offset: 0, now: NOON + 5 * MINUTE, min_known: 0.15, split: Some((at, side)) };
+        store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap()
+    };
+    assert_eq!(ask(NOON, SplitSide::Before), Answer::Unknown(Why::PartlyRead));
+    assert_eq!(ask(NOON, SplitSide::After), Answer::Known(4.0));
 }
 
 #[test]
@@ -141,7 +178,12 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
         changed("metric", json!("http.unheard_of")),
         changed("stepSec", json!(61)),
         changed("start", json!("yesterday")),
+        changed("dims", json!({ "unheard_of": "x" })),
         event("deployment.live:other@1", "dpl", NOON),
+        fact("pro", NOON + 11 * MINUTE),
+        json!({ "type": "fact", "fact": "supabase.plam", "target": "supabase@r2", "value": 1, "at": iso(NOON).unwrap() }),
+        json!({ "type": "coverage", "itemId": "SB-4", "target": TARGET, "capability": "on", "reading": "ok", "reason": null,
+            "lastSuccessAt": iso(NOON).unwrap(), "lastAttemptAt": iso(NOON).unwrap(), "staleAfter": null }),
     ];
     for item in bad {
         let result = store.take_in(batch(NOON, json!([good, item])), NOON);
@@ -166,7 +208,7 @@ fn the_map_is_reported_as_skipped_and_the_rest_goes_in() {
         fact("pro", NOON),
     ]);
     let taken = store.take_in(batch(NOON, items), NOON).unwrap();
-    assert_eq!(taken.skipped, Skipped { topology: 1 });
+    assert_eq!(taken.skipped, Skipped { topology: 1, progress: false });
     assert_eq!(count(&store, "fact"), 1);
 }
 

@@ -20,6 +20,8 @@ use macos::read;
 #[cfg(windows)]
 use windows::read;
 
+const UNREADABLE: &str = "자동 실행이 켜져 있는지 읽지 못했다";
+
 /// 운영체제에 적힌 것
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registered {
@@ -39,7 +41,27 @@ fn registered<R: Runtime>(app: &AppHandle<R>) -> Registered {
 
 /// 읽을 수 없는 상태를 켜졌다고 하지 않는다.
 pub fn is_on<R: Runtime>(app: &AppHandle<R>) -> bool {
-    registered(app) == Registered::Here
+    shown_as_on(registered(app))
+}
+
+fn shown_as_on(now: Registered) -> bool {
+    if now == Registered::Unreadable {
+        log::warn!("{UNREADABLE}");
+    }
+    now == Registered::Here
+}
+
+/// 껐다는 것이 보일 때만 껐다고 한다.
+/// 관리자로 켰을 때 모든 사용자용으로 적힌 것은 지우지 못해도 플러그인이 성공이라고 한다.
+fn switched_off(now: Registered) -> Result<(), AppError> {
+    match now {
+        Registered::Missing | Registered::TurnedOff => Ok(()),
+        Registered::Here | Registered::Elsewhere => Err(errors::internal()),
+        Registered::Unreadable => {
+            log::warn!("{UNREADABLE}");
+            Err(errors::internal())
+        }
+    }
 }
 
 /// 없거나 다른 자리를 가리킬 때만 다시 적는다.
@@ -48,7 +70,7 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     let now = registered(app);
     if !needs_writing(is_lasting, now) {
         if now == Registered::Unreadable {
-            log::warn!("자동 실행이 켜져 있는지 읽지 못했다");
+            log::warn!("{UNREADABLE}");
         }
         return;
     }
@@ -69,8 +91,7 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), AppError> {
     };
     if !on {
         app.autolaunch().disable().map_err(failed)?;
-        // 관리자로 켰을 때 모든 사용자용으로 적힌 것은 지우지 못해도 플러그인이 성공이라고 한다.
-        return if matches!(registered(app), Registered::Here | Registered::Elsewhere) { Err(errors::internal()) } else { Ok(()) };
+        return switched_off(registered(app));
     }
     if !std::env::current_exe().is_ok_and(|exe| is_lasting(&exe, &std::env::temp_dir())) {
         return Err(errors::autostart_not_lasting());
@@ -120,6 +141,27 @@ mod tests {
             assert!(!written(left_alone), "{left_alone:?}");
         }
         assert!(!needs_writing(false, Registered::Missing), "dmg에서는 등록하지 않는다");
+    }
+
+    #[test]
+    fn says_switched_off_only_if_that_can_be_seen() {
+        use crate::testing::logged;
+        for off in [Registered::Missing, Registered::TurnedOff] {
+            assert!(switched_off(off).is_ok(), "{off:?}");
+        }
+        for on in [Registered::Here, Registered::Elsewhere] {
+            assert!(switched_off(on).is_err(), "{on:?}");
+        }
+        assert_eq!(logged(|| assert!(switched_off(Registered::Unreadable).is_err())).len(), 1);
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_read_is_shown_as_off_and_logged() {
+        use crate::testing::logged;
+        assert_eq!(logged(|| assert!(!shown_as_on(Registered::Unreadable))).len(), 1);
+        for (now, is_on) in [(Registered::Here, true), (Registered::Missing, false), (Registered::Elsewhere, false), (Registered::TurnedOff, false)] {
+            assert!(logged(|| assert_eq!(shown_as_on(now), is_on)).is_empty(), "{now:?}");
+        }
     }
 
     #[test]

@@ -9,13 +9,17 @@ use serde_json::Value;
 use super::convert::{iso, millis, name_of};
 use super::{Answer, CoverageNow, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Snapshot, Span, Store, Why};
 use crate::contracts::common::{IsoTime, ItemId};
-use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind};
+use crate::contracts::ingest::{
+    CoverageUpdate, EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind,
+};
 use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
 const FILLER: &str = "service-2";
 const THREADS: usize = 6;
+/// Far behind every time in the cases.
+const NEVER: i64 = 4_102_444_800_000;
 
 #[derive(Deserialize)]
 struct Case {
@@ -109,6 +113,8 @@ enum Question {
         part: String,
         whole: String,
         target: String,
+        #[serde(default)]
+        dims: Labels,
         before_sec: i64,
         at_least: f64,
         within_sec: i64,
@@ -181,18 +187,17 @@ fn play(case: &Case, fills_up: bool) -> usize {
     for (index, step) in case.steps.iter().enumerate() {
         // Demo batches are refused. Relabelled they are as good as any other data.
         let source = IngestSource { kind: SourceKind::Live, collector: "model".to_owned() };
-        let batch = IngestBatch { schema_version: Default::default(), source, sent_at: step.sent_at.clone(), items: step.items.clone() };
-        let now = millis(&step.sent_at).unwrap();
+        let items = step.items.iter().cloned().map(with_an_end).collect();
+        let batch = IngestBatch { schema_version: Default::default(), source, sent_at: step.sent_at.clone(), items };
         if fills_up && index == case.steps.len() / 2 {
             store.fill_up();
             // Small batches can still fit into the last pages. This one of another service doesn't, so from here on everything waits.
             super::take_in_tests::add_service(&store, FILLER);
-            store.take_in(Incoming { service_id: FILLER.to_owned(), ..super::trouble_tests::many(0, 1.0) }, 0).unwrap();
+            store.take_in(Incoming { service_id: FILLER.to_owned(), ..super::trouble_tests::many(0, 1.0) }, NEVER).unwrap();
             assert!(store.waiting_since().is_some());
         }
         // The two hours of waiting have a test of their own: here no time passes.
-        let now = if fills_up { 0 } else { now };
-        store.take_in(Incoming { service_id: SERVICE.to_owned(), batch, progress: None }, now).unwrap();
+        store.take_in(Incoming { service_id: SERVICE.to_owned(), batch, progress: None }, NEVER).unwrap();
         let wrong: Vec<String> = store.read(|view| Ok(step.questions.iter().filter_map(|question| compare(view, question)).collect())).unwrap();
         assert!(
             wrong.is_empty(),
@@ -205,6 +210,17 @@ fn play(case: &Case, fills_up: bool) -> usize {
         asked += step.questions.len();
     }
     asked
+}
+
+/// Only demo data may have readings that never run out. The store refuses them, so they get an end that never comes.
+fn with_an_end(item: IngestItem) -> IngestItem {
+    match item {
+        IngestItem::Coverage(update) => {
+            let stale_after = update.stale_after.or_else(|| iso(NEVER).ok());
+            IngestItem::Coverage(CoverageUpdate { stale_after, ..update })
+        }
+        other => other,
+    }
 }
 
 fn is_close(left: f64, right: f64) -> bool {
@@ -248,12 +264,12 @@ fn compare(view: &Snapshot<'_>, question: &Question) -> Option<String> {
             };
             (!is_right).then(|| format!("usual {} {now}: {got:?}, the model says {value:?}", query.metric))
         }
-        Question::Share { part, whole, target, before_sec, at_least, within_sec, now, answer } => {
+        Question::Share { part, whole, target, dims, before_sec, at_least, within_sec, now, answer } => {
             let asked = ShareQuery {
                 part: part.clone(),
                 whole: whole.clone(),
                 target: target.clone(),
-                dims: Labels::new(),
+                dims: dims.clone(),
                 before: before_sec * 1000,
                 at_least: *at_least,
                 within: within_sec * 1000,
@@ -336,7 +352,7 @@ fn compare_coverage(got: &[CoverageNow], rows: &[Value]) -> Option<String> {
                 && serde_json::to_value(&one.missing_permissions).unwrap() == *row.get("missingPermissions").unwrap_or(&Value::Array(Vec::new()))
                 && one.success_ms == time(row, "lastSuccessAt")
                 && one.attempt_ms == time(row, "lastAttemptAt")
-                && one.stale_ms == time(row, "staleAfter")
+                && one.stale_ms == time(row, "staleAfter").or(Some(NEVER))
                 // Never tried: the model says null, the column can't.
                 && (row["since"].is_null() || Some(iso(one.since_ms).unwrap()) == text(row, "since").map(IsoTime))
         });

@@ -31,10 +31,12 @@ mod vocabulary;
 
 pub use awake::OffTime;
 pub use cells::Labels;
+pub use full::GivenUp;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
 pub use objects::{ObjectNow, ObjectsNow};
 pub use removal::SecretRefs;
-pub use rescue::{StartOverError, StartedOver, TableKept};
+pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
+pub use settings::Stored;
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
@@ -84,13 +86,22 @@ impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         let extended = error.sqlite_error().map(|error| error.extended_code);
         if matches!(extended, Some(SQLITE_IOERR_SHMSIZE | SQLITE_IOERR_TRUNCATE)) {
-            return Self::Io(error.to_string());
+            return Self::Io(text_of(&error));
         }
         match error.sqlite_error_code() {
-            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt(error.to_string()),
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt(text_of(&error)),
             Some(ErrorCode::DiskFull) => Self::Full,
-            _ => Self::Other(error.to_string()),
+            _ => Self::Other(text_of(&error)),
         }
+    }
+}
+
+/// 파일을 열지 못했다는 글에는 이 PC의 경로가 들어 있다. 앱 로그에 적힐 수 있으므로 뺀다.
+fn text_of(error: &rusqlite::Error) -> String {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _) if code.code == ErrorCode::CannotOpen => code.to_string(),
+        rusqlite::Error::InvalidPath(_) => "the path can't be used".to_owned(),
+        other => other.to_string(),
     }
 }
 
@@ -120,7 +131,11 @@ pub struct Store {
     writing: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
+    /// 버렸지만 아직 아무에게도 알리지 않은 것.
+    given_up: Mutex<Vec<GivenUp>>,
     connection: Mutex<Connection>,
+    /// 연결이 모두 닫힌 뒤에 지워지도록 맨 끝에 둔다.
+    _open: rescue::OpenMark,
 }
 
 impl Store {
@@ -134,9 +149,18 @@ impl Store {
         fs::create_dir_all(&folder)?;
         rescue::finish(path)?;
         let told = |error| tell_full(error, || is_full(&folder));
+        create_if_missing(path, migrations).map_err(told)?;
         let connection = connect(path, migrations).map_err(told)?;
         let reader = open_reader(path).map_err(told)?;
-        Ok(Self { folder, reader: Mutex::new(reader), writing: Mutex::new(()), held: Mutex::new(None), connection: Mutex::new(connection) })
+        Ok(Self {
+            folder,
+            reader: Mutex::new(reader),
+            writing: Mutex::new(()),
+            held: Mutex::new(None),
+            given_up: Mutex::default(),
+            connection: Mutex::new(connection),
+            _open: rescue::OpenMark::new(path),
+        })
     }
 
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.
@@ -178,6 +202,27 @@ fn is_full(folder: &Path) -> bool {
     // 지우지 못해도 다음에 같은 이름으로 덮어쓴다.
     let _ = fs::remove_file(&probe);
     written.is_err_and(|error| error.kind() == ErrorKind::StorageFull)
+}
+
+/// 새 파일은 다른 이름으로 다 만든 다음에 옮긴다. 만들다 죽어도 빈 파일이 남지 않아, 0바이트인 파일은 언제나 깨진 것이다.
+fn create_if_missing(path: &Path, migrations: &Migrations<'_>) -> Result<(), StoreError> {
+    if path.try_exists()? {
+        return if is_empty(path)? { Err(StoreError::Corrupt("the file is empty".to_owned())) } else { Ok(()) };
+    }
+    let unfinished = rescue::beside(path, ".new");
+    let remove = |file: &Path| ["-wal", "-journal", "-shm", ""].iter().try_for_each(|part| rescue::remove_if_there(&rescue::beside(file, part)));
+    remove(&unfinished)?;
+    let mut new = Connection::open(&unfinished)?;
+    migrations.to_latest(&mut new)?;
+    new.close().map_err(|(_, error)| error)?;
+    // 사라진 파일이 남긴 WAL을 SQLite가 새 파일에 섞지 못하게 한다. 파일 없이는 읽을 수도 없다.
+    remove(path)?;
+    rescue::move_file(&unfinished, path)
+}
+
+fn is_empty(path: &Path) -> Result<bool, StoreError> {
+    let file = fs::metadata(path)?;
+    Ok(file.is_file() && file.len() == 0)
 }
 
 fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, StoreError> {

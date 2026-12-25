@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::StoreError;
 use super::cells::{Asked, Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
-use super::convert::{DAY, HOUR, MINUTE};
+use super::convert::{DAY, MINUTE};
 use super::snapshot::Snapshot;
 use super::vocabulary::{Kind, kind_of};
 use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
@@ -93,6 +93,9 @@ impl Snapshot<'_> {
             return Ok(if kind.is_count { Answer::Known(0.0) } else { Answer::Unknown(Why::PartlyRead) });
         }
         let seen = self.cells(&known, from, to)?;
+        if seen.is_empty() {
+            return Ok(Answer::Unknown(Why::PartlyRead));
+        }
         // The split can fall into a cell. That cell belongs to neither side, so one cell may be missing.
         let spare = if span.split.is_some() { newest.step } else { 0 };
         if seconds(length(&seen) + spare) < seconds(to - from) * span.min_known {
@@ -166,12 +169,16 @@ impl Snapshot<'_> {
 
     /// The end of the last cell above zero.
     pub fn last_seen_at(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
-        // Mostly the last hours hold the answer. Only a place that went quiet needs its whole history.
-        for since in [now - 3 * HOUR, now - 2 * DAY, i64::MIN] {
-            let cells = self.known_between(service, query, since, now)?;
-            if let Some(cell) = cells.iter().rfind(|cell| cell.value > 0.0) {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        let known = whole(&all, kind, &query.dims);
+        let mut before = now.saturating_add(1);
+        while let Some(at) = self.last_above_zero(&known, before)? {
+            // The row itself may give way to finer ones, or end after `now`.
+            let near = self.cells(&known, at.saturating_sub(DAY), now.min(at.saturating_add(DAY)))?;
+            if let Some(cell) = near.iter().rfind(|cell| cell.value > 0.0) {
                 return Ok(Some(cell.to));
             }
+            before = at;
         }
         Ok(None)
     }

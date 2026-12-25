@@ -111,6 +111,40 @@ fn usual(store: &Store, now: i64) -> Duration {
     start.elapsed()
 }
 
+/// While the disk is full: how long a question can stand still while the oldest batches are thrown away.
+#[test]
+#[ignore = "measures for a few seconds, in a release build"]
+fn questions_go_on_while_batches_are_given_up() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    collect(&store, NOON);
+    store.fill_up();
+    // Close to the limit for values: 120 series, five values each, 300 times.
+    for index in 1..=300 {
+        collect(&store, NOON + index * 20_000);
+    }
+    assert!(store.waiting_since().is_some());
+    let is_done = AtomicBool::new(false);
+    let (slowest, took) = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            let mut slowest = Duration::ZERO;
+            while !is_done.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                store.read(|view| view.off_times(0, NOON, NOON)).unwrap();
+                slowest = slowest.max(start.elapsed());
+            }
+            slowest
+        });
+        let start = Instant::now();
+        assert_eq!(store.alive(NOON + 2 * HOUR + 5 * MINUTE).unwrap().len(), 1);
+        let took = start.elapsed();
+        is_done.store(true, Ordering::Relaxed);
+        (reading.join().unwrap(), took)
+    });
+    println!("giving up took {took:?}, a question meanwhile {slowest:?} at most");
+    assert!(slowest < ALLOWED);
+}
+
 #[test]
 #[ignore = "measures for about a minute, in a release build"]
 fn a_full_store_is_fast_enough() {
