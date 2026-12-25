@@ -349,7 +349,7 @@ fn shows_the_window_once_after_a_clicked_update() {
     let server = serve(|_, base| (200, release(NEWER, base)));
     let app = app(&dir, Some(&server));
     // 다음에 켜진 앱이 하는 대로 묻는다.
-    let shows = || take_show_after_update(&*app.state::<AppState>().store().unwrap());
+    let shows = || take_show_after_update(&app.state::<AppState>().store().unwrap());
     let fail = || install_with(app.handle(), |_| Err(tauri_plugin_updater::Error::InvalidUpdaterFormat)).unwrap_err();
     assert!(!shows());
 
