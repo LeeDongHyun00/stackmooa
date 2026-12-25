@@ -61,7 +61,7 @@ impl GivenUp {
 pub(super) fn size_of(batch: &IngestBatch) -> usize {
     let size = |item: &IngestItem| match item {
         IngestItem::Metric(series) => series.values.len(),
-        IngestItem::Topology(map) => map.groups.len() + map.nodes.len() + map.edges.len(),
+        IngestItem::Topology(map) => map.places.len() + map.calls.len(),
         IngestItem::Objects(list) => list.objects.len(),
         IngestItem::Fact(_) | IngestItem::Event(_) | IngestItem::Coverage(_) => 1,
     };

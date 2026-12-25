@@ -181,8 +181,8 @@ fn write_series(connection: &Connection, service_id: &str, series: &MetricSeries
     }
     let id = series_id(connection, service_id, series)?;
     let mut insert = connection.prepare_cached(
-        "INSERT INTO metric_point (series_id, step_sec, at_ms, value) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = NULL",
+        "INSERT INTO metric_point (series_id, step_sec, at_ms, value, known_sec) VALUES (?1, ?2, ?3, ?4, ?2)
+         ON CONFLICT (series_id, step_sec, at_ms) DO UPDATE SET value = excluded.value, peak = NULL, known_sec = excluded.known_sec",
     )?;
     for (at, value) in known {
         insert.execute(params![id, series.step_sec, at, value])?;

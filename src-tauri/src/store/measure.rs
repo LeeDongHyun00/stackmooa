@@ -38,7 +38,7 @@ fn fill(store: &Store) {
                     let until = if step == 30 * MINUTE { 0 } else { finer };
                     transaction.execute(
                         "WITH RECURSIVE cell (at) AS (SELECT ?3 UNION ALL SELECT at + ?2 FROM cell WHERE at + 2 * ?2 <= ?4)
-                         INSERT INTO metric_point (series_id, step_sec, at_ms, value) SELECT ?1, ?2 / 1000, at, abs(random() % 1000) / 7.0 FROM cell",
+                         INSERT INTO metric_point (series_id, step_sec, at_ms, value, known_sec) SELECT ?1, ?2 / 1000, at, abs(random() % 1000) / 7.0, ?2 / 1000 FROM cell",
                         params![index + 1, step, NOON - back, NOON - until],
                     )?;
                     finer = back;

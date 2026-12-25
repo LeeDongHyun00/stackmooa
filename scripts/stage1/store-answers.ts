@@ -122,7 +122,8 @@ function askShares(world: World, now: number) {
 
 function askRest(world: World, now: number) {
   const facts = [...new Map(world.facts.map((one) => [`${one.fact}|${one.target}`, one])).values()];
-  const events = [...new Map(world.events.map((one) => [`${one.kind}|${one.target}`, one])).values()];
+  // Events about places come from the map, which the store doesn't keep yet.
+  const events = [...new Map(world.events.filter((one) => !one.kind.startsWith("place.")).map((one) => [`${one.kind}|${one.target}`, one])).values()];
   return [
     ...facts.map(({ fact, target }) => ({ kind: "fact", fact, target, now, answer: told(readFact(world, fact, target, now)) })),
     ...events.flatMap(({ kind, target }) => [HOUR, 7 * DAY].map((withinSec) =>

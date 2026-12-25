@@ -264,7 +264,7 @@ fn lists_and_the_map_are_reported_as_skipped_and_the_rest_goes_in() {
     let dir = TempDir::new();
     let store = new_store(&dir);
     let items = json!([
-        { "type": "topology", "groups": [], "nodes": [], "edges": [] },
+        { "type": "topology", "collector": "c", "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(NOON).unwrap(), "complete": true, "places": [], "calls": [] },
         { "type": "objects", "set": "advisors.security", "target": "supabase@r2", "complete": true, "asOf": iso(NOON).unwrap(), "objects": [] },
         fact("pro", NOON),
     ]);
