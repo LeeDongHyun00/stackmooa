@@ -45,11 +45,13 @@ pub fn already_installing() -> AppError {
 
 impl From<StoreError> for AppError {
     fn from(error: StoreError) -> Self {
+        // 화면은 까닭을 듣지 못하므로 여기서 적는다. 이 글에는 경로도 저장한 값도 없다.
+        log::warn!("{error}");
         match error {
             StoreError::Corrupt(_) => app_error(ErrorCode::StorageCorrupt, "error.storage_corrupt", true),
             StoreError::Full => app_error(ErrorCode::StorageFull, "error.storage_full", true),
             StoreError::Newer { .. } => app_error(ErrorCode::StorageNewer, "error.storage_newer", false),
-            StoreError::BackupMismatch | StoreError::Io(_) | StoreError::Other(_) => internal(),
+            StoreError::BackupMismatch | StoreError::Io(_) | StoreError::Unread(_) | StoreError::Other(_) => internal(),
         }
     }
 }
@@ -85,6 +87,16 @@ mod tests {
         let error = AppError::from(StoreError::Other("C:\\Users\\someone\\a.db".to_owned()));
         assert_eq!(error.code, ErrorCode::Internal);
         assert!(!serde_json::to_string(&error).unwrap().contains("someone"));
+    }
+
+    #[test]
+    fn the_app_log_hears_the_cause_of_a_storage_problem() {
+        use crate::testing::logged;
+        let causes = [(StoreError::Corrupt("page 7".to_owned()), "page 7"), (StoreError::Io("disk I/O error".to_owned()), "disk I/O error")];
+        for (error, cause) in causes {
+            let lines = logged(|| drop(AppError::from(error)));
+            assert!(lines.len() == 1 && lines[0].contains(cause), "{lines:?}");
+        }
     }
 
     #[test]

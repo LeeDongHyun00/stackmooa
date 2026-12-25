@@ -15,8 +15,11 @@ fn offline() -> Setup {
 }
 
 fn fail_page(setup: &Setup, id: &str) -> Failed {
-    let collector = collector(id);
-    failed(block_on(setup.net.status_pages.get(&setup.call(&collector))))
+    failed_page(setup, &collector(id))
+}
+
+fn failed_page(setup: &Setup, page: &Collector) -> Failed {
+    failed(block_on(setup.net.status_pages.get(&setup.call(page))))
 }
 
 #[test]
@@ -153,14 +156,14 @@ fn claims_nothing_when_the_status_pages_cannot_be_asked() {
 
 #[test]
 fn a_lost_connection_is_never_the_providers_fault_whoever_asks_first() {
-    // With all repeats, as in the real app. Two of the three ask the same page.
+    // With as many tries as the collectors say. Two of the three ask the same page.
     let pages = ["status.supabase", "status.supabase_components", "status.vercel"];
     for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [1, 0, 2]] {
         let setup = offline();
         for round in 0..3 {
             for page in order {
                 let failed = fail_page(&setup, pages[page]);
-                assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 2), "{order:?} {round}");
+                assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 1), "{order:?} {round}");
                 for id in ["supabase.projects", "vercel.projects"] {
                     let failed = setup.fail(&collector(id));
                     assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 3), "{id} after {}, {order:?} {round}", pages[page]);
@@ -228,7 +231,8 @@ fn an_answer_to_an_earlier_try_does_not_hide_a_lost_connection() {
     let failed = Setup::at(&provider.url, &mute.url, &mute.url).fail(&collector("supabase.projects"));
     assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 3));
     let page = first_only();
-    let failed = fail_page(&Setup::at(&mute.url, &page.url, &mute.url), "status.supabase");
+    let setup = Setup::at(&mute.url, &page.url, &mute.url);
+    let failed = failed_page(&setup, &Collector { tries: 2, ..collector("status.supabase") });
     assert_eq!((failed.reason, failed.tries), (StatusReason::NetworkDown, 2));
 }
 

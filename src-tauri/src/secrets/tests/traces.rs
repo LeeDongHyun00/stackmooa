@@ -14,7 +14,7 @@ use keyring_core::Error;
 use log::{LevelFilter, Log, Metadata, Record};
 use secrecy::SecretString;
 
-use super::system::TestVault;
+use super::system::{TestVault, alone};
 use super::{FakeShelf, jwt, made_up_token, secret, shown, wait};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::AppError;
@@ -89,6 +89,8 @@ fn a_token_leaves_no_trace() {
     if let Ok(folder) = std::env::var(FOLDER) {
         return go_the_whole_way(Path::new(&folder));
     }
+    // Also for the processes that are started here.
+    let _alone = alone();
     for logger in ["app", "everything"] {
         let dir = TempDir::new();
         let this_test = format!("{}::a_token_leaves_no_trace", module_path!().split_once("::").unwrap().1);

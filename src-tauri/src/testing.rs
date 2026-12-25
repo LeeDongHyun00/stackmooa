@@ -1,9 +1,44 @@
 //! 시험에서만 쓰는 도구
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use log::{LevelFilter, Log, Metadata, Record};
+
+thread_local! {
+    static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The logger belongs to the whole process, the lines to the thread of the test.
+struct ByThread;
+
+impl Log for ByThread {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        LINES.with_borrow_mut(|lines| lines.push(record.args().to_string()));
+    }
+
+    fn flush(&self) {}
+}
+
+/// What this thread writes to the app log meanwhile.
+pub fn logged(run: impl FnOnce()) -> Vec<String> {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        log::set_logger(&ByThread).unwrap();
+        log::set_max_level(LevelFilter::Info);
+    });
+    LINES.take();
+    run();
+    LINES.take()
+}
 
 /// 시험이 끝나면 지워지는 폴더
 pub struct TempDir(PathBuf);

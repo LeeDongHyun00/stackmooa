@@ -146,7 +146,8 @@ fn run(day: Day) -> (Vec<Collector>, Vec<Went>) {
                     let count = sent_by.entry(wish.collector).or_default();
                     *count += 1;
                     let fails = wish.tries > 0 || day.fails_every.is_some_and(|every| *count % every == 0);
-                    if let Some(delay) = RETRY_AFTER.get(wish.tries).filter(|_| fails) {
+                    let may_repeat = wish.tries + 1 < usize::try_from(all[wish.collector].tries).unwrap();
+                    if let Some(delay) = RETRY_AFTER.get(wish.tries).filter(|_| fails && may_repeat) {
                         wishes.push(Reverse(Wish { due: now + delay, tries: wish.tries + 1, ..*wish }));
                     }
                     false
