@@ -10,7 +10,7 @@ const LONGEST_NAME: usize = 64;
 
 /// Only these bodies are ever read. All others are dropped with the connection.
 pub fn wants_body(collector: &Collector, status: u16) -> bool {
-    is_success(status) || status == 403 || depends_on_body(collector, status)
+    is_success(status) || depends_on_body(collector, status)
 }
 
 pub fn is_success(status: u16) -> bool {
@@ -27,9 +27,18 @@ pub fn reason(collector: &Collector, status: u16, body: Option<&[u8]>, with_toke
     if with_token && status == 401 {
         return StatusReason::TokenInvalid;
     }
+    if status == 403 && !is_from_api(body) {
+        return StatusReason::ProviderError;
+    }
     let listed = || collector.on_status.as_ref().and_then(|table| table.get(&status.to_string()).copied());
     let unlisted = if with_token && status == 404 { StatusReason::MissingPermission } else { StatusReason::ProviderError };
     body.and_then(|body| from_body(collector, status, body)).or_else(listed).unwrap_or(unlisted)
+}
+
+/// Something in front of the API can refuse too, a firewall for example, and answers with a page of its own. A new token would
+/// change nothing there. Both APIs answer with an object. An empty body says nothing against them.
+fn is_from_api(body: Option<&[u8]>) -> bool {
+    body.is_some_and(|body| body.is_empty() || serde_json::from_slice::<serde_json::Map<String, Value>>(body).is_ok())
 }
 
 /// What `onBody` of the file says about this answer. A success can hold a refusal too.
@@ -42,7 +51,7 @@ pub fn from_body(collector: &Collector, status: u16, body: &[u8]) -> Option<Stat
 
 /// The body of this status could change its meaning.
 pub fn depends_on_body(collector: &Collector, status: u16) -> bool {
-    body_rules(collector, status).next().is_some()
+    status == 403 || body_rules(collector, status).next().is_some()
 }
 
 fn body_rules(collector: &Collector, status: u16) -> impl Iterator<Item = (&str, StatusReason)> {

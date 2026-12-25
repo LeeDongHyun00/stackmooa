@@ -243,6 +243,8 @@ fn the_build_has_no_way_to_send_anything_but_get() {
     assert_eq!(sender.count(". send ("), 1);
     assert_eq!(sender.count("self . 0 . get ( address . url ( )"), 1);
     assert_eq!(sender.count("Client : : builder"), 1);
+    // An answer without a length ends differently in HTTP/2, and another package could switch it on.
+    assert_eq!(sender.count(". http1_only ( )"), 1);
     assert_eq!(sender.count("Client : : new"), 0);
     assert_eq!(sender.count(". retry ( retry : : never ( ) )"), 1, "repeats nobody counts");
 }

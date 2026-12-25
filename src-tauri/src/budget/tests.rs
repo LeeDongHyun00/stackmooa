@@ -166,6 +166,17 @@ fn without_shares_the_backfill_lets_ordinary_requests_go_first() {
 }
 
 #[test]
+fn a_backfill_gets_one_place_where_the_cap_is_small() {
+    for (cap, most) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 2)] {
+        let table = table(|file| {
+            file["budgets"][0]["capPerMin"] = json!(cap);
+            file["budgets"][0]["shares"] = json!(null);
+        });
+        assert_eq!(count(&mut Limits::new(table.unwrap()), &place("a"), Share::Backfill, 0), most, "{cap}");
+    }
+}
+
+#[test]
 fn without_shares_the_backfill_leaves_half_for_requests_that_come_later() {
     let mut limits = limits();
     let usage = place("supabase.usage");
@@ -315,14 +326,77 @@ fn requests_refused_together_are_one_refusal() {
 }
 
 #[test]
-fn a_402_from_the_logs_means_hourly_until_another_answer_comes() {
+fn a_402_from_the_logs_means_hourly_until_a_later_request_succeeds() {
     let mut limits = limits();
     limits.answered(&logs(), 402, 0, None, None, at(0));
     assert_eq!(limits.pace(&logs(), 9 * HOUR), Pace::Hourly);
-    limits.answered(&logs(), 200, 0, None, None, at(HOUR));
-    assert_eq!(limits.pace(&logs(), HOUR), Pace::Times(1));
+    // These say nothing about the quota.
+    for status in [429, 500, 503, 400, 401, 403, 404] {
+        limits.answered(&logs(), status, HOUR, None, None, at(HOUR));
+        assert_eq!(limits.pace(&logs(), HOUR), Pace::Hourly, "{status}");
+    }
+    limits.answered(&logs(), 200, 2 * HOUR, None, None, at(2 * HOUR));
+    assert_ne!(limits.pace(&logs(), 2 * HOUR), Pace::Hourly);
     limits.answered(&place("supabase.default"), 402, 0, None, None, at(0));
     assert_eq!(limits.pace(&place("supabase.default"), 0), Pace::Times(1));
+}
+
+#[test]
+fn the_request_sent_last_says_whether_the_quota_is_used_up() {
+    let pace = |answers: [(u16, i64); 2]| {
+        let mut limits = limits();
+        for (status, sent) in answers {
+            limits.answered(&logs(), status, sent, None, None, at(1000));
+        }
+        limits.pace(&logs(), 1000)
+    };
+    assert_eq!(pace([(402, 1), (200, 0)]), Pace::Hourly);
+    assert_eq!(pace([(200, 1), (402, 0)]), Pace::Times(1));
+    assert_eq!(pace([(402, 0), (200, 1)]), Pace::Times(1));
+    // Sent in the same moment: the careful answer counts, whichever comes first.
+    assert_eq!([pace([(402, 0), (200, 0)]), pace([(200, 0), (402, 0)])], [Pace::Hourly; 2]);
+}
+
+#[test]
+fn says_beforehand_when_a_request_can_go() {
+    // Whoever really stands in line goes at exactly that time.
+    let waits = |limits: &mut Limits, place: &Place, share: Share, others: &[Share], from_ms: i64| {
+        let said = limits.soonest(place, share, 0, from_ms);
+        let (tickets, mut went) = (others.iter().map(|other| limits.join(place, *other).unwrap()).collect::<Vec<_>>(), Vec::new());
+        let said_in_line = limits.soonest(place, share, 0, from_ms);
+        let mine = limits.join(place, share).unwrap();
+        let real = (0..=5 * MINUTE).step_by(500).find(|now_ms| {
+            for (number, ticket) in tickets.iter().enumerate() {
+                if !went.contains(&number) && limits.ask(ticket, *now_ms) == Answer::Go {
+                    went.push(number);
+                }
+            }
+            *now_ms >= from_ms && limits.ask(&mine, *now_ms) == Answer::Go
+        });
+        (said, said_in_line, real.unwrap())
+    };
+    let metrics = place("supabase.metrics");
+    let full = |place: &Place, share: Share| {
+        let mut limits = limits();
+        while goes(&mut limits, place, share, 0) {}
+        limits
+    };
+    assert_eq!(waits(&mut limits(), &metrics, Share::Detail, &[], 8000), (8000, 8000, 8000));
+    assert_eq!(waits(&mut full(&metrics, Share::Detail), &metrics, Share::Detail, &[], 8000), (MINUTE, MINUTE, MINUTE));
+    // Two in front take the two places of the next minute.
+    let two = [Share::Detail, Share::Pulse];
+    assert_eq!(waits(&mut full(&metrics, Share::Detail), &metrics, Share::Detail, &two, 8000), (MINUTE, 2 * MINUTE, 2 * MINUTE));
+    // A backfill never goes before an ordinary request.
+    assert_eq!(waits(&mut full(&metrics, Share::Detail), &metrics, Share::Detail, &[Share::Backfill; 2], 0), (MINUTE, MINUTE, MINUTE));
+    // The logs: the own share is used up, that of the backfill isn't.
+    let mut busy = limits();
+    let own = (0..).take_while(|_| goes(&mut busy, &logs(), Share::Demand, 0)).count();
+    assert!(own > 0);
+    assert_eq!(waits(&mut busy, &logs(), Share::Demand, &[], 0), (MINUTE, MINUTE, MINUTE));
+    assert_eq!(waits(&mut busy, &logs(), Share::Pulse, &[], 0).0, 0);
+    let mut resting = limits();
+    resting.answered(&metrics, 429, 0, Some("90"), None, at(0));
+    assert_eq!(waits(&mut resting, &metrics, Share::Detail, &[], 8000), (90_000, 90_000, 90_000));
 }
 
 // ── Restart, sleep, moved clocks ──────────────────────────

@@ -133,6 +133,8 @@ impl Http {
 /// The proxy settings of the system are followed. A proxy only passes the encrypted bytes on.
 fn builder() -> ClientBuilder {
     let builder = Client::builder().user_agent(USER_AGENT).redirect(redirect::Policy::none()).retry(retry::never()).referer(false);
+    // An answer without a length ends differently in HTTP/2, and `read` only knows the end of HTTP/1.1.
+    let builder = builder.http1_only();
     builder.no_gzip().no_brotli().no_zstd().no_deflate()
 }
 
@@ -264,6 +266,13 @@ mod tests {
     fn the_header_with_the_token_does_not_print_it() {
         let bearer = Bearer::new(Host::SupabaseApi, &"made_up".to_owned().into()).unwrap();
         assert_eq!(format!("{:?}", bearer.value), "Sensitive");
+    }
+
+    #[test]
+    fn what_an_answer_said_does_not_print_its_headers() {
+        let text = || Some("made_up_secret".to_owned());
+        let broken = Broken { trouble: Trouble::Timeout, heard: Some(Heard { status: 503, retry_after: text(), reset: text(), date: text() }) };
+        assert_eq!(format!("{broken:?}"), "Broken { trouble: Timeout, heard: Some(Heard { status: 503, .. }) }");
     }
 
     #[test]

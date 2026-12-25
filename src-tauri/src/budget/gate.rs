@@ -1,5 +1,6 @@
 //! Lets requests stand in line for the limits. The whole app shares one gate.
 
+use std::fmt;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -49,13 +50,20 @@ pub enum NoPass {
 }
 
 /// The part of an answer that concerns the limits
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Heard {
     pub status: u16,
     pub retry_after: Option<String>,
     pub reset: Option<String>,
     /// The clock of the provider. The one of this PC can be wrong.
     pub date: Option<String>,
+}
+
+/// A provider can write anything into a header, so none is printed.
+impl fmt::Debug for Heard {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Heard").field("status", &self.status).finish_non_exhaustive()
+    }
 }
 
 impl Heard {
@@ -99,6 +107,12 @@ impl Gate {
             let left_ms = if left_ms <= 1 { LOOK_AGAIN_MS } else { left_ms };
             first(moved, self.clock.sleep(left_ms)).await;
         }
+    }
+
+    /// The earliest time (monotonic), not before `from_ms`, at which a request can go, as far as can be known now. Others who
+    /// come later can still take the place.
+    pub fn soonest(&self, place: &Place, share: Share, from_ms: i64) -> i64 {
+        self.lock().limits.soonest(place, share, self.clock.now().mono_ms, from_ms)
     }
 
     /// Goes now or not at all.

@@ -454,8 +454,20 @@ fn every_status_has_its_reason() {
     assert_eq!(reason(supabase, 304, ""), StatusReason::ProviderError);
     // onBody comes before onStatus, and only when the field is really true.
     assert_eq!(reason(vercel, 403, r#"{"error":{"invalidToken":true}}"#), StatusReason::TokenInvalid);
-    for body in [r#"{"error":{"invalidToken":false}}"#, r#"{"error":{"invalidToken":"true"}}"#, r#"{"invalidToken":true}"#, "<html>", ""] {
+    for body in [r#"{"error":{"invalidToken":false}}"#, r#"{"error":{"invalidToken":"true"}}"#, r#"{"invalidToken":true}"#, ""] {
         assert_eq!(reason(vercel, 403, body), StatusReason::MissingPermission, "{body}");
+    }
+}
+
+/// A new token would change nothing there: something in front of the API refused the request.
+#[test]
+fn a_403_that_is_not_from_the_api_blames_no_permission() {
+    for id in ["supabase.projects", "supabase.organization", "vercel.projects"] {
+        for body in ["<!DOCTYPE html><title>Attention Required!</title>", "Forbidden", "\"Forbidden\"", "[]", "{\"cut"] {
+            let failed = Setup::online(&Server::answering(403, body)).fail(&collector(id));
+            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(403), 1), "{id}: {body}");
+            assert!(failed.missing_permissions.is_empty());
+        }
     }
 }
 
@@ -555,7 +567,8 @@ fn an_error_keeps_its_status_when_its_body_cannot_be_read() {
     for (number, answer) in answers.into_iter().enumerate() {
         let server = Server::start(move |_, _| answer());
         let failed = Setup::online(&server).fail(&Collector { timeout_sec: 1, ..collector("vercel.projects") });
-        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::MissingPermission, Some(403), 1), "{number}");
+        // Who wrote it can't be known, so it says nothing about the permissions.
+        assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(403), 1), "{number}");
         assert_eq!(server.count(), 1);
     }
 }
@@ -649,10 +662,10 @@ fn a_refusal_that_breaks_off_is_asked_again_and_then_claims_no_more_than_it_know
     const HALF: &[u8] = b"HTTP/1.1 403 X\r\ncontent-length: 100\r\n\r\nhalf";
     let breaks: [fn() -> Reply; 2] = [|| Reply::Raw(HALF.to_vec()), || Reply::Stalls(HALF.to_vec())];
     for answer in breaks {
-        // The body of Vercel could have been about the token. For Supabase a 403 is always about a permission.
-        for (id, reason) in [("vercel.projects", StatusReason::ProviderError), ("supabase.projects", StatusReason::MissingPermission)] {
+        // It may have been about the token, about a permission, or from something in front of the API.
+        for id in ["vercel.projects", "supabase.projects"] {
             let failed = Setup::online(&Server::start(move |_, _| answer())).fail(&Collector { timeout_sec: 1, ..collector(id) });
-            assert_eq!((failed.reason, failed.status, failed.tries), (reason, Some(403), 3), "{id}");
+            assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(403), 3), "{id}");
         }
     }
     let server = Server::start(|number, _| if number == 0 { Reply::Raw(HALF.to_vec()) } else { reply(403, &[], br#"{"error":{"invalidToken":true}}"#) });
@@ -735,7 +748,37 @@ fn every_try_takes_from_the_budget_and_waits_for_it() {
     let call = Call { next_run_ms: Some(30_000), ..page.call(&status) };
     let page = Setup::at(&mute().url, &server.url, &server.url);
     assert_eq!(failed(block_on(page.net.status_pages.get(&call))).tries, 1);
-    assert!(page.clock.now().mono_ms < 30_000);
+    assert_eq!(page.clock.slept(), Vec::<i64>::new());
+}
+
+#[test]
+fn a_repeat_that_finds_no_place_in_time_is_dropped_without_waiting() {
+    // Two places a minute: the third try could go after 60 seconds, which is when the next run is due.
+    let metrics = collector("supabase.metrics");
+    for (answers, slept) in [(["", ""], vec![2000]), (["", "50"], vec![2000]), (["50", ""], vec![50_000])] {
+        let server = Server::start(move |number, _| {
+            let after = answers.get(number).copied().filter(|after| !after.is_empty());
+            reply(503, &after.map(|after| ("retry-after", after)).into_iter().collect::<Vec<_>>(), b"")
+        });
+        let mut setup = Setup::online(&server);
+        setup.next_run_ms = Some(60_000);
+        assert_eq!(setup.fail(&metrics).tries, 2, "{answers:?}");
+        assert_eq!(setup.clock.slept(), slept, "{answers:?}");
+        // A millisecond more, and it can go.
+        let mut setup = Setup::online(&server);
+        setup.next_run_ms = Some(60_001);
+        assert_eq!(setup.fail(&metrics).tries, 3);
+    }
+    // Somebody else made the provider refuse everything meanwhile.
+    let server = Server::answering(503, "");
+    let mut setup = Setup::online(&server);
+    setup.next_run_ms = Some(60_000);
+    let place = Place { budget: metrics.budget.clone(), owner: Owner::Project { connection: "c1".to_owned(), project: "p1".to_owned() } };
+    let pass = setup.gate.try_pass(&place, Share::Detail).unwrap();
+    setup.gate.heard(&place, pass, &crate::budget::Heard { status: 429, retry_after: Some("60".to_owned()), ..Default::default() });
+    let call = Call { next_run_ms: Some(120_000), ..setup.call(&metrics) };
+    let result = failed(setup.send(&call, Token::Supabase(&setup.token)));
+    assert_eq!((result.tries, setup.clock.slept()), (2, vec![60_000, 2000]));
 }
 
 #[test]

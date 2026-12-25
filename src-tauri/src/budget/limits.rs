@@ -47,6 +47,11 @@ impl Share {
     fn may_borrow(self) -> bool {
         matches!(self, Self::Pulse | Self::Detail)
     }
+
+    /// In a budget without shares
+    fn is_ordinary(self) -> bool {
+        !matches!(self, Self::Backfill | Self::Look)
+    }
 }
 
 /// Whose requests are counted together, named with our own ids and never with the provider's
@@ -96,7 +101,7 @@ pub enum Pace {
     Hourly,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Sent {
     at_ms: i64,
     /// The share it was taken from: `Backfill` for a borrowed one
@@ -135,7 +140,24 @@ struct Bucket {
     line: Vec<Waiting>,
     rest_until_ms: Option<i64>,
     slowdown: Option<Slowdown>,
-    hourly: bool,
+    quota: Quota,
+}
+
+/// What the logs last said about the scan quota
+#[derive(Debug, Clone, Copy, Default)]
+struct Quota {
+    is_used_up: bool,
+    /// When the request that said so went out. `None`: nobody has said anything in this run.
+    sent_ms: Option<i64>,
+}
+
+impl Quota {
+    /// Only a 402 and a success say anything about the quota. The request sent last counts, not the answer that came last.
+    fn after(self, status: u16, sent_ms: i64) -> Self {
+        let is_used_up = status == 402;
+        let is_newer = self.sent_ms.is_none_or(|last_ms| if is_used_up { sent_ms >= last_ms } else { sent_ms > last_ms });
+        if is_newer && (is_used_up || (200..300).contains(&status)) { Self { is_used_up, sent_ms: Some(sent_ms) } } else { self }
+    }
 }
 
 impl Bucket {
@@ -173,6 +195,21 @@ impl Bucket {
         }
     }
 
+    /// When a request can go, not before `at_ms`, if nobody else stands in line. It is counted here as if it had gone.
+    fn goes_at(&mut self, rule: &Rule, share: Share, mut at_ms: i64) -> i64 {
+        while at_ms < i64::MAX {
+            self.tidy(at_ms);
+            match self.choose(rule, u64::MAX, share, at_ms) {
+                Ok(share) => {
+                    self.sent.push(Sent { at_ms, share });
+                    break;
+                }
+                Err(until_ms) => at_ms = until_ms.max(at_ms.saturating_add(1)),
+            }
+        }
+        at_ms
+    }
+
     fn choose_shared(&self, shares: &BTreeMap<Share, usize>, number: u64, share: Share, next: i64) -> Result<Share, i64> {
         let full = |share: Share| self.full_until(|other| other == share, shares.get(&share).copied().unwrap_or(0));
         if self.waits_before(number, |other| other == share) {
@@ -202,15 +239,14 @@ impl Bucket {
         if let Some(until) = self.full_until(|other| other != Share::Look, rule.cap - rule.kept) {
             return Err(until);
         }
-        let ordinary = |other: Share| !matches!(other, Share::Backfill | Share::Look);
-        if ordinary(share) {
-            return if self.waits_before(number, ordinary) { Err(next) } else { Ok(share) };
+        if share.is_ordinary() {
+            return if self.waits_before(number, Share::is_ordinary) { Err(next) } else { Ok(share) };
         }
         // Half stays free for ordinary requests that come a moment later.
         if let Some(until) = self.full_until(|other| other == share, (rule.cap / 2).max(1)) {
             return Err(until);
         }
-        let in_front = self.waits(ordinary) || self.waits_before(number, |other| other == share);
+        let in_front = self.waits(Share::is_ordinary) || self.waits_before(number, |other| other == share);
         if in_front { Err(next) } else { Ok(share) }
     }
 }
@@ -275,13 +311,25 @@ impl Limits {
         }
     }
 
+    /// The earliest moment, not before `from_ms`, at which a request can go if those in front of it go as soon as they can.
+    /// Others who join later can still make it later.
+    pub fn soonest(&self, place: &Place, share: Share, now_ms: i64, from_ms: i64) -> i64 {
+        let (Some(rule), Some(bucket)) = (self.table.rule(&place.budget), self.buckets.get(place)) else { return from_ms };
+        // Tried on a copy without a line, where the next moment to look is always known.
+        let mut trial = Bucket { sent: bucket.sent.clone(), rest_until_ms: bucket.rest_until_ms, ..Bucket::default() };
+        let goes_before = |other: Share| if rule.shares.is_none() && share.is_ordinary() { other.is_ordinary() } else { other == share };
+        let in_front = bucket.line.iter().map(|waiting| waiting.share).filter(|other| share != Share::Look && goes_before(*other));
+        let free_ms = in_front.fold(now_ms, |at_ms, other| trial.goes_at(rule, other, at_ms));
+        trial.goes_at(rule, share, free_ms.max(from_ms))
+    }
+
     /// Takes in the status of an answer to a request that went out at `sent_ms`. The wall clock in `now` is only compared with
     /// the times the provider gives, so it is best the provider's own.
     pub fn answered(&mut self, place: &Place, status: u16, sent_ms: i64, retry_after: Option<&str>, reset: Option<&str>, now: Moment) {
         let Some(rule) = self.table.rule(&place.budget) else { return };
         let bucket = self.buckets.entry(place.clone()).or_default();
         if place.budget == LOGS {
-            bucket.hourly = status == 402;
+            bucket.quota = bucket.quota.after(status, sent_ms);
         }
         if status != 429 {
             return;
@@ -298,7 +346,7 @@ impl Limits {
 
     pub fn pace(&self, place: &Place, now_ms: i64) -> Pace {
         match self.buckets.get(place) {
-            Some(bucket) if bucket.hourly => Pace::Hourly,
+            Some(bucket) if bucket.quota.is_used_up => Pace::Hourly,
             Some(Bucket { slowdown: Some(slow), .. }) => Pace::Times(1 << slow.steps_at(now_ms)),
             _ => Pace::Times(1),
         }
@@ -327,7 +375,7 @@ fn save_bucket(place: &Place, bucket: &Bucket, now: Moment) -> BucketSnapshot {
         sent: sent.map(|sent| SavedRequest { at_ms: wall(sent.at_ms), share: sent.share }).collect(),
         rest_until_ms: bucket.rest_until_ms.filter(|until| *until > now.mono_ms).map(wall),
         slowdown: slowdown.map(|slow| SavedSlowdown { steps: slow.steps, last_refusal_ms: wall(slow.last_refusal_ms) }),
-        hourly: bucket.hourly,
+        hourly: bucket.quota.is_used_up,
     }
 }
 
@@ -338,7 +386,8 @@ fn restore_bucket(saved: &BucketSnapshot, now: Moment) -> Bucket {
     sent.sort_by_key(|sent| sent.at_ms);
     let rest_until_ms = saved.rest_until_ms.map(|until| now.mono_ms.saturating_add(rest::longest(until.saturating_sub(now.wall_ms))));
     let slowdown = saved.slowdown.as_ref().map(|slow| Slowdown { steps: slow.steps.min(MOST_STEPS), last_refusal_ms: mono(slow.last_refusal_ms) });
-    let mut bucket = Bucket { sent, line: Vec::new(), rest_until_ms, slowdown, hourly: saved.hourly };
+    let quota = Quota { is_used_up: saved.hourly, sent_ms: None };
+    let mut bucket = Bucket { sent, line: Vec::new(), rest_until_ms, slowdown, quota };
     bucket.tidy(now.mono_ms);
     bucket
 }

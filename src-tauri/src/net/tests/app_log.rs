@@ -62,6 +62,20 @@ fn the_last_reason_is_logged_too() {
 }
 
 #[test]
+fn the_log_says_when_nobody_knows_whose_fault_it_is() {
+    let mute = mute();
+    let mut setup = Setup::at(&mute.url, &mute.url, &mute.url);
+    setup.next_run_ms = Some(0);
+    let pages = Place { budget: crate::budget::STATUS_PAGES.to_owned(), owner: Owner::App };
+    setup.gate.try_pass(&pages, Share::Detail).unwrap();
+    let lines = logged(|| {
+        setup.fail(&collector("supabase.project"));
+    });
+    let tried = "supabase.project: no answer (broken), ProviderError, 0 ms";
+    assert_eq!(lines, [tried, "supabase.project: ProviderError after 1 tries, and nobody knows whether the internet works"]);
+}
+
+#[test]
 fn the_log_says_why_there_was_no_connection() {
     // Nobody listens, and the pages answer. Windows takes two seconds to say so.
     let page = Server::answering(200, "");

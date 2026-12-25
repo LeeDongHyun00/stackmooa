@@ -57,9 +57,20 @@ pub enum Failure {
     Failed(Failed),
 }
 
+/// Whether the internet worked when the last try failed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Online {
+    /// The last try had an answer, or somebody else answered after it.
+    Yes,
+    No,
+    /// Nobody could be asked. `ProviderError` and `Timeout` then only say what it looked like: the fault can lie anywhere.
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
     pub reason: StatusReason,
+    pub online: Online,
     /// The status of the last try, if an answer came
     pub status: Option<u16>,
     /// The names a 403 gives, as the provider writes them
@@ -76,6 +87,14 @@ struct Miss {
     /// How long the provider wants to be left alone before the next try
     wait_ms: i64,
     cause: Option<Cause>,
+}
+
+enum Next {
+    Go(Pass),
+    /// There is no other try. `after_wait`: that only turned out after waiting for it.
+    Stop {
+        after_wait: bool,
+    },
 }
 
 pub struct Runner {
@@ -99,23 +118,32 @@ impl Runner {
         let mut pass = self.gate.pass(place, call.share, None).await.map_err(Refusal::from)?;
         let mut tries = 1;
         loop {
-            let answers = self.internet.answers();
             let miss = match self.ask(call, place, &address, bearer, pass).await {
                 Ok(answer) => return Ok(answer),
                 Err(miss) => miss,
             };
-            let Some(next) = self.next_try(call, place, &miss, tries).await else {
-                let reason = miss.reason;
-                // An answer to an earlier try can be old by now. One to this try is among the new ones.
-                let works = self.internet.works(answers).await != Some(false);
-                let failed = settle(miss, works, tries);
-                if tries > 1 || failed.reason != reason {
-                    log::warn!("{}: {:?} after {tries} tries", call.collector.id, failed.reason);
+            let answers = self.internet.answers();
+            match self.next_try(call, place, &miss, tries).await {
+                Next::Go(next) => pass = next,
+                Next::Stop { after_wait } => {
+                    let online = self.online(&miss, answers, after_wait).await;
+                    return Err(Failure::Failed(settle(&call.collector.id, miss, online, tries)));
                 }
-                return Err(Failure::Failed(failed));
-            };
-            pass = next;
+            }
             tries += 1;
+        }
+    }
+
+    /// `answers`: how many there were, from any host, when the last try was over
+    async fn online(&self, miss: &Miss, answers: u64, after_wait: bool) -> Online {
+        if miss.status.is_some() {
+            return Online::Yes;
+        }
+        match self.internet.works(answers).await {
+            Some(false) => Online::No,
+            // Whoever answered after a wait may have done so only once the line was back.
+            Some(true) if !after_wait => Online::Yes,
+            _ => Online::Unknown,
         }
     }
 
@@ -142,25 +170,32 @@ impl Runner {
         result
     }
 
-    /// Waits for the next try. `None`: there is none, or it can't go before the next regular run.
-    async fn next_try(&self, call: &Call<'_>, place: &Place, miss: &Miss, tries: usize) -> Option<Pass> {
-        if !miss.may_pass || miss.wait_ms > LONGEST_WAIT_MS {
-            return None;
-        }
-        let delay_ms = spread(*self.repeats.get(tries.checked_sub(1)?)?, (self.chance)()).max(miss.wait_ms);
+    /// Waits for the next try. If it can be seen now that it won't go before the next regular run, nobody waits for it.
+    async fn next_try(&self, call: &Call<'_>, place: &Place, miss: &Miss, tries: usize) -> Next {
+        const NONE: Next = Next::Stop { after_wait: false };
+        let Some(usual_ms) = self.repeats.get(tries - 1).filter(|_| miss.may_pass && miss.wait_ms <= LONGEST_WAIT_MS) else {
+            return NONE;
+        };
+        let delay_ms = spread(*usual_ms, (self.chance)()).max(miss.wait_ms);
         let clock = self.gate.clock();
-        let at_ms = clock.now().mono_ms.saturating_add(delay_ms);
+        let at_ms = self.gate.soonest(place, call.share, clock.now().mono_ms.saturating_add(delay_ms));
         if call.next_run_ms.is_some_and(|due_ms| at_ms >= due_ms) {
-            return None;
+            return NONE;
         }
         clock.sleep(delay_ms).await;
-        self.gate.pass(place, call.share, call.next_run_ms).await.ok()
+        // Others may have taken the place meanwhile.
+        self.gate.pass(place, call.share, call.next_run_ms).await.map_or(Next::Stop { after_wait: true }, Next::Go)
     }
 }
 
-fn settle(miss: Miss, internet_works: bool, tries: usize) -> Failed {
-    let reason = if internet_works { miss.reason } else { StatusReason::NetworkDown };
-    Failed { reason, status: miss.status, missing_permissions: miss.missing_permissions, tries }
+/// The last word on a run, and its line in the app log if that says more than the one of the last try
+fn settle(collector: &str, miss: Miss, online: Online, tries: usize) -> Failed {
+    let reason = if online == Online::No { StatusReason::NetworkDown } else { miss.reason };
+    if tries > 1 || online != Online::Yes {
+        let doubt = if online == Online::Unknown { ", and nobody knows whether the internet works" } else { "" };
+        log::warn!("{collector}: {reason:?} after {tries} tries{doubt}");
+    }
+    Failed { reason, online, status: miss.status, missing_permissions: miss.missing_permissions, tries }
 }
 
 #[allow(clippy::cast_possible_truncation)]

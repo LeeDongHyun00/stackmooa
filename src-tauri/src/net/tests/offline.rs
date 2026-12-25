@@ -22,13 +22,13 @@ fn fail_page(setup: &Setup, id: &str) -> Failed {
 #[test]
 fn says_whose_fault_it_is_when_nobody_answers() {
     let page = Server::answering(500, "");
-    for (provider, supabase, vercel, reason) in [
-        (mute().url, page.url.clone(), mute().url, StatusReason::ProviderError),
-        (mute().url, mute().url, page.url.clone(), StatusReason::ProviderError),
-        (nobody(), mute().url, mute().url, StatusReason::NetworkDown),
+    for (provider, supabase, vercel, reason, online) in [
+        (mute().url, page.url.clone(), mute().url, StatusReason::ProviderError, Online::Yes),
+        (mute().url, mute().url, page.url.clone(), StatusReason::ProviderError, Online::Yes),
+        (nobody(), mute().url, mute().url, StatusReason::NetworkDown, Online::No),
     ] {
         let failed = Setup::at(&provider, &supabase, &vercel).fail(&collector("supabase.projects"));
-        assert_eq!((failed.reason, failed.status, failed.tries), (reason, None, 3));
+        assert_eq!((failed.reason, failed.online, failed.status, failed.tries), (reason, online, None, 3));
     }
     for seen in page.seen() {
         assert_eq!((seen.method.as_str(), authorization(&seen)), ("GET", None));
@@ -49,7 +49,7 @@ fn a_timeout_stays_a_timeout_when_the_internet_works() {
 
 #[test]
 fn an_answer_to_the_last_try_proves_that_the_internet_works() {
-    // The number of the only answer, and how often the page is asked. An earlier one may be a minute old.
+    // The number of the only answer, and how often the page is asked. An earlier one may be old.
     for (answered, asked) in [(2, 0), (0, 1)] {
         let server = Server::start(move |number, _| if number == answered { reply(500, &[], b"") } else { Reply::Raw(Vec::new()) });
         let page = Server::answering(200, "");
@@ -60,17 +60,81 @@ fn an_answer_to_the_last_try_proves_that_the_internet_works() {
 }
 
 #[test]
-fn asks_the_status_pages_once_a_minute_at_most() {
+fn asks_the_status_pages_twice_a_minute_at_most_and_says_when_nobody_knows() {
     let page = Server::answering(200, "");
     let mut setup = Setup::at(&mute().url, &page.url, &page.url);
     setup.next_run_ms = Some(0);
     let projects = collector("supabase.projects");
     let ask = |advance_ms| {
         setup.clock.advance(advance_ms);
-        assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
-        page.count()
+        let failed = setup.fail(&projects);
+        assert_eq!(failed.reason, StatusReason::ProviderError);
+        (page.count(), failed.online)
     };
-    assert_eq!([ask(0), ask(0), ask(59_999), ask(1)], [1, 1, 1, 2]);
+    // An answer from before says nothing about this failure, however young it is.
+    assert_eq!([ask(0), ask(0), ask(59_999), ask(1)], [(1, Online::Yes), (2, Online::Yes), (2, Online::Unknown), (3, Online::Yes)]);
+}
+
+#[test]
+fn a_line_that_drops_after_a_page_answered_is_not_the_providers_fault() {
+    // A page answers its collector once. Then everything is gone, for good.
+    for page in ["status.supabase", "status.vercel"] {
+        let (provider, once) = (mute(), Server::start(|number, _| if number == 0 { reply(200, &[], b"{}") } else { Reply::Raw(Vec::new()) }));
+        let setup =
+            if page == "status.supabase" { Setup::at(&provider.url, &once.url, &provider.url) } else { Setup::at(&provider.url, &provider.url, &once.url) };
+        let collector_of_page = collector(page);
+        block_on(setup.net.status_pages.get(&setup.call(&collector_of_page))).unwrap();
+        setup.clock.advance(5000);
+        let runs = ["supabase.projects", "vercel.projects", "supabase.projects", "supabase.projects", "supabase.projects", "supabase.projects"];
+        let ended = runs.map(|id| {
+            let failed = setup.fail(&collector(id));
+            assert_ne!(failed.online, Online::Yes, "{page}: {id} at {} ms", setup.clock.now().mono_ms);
+            (setup.clock.now().mono_ms, failed.reason)
+        });
+        // Once a minute has passed, the pages can be asked again, and it is clear.
+        assert_eq!(ended.last(), Some(&(65_000, StatusReason::NetworkDown)), "{page}");
+    }
+}
+
+#[test]
+fn an_answer_says_at_once_that_the_internet_works() {
+    // A page that is being asked by somebody else would have to be waited for.
+    let slow = Server::start(|_, _| {
+        std::thread::sleep(Duration::from_secs(3));
+        Reply::Raw(Vec::new())
+    });
+    for status in [401, 503] {
+        let provider = Server::answering(status, "");
+        let mut setup = Setup::at(&provider.url, &slow.url, &slow.url);
+        setup.next_run_ms = Some(0);
+        let setup = &setup;
+        let asked = slow.count();
+        std::thread::scope(|threads| {
+            threads.spawn(move || fail_page(setup, "status.supabase"));
+            while slow.count() == asked {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let started = Instant::now();
+            assert_eq!(setup.fail(&collector("supabase.projects")).online, Online::Yes);
+            assert!(started.elapsed() < Duration::from_secs(1), "{status}: {:?}", started.elapsed());
+        });
+    }
+}
+
+#[test]
+fn what_comes_back_during_a_useless_wait_proves_nothing_about_the_try_before() {
+    // Others take the free places while the second try waits. By the time it gives up, the line is back.
+    let provider = mute();
+    let page = Server::answering(200, "");
+    let setup = Setup::at(&provider.url, &page.url, &page.url);
+    let metrics = collector("supabase.metrics");
+    let place = Place { budget: metrics.budget.clone(), owner: Owner::Project { connection: "c1".to_owned(), project: "p1".to_owned() } };
+    setup.clock.when_slept({
+        let gate = Arc::clone(&setup.gate);
+        move || drop(gate.try_pass(&place, Share::Detail))
+    });
+    let failed = failed(setup.send(&Call { next_run_ms: Some(30_000), ..setup.call(&metrics) }, Token::Supabase(&setup.token)));
+    assert_eq!((failed.reason, failed.online, failed.tries), (StatusReason::ProviderError, Online::Unknown, 1));
 }
 
 #[test]
@@ -80,7 +144,8 @@ fn claims_nothing_when_the_status_pages_cannot_be_asked() {
     let projects = collector("supabase.projects");
     // Somebody asked and doesn't say what came of it. One place is left, so only one page can be asked.
     setup.gate.try_pass(&pages(), Share::Detail).unwrap();
-    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
+    let unsure = setup.fail(&projects);
+    assert_eq!((unsure.reason, unsure.online), (StatusReason::ProviderError, Online::Unknown));
     // Not knowing isn't remembered.
     setup.clock.advance(60_000);
     assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
@@ -208,20 +273,22 @@ fn an_older_silence_counts_only_while_the_page_cannot_be_asked_again() {
 }
 
 #[test]
-fn an_answer_from_another_provider_during_the_last_try_is_proof_enough() {
-    let setup = Arc::new(std::sync::OnceLock::<Setup>::new());
-    // Supabase hangs up, but not before Vercel has answered somebody else.
-    let other = Arc::clone(&setup);
-    let supabase = Server::start(move |_, _| {
-        other.get().unwrap().ask(&collector("vercel.projects")).unwrap();
-        Reply::Raw(Vec::new())
-    });
-    let (vercel, mute) = (Server::answering(200, ""), mute());
-    let mut made = Setup::with([&supabase.url, &vercel.url, &mute.url, &mute.url]);
-    made.next_run_ms = Some(0);
-    let made = setup.get_or_init(|| made);
-    assert_eq!(made.fail(&collector("supabase.projects")).reason, StatusReason::ProviderError);
-    assert_eq!((vercel.count(), mute.count()), (1, 0), "nobody has to ask the pages");
+fn an_answer_during_the_last_try_proves_nothing_about_its_end() {
+    // Supabase hangs up, but not before Vercel has answered somebody else. The line may have gone in between.
+    for (page, reason, online) in [(Server::answering(200, ""), StatusReason::ProviderError, Online::Yes), (mute(), StatusReason::NetworkDown, Online::No)] {
+        let setup = Arc::new(std::sync::OnceLock::<Setup>::new());
+        let other = Arc::clone(&setup);
+        let supabase = Server::start(move |_, _| {
+            other.get().unwrap().ask(&collector("vercel.projects")).unwrap();
+            Reply::Raw(Vec::new())
+        });
+        let vercel = Server::answering(200, "");
+        let mut made = Setup::with([&supabase.url, &vercel.url, &page.url, &page.url]);
+        made.next_run_ms = Some(0);
+        let failed = setup.get_or_init(|| made).fail(&collector("supabase.projects"));
+        assert_eq!((failed.reason, failed.online, vercel.count()), (reason, online, 1));
+        assert!(page.count() > 0, "somebody has to ask the pages");
+    }
 }
 
 #[test]
@@ -234,17 +301,8 @@ fn what_was_known_before_a_sleep_does_not_count_after_it() {
         assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
         setup.clock.move_wall(hours * HOUR_MS);
         // The budget still counts the looks from before, so nobody knows.
-        assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError, "{hours}");
-
-        let (page, mute) = (Server::answering(200, ""), mute());
-        let mut setup = Setup::at(&mute.url, &page.url, &mute.url);
-        setup.next_run_ms = Some(0);
-        setup.fail(&projects);
-        setup.fail(&projects);
-        assert_eq!(page.count(), 1);
-        setup.clock.move_wall(hours * HOUR_MS);
-        setup.fail(&projects);
-        assert_eq!(page.count(), 2, "{hours}: asked again");
+        let failed = setup.fail(&projects);
+        assert_eq!((failed.reason, failed.online), (StatusReason::ProviderError, Online::Unknown), "{hours}");
     }
 }
 
@@ -257,7 +315,8 @@ fn an_answer_from_anywhere_ends_the_silence() {
     assert_eq!(setup.fail(&projects).reason, StatusReason::NetworkDown);
     assert_eq!(setup.fail(&projects).reason, StatusReason::MissingPermission);
     // The budget of the pages is used up, so nobody knows whether it is gone again.
-    assert_eq!(setup.fail(&projects).reason, StatusReason::ProviderError);
+    let failed = setup.fail(&projects);
+    assert_eq!((failed.reason, failed.online), (StatusReason::ProviderError, Online::Unknown));
 }
 
 #[test]

@@ -31,7 +31,6 @@ pub struct Internet {
 
 #[derive(Default)]
 struct Known {
-    page_answered: Option<Moment>,
     /// The Supabase and the Vercel page, since any host last answered
     silent: [Option<Moment>; 2],
     /// How many answers came, from any host
@@ -77,10 +76,6 @@ impl Internet {
         if answered {
             known.answers += 1;
             known.silent = [None; 2];
-            // Only a page counts for a while. A provider answers so often that a lost connection would show late.
-            if page.is_some() {
-                known.page_answered = Some(now);
-            }
         } else if let Some(page) = page {
             known.silent[page] = Some(now);
         }
@@ -90,7 +85,8 @@ impl Internet {
         self.known().answers
     }
 
-    /// `answers`: how many there were when the last try went out. One more since then, from whatever host, is proof enough.
+    /// `answers`: how many there were when the last try was over. One more since then, from whatever host, is proof enough. One
+    /// from before proves nothing, however young it is: the connection may have gone in between.
     /// `None`: nobody knows, because the budget didn't allow asking both pages.
     pub async fn works(&self, answers: u64) -> Option<bool> {
         // Whoever comes while somebody asks waits for the same result.
@@ -125,11 +121,7 @@ impl Internet {
         if self.answers() != answers {
             return Some(true);
         }
-        if self.both_silent(COUNTS_FOR_MS) {
-            return Some(false);
-        }
-        let page_answered = self.known().page_answered;
-        self.is_younger(page_answered, COUNTS_FOR_MS).then_some(true)
+        self.both_silent(COUNTS_FOR_MS).then_some(false)
     }
 
     fn both_silent(&self, most_ms: i64) -> bool {

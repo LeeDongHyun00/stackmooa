@@ -29,7 +29,7 @@ use run::{REPEATS, Runner};
 
 pub use address::{Refusal, Span, Values};
 pub use provider::{Caller, ProviderClient, Token};
-pub use run::{Answer, Call, Chance, Failed, Failure};
+pub use run::{Answer, Call, Chance, Failed, Failure, Online};
 pub use status_pages::StatusPages;
 
 #[derive(Debug, thiserror::Error)]
