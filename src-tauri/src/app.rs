@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 
+use crate::demo::Demo;
 use crate::home::Feed;
 use crate::state::{AppState, system_locale};
 use crate::updates::Updates;
@@ -35,13 +36,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 창의 이벤트를 잇는 줄만은 가짜 런타임이 이벤트를 보내지 않아 시험이 보지 못한다.
+/// 앱과 시험이 함께 쓰는 것: 들고 있는 상태, 플러그인, 창이 부르는 명령, 창의 이벤트. 가짜 런타임은 창의 이벤트를 보내지 않으므로, 그것을 잇는 줄은 글자로만 확인한다.
 fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         // 플러그인이 준비되는 동안에도 두 번째로 켠 앱의 신호가 올 수 있다.
         .manage(Visits::default())
         .manage(Updates::default())
         .manage(Feed::default())
+        .manage(Demo::default())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -130,23 +132,41 @@ mod tests {
     //! Real calls through Tauri: the same state, handler and permissions as in the app. Only the runtime is a stand-in.
 
     use std::sync::mpsc::{Receiver, channel};
-    use std::thread::{ThreadId, current};
+    use std::thread::{ThreadId, current, sleep};
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
     use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder};
     use tauri::webview::InvokeRequest;
-    use tauri::{App, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+    use tauri::{App, Listener, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+    use tauri::Manager;
 
     use super::{context, set_up};
-    use crate::window;
+    use crate::demo::tests::{first_screen, scenes};
+    use crate::shape::{Remembered, Screen};
+    use crate::state::AppState;
+    use crate::window::{self, Visits};
 
     type Answer = Result<Value, Value>;
 
     fn opened() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
-        let app = set_up(mock_builder()).build(context()).unwrap();
-        let window = WebviewWindowBuilder::new(&app, window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        let (app, window, _) = opened_with_pictures();
         (app, window)
+    }
+
+    /// Also hands over what arrives at the channel of the window, by its number.
+    fn opened_with_pictures() -> (App<MockRuntime>, WebviewWindow<MockRuntime>, Receiver<(u32, Value)>) {
+        let (sender, pictures) = channel();
+        let catch = move |_: &tauri::Webview<MockRuntime>, channel: CallbackFn, _: usize, body: &InvokeResponseBody| {
+            let InvokeResponseBody::Json(json) = body else { panic!("not JSON") };
+            drop(sender.send((channel.0, serde_json::from_str(json).unwrap())));
+            true
+        };
+        let app = set_up(mock_builder().channel_interceptor(catch)).build(context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        (app, window, pictures)
     }
 
     /// The answer, and the thread that gave it
@@ -191,11 +211,21 @@ mod tests {
 
     #[test]
     fn the_window_opens_the_demo_listens_to_it_and_ends_it() {
-        let (_app, window) = opened();
+        let (_app, window, pictures) = opened_with_pictures();
         assert_eq!(code(&subscribe(&window)), "not_found", "nothing is shown before the start");
         let state = start(&window).unwrap();
         assert_eq!((&state["id"], &state["atMs"]), (&json!("normal"), &json!(0)));
         assert_eq!(subscribe(&window), Ok(Value::Null));
+        assert_eq!(
+            pictures.try_recv().unwrap(),
+            (7, json!({ "picture": state["picture"], "snapshot": first_screen() })),
+            "the first picture arrives at the channel of the window"
+        );
+        let (sender, states) = std::sync::mpsc::channel();
+        window.listen("demo-state", move |event| drop(sender.send(serde_json::from_str::<Value>(event.payload()).unwrap())));
+        assert_eq!(subscribe(&window), Ok(Value::Null), "a window that missed a picture asks again");
+        assert_eq!(states.try_recv().unwrap()["picture"], state["picture"], "the state may have got lost instead");
+        assert_eq!(pictures.try_recv().unwrap().1["snapshot"], json!(first_screen()));
         assert_eq!(call(&window, "demo_stop", json!({})), Ok(Value::Null));
         assert_eq!(code(&subscribe(&window)), "not_found", "nothing is left after the end");
         assert!(call(&window, "demo_list", json!({})).unwrap().as_array().is_some_and(|list| !list.is_empty()));
@@ -208,35 +238,138 @@ mod tests {
         for (command, args) in [
             ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
             ("home_subscribe", json!({ "serviceId": "demo", "updates": "__CHANNEL__:7" })),
+            ("demo_control", json!({ "action": "pause" })),
             ("demo_stop", json!({})),
         ] {
             let (answer, thread) = send(&window, command, args).recv().unwrap();
             assert!(answer.is_ok(), "{command}: {answer:?}");
             assert_eq!(thread, current().id(), "{command} ran somewhere else and has no fixed order");
         }
+        // Nothing plays any more, so these refuse. Where they ran is what counts.
+        let press = json!({ "serviceId": "demo", "findingId": "a", "openedAt": "2026-01-01T00:00:00Z", "folded": true, "subjectKeys": ["a"], "answer": null });
+        for command in ["finding_fold", "intent_answer"] {
+            let (answer, thread) = send(&window, command, press.clone()).recv().unwrap();
+            assert_eq!((code(&answer), thread), ("not_found", current().id()), "{command}");
+        }
     }
 
     #[test]
-    fn what_is_not_built_yet_says_so_and_does_not_ask_to_try_again() {
-        let (_app, window) = opened();
-        let place = json!({ "serviceId": "demo", "findingId": "a", "openedAt": "2026-01-01T00:00:00Z" });
-        let with = |more: Value| {
-            let fields = place.as_object().unwrap().clone().into_iter().chain(more.as_object().unwrap().clone());
-            Value::Object(fields.collect())
-        };
-        for (command, args) in [
-            ("demo_start", json!({ "scenarioId": "normal", "recording": true })),
-            ("demo_control", json!({ "action": "play" })),
-            ("target_detail", json!({ "serviceId": "demo", "target": "vercel" })),
-            ("finding_fold", with(json!({ "folded": true }))),
-            ("intent_answer", with(json!({ "subjectKeys": ["a"], "answer": null }))),
-            ("ai_preview", with(json!({ "question": null, "logSampleIds": [] }))),
-            ("link_open", json!({ "url": "https://supabase.com/docs" })),
-        ] {
-            let answer = call(&window, command, args);
-            assert_eq!((code(&answer), &answer.as_ref().unwrap_err()["retryable"]), ("internal", &json!(false)), "{command}: {answer:?}");
+    fn what_the_window_presses_reaches_the_scene_that_plays() {
+        let (app, window) = opened();
+        app.manage(AppState::new(":memory:".into()));
+        let step = scenes().into_iter().find(|scene| scene.id == "pause-risk").unwrap().steps.swap_remove(0).expected;
+        let (finding, place) = (&step.findings[0], &step.details[0].target);
+        let which = json!({ "serviceId": "demo", "findingId": finding.id, "openedAt": finding.started_at });
+        let with = |more: Value| Value::Object(which.as_object().unwrap().clone().into_iter().chain(more.as_object().unwrap().clone()).collect());
+        call(&window, "demo_start", json!({ "scenarioId": "pause-risk", "recording": false })).unwrap();
+
+        assert_eq!(call(&window, "demo_control", json!({ "action": "pause" })).unwrap()["playing"], false);
+        assert_eq!(call(&window, "target_detail", json!({ "serviceId": "demo", "target": place })).unwrap()["target"], json!(place));
+        let folded = |folded: bool| call(&window, "finding_fold", with(json!({ "folded": folded }))).unwrap()["foldedAt"].is_string();
+        assert!(folded(true) && !folded(false));
+        let no_question = call(&window, "intent_answer", with(json!({ "subjectKeys": ["a"], "answer": null })));
+        assert_eq!(code(&no_question), "invalid_input");
+        let preview = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap();
+        assert!(preview["text"].as_str().is_some_and(|text| !text.is_empty()));
+        let asked = |question: String| call(&window, "ai_preview", with(json!({ "question": question, "logSampleIds": [] })));
+        assert!(asked("왜".repeat(4000)).is_ok(), "the limit counts characters, not bytes");
+        assert_eq!(code(&asked("왜".repeat(4001))), "invalid_input");
+        let with_logs = call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [1] })));
+        assert_eq!(code(&with_logs), "not_found", "the demo has no logs");
+        let [in_korean, in_english] = ["ko", "en"].map(|locale| {
+            call(&window, "settings_set", json!({ "change": { "locale": locale } })).unwrap();
+            call(&window, "ai_preview", with(json!({ "question": null, "logSampleIds": [] }))).unwrap()["text"].clone()
+        });
+        assert_ne!(in_korean, in_english, "it is written in the language of the window");
+        assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+    }
+
+    fn on_a_screen(width: u32, height: u32) -> Remembered {
+        let screen = Screen(PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(width, height) });
+        Remembered { position: PhysicalPosition::new(150, 80), size: PhysicalSize::new(1100, 760), screens: vec![screen], ..Remembered::default() }
+    }
+
+    /// The person puts the window there, and the app hears of it.
+    fn put(window: &WebviewWindow<MockRuntime>, shape: &Remembered) {
+        *window.state::<Visits>().shape.lock().unwrap() = shape.clone();
+        window::on_event(&window.as_ref().window(), &WindowEvent::Resized(shape.size));
+    }
+
+    fn shape(window: &WebviewWindow<MockRuntime>) -> Remembered {
+        window.state::<Visits>().shape.lock().unwrap().clone()
+    }
+
+    /// The window gets its size in steps of a tenth of a second.
+    fn wait_for_size(window: &WebviewWindow<MockRuntime>, size: PhysicalSize<u32>) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while shape(window).size != size && Instant::now() < until {
+            sleep(Duration::from_millis(10));
         }
-        assert_eq!(code(&subscribe(&window)), "not_found", "a refused start shows nothing");
+        assert_eq!(shape(window).size, size);
+    }
+
+    #[test]
+    fn a_recording_gives_the_window_its_size_and_every_way_out_gives_the_old_place_back() {
+        let normal = on_a_screen(1920, 1032);
+        let maximized = Remembered { is_maximized: true, ..normal.clone() };
+        for (command, args) in [
+            ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
+            ("demo_start", json!({ "scenarioId": "recording", "recording": false })),
+            ("demo_stop", json!({})),
+            ("app_start", json!({})),
+        ] {
+            for before in [&normal, &maximized] {
+                let (app, window) = opened();
+                app.manage(AppState::new(":memory:".into()));
+                put(&window, &normal);
+                put(&window, before);
+                let state = call(&window, "demo_start", json!({ "scenarioId": "recording", "recording": true })).unwrap();
+                assert_eq!(state["tooSmallFor"], Value::Null);
+                wait_for_size(&window, PhysicalSize::new(1280, 800));
+                let recording = shape(&window);
+                assert_eq!((recording.position, recording.is_maximized), (PhysicalPosition::new(320, 116), false), "in the middle");
+                window::on_event(&window.as_ref().window(), &WindowEvent::Resized(recording.size));
+
+                call(&window, command, args.clone()).unwrap();
+                assert_eq!(shape(&window).place(), before.place(), "{command} {args}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_changes_only_for_a_recording_that_was_asked_for_and_fits() {
+        for (scene, recording, screen, too_small_for) in [
+            ("recording", false, (1920, 1032), Value::Null),
+            ("normal", true, (1920, 1032), Value::Null),
+            ("recording", true, (1280, 672), json!({ "width": 1280, "height": 800 })),
+        ] {
+            let (_app, window) = opened();
+            let before = on_a_screen(screen.0, screen.1);
+            put(&window, &before);
+            let state = call(&window, "demo_start", json!({ "scenarioId": scene, "recording": recording })).unwrap();
+            assert_eq!(state["tooSmallFor"], too_small_for, "{scene} {recording}");
+            sleep(Duration::from_millis(250));
+            assert_eq!(shape(&window).place(), before.place(), "{scene} {recording}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_loads_again_ends_the_demo_of_the_page_before() {
+        let (app, window) = opened();
+        app.manage(AppState::new(":memory:".into()));
+        start(&window).unwrap();
+        assert_eq!(subscribe(&window), Ok(Value::Null));
+        call(&window, "app_start", json!({})).unwrap();
+        assert_eq!(code(&subscribe(&window)), "not_found");
+        assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found");
+    }
+
+    /// The mock runtime sends no window events, so this only reads that `set_up` hands them on.
+    #[test]
+    fn the_events_of_the_window_reach_their_handler() {
+        let code = include_str!("app.rs").split("#[cfg(test)]\nmod tests").next().unwrap().replace('\r', "");
+        let set_up = code.split_once("fn set_up").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(set_up.contains("\n        .on_window_event(window::on_event)"));
     }
 
     #[test]
@@ -248,6 +381,7 @@ mod tests {
         assert_eq!(subscribe(&window), Ok(Value::Null), "only its end counts");
         window::on_event(&window.as_ref().window(), &WindowEvent::Destroyed);
         assert_eq!(code(&subscribe(&window)), "not_found");
+        assert_eq!(code(&call(&window, "demo_control", json!({ "action": "play" }))), "not_found", "the scene does not play on");
         assert_eq!(start(&window).unwrap()["id"], "normal", "a new window can open it again");
     }
 }

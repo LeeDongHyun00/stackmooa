@@ -4,6 +4,7 @@ import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { CoverageRow, EdgeFlow, Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import type { EngineInput, EngineState } from "./engine.ts";
+import { readsRequests } from "./verdict.ts";
 import { readKnown, readUntil, seconds } from "./world.ts";
 import type { FlowMap } from "./map.ts";
 
@@ -21,10 +22,10 @@ const FINE_SPANS_SEC = [600, 3600, 10800];
 /** Is a place called fine with too few requests to tell? isClosing: only because its problem closes in this very minute. */
 export function fineWithFew(input: EngineInput & { now: number }, states: TargetState[], state: EngineState): { target: string; isClosing: boolean }[] {
   const { world, vocabulary, rules, now } = input;
-  const byRequests = rules.filter((rule) => rule.decides && Object.values(rule.values).some((value) => "metric" in value && value.metric === "http.requests"));
+  const byRequests = rules.filter((rule) => rule.decides && readsRequests(rule));
   return states.flatMap(({ target, verdict }) => {
     const kind = world.topology.nodes.find((node) => node.id === target)?.kind;
-    const mine = byRequests.filter((rule) => (rule.scope.kinds as (string | undefined)[]).includes(kind));
+    const mine = byRequests.filter((rule) => (rule.decides as (string | undefined)[]).includes(kind));
     if (verdict !== "clear" || !mine.length) return [];
     const query = { metric: "http.requests", target };
     const end = readUntil(world, vocabulary, query, now);

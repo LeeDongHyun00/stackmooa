@@ -45,6 +45,7 @@
         {"type":"metric","metric":"service.healthy","target":"auth@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"storage@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"service.healthy","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
+        {"type":"metric","metric":"service.healthy","target":"realtime@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"quality":"measured"},
         {"type":"metric","metric":"disk.used_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19,0.19],"quality":"measured"},
         {"type":"metric","metric":"db.connection_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2],"quality":"measured"},
         {"type":"metric","metric":"host.cpu_ratio","target":"database@r2","start":"2026-12-15T04:05:00Z","stepSec":300,"values":[0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1],"quality":"measured"},
@@ -83,8 +84,8 @@
         {"id":"auth@r2>database@r2","from":"auth@r2","to":"database@r2","evidence":"observed"}
       ],
       "flows": [
-        {"edge":"client>data_api@r2","perMinute":11,"errorRatio":0,"latencyMs":145,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":11,"errorRatio":0,"counts":{"part":0,"of":55},"latencyMs":145,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"counts":{"part":0,"of":15},"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":11,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"}
       ],
@@ -95,9 +96,10 @@
         {"target":"client","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.client"},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":660}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":180}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":3,"fine":["data_api@r2","auth@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[55,55,55,55,55,55,55,55,55,55,55,55],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
       "timeline": [],
       "touched": [],
       "details": [

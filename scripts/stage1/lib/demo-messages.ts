@@ -10,7 +10,7 @@ function shownMessages({ headline, states, findings, timeline }: Shown): Message
   return [
     headline.message, ...(headline.detail ? [headline.detail] : []), ...states.map((state) => state.summary),
     ...findings.flatMap((finding) => [
-      finding.title, finding.impact, ...(finding.recovery ? [finding.recovery] : []), ...(finding.question ? [finding.question.prompt] : []),
+      finding.title, finding.impact, ...(finding.doubt ? [finding.doubt] : []), ...(finding.recovery ? [finding.recovery] : []), ...(finding.question ? [finding.question.prompt] : []),
       ...finding.evidence.flatMap((one) => [one.label, ...(one.compare ? [one.compare.label] : [])]),
     ]),
     ...timeline.map((entry) => entry.message),

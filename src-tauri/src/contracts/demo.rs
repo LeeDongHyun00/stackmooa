@@ -8,7 +8,7 @@ use ts_rs::TS;
 use super::SchemaVersion;
 use super::common::{CheckId, IsoTime, Label, Message, TargetId};
 use super::ingest::{FlowEdge, FlowGroup, FlowNode, IngestItem};
-use super::screen::{CardFact, CardList, CoverageRow, EdgeFlow, Finding, Headline, MonitorStatus, TargetState, TimelineEntry, Trend};
+use super::screen::{CardFact, CardList, CoverageRow, EdgeFlow, Finding, Glance, Headline, MonitorStatus, TargetState, TimelineEntry, Trend};
 
 /// 데모의 서비스. 명령의 serviceId에 이것을 넣는다.
 pub const DEMO_SERVICE_ID: &str = "demo";
@@ -60,6 +60,7 @@ pub struct DemoExpected {
     pub states: Vec<TargetState>,
     pub findings: Vec<Finding>,
     pub timeline: Vec<TimelineEntry>,
+    pub glance: Glance,
     /// 접거나 "의도했어요"라고 답했을 때의 화면. 누를 것이 없으면 빈 목록
     pub touched: Vec<DemoTouched>,
     /// 돌을 눌렀을 때의 카드
@@ -78,6 +79,7 @@ pub struct DemoTouched {
     pub states: Vec<TargetState>,
     pub findings: Vec<Finding>,
     pub timeline: Vec<TimelineEntry>,
+    pub glance: Glance,
 }
 
 /// TargetDetail에서 state와 findings를 뺀 것. 둘은 지금 고른 화면에서 가져온다.

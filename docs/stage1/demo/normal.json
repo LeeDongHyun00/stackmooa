@@ -201,11 +201,11 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":11.6,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":11.6,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
-        {"edge":"functions@r1>data_api@r2","perMinute":9.8,"errorRatio":0,"latencyMs":128,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>data_api@r2","perMinute":8.4,"errorRatio":0,"latencyMs":157,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"latencyMs":174,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"site@r1>functions@r1","perMinute":11.6,"errorRatio":0,"counts":{"part":0,"of":58},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"functions@r1>data_api@r2","perMinute":9.8,"errorRatio":0,"counts":{"part":0,"of":49},"latencyMs":128,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8.4,"errorRatio":0,"counts":{"part":0,"of":42},"latencyMs":157,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"counts":{"part":0,"of":16},"latencyMs":95,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"counts":{"part":0,"of":20},"latencyMs":174,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":18.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
@@ -220,10 +220,11 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":724}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests_failed","params":{"count":{"type":"count","value":1070},"failed":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":185},"failed":{"type":"count","value":10}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":226}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.209}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":226}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.209}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":60,"requests":[19,18,18,19,18,17,17,17,17,17,17,16,17,17,17,18,19,18,18,18,16,17,16,17,16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18],"failures":1,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [],
       "touched": [],
       "details": [
@@ -337,11 +338,11 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":11.4,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":11.4,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
-        {"edge":"functions@r1>data_api@r2","perMinute":9.2,"errorRatio":0,"latencyMs":123,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>data_api@r2","perMinute":7.4,"errorRatio":0,"latencyMs":150,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"latencyMs":100,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"latencyMs":175,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"site@r1>functions@r1","perMinute":11.4,"errorRatio":0,"counts":{"part":0,"of":57},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"functions@r1>data_api@r2","perMinute":9.2,"errorRatio":0,"counts":{"part":0,"of":46},"latencyMs":123,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":7.4,"errorRatio":0,"counts":{"part":0,"of":37},"latencyMs":150,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3,"errorRatio":0,"counts":{"part":0,"of":15},"latencyMs":100,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"counts":{"part":0,"of":20},"latencyMs":175,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":16.6,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
@@ -356,10 +357,11 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":717}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests_failed","params":{"count":{"type":"count","value":1061},"failed":{"type":"count","value":1}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":183},"failed":{"type":"count","value":9}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":227}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.227}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":227}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.227}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:04:00Z","stepSec":60,"requests":[18,17,17,17,17,17,17,16,17,17,17,18,19,18,18,18,16,17,16,17,16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18,15,17,18,15],"failures":1,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [
         {"id":"deployment.live:demo-101@1797314460","kind":"deployment.live","at":"2026-12-15T06:01:00Z","endAt":"2026-12-15T06:01:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],
@@ -474,11 +476,11 @@
       ],
       "flows": [
         {"edge":"client>site@r1","perMinute":12,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
-        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
-        {"edge":"functions@r1>data_api@r2","perMinute":10,"errorRatio":0,"latencyMs":132,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"latencyMs":161,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"latencyMs":96,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
-        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"latencyMs":174,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"site@r1>functions@r1","perMinute":12,"errorRatio":0,"counts":{"part":0,"of":60},"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"measured","timeoutRatio":0},
+        {"edge":"functions@r1>data_api@r2","perMinute":10,"errorRatio":0,"counts":{"part":0,"of":50},"latencyMs":132,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>data_api@r2","perMinute":8,"errorRatio":0,"counts":{"part":0,"of":40},"latencyMs":161,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>auth@r2","perMinute":3.2,"errorRatio":0,"counts":{"part":0,"of":16},"latencyMs":96,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
+        {"edge":"client>storage@r2","perMinute":4,"errorRatio":0,"counts":{"part":0,"of":20},"latencyMs":174,"windowSec":300,"failing":false,"slow":false,"basis":"measured"},
         {"edge":"data_api@r2>database@r2","perMinute":18,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"auth@r2>database@r2","perMinute":3.2,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
@@ -493,10 +495,11 @@
         {"target":"functions@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":714}}},"findingIds":[]},
         {"target":"data_api@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":1077}}},"findingIds":[]},
         {"target":"auth@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.sign_ins_failed","params":{"count":{"type":"count","value":184},"failed":{"type":"count","value":8}}},"findingIds":[]},
-        {"target":"storage@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.few","params":{"count":{"type":"count","value":233}}},"findingIds":[]},
-        {"target":"database@r2","health":"ok","verdict":"not_applicable","reason":"no_rule","confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.223}}},"findingIds":[]}
+        {"target":"storage@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.requests","params":{"count":{"type":"count","value":233}}},"findingIds":[]},
+        {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.223}}},"findingIds":[]}
       ],
       "findings": [],
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:24:00Z","stepSec":60,"requests":[16,19,18,18,19,18,19,19,19,19,18,19,18,19,18,19,18,19,18,18,18,17,18,17,17,17,19,16,17,19,18,19,19,18,17,18,15,17,18,15,17,15,19,18,18,17,19,16,20,21,15,18,19,18,20,16,18,18,20,18],"failures":0,"usualPerMinute":18.7,"isAsUsual":true}},
       "timeline": [
         {"id":"deployment.live:demo-101@1797314460","kind":"deployment.live","at":"2026-12-15T06:01:00Z","endAt":"2026-12-15T06:01:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

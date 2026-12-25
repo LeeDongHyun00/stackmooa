@@ -201,6 +201,9 @@ pub struct Collector {
     pub step_sec: Option<u32>,
     #[schemars(range(min = 1))]
     pub timeout_sec: u32,
+    /// 한 번 읽을 때 많아야 몇 번 묻는가. 첫 번째도 센다. 1분에 물을 수 있는 횟수(budgets.json)보다 크지 않다.
+    #[schemars(range(min = 1))]
+    pub tries: u32,
     /// Rust 파서 이름. 파서가 읽는 필드의 위치는 fields에 둔다.
     pub parser: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

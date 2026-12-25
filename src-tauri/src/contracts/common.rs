@@ -198,6 +198,8 @@ pub enum StatusReason {
     Timeout,
     NetworkDown,
     FormatChanged,
+    /// 공급자에게 닿기 전에 누군가(방화벽, 프록시)가 거절했다. 토큰과 공급자에 대해서는 아무것도 모른다.
+    BlockedOnTheWay,
     AppWasOff,
     PcSleep,
     RetentionExpired,

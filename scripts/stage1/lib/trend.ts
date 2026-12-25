@@ -4,7 +4,7 @@
 import type { MessageParam } from "../../../docs/stage1/contracts/common.ts";
 import type { MetricSeries } from "../../../docs/stage1/contracts/ingest.ts";
 import type { MetricEntry, Unit, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
-import type { Trend } from "../../../docs/stage1/contracts/screen.ts";
+import type { Evidence, Trend } from "../../../docs/stage1/contracts/screen.ts";
 import { lastHour } from "./unread.ts";
 import { readKnown, readMetric, readUntil, readUsual, seconds, STALE_FLOOR_SEC, USUAL_STEP_SEC, whyNoMetric, type World } from "./world.ts";
 
@@ -130,8 +130,9 @@ function perDayOf(cells: Cell[], { name }: MetricEntry, current: number | null, 
 /**
  * 한 번도 받지 못한 지표와 예, 아니요인 지표는 추세가 없다(null).
  * isRead가 거짓이면 이 값을 주는 항목을 지금 읽지 못하는 것이다. 지난 칸은 그리되 지금 값은 모른다고 한다.
+ * told: what an open problem of this place says about the same metric. The opened place says that number and that period, not one of its own.
  */
-export function trendOf(input: TrendInput, name: string, target: string, isRead = true): Trend | null {
+export function trendOf(input: TrendInput, name: string, target: string, isRead = true, told: Evidence | null = null): Trend | null {
   const entry = input.vocabulary.metrics.find((one) => one.name === name);
   if (!entry || entry.unit === "bool") return null;
   const series = seriesOf(input, entry, target);
@@ -140,12 +141,13 @@ export function trendOf(input: TrendInput, name: string, target: string, isRead 
   const step = cells.at(-1)!.step;
   const { start, stepSec, values } = drawn(cells, entry, input.now);
   const now = currentOf(input, entry, target, step);
-  const { value, windowSec } = isRead ? now : { ...now, value: null };
+  const { value, windowSec } = isRead ? { ...now, windowSec: told?.windowSec ?? now.windowSec } : { ...now, value: null };
   const usual = usualOf(input, entry, target, windowSec);
+  const isUsualTold = isRead && told?.compare?.label.key === "evidence.usual";
   const perDay = perDayOf(cells, entry, value, step, input.now);
   const show = (number: number | null) => (number === null ? null : paramOf(entry.unit, rounded(entry.unit, number)));
   return {
-    metric: name, label: { key: `metric.${name}` }, current: show(value), windowSec, usual: show(usual),
+    metric: name, label: { key: `metric.${name}` }, current: isRead && told ? told.value : show(value), windowSec, usual: isUsualTold ? told!.compare!.value : show(usual),
     start: new Date(start * 1000).toISOString().replace(".000Z", "Z"), stepSec, values: values.map((one) => inShownUnit(entry.unit, one)), perDay: show(perDay), quality: series.at(-1)!.quality,
   };
 }

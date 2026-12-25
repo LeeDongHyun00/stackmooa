@@ -10,11 +10,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects" },
       "schedule": { "phase": "first", "visibleSec": null, "hiddenSec": null },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_projects",
       "fields": { "ref": "ref", "name": "name", "region": "region", "status": "status", "organization": "organization_slug" },
       "outputs": { "topology": true, "facts": ["supabase.project_status"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. 연결할 때 프로젝트를 고르는 데 쓴다. topology에는 프로젝트의 이름과 지역만 적는다. 데이터베이스는 프로젝트가 있으면 있다" }
     },
@@ -26,11 +26,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}" },
       "schedule": { "phase": "first", "visibleSec": 60, "hiddenSec": 300 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_project",
       "fields": { "status": "status", "region": "region" },
       "outputs": { "facts": ["supabase.project_status"], "events": ["project.status_changed"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. 멈춘 프로젝트의 값은 아직 보지 못했다" }
     },
@@ -47,11 +47,11 @@
         "query": { "services": "auth,db,db_postgres_user,pooler,realtime,rest,storage" }
       },
       "schedule": { "phase": "first", "visibleSec": 300, "hiddenSec": 300 },
-      "timeoutSec": 15,
+      "timeoutSec": 15, "tries": 3,
       "parser": "supabase_health",
       "fields": { "name": "name", "healthy": "healthy", "status": "status" },
       "outputs": { "metrics": ["service.healthy"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.8초. 이 조회가 auth와 rest 요청 수에 한 건씩 섞이는 것으로 보인다(추정). 부른 횟수를 날마다 세어 두고 usage_daily에서 뺀다. 두 번 이어서 실패해야 알리므로 숨겼을 때도 5분마다 본다" }
     },
@@ -63,11 +63,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/organizations/{organization}" },
       "schedule": { "phase": "second", "visibleSec": 86400, "hiddenSec": 86400 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_organization",
       "fields": { "plan": "plan" },
       "outputs": { "facts": ["supabase.plan"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "documented", "note": "권한이 없는 토큰으로는 403이다. plan 값의 모양은 아직 보지 못했다. 4단계에서 확인한다" }
     },
@@ -79,7 +79,7 @@
       "budget": "supabase.usage",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/analytics/endpoints/usage.api-counts", "query": {"interval": "1hr"} },
       "schedule": { "phase": "first", "visibleSec": 60, "hiddenSec": null },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_usage_counts",
       "fields": {
         "rows": "result",
@@ -90,7 +90,7 @@
         "realtime": "total_realtime_requests"
       },
       "outputs": { "metrics": ["http.requests", "http.own_checks"], "topology": true },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.8초. 분 단위 칸이고 기록이 없는 칸은 행이 빠져 0으로 채운다. 첫 화면을 빨리 그리는 데만 쓰고, logs.edge가 한 번 성공하면 멈춘다. 같은 칸은 나중에 온 로그 값이 이긴다. 앱의 헬스 확인이 만든 요청(로그인 1건, Data API 1건)을 그 분에서 빼고 뺀 수를 http.own_checks로 보낸다. 0보다 작아지지 않는다. 한 시간만 보므로 topology의 complete는 늘 false다" }
     },
@@ -102,7 +102,7 @@
       "budget": "supabase.usage",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/analytics/endpoints/usage.api-counts", "query": {"interval": "7day"} },
       "schedule": { "phase": "second", "visibleSec": 21600, "hiddenSec": 21600 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_usage_counts",
       "fields": {
         "rows": "result",
@@ -114,7 +114,7 @@
       },
       "outputs": { "metrics": ["usage.daily_requests"], "topology": true },
       "backfill": { "spanSec": 604800, "stepSec": 86400 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. 기록이 없는 날은 행이 빠진다. 파서가 그날 앱이 헬스를 조회한 횟수만큼 auth와 rest에서 뺀다(0 아래로는 내리지 않는다). 다른 컴퓨터의 앱이 만든 요청은 빼지 못한다. 시각에 시간대 표시가 없고 UTC로 읽는다. 7일을 빠짐없이 읽었으면 topology의 complete가 true다. 물은 때를 처음 본 때로 적는다. 하루 합계는 그날 언제였는지 말해 주지 않고, 로그가 더 정확한 때를 알려 준다" }
     },
@@ -126,7 +126,7 @@
       "budget": "supabase.metrics",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/analytics/metrics" },
       "schedule": { "phase": "second", "visibleSec": 60, "hiddenSec": 60 },
-      "timeoutSec": 15,
+      "timeoutSec": 15, "tries": 2,
       "parser": "prometheus_text",
       "fields": {
         "cpu": "node_cpu_seconds_total",
@@ -151,7 +151,7 @@
           "db.size_bytes"
         ]
       },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "beta",
       "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.7초, 289종. CPU와 IO는 누적 값이라 두 번째 조회부터 계산된다" }
     },
@@ -163,11 +163,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/config/disk/util" },
       "schedule": { "phase": "second", "visibleSec": 21600, "hiddenSec": 21600 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_disk",
       "fields": { "time": "timestamp", "size": "metrics.fs_size_bytes", "used": "metrics.fs_used_bytes" },
       "outputs": { "metrics": ["disk.used_ratio", "disk.used_bytes"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. 값은 하루에 한 번만 바뀐다(문서)" }
     },
@@ -179,11 +179,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/readonly" },
       "schedule": { "phase": "second", "visibleSec": 600, "hiddenSec": 1800, "soonerWhen": {"metric": "db.errors", "dims": {"sqlstate": "25006"}} },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_readonly",
       "fields": { "enabled": "enabled" },
       "outputs": { "facts": ["db.read_only"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. override_active_until의 1970년은 값이 없다는 뜻이라 버린다" }
     },
@@ -195,7 +195,7 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/advisors/security" },
       "schedule": { "phase": "second", "visibleSec": 21600, "hiddenSec": 21600 },
-      "timeoutSec": 20,
+      "timeoutSec": 20, "tries": 3,
       "parser": "supabase_advisors",
       "fields": {
         "rows": "lints",
@@ -211,7 +211,7 @@
         "docs": "remediation"
       },
       "outputs": { "objects": ["advisor.security", "advisor.health"] },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "experimental",
       "evidence": { "level": "measured", "note": "0단계에서 200, 약 2초. HEALTH 분류는 아직 보지 못했다. Supabase 함수가 새로 배포되면 바로 한 번 더 본다" }
     },
@@ -223,11 +223,11 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/functions" },
       "schedule": { "phase": "first", "visibleSec": 300, "hiddenSec": 900 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_functions",
       "fields": { "id": "id", "slug": "slug", "version": "version", "updatedAt": "updated_at" },
       "outputs": { "facts": ["supabase.has_edge_functions"], "events": ["function.deployed"], "topology": true },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. version이 오르면 새 배포로 본다. 목록을 끝까지 읽었으면 topology의 complete가 true다. 권한이 없으면 Edge Functions가 있는지 알 수 없다(unknown)" }
     },
@@ -244,7 +244,7 @@
         "query": { "interval": "1hr", "function_id": "{functionId}" }
       },
       "schedule": { "phase": "second", "visibleSec": 120, "hiddenSec": 300 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_function_stats",
       "fields": {
         "rows": "result",
@@ -256,7 +256,7 @@
       },
       "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.latency_ms"], "topology": true },
       "backfill": { "spanSec": 86400, "stepSec": 3600, "query": {"interval": "1day"} },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 1day 간격으로 200. 함수마다 한 번씩 부른다. 1hr 간격의 칸 크기는 확인하지 못했다. 함수를 모두 더해 한 곳의 값으로 보내고, 응답 시간은 요청 수로 무게를 둔 평균이다. 칸이 5분보다 길면 연결선도 그 길이를 windowSec에 적는다" }
     },
@@ -268,7 +268,7 @@
       "budget": "supabase.default",
       "request": { "kind": "http", "host": "supabase_api", "path": "/v1/projects/{ref}/database/backups" },
       "schedule": { "phase": "second", "visibleSec": 86400, "hiddenSec": 86400 },
-      "timeoutSec": 10,
+      "timeoutSec": 10, "tries": 3,
       "parser": "supabase_backups",
       "fields": {
         "rows": "backups",
@@ -279,7 +279,7 @@
       },
       "outputs": { "metrics": ["backup.age_hours"], "facts": ["backup.mode", "backup.last_status"] },
       "backfill": { "spanSec": 604800, "stepSec": 86400 },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "measured", "note": "0단계에서 200. Free에서는 빈 목록이 온다. walg_enabled는 백업이 없어도 참일 수 있어 읽지 않는다. 유료 플랜의 목록 모양은 아직 보지 못했다" }
     }

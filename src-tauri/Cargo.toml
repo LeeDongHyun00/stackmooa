@@ -21,6 +21,8 @@ flate2 = "1.1.11"
 getrandom = "0.4.4"
 keyring-core = "1.1.0"
 log = { version = "0.4.35", features = ["std"] }
+# 기본 브라우저로 링크를 연다. Windows에서 cmd를 거치지 않게 ShellExecute를 쓴다.
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 regex = "1.13.2"
 # 공급자에게 묻는 net과, 업데이트 서버의 상태 코드를 로그에 적는 곳에서 쓴다. rustls 기능은 켜지 않는다. 암호 모듈(aws-lc-rs)이 하나 더 들어온다.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
@@ -40,7 +42,8 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting", "parsing"] }
+# local-offset: 데모의 "AI용으로 복사" 글에 이 컴퓨터의 시각을 적는다.
+time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
 tokio = { version = "1.55.0", features = ["sync", "time"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 
