@@ -40,6 +40,7 @@ A drawing, no code of the app: version 2 against version 1. Builder: window. The
 - Nothing says whether bars above "usual" are bad.
 - The title "right after the deploy" sounds more certain than the small line beside it.
 - The last hour behind the calm proof is made up for the drawing: "0 failed" is fixed text and "usual" is the average of that same hour.
+- At 960×576 and 960×640 `open-table` shows the question for the first of two tables ("1/2") and no way to the second.
 - Events that do not fit into the strip of today are left out without a count; `busy-1` has four and shows two.
 - When room is short, the answer drops sentences without a way to reach them; lines 3 and 5 name where.
 - Processor share was never measured with nine places or in trouble.
