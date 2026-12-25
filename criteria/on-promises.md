@@ -68,3 +68,10 @@ For all pieces: where a line says "random", the submission names the number of r
 - 17 and 19 are tried with stand-ins only, as you say. They go under "not checked" in the verdict.
 - 22: 200 passes in a row while the PC is busy: name how it was kept busy.
 - Missing: the console shows no error in any scene.
+
+## Second reading
+
+The revised lines answer the notes; all can be checked now. Two things stay:
+
+- **An exception in the promises does not lift a must-keep point.** It only tells me where to look. This matters for `home-design` 4: the drawn road says "some fail" and its opened view says the failures are unknown. If that comes out as two answers about one problem (must-keep point 11), the piece goes back in spite of the exception. Repairing it before the submission is cheaper. For `home-design` 5: where the second half is dropped, the title must not sound as if the deploy were proven to be the cause.
+- **`redact`, a private key whose lines come one by one:** the submission has to name under "could not be checked" who hands the lines over, because the piece alone cannot keep the last line out.
