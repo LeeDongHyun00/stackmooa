@@ -16,7 +16,7 @@
       "outputs": { "topology": true, "facts": ["supabase.project_status"] },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. 연결할 때 프로젝트를 고르는 데 쓴다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. 연결할 때 프로젝트를 고르는 데 쓴다. topology에는 프로젝트의 이름과 지역만 적는다. 데이터베이스는 프로젝트가 있으면 있다" }
     },
     {
       "id": "supabase.project",
@@ -89,10 +89,10 @@
         "storage": "total_storage_requests",
         "realtime": "total_realtime_requests"
       },
-      "outputs": { "metrics": ["http.requests"] },
+      "outputs": { "metrics": ["http.requests", "http.own_checks"], "topology": true },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.8초. 분 단위 칸이고 기록이 없는 칸은 행이 빠져 0으로 채운다. 첫 화면을 빨리 그리는 데만 쓰고, logs.edge가 한 번 성공하면 멈춘다. 같은 칸은 나중에 온 로그 값이 이긴다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.8초. 분 단위 칸이고 기록이 없는 칸은 행이 빠져 0으로 채운다. 첫 화면을 빨리 그리는 데만 쓰고, logs.edge가 한 번 성공하면 멈춘다. 같은 칸은 나중에 온 로그 값이 이긴다. 앱의 헬스 확인이 만든 요청(로그인 1건, Data API 1건)을 그 분에서 빼고 뺀 수를 http.own_checks로 보낸다. 0보다 작아지지 않는다. 한 시간만 보므로 topology의 complete는 늘 false다" }
     },
     {
       "id": "supabase.usage_daily",
@@ -112,11 +112,11 @@
         "storage": "total_storage_requests",
         "realtime": "total_realtime_requests"
       },
-      "outputs": { "metrics": ["usage.daily_requests"] },
+      "outputs": { "metrics": ["usage.daily_requests"], "topology": true },
       "backfill": { "spanSec": 604800, "stepSec": 86400 },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. 기록이 없는 날은 행이 빠진다. 파서가 그날 앱이 헬스를 조회한 횟수만큼 auth와 rest에서 뺀다(0 아래로는 내리지 않는다). 다른 컴퓨터의 앱이 만든 요청은 빼지 못한다. 시각에 시간대 표시가 없고 UTC로 읽는다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. 기록이 없는 날은 행이 빠진다. 파서가 그날 앱이 헬스를 조회한 횟수만큼 auth와 rest에서 뺀다(0 아래로는 내리지 않는다). 다른 컴퓨터의 앱이 만든 요청은 빼지 못한다. 시각에 시간대 표시가 없고 UTC로 읽는다. 7일을 빠짐없이 읽었으면 topology의 complete가 true다. 물은 때를 처음 본 때로 적는다. 하루 합계는 그날 언제였는지 말해 주지 않고, 로그가 더 정확한 때를 알려 준다" }
     },
     {
       "id": "supabase.metrics",
@@ -229,7 +229,7 @@
       "outputs": { "facts": ["supabase.has_edge_functions"], "events": ["function.deployed"], "topology": true },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. version이 오르면 새 배포로 본다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. version이 오르면 새 배포로 본다. 목록을 끝까지 읽었으면 topology의 complete가 true다. 권한이 없으면 Edge Functions가 있는지 알 수 없다(unknown)" }
     },
     {
       "id": "supabase.function_stats",
@@ -254,11 +254,11 @@
         "clientErrors": "client_err_count",
         "latencyAvg": "avg_execution_time"
       },
-      "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.latency_ms"] },
+      "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.latency_ms"], "topology": true },
       "backfill": { "spanSec": 86400, "stepSec": 3600, "query": {"interval": "1day"} },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 1day 간격으로 200. 함수마다 한 번씩 부른다. 1hr 간격의 칸 크기는 확인하지 못했다" }
+      "evidence": { "level": "measured", "note": "0단계에서 1day 간격으로 200. 함수마다 한 번씩 부른다. 1hr 간격의 칸 크기는 확인하지 못했다. 함수를 모두 더해 한 곳의 값으로 보내고, 응답 시간은 요청 수로 무게를 둔 평균이다. 칸이 5분보다 길면 연결선도 그 길이를 windowSec에 적는다" }
     },
     {
       "id": "supabase.backups",

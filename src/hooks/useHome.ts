@@ -1,29 +1,95 @@
-import { useEffect, useState } from "react";
-import type { AppError } from "../../docs/stage1/contracts/ipc.ts";
-import type { HomeSnapshot } from "../../docs/stage1/contracts/screen.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppError, HomeUpdate } from "../../docs/stage1/contracts/ipc.ts";
 import { call, channelTo, toAppError } from "../ipc/client.ts";
 
 export interface HomeState {
-  /** 첫 화면이 오기 전에는 null */
-  snapshot: HomeSnapshot | null;
-  /** 구독하지 못한 까닭. 말하지 않으면 화면이 빈 채로 멈춘 것처럼 보인다. */
+  /** 가장 새로운 화면과 그 번호. 첫 화면이 오기 전에는 null */
+  update: HomeUpdate | null;
+  /** 보일 화면 없이 실패한 까닭. 다시 여는 것은 사용자가 정한다. */
   error: AppError | null;
+  /** 와야 할 것이 오지 않아 다시 묻고 있으면 참. 보이는 화면은 옛것일 수 있다. */
+  isLate: boolean;
+  /** 마지막 화면과 소식을 다시 보내 달라고 한다. 번호로는 알 수 없는 것이 빠졌을 때 쓴다. */
+  askAgain: () => void;
 }
 
-const WAITING: HomeState = { snapshot: null, error: null };
+/** Rust는 스스로 바뀐 화면을 1초에 한 번까지 보낸다. 이보다 늦으면 오다가 사라진 것으로 본다. */
+const LATE_MS = 2500;
+/** 보일 화면도 없이 이만큼 다시 물어도 오지 않으면 그만둔다. */
+const GIVE_UP_AFTER = 3;
 
-/** Rust가 밀어 주는 홈 화면. 바뀔 때마다 전체가 다시 온다. */
-export function useHome(serviceId: string): HomeState {
-  const [latest, setLatest] = useState({ serviceId, state: WAITING });
+/** 한 서비스를 보는 동안의 일. 화면에 그리지 않는 것만 둔다. */
+interface Watch {
+  asked: number;
+  /** 온 화면 가운데 가장 큰 번호 */
+  picture: number;
+  /** 화면이 오지 않아 다시 물은 횟수 */
+  missed: number;
+  /** 보일 화면 없이 실패했다. 뒤늦게 와도 받지 않는다. */
+  isOver: boolean;
+}
+
+const WAITING = { update: null, error: null };
+
+/**
+ * Rust가 밀어 주는 홈 화면. 바뀔 때마다 전체가 다시 온다. 볼 서비스가 없으면(null) 구독하지 않는다.
+ *
+ * 큰 화면(8KB부터)은 Tauri가 다른 길로 보내고, 거기서 사라지면 Rust도 모른다. 채널은 빠진 번호를 기다리느라 그 뒤의 화면도 모두 붙잡아 둔다.
+ * 그래서 있어야 할 화면(wanted)의 번호를 알면 온 것과 비교하고, 다르면 새 채널로 다시 구독한다. 구독하면 마지막 화면이 바로 온다.
+ * 온 것이 더 새로우면 사라진 것은 번호를 알리는 소식이다. 그때도 다시 구독하면 Rust가 소식을 한 번 더 보낸다.
+ */
+export function useHome(serviceId: string | null, wanted: number | null = null): HomeState {
+  const [latest, setLatest] = useState<{ serviceId: string | null; state: Pick<HomeState, "update" | "error"> }>({ serviceId, state: WAITING });
+  const [turn, setTurn] = useState(0);
+  const [isLate, setIsLate] = useState(false);
+  const watch = useRef<Watch | null>(null);
+  const { update, error } = latest.serviceId === serviceId ? latest.state : WAITING;
+  const picture = update?.picture ?? null;
+  const isMissing = serviceId !== null && !error && (picture === null || (wanted !== null && picture !== wanted));
+
   useEffect(() => {
-    let isOn = true;
-    const keep = (state: HomeState): void => { if (isOn) setLatest({ serviceId, state }); };
-    const updates = channelTo<HomeSnapshot>((snapshot) => keep({ snapshot, error: null }));
-    call("home_subscribe", { serviceId, updates }).catch((error: unknown) => keep({ snapshot: null, error: toAppError(error) }));
+    watch.current = { asked: 0, picture: 0, missed: 0, isOver: false };
     return () => {
-      isOn = false;
+      watch.current = null;
       setLatest({ serviceId, state: WAITING });
     };
   }, [serviceId]);
-  return latest.serviceId === serviceId ? latest.state : WAITING;
+
+  useEffect(() => {
+    const mine = watch.current;
+    if (serviceId === null || !mine) return;
+    mine.asked += 1;
+    const number = mine.asked;
+    const isOn = (): boolean => watch.current === mine && !mine.isOver;
+    const fail = (reason: unknown): void => {
+      // 보이는 화면이 있으면 그대로 두고 계속 묻는다.
+      if (!isOn() || number !== mine.asked || mine.picture > 0) return;
+      mine.isOver = true;
+      setLatest({ serviceId, state: { update: null, error: toAppError(reason) } });
+    };
+    if (mine.missed >= GIVE_UP_AFTER) fail(null);
+    if (!isOn()) return;
+    // 어느 채널로 오든 더 새로운 화면만 받는다.
+    const updates = channelTo<HomeUpdate>((next) => {
+      if (!isOn() || next.picture <= mine.picture) return;
+      mine.picture = next.picture;
+      setLatest({ serviceId, state: { update: next, error: null } });
+    });
+    call("home_subscribe", { serviceId, updates }).catch(fail);
+  }, [serviceId, turn]);
+
+  // 새 소식이 더 와도 처음 빠진 때부터 잰다. 그러지 않으면 소식이 잇달아 오는 동안 다시 묻지 못한다.
+  useEffect(() => {
+    if (!isMissing) return undefined;
+    const timer = setTimeout(() => {
+      if (watch.current) watch.current.missed += 1;
+      setIsLate(true);
+      setTurn((last) => last + 1);
+    }, LATE_MS);
+    return () => clearTimeout(timer);
+  }, [isMissing, picture, turn]);
+  useEffect(() => (isMissing ? () => setIsLate(false) : undefined), [serviceId, isMissing]);
+
+  const askAgain = useCallback(() => setTurn((last) => last + 1), []);
+  return { update, error, isLate: isLate && isMissing, askAgain };
 }

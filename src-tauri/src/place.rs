@@ -1,6 +1,8 @@
 //! 창을 없앴다가 다시 만들 때 두었던 크기와 자리를 되살린다. 앱을 끄면 잊는다.
 
-use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow, Window};
+use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize, Runtime};
+
+use crate::shape::Shape;
 
 /// 창의 위쪽이 화면에 이만큼은 걸쳐 있어야 마우스로 잡을 수 있다.
 const GRIP: i32 = 100;
@@ -24,7 +26,7 @@ pub enum Change {
 
 impl Place {
     /// 보이지 않거나 최소화했거나 전체 화면이면 두었던 자리가 아니다.
-    pub fn of(window: &Window) -> Option<Self> {
+    pub fn of<R: Runtime>(window: &Shape<R>) -> Option<Self> {
         let is_elsewhere = !window.is_visible().ok()? || window.is_minimized().ok()? || window.is_fullscreen().ok()?;
         if is_elsewhere {
             return None;
@@ -54,13 +56,19 @@ impl Place {
         })
     }
 
-    /// 아직 보이지 않는 창을 두었던 대로 놓는다. 갈 수 없는 자리면 가운데에 그대로 둔다.
-    pub fn restore(self, window: &WebviewWindow) -> tauri::Result<()> {
+    /// 창을 두었던 대로 놓는다. 갈 수 없는 자리면 지금 있는 화면의 가운데에, 그 화면보다 크지 않게 놓는다.
+    pub fn restore<R: Runtime>(self, window: &Shape<R>) -> tauri::Result<()> {
         let screens: Vec<_> = window.available_monitors()?.iter().map(|monitor| *monitor.work_area()).collect();
         if self.is_reachable(&screens) {
             // 배율이 다른 화면으로 옮기면 크기가 바뀐다. 자리를 먼저 정한다.
             window.set_position(self.position)?;
             window.set_size(self.size)?;
+        } else if let Some(monitor) = window.current_monitor()? {
+            let (inner, outer, area) = (window.inner_size()?, window.outer_size()?, monitor.work_area().size);
+            let most = |area: u32, outer: u32, inner: u32| area.saturating_sub(outer.saturating_sub(inner));
+            let size = (most(area.width, outer.width, inner.width), most(area.height, outer.height, inner.height));
+            window.set_size(PhysicalSize::new(self.size.width.min(size.0), self.size.height.min(size.1)))?;
+            window.center()?;
         }
         if self.is_maximized { window.maximize() } else { Ok(()) }
     }

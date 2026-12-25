@@ -6,14 +6,20 @@ use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalSize, Url, Webview, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Runtime, Url, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent,
+};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::contracts::demo::RecordingSize;
 use crate::contracts::ipc::{StillOpen, Theme};
+use crate::home::Feed;
 use crate::place::{Change, Place};
+use crate::shape::{self, Shape};
 use crate::state::AppState;
 use crate::texts::text;
-use crate::{dialog, events, still_open};
+use crate::{demo, dialog, events, still_open};
 
 pub const LABEL: &str = "main";
 pub const STILL_OPEN_TITLE: &str = "notice.still_open.title";
@@ -23,10 +29,16 @@ pub const STILL_OPEN_BODY: &str = "notice.still_open.body";
 const KEEP_HIDDEN: Duration = Duration::from_secs(10 * 60);
 const DROP_AT_MOST: Duration = Duration::from_secs(5);
 const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// 창이 녹화할 크기가 되는지 이만큼까지 본다. macOS에서 전체 화면을 푸는 데 1초쯤 걸린다.
+const FIT_AT_MOST: u32 = 60;
+/// 전체 화면을 풀라고 한 뒤 이만큼은 아직 풀리는 중으로 본다.
+const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 const SIZE: (f64, f64) = (1280.0, 800.0);
 const MIN_SIZE: (f64, f64) = (960.0, 640.0);
 /// Windows의 창에는 보이지 않는 테두리가 왼쪽, 오른쪽, 아래에 8px, 위에 1px 있다. 그만큼 비워야 창 버튼이 잘리지 않는다.
 const EDGE: (f64, f64) = (16.0, 9.0);
+/// 화면의 크기에 더해지는 창의 테두리. macOS에는 제목 표시줄이 있다.
+const FRAME: (f64, f64) = if cfg!(windows) { EDGE } else { (0.0, 28.0) };
 const PAGE: &str = "index.html";
 /// 없앤 창을 다시 만들 때. 앱을 새로 켠 것이 아니므로 화면이 시작 화면을 건너뛴다(src/first-open.ts).
 const PAGE_AGAIN: &str = "index.html#again";
@@ -52,9 +64,27 @@ pub struct Visits {
     is_resting: AtomicBool,
     /// 창을 두었던 크기와 자리. 없앤 창을 다시 만들 때 쓴다.
     place: Mutex<Option<Place>>,
+    /// 녹화 장면이 창의 크기를 정해 두었으면 참. 그동안의 크기와 자리는 사용자가 둔 것이 아니다.
+    is_recording: AtomicBool,
+    /// 녹화를 시작할 때마다 는다. 앞의 녹화가 하던 일을 멈추게 한다.
+    recordings: AtomicU64,
+    /// 녹화하기 전에 전체 화면이었으면 참
+    was_fullscreen: AtomicBool,
+    /// 녹화하려고 전체 화면을 풀라고 한 때(macOS)
+    left_fullscreen: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    pub shape: Mutex<shape::Remembered>,
 }
 
 impl Visits {
+    fn left_fullscreen(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.left_fullscreen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_leaving_fullscreen(&self) -> bool {
+        self.left_fullscreen().is_some_and(|since| since.elapsed() < LEAVES_WITHIN)
+    }
+
     fn place(&self) -> MutexGuard<'_, Option<Place>> {
         self.place.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -90,7 +120,7 @@ fn is_dev_page(url: &Url) -> bool {
 }
 
 /// 창을 앞으로 가져온다. 없으면 만든다. 이벤트 안에서 창을 만들면 Windows에서 멈출 수 있어 따로 돌린다.
-pub fn show(app: &AppHandle) {
+pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let visits = app.state::<Visits>();
     // 두 번째로 켠 앱의 신호는 준비가 끝나기 전에도 온다. 먼저 적고 나서 봐야 show_if_asked와 엇갈려도 놓치지 않는다.
     visits.asked_early.store(true, Ordering::SeqCst);
@@ -109,13 +139,13 @@ pub fn show(app: &AppHandle) {
 }
 
 /// 준비가 끝난 뒤에 부른다.
-pub fn show_if_asked(app: &AppHandle) {
+pub fn show_if_asked<R: Runtime>(app: &AppHandle<R>) {
     if app.state::<Visits>().asked_early.load(Ordering::SeqCst) {
         show(app);
     }
 }
 
-fn open(app: &AppHandle) -> tauri::Result<()> {
+fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let visits = app.state::<Visits>();
     let _one_at_a_time = visits.opening.lock().unwrap_or_else(PoisonError::into_inner);
     let window = match app.get_webview_window(LABEL) {
@@ -135,7 +165,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
-fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let theme = native_theme(app.state::<AppState>().settings_or_default().theme);
     let was_created = &app.state::<Visits>().was_created;
     let page = if was_created.load(Ordering::Relaxed) { PAGE_AGAIN } else { PAGE };
@@ -159,7 +189,7 @@ fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
         .on_new_window(|_, _| NewWindowResponse::Deny);
     let window = builder.build()?;
     color_behind(app, window.theme()?);
-    if let Some(Err(error)) = place.map(|place| place.restore(&window)) {
+    if let Some(Err(error)) = place.map(|place| place.restore(&shape::of(&window.as_ref().window()))) {
         log::warn!("창을 두었던 자리로 되돌리지 못했다: {error}");
     }
     was_created.store(true, Ordering::Relaxed);
@@ -168,7 +198,7 @@ fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
 }
 
 /// 웹뷰가 그리기 전에 잠깐 보이는 바탕을 화면과 같은 색으로 둔다. 그러지 않으면 어두운 화면을 다시 열 때 하얗게 번쩍인다.
-pub fn color_behind(app: &AppHandle, theme: tauri::Theme) {
+pub fn color_behind<R: Runtime>(app: &AppHandle<R>, theme: tauri::Theme) {
     let color = if theme == tauri::Theme::Dark { SHEET_DARK } else { SHEET_LIGHT };
     let window = app.get_webview_window(LABEL);
     // WebviewWindow의 것은 창과 웹뷰의 바탕을 함께 바꾼다.
@@ -178,7 +208,7 @@ pub fn color_behind(app: &AppHandle, theme: tauri::Theme) {
 }
 
 /// 작업 영역이 최소 크기보다도 작으면 최소 크기를 거기에 맞춘다.
-fn least_size(app: &AppHandle) -> (f64, f64) {
+fn least_size<R: Runtime>(app: &AppHandle<R>) -> (f64, f64) {
     let Ok(Some(monitor)) = app.primary_monitor() else { return MIN_SIZE };
     let room = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
     fit_least((room.width, room.height))
@@ -188,7 +218,7 @@ fn fit_least(room: (f64, f64)) -> (f64, f64) {
     (MIN_SIZE.0.min(room.0 - EDGE.0), MIN_SIZE.1.min(room.1 - EDGE.1))
 }
 
-pub fn on_event(window: &Window, event: &WindowEvent) {
+pub fn on_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -199,59 +229,76 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             remember_place(window, Change::Resized);
         }
         WindowEvent::Moved(_) => remember_place(window, Change::Moved),
+        WindowEvent::Destroyed => forget_screens(window.app_handle()),
         WindowEvent::ThemeChanged(theme) => color_behind(window.app_handle(), *theme),
         _ => {}
     }
 }
 
-fn remember_place(window: &Window, change: Change) {
+/// 없어진 창으로는 화면을 보내지 않는다. 보내도 실패했다고 알려 주지 않는다. 다시 열면 첫 화면이므로 데모도 끝난다.
+fn forget_screens<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<Feed>().unsubscribe();
+    demo::stop(app);
+}
+
+fn remember_place<R: Runtime>(window: &Window<R>, change: Change) {
+    if window.state::<Visits>().is_recording.load(Ordering::SeqCst) {
+        return;
+    }
     // 잠근 채로 창에 묻지 않는다. 묻는 동안 창의 이벤트가 이 함수를 또 부를 수 있다.
-    let Some(now) = Place::of(window) else { return };
+    let Some(now) = Place::of(&shape::of(window)) else { return };
     let visits = window.state::<Visits>();
     let mut place = visits.place();
     *place = Some(Place::after(*place, now, change));
 }
 
-fn close(window: &Window) {
+fn close<R: Runtime>(window: &Window<R>) {
     if window.state::<Visits>().leaving.load(Ordering::Relaxed) {
         return;
     }
     // macOS의 전체 화면에서 바로 숨기면 검은 화면이 남는다(tauri #10580).
-    if cfg!(target_os = "macos") && window.is_fullscreen().unwrap_or(false) {
+    if cfg!(target_os = "macos") && (window.is_fullscreen().unwrap_or(false) || window.state::<Visits>().is_leaving_fullscreen()) {
         leave_fullscreen_then_hide(window);
     } else {
         hide(window);
     }
 }
 
-fn hide(window: &Window) {
+fn hide<R: Runtime>(window: &Window<R>) {
     if let Err(error) = window.hide() {
         log::warn!("창을 숨기지 못했다: {error}");
         return;
     }
     let app = window.app_handle();
+    demo::pause(app);
     set_resting(app, true);
     tell_still_open(app);
     drop_later(app);
 }
 
 /// 최소화하고 되돌릴 때 크기 이벤트가 온다. 숨긴 창을 깨우는 것은 open이 한다.
-fn rest_while_minimized(window: &Window) {
-    let is_minimized = window.is_minimized().unwrap_or(false);
-    if is_minimized || window.is_visible().unwrap_or(true) {
-        set_resting(window.app_handle(), is_minimized);
+fn rest_while_minimized<R: Runtime>(window: &Window<R>) {
+    rest(window.app_handle(), shape::of(window).is_minimized().unwrap_or(false), window.is_visible().unwrap_or(true));
+}
+
+fn rest<R: Runtime>(app: &AppHandle<R>, is_minimized: bool, is_visible: bool) {
+    if is_minimized {
+        demo::pause(app);
+    }
+    if is_minimized || is_visible {
+        set_resting(app, is_minimized);
     }
 }
 
 /// Windows의 웹뷰는 창을 숨기거나 최소화해도 모르고 계속 그린다. 보이지 않는다고 알려야 멈춘다. macOS의 웹뷰는 스스로 안다.
-fn set_resting(app: &AppHandle, is_resting: bool) {
+fn set_resting<R: Runtime>(app: &AppHandle<R>, is_resting: bool) {
     let told = &app.state::<Visits>().is_resting;
     if !cfg!(windows) || told.load(Ordering::Relaxed) == is_resting {
         return;
     }
     let Some(window) = app.get_webview_window(LABEL) else { return };
     told.store(is_resting, Ordering::Relaxed);
-    let webview: &Webview = window.as_ref();
+    let webview: &Webview<R> = window.as_ref();
     let done = if is_resting { webview.hide() } else { webview.show().and_then(|()| refocus(&window)) };
     if let Err(error) = done {
         log::warn!("웹뷰를 멈추거나 깨우지 못했다: {error}");
@@ -259,12 +306,12 @@ fn set_resting(app: &AppHandle, is_resting: bool) {
 }
 
 /// 숨은 웹뷰는 초점을 받지 못한다. 창이 먼저 초점을 받았으면 넘겨준다.
-fn refocus(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    if window.is_focused()? { AsRef::<Webview>::as_ref(window).set_focus() } else { Ok(()) }
+fn refocus<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    if window.is_focused()? { AsRef::<Webview<R>>::as_ref(window).set_focus() } else { Ok(()) }
 }
 
 /// is_fullscreen은 풀기 시작하자마자 거짓이 되어 믿을 수 없다. 창의 크기가 바뀌고 멈출 때까지 기다린다.
-fn leave_fullscreen_then_hide(window: &Window) {
+fn leave_fullscreen_then_hide<R: Runtime>(window: &Window<R>) {
     let full = window.inner_size().unwrap_or_default();
     if let Err(error) = window.set_fullscreen(false) {
         log::warn!("전체 화면을 풀지 못했다: {error}");
@@ -297,7 +344,7 @@ fn has_left_fullscreen(full: PhysicalSize<u32>, sizes: &[PhysicalSize<u32>]) -> 
 }
 
 /// 처음 닫을 때 한 번만 알린다. 창에도 알려 두어 다시 열었을 때 창 안에서 한 번 더 말한다.
-fn tell_still_open(app: &AppHandle) {
+fn tell_still_open<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let is_first = state.store().and_then(|store| still_open::first_close(&store)).unwrap_or_else(|error| {
         log::warn!("창을 처음 닫았는지 적지 못했다: {error}");
@@ -320,7 +367,7 @@ fn tell_still_open(app: &AppHandle) {
 
 /// 켜지자마자 닫으면 화면이 듣기 전이라 처음 보낸 알림을 놓친다. 다시 열 때 아직 확인하지 않았으면 또 보낸다.
 /// 새로 만드는 창은 app_start의 답으로 안다.
-fn remind_still_open(app: &AppHandle) {
+fn remind_still_open<R: Runtime>(app: &AppHandle<R>) {
     let is_waiting = app.state::<AppState>().store().and_then(|store| still_open::is_waiting(&store)).unwrap_or_else(|error| {
         log::warn!("닫아도 켜져 있다고 말했는지 읽지 못했다: {error}");
         false
@@ -330,7 +377,7 @@ fn remind_still_open(app: &AppHandle) {
     }
 }
 
-fn drop_later(app: &AppHandle) {
+fn drop_later<R: Runtime>(app: &AppHandle<R>) {
     let visit = app.state::<Visits>().count.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -340,7 +387,7 @@ fn drop_later(app: &AppHandle) {
 }
 
 /// 없애기는 부른 뒤에 일어난다. 그사이 트레이에서 열면 사라질 창을 보이게 되므로, 다 없어질 때까지 열기를 기다리게 한다.
-fn drop_hidden(app: &AppHandle, visit: u64) {
+fn drop_hidden<R: Runtime>(app: &AppHandle<R>, visit: u64) {
     let visits = app.state::<Visits>();
     let _one_at_a_time = visits.opening.lock().unwrap_or_else(PoisonError::into_inner);
     if visits.count.load(Ordering::Relaxed) != visit {
@@ -355,19 +402,313 @@ fn drop_hidden(app: &AppHandle, visit: u64) {
     while app.get_webview_window(LABEL).is_some() && Instant::now() < until {
         std::thread::sleep(LOOK_EVERY);
     }
+    // 다음 창은 녹화할 크기로 열리지 않는다. 열기는 이 함수가 끝날 때까지 기다린다.
+    end_recording(app);
+}
+
+/// 창을 녹화할 크기로 바꾼다. 바랄 크기가 없으면 녹화를 끝낸다. 화면에 들어가지 않으면 창을 그대로 두고 그 크기를 돌려준다.
+pub fn record<R: Runtime>(app: &AppHandle<R>, size: Option<RecordingSize>) -> Option<RecordingSize> {
+    let Some(size) = size else {
+        end_recording(app);
+        return None;
+    };
+    let window = app.get_webview_window(LABEL)?;
+    let monitor = shape::of(&window.as_ref().window()).current_monitor().ok().flatten().filter(|monitor| {
+        let room = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+        has_room(&size, (room.width, room.height))
+    });
+    let Some(monitor) = monitor else {
+        log::info!("화면이 작아 창을 녹화할 크기로 바꾸지 않았다");
+        return Some(size);
+    };
+    start_recording(&window, LogicalSize::new(size.width, size.height).to_physical(monitor.scale_factor()), *monitor.work_area());
+    None
+}
+
+/// 작업 영역에 창 전체가 들어가면 참. 넘치면 창 버튼이나 재생 막대가 화면 밖으로 나간다.
+fn has_room(size: &RecordingSize, room: (f64, f64)) -> bool {
+    f64::from(size.width) + FRAME.0 <= room.0 && f64::from(size.height) + FRAME.1 <= room.1
+}
+
+/// `area`는 창이 들어가는지 본 화면이다. 크기를 바꾸면 창의 대부분이 옆 화면에 걸칠 수 있어, 그때 다시 묻지 않는다.
+fn start_recording<R: Runtime>(window: &WebviewWindow<R>, size: PhysicalSize<u32>, area: PhysicalRect<i32, u32>) {
+    let visits = window.state::<Visits>();
+    let is_leaving_fullscreen = visits.is_leaving_fullscreen();
+    if !visits.is_recording.swap(true, Ordering::SeqCst) {
+        visits.was_fullscreen.store(is_leaving_fullscreen || shape::of(&window.as_ref().window()).is_fullscreen().unwrap_or(false), Ordering::SeqCst);
+    }
+    let number = visits.recordings.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let mut fitting = Fitting { is_leaving_fullscreen, ..Fitting::default() };
+        for _ in 0..FIT_AT_MOST {
+            // 끝났는지 보는 것과 크기를 바꾸는 것 사이에 끝내기가 끼어들면, 녹화할 크기가 사용자의 자리로 남는다. 둘 다 메인 스레드에서 한 번에 한다.
+            let fitted = on_main(&app, move |app| {
+                let visits = app.state::<Visits>();
+                let is_mine = visits.is_recording.load(Ordering::SeqCst) && visits.recordings.load(Ordering::SeqCst) == number;
+                app.get_webview_window(LABEL).filter(|_| is_mine).map(|window| fitting.go_on(&shape::of(&window.as_ref().window()), &visits, size, area))
+            });
+            match fitted.await.flatten() {
+                Some(Ok(Some(more))) => fitting = more,
+                Some(Err(error)) => return log::warn!("창을 녹화할 크기로 바꾸지 못했다: {error}"),
+                Some(Ok(None)) | None => return,
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+        log::warn!("창이 녹화할 크기가 되지 않았다");
+    });
+}
+
+/// 창을 녹화할 크기로 바꾸면서 이미 한 일. 하나를 한 번씩만 한다. 되풀이하면 그사이 창을 옮기는 사람의 손에서 창을 빼앗는다.
+#[derive(Default)]
+struct Fitting {
+    /// 앞의 녹화가 풀라고 한 전체 화면이 아직 풀리는 중이면 참. 창은 벌써 전체 화면이 아니라고 답한다.
+    is_leaving_fullscreen: bool,
+    /// 전체 화면이던 크기와, 풀기 시작한 뒤에 본 크기들
+    leaving: Option<(PhysicalSize<u32>, Vec<PhysicalSize<u32>>)>,
+    was_unmaximized: bool,
+    was_sized: bool,
+}
+
+/// 지금 본 창
+struct Seen {
+    is_fullscreen: bool,
+    is_maximized: bool,
+    size: PhysicalSize<u32>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    LeaveFullscreen,
+    Unmaximize,
+    Resize,
+    Wait,
+    Finished,
+}
+
+impl Fitting {
+    /// 다음 일을 한다. 더 할 것이 없으면 `None`
+    fn go_on<R: Runtime>(mut self, window: &Shape<R>, visits: &Visits, wanted: PhysicalSize<u32>, area: PhysicalRect<i32, u32>) -> tauri::Result<Option<Self>> {
+        let seen = Seen { is_fullscreen: window.is_fullscreen()?, is_maximized: window.is_maximized()?, size: window.inner_size()? };
+        match self.next(&seen, wanted) {
+            Step::LeaveFullscreen => {
+                *visits.left_fullscreen() = Some(Instant::now());
+                window.set_fullscreen(false)?;
+            }
+            Step::Unmaximize => window.unmaximize()?,
+            Step::Resize => {
+                // 배율이 다른 화면으로 옮기면 크기가 바뀐다. 자리를 먼저 정한다.
+                window.set_position(centred(area, wanted, window.outer_size()?, seen.size))?;
+                window.set_size(wanted)?;
+            }
+            Step::Wait => {}
+            Step::Finished => {
+                if seen.size != wanted {
+                    log::warn!("창이 녹화할 크기가 되지 않았다");
+                }
+                return Ok(None);
+            }
+        }
+        Ok(Some(self))
+    }
+
+    fn next(&mut self, seen: &Seen, wanted: PhysicalSize<u32>) -> Step {
+        if let Some((full, sizes)) = &mut self.leaving {
+            sizes.push(seen.size);
+            if seen.is_fullscreen || !self.was_sized && !has_left_fullscreen(*full, sizes) {
+                return Step::Wait;
+            }
+        } else if seen.is_fullscreen || self.is_leaving_fullscreen {
+            // 풀리는 중이면 처음 크기를 모른다. 다시 풀라고 하면, 그사이 되돌리기가 줄 세워 둔 전체 화면도 취소된다.
+            let full = if seen.is_fullscreen { seen.size } else { PhysicalSize::default() };
+            self.leaving = Some((full, Vec::new()));
+            return Step::LeaveFullscreen;
+        }
+        if seen.is_maximized {
+            return if std::mem::replace(&mut self.was_unmaximized, true) { Step::Wait } else { Step::Unmaximize };
+        }
+        if seen.size == wanted || std::mem::replace(&mut self.was_sized, true) { Step::Finished } else { Step::Resize }
+    }
+}
+
+/// 테두리까지 더한 창이 화면의 가운데에 오는 자리
+fn centred(area: PhysicalRect<i32, u32>, wanted: PhysicalSize<u32>, outer: PhysicalSize<u32>, inner: PhysicalSize<u32>) -> PhysicalPosition<i32> {
+    let middle = |from: i32, room: u32, wanted: u32, frame: u32| from + (room.cast_signed() - (wanted + frame).cast_signed()) / 2;
+    PhysicalPosition::new(
+        middle(area.position.x, area.size.width, wanted.width, outer.width.saturating_sub(inner.width)),
+        middle(area.position.y, area.size.height, wanted.height, outer.height.saturating_sub(inner.height)),
+    )
+}
+
+/// 녹화하기 전의 크기와 자리로 되돌린다. 녹화 중이 아니었으면 아무것도 하지 않는다.
+pub fn end_recording<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let restore = move || {
+        let visits = handle.state::<Visits>();
+        if !visits.is_recording.load(Ordering::SeqCst) {
+            return;
+        }
+        let place = *visits.place();
+        let was_fullscreen = visits.was_fullscreen.load(Ordering::SeqCst);
+        if let Some(window) = handle.get_webview_window(LABEL)
+            && let Err(error) = go_back(&shape::of(&window.as_ref().window()), place, was_fullscreen)
+        {
+            log::warn!("녹화하기 전의 창으로 되돌리지 못했다: {error}");
+        }
+        visits.is_recording.store(false, Ordering::SeqCst);
+    };
+    if let Err(error) = app.run_on_main_thread(restore) {
+        log::warn!("녹화를 끝내지 못했다: {error}");
+    }
+}
+
+/// 녹화하는 동안 사용자가 전체 화면으로 바꾸었으면 그대로 둔다.
+fn go_back<R: Runtime>(window: &Shape<R>, place: Option<Place>, was_fullscreen: bool) -> tauri::Result<()> {
+    if window.is_fullscreen()? {
+        return Ok(());
+    }
+    if let Some(place) = place {
+        place.restore(window)?;
+    }
+    if was_fullscreen { window.set_fullscreen(true) } else { Ok(()) }
+}
+
+/// 메인 스레드에서 하고 그 답을 기다린다. 앱이 끝나는 중이면 답이 없다.
+pub async fn on_main<R: Runtime, T: Send + 'static>(app: &AppHandle<R>, work: impl FnOnce(&AppHandle<R>) -> T + Send + 'static) -> Option<T> {
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    let task = move || drop(sender.try_send(work(&handle)));
+    app.run_on_main_thread(task).ok()?;
+    receiver.recv().await
 }
 
 #[cfg(test)]
 mod tests {
-    use tauri::PhysicalSize;
+    use tauri::test::{MockRuntime, mock_app};
 
-    use super::{fit_least, has_left_fullscreen, is_own_page};
+    use super::*;
+    use crate::contracts::ipc::DemoAction;
 
     #[test]
     fn the_least_size_never_exceeds_the_screen() {
         assert_eq!(fit_least((1920.0, 1032.0)), (960.0, 640.0));
         assert_eq!(fit_least((1366.0, 600.0)), (960.0, 591.0));
         assert_eq!(fit_least((911.0, 480.0)), (895.0, 471.0));
+    }
+
+    #[test]
+    fn records_only_where_the_whole_window_fits() {
+        let size = RecordingSize { width: 1280, height: 800 };
+        let least = (1280.0 + FRAME.0, 800.0 + FRAME.1);
+        assert!(has_room(&size, least));
+        assert!(!has_room(&size, (least.0 - 1.0, least.1)) && !has_room(&size, (least.0, least.1 - 1.0)));
+        assert!(has_room(&size, (1920.0, 1032.0)));
+        assert!(!has_room(&size, (1280.0, 672.0)), "1920×1080 at 150 %");
+        assert!(!has_room(&size, (1366.0, 720.0)), "1366×768");
+    }
+
+    const WANTED: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
+
+    fn seen(width: u32, is_fullscreen: bool, is_maximized: bool) -> Seen {
+        Seen { is_fullscreen, is_maximized, size: PhysicalSize::new(width, 800) }
+    }
+
+    /// Doing a thing again would pull the window back from a person who moves or resizes it.
+    #[test]
+    fn a_recording_does_each_thing_to_the_window_only_once() {
+        let mut fitting = Fitting::default();
+        assert_eq!(fitting.next(&seen(1280, false, false), WANTED), Step::Finished, "it already has the size");
+        assert_eq!(fitting.next(&seen(1000, false, false), WANTED), Step::Resize);
+        assert_eq!(fitting.next(&seen(1100, false, false), WANTED), Step::Finished, "a person made it another size");
+
+        let mut fitting = Fitting::default();
+        assert_eq!(fitting.next(&seen(1920, false, true), WANTED), Step::Unmaximize);
+        assert_eq!(fitting.next(&seen(1920, false, true), WANTED), Step::Wait);
+        assert_eq!(fitting.next(&seen(1000, false, false), WANTED), Step::Resize);
+        assert_eq!(fitting.next(&seen(1280, false, false), WANTED), Step::Finished);
+    }
+
+    #[test]
+    fn a_recording_waits_until_the_window_has_left_fullscreen() {
+        let mut fitting = Fitting::default();
+        assert_eq!(fitting.next(&seen(2000, true, false), WANTED), Step::LeaveFullscreen);
+        assert_eq!(fitting.next(&seen(2000, true, false), WANTED), Step::Wait);
+        let steps: Vec<_> = (0..12).map(|_| fitting.next(&seen(1000, false, false), WANTED)).collect();
+        let resized = steps.iter().position(|step| *step == Step::Resize).unwrap();
+        assert!(steps[..resized].iter().all(|step| *step == Step::Wait) && resized >= 5, "{steps:?}");
+        assert_eq!(steps[resized + 1], Step::Finished);
+    }
+
+    /// tao says that the window is not fullscreen as soon as it was told to leave.
+    #[test]
+    fn a_second_recording_waits_for_the_fullscreen_that_the_first_one_is_still_leaving() {
+        let mut fitting = Fitting { is_leaving_fullscreen: true, ..Fitting::default() };
+        assert_eq!(fitting.next(&seen(1700, false, false), WANTED), Step::LeaveFullscreen, "this also cancels a fullscreen that waits in line");
+        for width in [1600, 1500, 1400, 1300, 1200, 1100, 1000, 1000] {
+            assert_eq!(fitting.next(&seen(width, false, false), WANTED), Step::Wait);
+        }
+        let steps: Vec<_> = (0..4).map(|_| fitting.next(&seen(1000, false, false), WANTED)).collect();
+        assert!(steps.contains(&Step::Resize), "{steps:?}");
+
+        let visits = Visits::default();
+        assert!(!visits.is_leaving_fullscreen());
+        *visits.left_fullscreen() = Some(Instant::now());
+        assert!(visits.is_leaving_fullscreen());
+        *visits.left_fullscreen() = Instant::now().checked_sub(LEAVES_WITHIN);
+        assert!(!visits.is_leaving_fullscreen());
+    }
+
+    #[test]
+    fn a_recording_stands_in_the_middle_of_the_screen_that_was_checked() {
+        let second = PhysicalRect { position: PhysicalPosition::new(2560, 100), size: PhysicalSize::new(1920, 1032) };
+        assert_eq!(centred(second, WANTED, PhysicalSize::new(1016, 709), PhysicalSize::new(1000, 700)), PhysicalPosition::new(2872, 211));
+    }
+
+    fn app() -> tauri::App<MockRuntime> {
+        let app = mock_app();
+        app.manage(Feed::default());
+        app.manage(demo::Demo::default());
+        app.manage(Visits::default());
+        app.manage(AppState::new(":memory:".into()));
+        WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::default()).build().unwrap();
+        app
+    }
+
+    #[test]
+    fn the_size_of_a_recording_is_not_remembered_as_the_place_of_the_person() {
+        let app = app();
+        let window = app.get_webview_window(LABEL).unwrap();
+        let visits = app.state::<Visits>();
+        // It has the size already, so nothing changes it in the background.
+        visits.shape.lock().unwrap().size = WANTED;
+        let now = Place::of(&shape::of(&window.as_ref().window())).unwrap();
+        let moved = || on_event(&window.as_ref().window(), &WindowEvent::Resized(WANTED));
+        start_recording(&window, WANTED, PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(1920, 1032) });
+        moved();
+        assert_eq!(*visits.place(), None);
+        end_recording(app.handle());
+        assert!(!visits.is_recording.load(Ordering::SeqCst));
+        moved();
+        assert_eq!(*visits.place(), Some(now));
+    }
+
+    #[test]
+    fn hiding_or_minimizing_the_window_pauses_the_demo() {
+        let app = app();
+        let window = app.get_webview_window(LABEL).unwrap().as_ref().window();
+        // The app has said before that it stays open, so closing does not send a notification of the operating system.
+        still_open::first_close(&app.state::<AppState>().store().unwrap()).unwrap();
+        let is_playing = || demo::control(app.handle(), DemoAction::Play).unwrap().playing;
+        let was_paused = || demo::tests::is_paused(app.handle());
+        demo::start(app.handle(), "normal", false).unwrap();
+        close(&window);
+        assert!(was_paused(), "hidden");
+        assert!(is_playing() && !was_paused());
+        rest(app.handle(), false, true);
+        assert!(!was_paused(), "it is still on the screen");
+        app.state::<Visits>().shape.lock().unwrap().is_minimized = true;
+        on_event(&window, &WindowEvent::Resized(PhysicalSize::default()));
+        assert!(was_paused(), "minimized");
     }
 
     #[test]

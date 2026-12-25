@@ -61,7 +61,7 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             about: "수집기가 내보내는 것. 실제 수집기와 데모 수집기는 모두 IngestBatch만 내보낸다.",
             types: types!(cfg, ingest:
                 SourceKind, IngestSource, IngestBatch, IngestItem, NodeKind = "NODE_KINDS", Provider, FlowGroup, Presence, FlowNode, EdgeEvidence,
-                FlowEdge, TopologyUpdate, Quality, MetricSeries, EventKind = "EVENT_KINDS", MonitorEvent, Scalar, FactUpdate, ObjectLevel,
+                FlowEdge, Caller = "CALLERS", SeenPlace, SeenCall, SeenGroup, TopologyUpdate, Quality, MetricSeries, EventKind = "EVENT_KINDS", MonitorEvent, Scalar, FactUpdate, ObjectLevel,
                 InventoryObject, ObjectSet, CoverageUpdate),
         },
         Module {
@@ -92,9 +92,10 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             file: "registry",
             about: "이름 목록(registry/*.json). 수집 정의, 규칙, 화면이 함께 쓰는 이름을 한곳에 모은다.",
             types: types!(cfg, registry:
-                Vocabulary, Use, MetricKind, Unit, MetricTarget, MetricEntry, FactType, FactEntry, ObjectSetEntry, Budgets, ResetHeader, Budget,
+                Vocabulary, Use, MetricKind, Unit, MetricEntry, FactType, FactEntry, ObjectSetEntry, Budgets, ResetHeader, Budget,
                 ScreenName = "SCREENS", BlindSpotEntry, ScreenNotes, ItemRegistry, OutsidePromises, PromiseRegistry, EmptyPromise, PromiseEntry,
-                ItemEntry, CheckEntry),
+                ItemEntry, CheckEntry, RoadRegistry, DecidedBy, PlaceEntry, CallerEntry, RoadWhen, RoadSource, RoadFailures, RoadEntry, NotDrawn,
+                NotDrawnEntry, OwnCheckEntry),
         },
         Module {
             file: "demo",
@@ -112,7 +113,7 @@ fn ipc_module(cfg: &Config) -> Module {
             ErrorCode = "ERROR_CODES", AppError, Locale, Theme, Motion, Settings, SettingsChange, ServiceSettings, Platform, OpenScreen, AppStart,
             ProjectChoice, ConnectionCheck, ConnectionStatus, ExpirySource, Connection, SuggestionWhy, ServiceSuggestion, ServiceCandidates,
             ServiceSummary, RuleSwitch, BlindSpot, FindingRef, WebhookKind, AlertChannel, AiProvider = "AI_PROVIDERS", AiSetup, MaskKind, MaskCount,
-            AiPreview, AiChunk, AiRequest, LogSample, UpdateInfo, UpdateWithdrawn, StillOpen, DemoSummary, DemoState, DemoAction, ConnectionChanged),
+            AiPreview, AiChunk, AiRequest, LogSample, UpdateInfo, UpdateWithdrawn, StillOpen, HomeUpdate, DemoSummary, DemoState, DemoAction, ConnectionChanged),
     }
 }
 

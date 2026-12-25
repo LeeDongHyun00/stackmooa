@@ -8,7 +8,7 @@ import { DEMOS, homeOf, stepOf } from "../../test/home.ts";
 import { answer, later, refusal } from "../../test/rust.ts";
 import { Lead } from "./Lead.tsx";
 
-const OPEN_TABLE = homeOf(stepOf("open-table", 1));
+const OPEN_TABLE = homeOf(stepOf("open-table", 2));
 const REGRESSION = homeOf(stepOf("deploy-regression", 3));
 const TWO = homeOf(stepOf("duplicate-requests", 3));
 const PAUSE = homeOf(stepOf("pause-risk", 1));
@@ -155,7 +155,7 @@ describe("문제 카드", () => {
 
   test("위험도를 배경, 표시, 글로 함께 말한다", () => {
     render(page(TWO));
-    const warning = card(/같은 요청이 두 번/);
+    const warning = card(/같은 요청이 되풀이돼/);
     expect(warning.dataset["tone"]).toBe("warning");
     expect(warning.querySelector(".mark-warning")).toBeTruthy();
     expect(within(warning).getByText("주의")).toBeTruthy();
@@ -175,15 +175,17 @@ describe("문제 카드", () => {
 
   test("비교할 값이 있으면 두 값과 구간을 나란히 보인다", () => {
     render(page(REGRESSION));
+    const { show } = speechFor("ko");
+    const { value, compare } = REGRESSION.findings[0]!.evidence[0]!;
     const proof = screen.getByRole("group", { name: "이렇게 판단했어요" });
-    expect(proof.textContent).toContain("배포 전0%1시간 동안");
-    expect(proof.textContent).toContain("지금23%10분 동안");
+    expect(proof.textContent).toContain(`배포 전${show(compare!.value)}1시간 동안`);
+    expect(proof.textContent).toContain(`지금${show(value)}10분 동안`);
     expect(proof.querySelectorAll(".lead-track")).toHaveLength(2);
   });
 
   test("구간이 다른 건수는 막대로 견주지 않는다", () => {
-    const [top, ...rest] = homeOf(stepOf("traffic-surge", 2)).findings[0]!.evidence;
-    const evidence = [{ ...top!, compare: { ...top!.compare!, windowSec: 3600 } }, ...rest];
+    const count = homeOf(stepOf("traffic-surge", 2)).findings.flatMap((one) => one.evidence).find((one) => one.value.type === "count" && one.compare)!;
+    const evidence = [{ ...count, compare: { ...count.compare!, windowSec: 3600 } }];
     const { container } = render(page(withFinding(homeOf(stepOf("traffic-surge", 2)), 0, { evidence })));
     expect(container.querySelector(".lead-track")).toBeNull();
     expect(screen.getByText("1시간 동안")).toBeTruthy();
@@ -239,7 +241,7 @@ describe("펼치고 줄이기", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(container.querySelector("[data-finding]")?.querySelector("h1")).toBeTruthy();
     await userEvent.click(button("카드 줄이기"));
-    expect(card(/같은 요청이 두 번/)).toBeTruthy();
+    expect(card(/같은 요청이 되풀이돼/)).toBeTruthy();
   });
 
   test("새 화면이 와도 펼친 카드와 초점이 그대로다", async () => {
@@ -257,7 +259,7 @@ describe("펼치고 줄이기", () => {
     act(() => ask.focus());
     rerender(page(TWO));
     expect(document.activeElement).toBe(ask);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("같은 요청이 두 번");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("같은 요청이 되풀이돼");
   });
 
   test("AI 창을 띄워 둔 카드는 그대로 두지만, 다 쓴 뒤에는 새로 급한 문제를 가리지 않는다", async () => {
@@ -271,7 +273,7 @@ describe("펼치고 줄이기", () => {
     act(() => (document.activeElement as HTMLElement).blur());
     rerender(page(before));
     rerender(page(TWO));
-    expect(card(/같은 요청이 두 번/)).toBeTruthy();
+    expect(card(/같은 요청이 되풀이돼/)).toBeTruthy();
   });
 
   test("모두 접어 두었어도 새로 급한 문제가 오면 펼친다", async () => {
@@ -281,7 +283,7 @@ describe("펼치고 줄이기", () => {
     expect(screen.queryByRole("article")).toBeNull();
     expect(button(/아직 이런지 다시 확인하고 있어요/)).toBeTruthy();
     rerender(page(TWO));
-    expect(card(/같은 요청이 두 번/)).toBeTruthy();
+    expect(card(/같은 요청이 되풀이돼/)).toBeTruthy();
   });
 
   test("쓰던 카드가 사라지면 초점은 남은 자리로 가고, 같은 문제가 돌아와도 저절로 펼치지 않는다", () => {
@@ -312,7 +314,7 @@ describe("의도한 건가요?", () => {
     const { rerender } = render(page(OPEN_TABLE));
     const [first] = each.question!.subjects;
     const mine = screen.getByRole("group", { name: new RegExp(first!.label) });
-    const yes = within(mine).getByRole("button", { name: "네, 공개해도 돼요" });
+    const yes = within(mine).getByRole("button", { name: "네, 일부러 열어 뒀어요" });
     await userEvent.click(yes);
     await userEvent.click(yes);
     expect(asked).toEqual([{ name: "intent_answer", args: { ...refTo(each), subjectKeys: [first!.key], answer: "intended" } }]);
@@ -375,7 +377,7 @@ describe("접어 두기", () => {
     await userEvent.click(screen.getAllByRole("button", { expanded: false })[0]!);
     await userEvent.click(button("접어 두기"));
     expect(asked.at(-1)).toEqual({ name: "finding_fold", args: { ...refTo(target), folded: true } });
-    expect(card(/곧 프로젝트가 잠들/)).toBeTruthy();
+    expect(card(/곧 프로젝트가 멈출/)).toBeTruthy();
     rerender(page(withFinding(PAUSE, 0, { foldedAt: PAUSE.asOf })));
     expect(screen.queryByRole("article")).toBeNull();
     const shelf = screen.getByText("접어 둔 일 1개");
@@ -433,7 +435,7 @@ describe("공식 문서와 곳별 상태", () => {
     [{ health: "ok", verdict: "insufficient", reason: "low_traffic" }, "아직 판단하지 못함", "undecided"],
     [{ health: "unknown", verdict: "unavailable", reason: "warming_up", summary: { key: "summary.warming_up" } }, "아직 판단하지 못함", "undecided"],
     [{ health: "ok", verdict: "clear", summary: { key: "summary.unavailable" } }, "확인 불가", "mark-unknown"],
-    [{ health: "ok", verdict: "not_applicable", reason: "no_rule" }, "아직 판단할 줄 모르는 것이에요", null],
+    [{ health: "ok", verdict: "not_applicable", reason: "no_rule" }, speechFor("ko").t("reason.no_rule"), null],
   ] as [Partial<TargetState>, string, string | null][])("%o인 곳은 %s이라고 읽는다", (change, word, mark) => {
     const states = CALM.states.map((one) => (one.target.startsWith("database") ? { ...one, ...change } : one));
     const { container } = render(page({ ...CALM, states }));

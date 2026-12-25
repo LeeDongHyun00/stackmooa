@@ -63,13 +63,14 @@ export async function tell<Name extends keyof AppEvents>(name: Name, payload: Ap
 interface Feed {
   /** answer에 넣는다. */
   answers: Answers;
-  /** 그 서비스를 구독한 화면에 보낸다. 아직 구독하지 않았으면 기다린다. */
-  send: (serviceId: string, snapshot: HomeSnapshot) => Promise<void>;
+  /** 그 서비스를 구독한 화면에 보낸다. 아직 구독하지 않았으면 기다린다. 번호를 주지 않으면 1부터 차례로 붙인다. */
+  send: (serviceId: string, snapshot: HomeSnapshot, picture?: number) => Promise<void>;
 }
 
 /** 홈을 구독한 창에 화면을 보내는 Rust. 진짜처럼 채널의 번호와 순서로 보낸다. */
 export function homeFeed(): Feed {
   const channels = new Map<string, { id: number; index: number }>();
+  let last = 0;
   const internals = () => (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__;
   return {
     answers: {
@@ -78,14 +79,15 @@ export function homeFeed(): Feed {
         return null;
       },
     },
-    send: async (serviceId, message) => {
+    send: async (serviceId, snapshot, picture = last + 1) => {
+      last = picture;
       const { id, index } = await vi.waitFor(() => {
         const channel = channels.get(serviceId);
         if (!channel) throw new Error(`구독하지 않은 서비스: ${serviceId}`);
         return channel;
       });
       channels.set(serviceId, { id, index: index + 1 });
-      act(() => internals().runCallback(id, { index, message }));
+      act(() => internals().runCallback(id, { index, message: { picture, snapshot } }));
     },
   };
 }

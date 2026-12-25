@@ -7,9 +7,9 @@ import { useRescueFocus } from "./hooks/useRescueFocus.ts";
 import { useSettings } from "./hooks/useSettings.ts";
 import { useStart } from "./hooks/useStart.ts";
 import { guessLocale, SpeechContext, speechFor } from "./i18n/texts.ts";
+import { Ready } from "./screens/Ready.tsx";
 import { Splash } from "./screens/Splash.tsx";
 import { StartFailed } from "./screens/StartFailed.tsx";
-import { Welcome } from "./screens/Welcome.tsx";
 
 /** 저장된 설정을 읽기 전과 읽지 못했을 때 쓴다. */
 const BEFORE_READING: Settings = { locale: guessLocale(navigator.language), theme: "system", motion: "system", autostart: false, osNotifications: false };
@@ -23,7 +23,8 @@ export function App() {
   const screen = useRef<HTMLDivElement>(null);
   const [isShort] = useState(() => !isFirstOpen());
   const [isOpened, setIsOpened] = useState(isReopened);
-  useRescueFocus(state.kind === "failed", () => screen.current?.querySelector("main")?.focus());
+  const focusMain = useCallback(() => screen.current?.querySelector("main")?.focus(), []);
+  useRescueFocus(state.kind === "failed", focusMain);
   const finishSplash = useCallback(() => {
     rememberOpened();
     setIsOpened(true);
@@ -32,7 +33,7 @@ export function App() {
   return (
     <SpeechContext value={speech}>
       <div className="screen" ref={screen} inert={!isOpened}>
-        {state.kind === "ready" && <Welcome start={state.start} control={control} />}
+        {state.kind === "ready" && <Ready start={state.start} control={control} focusMain={focusMain} />}
         {state.kind === "failed" && <StartFailed error={state.error} isRetrying={state.isRetrying} onRetry={retry} />}
         <div className="window-corner"><WindowControls /></div>
       </div>

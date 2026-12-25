@@ -24,11 +24,14 @@ function namesFrom(collector: Collector): string[] {
   return [...metrics, ...facts, ...events, ...objects];
 }
 
+/** What was seen and read, and the map worked out from it. */
+const MAP_TABLES = ["topology_seen", "topology_read", "node", "edge"];
+
 function tablesFor(collectors: Collector[]): string[] {
   const has = (field: "metrics" | "facts" | "events" | "objects" | "topology") => collectors.some((one) => one.outputs[field]);
   return [
     ...(has("metrics") ? ["metric_point"] : []), ...(has("facts") ? ["fact"] : []), ...(has("events") ? ["event"] : []),
-    ...(has("objects") ? ["inventory_object"] : []), ...(has("topology") ? ["node", "edge"] : []),
+    ...(has("objects") ? ["object_set", "inventory_object"] : []), ...(has("topology") ? MAP_TABLES : []),
   ];
 }
 
@@ -46,7 +49,7 @@ export function traceRows({ registry, collectors, rules, texts }: Design): { ite
     const reads = new Set(mine.flatMap((rule) => Object.values(rule.values).flatMap(sourceNames)));
     const used = collectors.filter((one) => namesFrom(one).some((name) => reads.has(name)) && one.items.some((id) => check.items.includes(id)));
     return {
-      id: check.id, name: String(texts.ko[`item.${check.id}`]), collect: used.map((one) => one.id), store: [...tablesFor(used).filter((name) => !["node", "edge"].includes(name)), "finding"],
+      id: check.id, name: String(texts.ko[`item.${check.id}`]), collect: used.map((one) => one.id), store: [...tablesFor(used).filter((name) => !MAP_TABLES.includes(name)), "finding"],
       rules: mine.map((rule) => rule.id), screens: screens(check.screens),
     };
   });

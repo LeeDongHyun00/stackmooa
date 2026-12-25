@@ -13,7 +13,10 @@ type Given = Pick<TargetState, "health" | "verdict" | "reason" | "summary">;
 const SUMMARIES = [...Object.keys(ko).filter((key) => key.startsWith("summary.")), "rule.pc-7.deploy-regression.title", "summary.나중에_생긴_말"];
 const ALL: Given[] = HEALTHS.flatMap((health) => VERDICTS.flatMap((verdict) => [null, ...STATUS_REASONS].flatMap((reason) => SUMMARIES.map((key) => ({ health, verdict, reason, summary: { key } })))));
 
-const PLAIN = ["summary.client", "summary.database", "summary.few", "summary.group", "summary.probe_only", "summary.quiet", "summary.requests", "summary.site"];
+const PLAIN = ["summary.client", "summary.database", "summary.few", "summary.few_part", "summary.group", "summary.probe_only", "summary.quiet", "summary.quiet_part", "summary.requests", "summary.requests_part", "summary.site"];
+/** 거절이나 드문 실패의 수를 함께 적은 글. 데이터가 정상이라고 할 때에만 정상이다. */
+const COUNTED = ["refused", "requests_failed", "sign_ins_failed"].flatMap((one) => [`summary.${one}`, `summary.${one}_part`]);
+const isPlain = ({ health, summary }: Given): boolean => PLAIN.includes(summary.key) || (health === "ok" && COUNTED.includes(summary.key));
 const NOT_JUDGED = ["requests_stopped", "no_rule", "warming_up", "not_checked_yet"];
 
 /** 정한 표. 위에서부터 보고 처음 걸리는 줄이 답이다. */
@@ -24,7 +27,7 @@ const TABLE: [when: (one: Given) => boolean, mark: PlaceState["mark"], word: (on
   [(one) => ["insufficient", "learning"].includes(one.verdict), "undecided", () => "card.undecided"],
   [(one) => one.verdict === "unavailable" && NOT_JUDGED.includes(String(one.reason)), "undecided", () => "card.undecided"],
   [(one) => one.verdict === "unavailable" || one.health === "unknown", "unknown", () => "health.unknown"],
-  [(one) => !PLAIN.includes(one.summary.key), "info", () => "health.info"],
+  [(one) => !isPlain(one), "info", () => "health.info"],
   [(one) => one.verdict === "clear", null, () => "health.ok"],
   [() => true, null, (one) => (one.reason ? `reason.${one.reason}` : `verdict.${one.verdict}`)],
 ];
@@ -40,8 +43,17 @@ test("모든 조합에서 표시와 말이 정한 표와 같다", () => {
 });
 
 test("정상은 판단했고, 값만 적은 글이고, 위험하지 않을 때에만 나온다", () => {
-  const isFine = ({ health, verdict, summary }: Given): boolean => verdict === "clear" && PLAIN.includes(summary.key) && (health === "ok" || health === "info");
+  const isFine = (one: Given): boolean => one.verdict === "clear" && isPlain(one) && (one.health === "ok" || one.health === "info");
   expect(wrong((given, { word }) => (word === "health.ok") === isFine(given))).toEqual([]);
+});
+
+test("거절이나 드문 실패의 수를 적은 글은 데이터가 정상이라고 할 때에만 정상이다", () => {
+  const wordOf = (health: Given["health"], key: string) => placeState({ health, verdict: "clear", reason: null, summary: { key } }).word;
+  for (const key of COUNTED) {
+    expect(ko).toHaveProperty([key]);
+    expect([wordOf("ok", key), wordOf("info", key)]).toEqual(["health.ok", "health.info"]);
+  }
+  expect([wordOf("ok", "summary.failed"), wordOf("ok", "summary.failed_part")]).toEqual(["health.info", "health.info"]);
 });
 
 test("말은 모두 문구 파일에 있다", () => {

@@ -15,11 +15,29 @@ use crate::window::Visits;
 
 const NEWER: &str = "9.9.9";
 
-fn app(dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+/// 시험이 끝나면 저장소를 닫는다. Tauri의 앱은 제 상태(PathResolver) 안에 자기를 가리키는 손잡이를 두어, 시험이 끝나도 상태를 놓지 않는다.
+/// 저장소가 열려 있으면 Windows에서는 시험 폴더를 지우지 못한다. 진짜 앱은 프로세스와 함께 끝나므로 상관없다.
+struct TestApp(App<MockRuntime>);
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        self.0.state::<AppState>().close();
+    }
+}
+
+impl std::ops::Deref for TestApp {
+    type Target = App<MockRuntime>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+fn app(dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     app_trusting("", dir, endpoint)
 }
 
-fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<MockRuntime> {
+fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> TestApp {
     let mut context = mock_context(noop_assets());
     let endpoints: Vec<&str> = endpoint.into_iter().collect();
     let config = serde_json::json!({ "pubkey": pubkey, "requireSignedVersion": true, "endpoints": endpoints, "dangerousInsecureTransportProtocol": true });
@@ -28,7 +46,7 @@ fn app_trusting(pubkey: &str, dir: &TempDir, endpoint: Option<&str>) -> App<Mock
     app.manage(AppState::new(dir.path().join("a.db")));
     app.manage(Updates::default());
     app.manage(Visits::default());
-    app
+    TestApp(app)
 }
 
 /// 설치 파일의 주소는 늘 404인 latest.json
@@ -75,20 +93,30 @@ fn says_the_network_is_down_only_when_nothing_answers() {
     assert_eq!((error.code, error.message.key.as_str()), (ErrorCode::NetworkDown, "error.update_server_unreachable"));
 }
 
-/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류
+/// 응답의 앞부분만 보내고 멈추는 서버에서 받을 때의 오류. 시계는 시험이 돌린다. 진짜 시간을 재면 바쁜 PC에서는 앞부분이 오기 전에 시간이 다 될 수 있다.
 fn stalled(sent: &'static str) -> AppError {
+    const LIMIT: Duration = Duration::from_secs(60);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         std::io::Write::write_all(&mut stream, sent.as_bytes()).unwrap();
-        std::thread::sleep(Duration::from_secs(5));
+        // 받는 쪽이 끊을 때까지 이어 둔다. 끊는 모양은 시험의 결과와 상관없다.
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
     });
     let ask = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_millis(300)).build()?;
-        client.get(address).send().await?.bytes().await
+        let request = reqwest::Client::builder().timeout(LIMIT).build()?.get(address);
+        if sent.is_empty() {
+            // 멈춘 시계는 기다릴 일만 남으면 다음 시각으로 건너뛴다.
+            tokio::time::pause();
+        }
+        let answer = request.send().await?;
+        tokio::time::pause();
+        tokio::time::advance(LIMIT).await;
+        answer.bytes().await
     };
-    AppError::from(tauri_plugin_updater::Error::Reqwest(block(ask).unwrap_err()))
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    AppError::from(tauri_plugin_updater::Error::Reqwest(runtime.block_on(ask).unwrap_err()))
 }
 
 #[test]
@@ -286,17 +314,16 @@ fn installs_even_when_the_saved_file_cannot_be_written() {
 #[test]
 fn installs_while_a_check_is_still_waiting_for_the_server() {
     let dir = TempDir::new();
-    let slow = Arc::new(AtomicBool::new(false));
-    let is_slow = Arc::clone(&slow);
+    // 시험이 쥐고 있는 동안 서버가 답하지 않는다.
+    let answers = Arc::new(StdMutex::new(()));
+    let allowed = Arc::clone(&answers);
     let server = serve(move |_, base| {
-        if is_slow.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_secs(2));
-        }
+        drop(allowed.lock().unwrap());
         (200, release(NEWER, base))
     });
     let app = app(&dir, Some(&server));
     keep(&app);
-    slow.store(true, Ordering::Relaxed);
+    let held_back = answers.lock().unwrap();
     let handle = app.handle().clone();
     let checking = tauri::async_runtime::spawn(async move { look(&handle).await });
     while app.state::<Updates>().checking.try_lock().is_ok() {
@@ -304,6 +331,9 @@ fn installs_while_a_check_is_still_waiting_for_the_server() {
     }
     install_with(app.handle(), |_| Ok(())).unwrap();
     assert!(!checking.inner().is_finished(), "확인을 기다리지 않고 설치했다");
+    drop(held_back);
+    // 설치 파일이 없는 서버라서 내려받기는 실패한다. 답을 받고 끝나기만 하면 된다.
+    drop(block(checking).unwrap());
 }
 
 #[test]
@@ -316,9 +346,28 @@ fn stops_looking_when_updates_are_not_set_up() {
 #[test]
 fn shows_the_window_once_after_a_clicked_update() {
     let dir = TempDir::new();
-    let store = Store::open(&dir.path().join("a.db")).unwrap();
-    assert!(!take_show_after_update(&store));
-    store.save_setting(SHOW_AFTER_UPDATE, &true).unwrap();
-    assert!(take_show_after_update(&store));
-    assert!(!take_show_after_update(&store));
+    let server = serve(|_, base| (200, release(NEWER, base)));
+    let app = app(&dir, Some(&server));
+    // 다음에 켜진 앱이 하는 대로 묻는다.
+    let shows = || take_show_after_update(&app.state::<AppState>().store().unwrap());
+    let fail = || install_with(app.handle(), |_| Err(tauri_plugin_updater::Error::InvalidUpdaterFormat)).unwrap_err();
+    assert!(!shows());
+
+    keep(&app);
+    // Windows에서는 설치 프로그램이 앱을 끝내므로 설치하기 전에 적혀 있어야 한다.
+    let mut noted = false;
+    install_with(app.handle(), |_| {
+        noted = app.state::<AppState>().store().unwrap().setting(SHOW_AFTER_UPDATE).unwrap() == Some(true);
+        Ok(())
+    })
+    .unwrap();
+    assert!(noted && shows());
+    assert!(!shows(), "한 번만 보인다");
+
+    keep(&app);
+    fail();
+    assert!(!shows(), "설치하지 못했고 앱은 그대로 켜져 있다");
+    app.state::<Updates>().cleaned_up.store(true, Ordering::Relaxed);
+    fail();
+    assert!(shows(), "트레이까지 정리한 앱은 곧 다시 켜진다");
 }

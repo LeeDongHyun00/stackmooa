@@ -4,6 +4,7 @@
 //! `events::send`가 내용의 타입에서 이름을 얻고, 다른 길로 보내는 것은 clippy가 막는다.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use quote::ToTokens;
 use syn::{FnArg, GenericArgument, Item, ItemFn, Pat, PathArguments, ReturnType, Type, UseTree};
@@ -11,12 +12,15 @@ use syn::{FnArg, GenericArgument, Item, ItemFn, Pat, PathArguments, ReturnType, 
 use crate::COMMAND_NAMES;
 use crate::contracts::commands::commands;
 
-const COMMANDS: &str = include_str!("mod.rs");
 const APP: &str = include_str!("../app.rs");
 const TABLE: &str = include_str!("../contracts/commands.rs");
+const IPC: &str = include_str!("../contracts/ipc.rs");
 /// Tauri가 채워 주는 인자. 화면은 보내지 않는다.
 const INJECTED: [&str; 5] = ["AppHandle", "State", "Window", "Webview", "WebviewWindow"];
 const PLAIN: [&str; 10] = ["Option", "Vec", "String", "BTreeMap", "bool", "u32", "i64", "f64", "str", "Channel"];
+
+/// 파일 이름과 내용
+type Sources = BTreeMap<String, String>;
 
 #[derive(Debug, PartialEq)]
 struct Shape {
@@ -26,6 +30,14 @@ struct Shape {
 
 /// 타입의 이름이 어느 모듈에서 왔는지까지 적는다. 이름만 같은 다른 타입을 알아본다.
 type Imports = BTreeMap<String, String>;
+
+/// 이 폴더의 명령 파일을 모두 읽는다. 파일을 더해도 빠뜨리지 않는다.
+fn sources() -> Sources {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
+    let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    let read = |path: PathBuf| (path.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n"));
+    files.map(read).filter(|(name, _)| name != "contract.rs").collect()
+}
 
 fn functions(source: &str) -> Vec<ItemFn> {
     let is_command = |one: &ItemFn| one.attrs.iter().any(|attr| attr.path().to_token_stream().to_string() == "tauri :: command");
@@ -91,7 +103,17 @@ fn success(command: &ItemFn) -> Type {
     types[0].clone()
 }
 
-fn real(source: &str) -> BTreeMap<String, Shape> {
+fn real(sources: &Sources) -> BTreeMap<String, Shape> {
+    let mut all = BTreeMap::new();
+    for (file, source) in sources {
+        for (name, shape) in shapes(source) {
+            assert!(all.insert(name.clone(), shape).is_none(), "{file}: {name}이(가) 두 파일에 있다");
+        }
+    }
+    all
+}
+
+fn shapes(source: &str) -> BTreeMap<String, Shape> {
     let imports = imports(source);
     let shape = |command: &ItemFn| {
         let args = command.sig.inputs.iter().filter_map(|arg| {
@@ -111,14 +133,27 @@ fn real(source: &str) -> BTreeMap<String, Shape> {
     found.iter().map(|command| (command.sig.ident.to_string(), shape(command))).collect()
 }
 
+/// 표에서 (FindingRef)라고 적은 명령은 그 칸을 인자로 하나씩 펼쳐 받는다.
+fn finding_ref() -> BTreeMap<String, String> {
+    let is_it = |item: Item| if let Item::Struct(one) = item { (one.ident == "FindingRef").then_some(one) } else { None };
+    let found = syn::parse_file(IPC).unwrap().items.into_iter().find_map(is_it).unwrap();
+    let imports = imports(IPC);
+    found.fields.iter().map(|field| (camel(&field.ident.as_ref().unwrap().to_string()), full_name(&field.ty, &imports))).collect()
+}
+
 fn promised() -> BTreeMap<String, Shape> {
     let imports = imports(TABLE);
     let full = |text: &str| full_name(&syn::parse_str(text).unwrap(), &imports);
     let table = commands(&ts_rs::Config::default());
     let ours = table.into_iter().filter(|one| COMMAND_NAMES.contains(&one.name));
     ours.map(|one| {
-        assert!(one.base.is_none(), "{}: FindingRef를 펼쳐 받는 첫 명령이다. 이 검사에 더한다", one.name);
-        let args = one.rust_args.iter().map(|(name, ty)| ((*name).to_owned(), full(ty))).collect();
+        let base = match one.base.as_deref() {
+            None => BTreeMap::new(),
+            Some("FindingRef") => finding_ref(),
+            Some(other) => panic!("{}: {other}을(를) 펼쳐 받는 첫 명령이다. 이 검사에 더한다", one.name),
+        };
+        let own = one.rust_args.iter().map(|(name, ty)| ((*name).to_owned(), full(ty)));
+        let args = base.into_iter().chain(own).collect();
         (one.name.to_owned(), Shape { args, result: full(one.rust_result) })
     })
     .collect()
@@ -126,32 +161,53 @@ fn promised() -> BTreeMap<String, Shape> {
 
 #[test]
 fn commands_have_the_names_and_types_in_the_contract() {
-    assert_eq!(real(COMMANDS), promised());
+    assert_eq!(real(&sources()), promised());
 }
 
 #[test]
 fn the_app_registers_exactly_the_commands_it_may_be_asked_for() {
     let (_, rest) = APP.split_once("generate_handler![").unwrap();
     let list = rest.split_once(']').unwrap().0.split(',').map(str::trim).filter(|one| !one.is_empty());
-    let registered: BTreeSet<&str> = list.map(|one| one.strip_prefix("commands::").unwrap()).collect();
+    let registered: BTreeSet<&str> = list.map(|one| one.strip_prefix("commands::").unwrap().rsplit("::").next().unwrap()).collect();
     assert_eq!(registered, COMMAND_NAMES.iter().copied().collect());
     assert_eq!(APP.matches("generate_handler!").count(), 1);
+}
+
+/// 데모에서는 밖으로 보내지 않는다(DM-4). 없는 명령은 부를 수 없다.
+#[test]
+fn the_alert_test_and_the_ai_question_are_not_registered_yet() {
+    for name in ["alert_channel_test", "ai_ask"] {
+        assert!(commands(&ts_rs::Config::default()).iter().any(|one| one.name == name), "계약에서 이름이 바뀌었다: {name}");
+        assert!(!COMMAND_NAMES.contains(&name) && !APP.contains(name), "{name}");
+    }
 }
 
 /// 이 검사가 정말 알아보는지, 명령을 하나씩 어긋나게 고쳐 본다.
 #[test]
 fn notices_every_kind_of_mismatch() {
-    let source = COMMANDS.replace("\r\n", "\n");
-    for (from, to) in [
-        ("change: SettingsChange)", "changes: SettingsChange)"),
-        ("change: SettingsChange)", "change: Settings)"),
-        ("Result<Settings, AppError>", "Result<SettingsChange, AppError>"),
-        ("Result<Option<UpdateInfo>, AppError>", "Result<UpdateInfo, AppError>"),
-        ("fn update_check(app: AppHandle)", "fn update_check(app: AppHandle, force: bool)"),
-        ("fn update_check(", "fn update_look("),
-        ("use crate::contracts::ipc::{", "use crate::contracts::screen::{"),
+    let sources = sources();
+    for (file, from, to) in [
+        ("settings.rs", "change: SettingsChange)", "changes: SettingsChange)"),
+        ("settings.rs", "change: SettingsChange)", "change: Settings)"),
+        ("settings.rs", "Result<Settings, AppError>", "Result<SettingsChange, AppError>"),
+        ("updates.rs", "Result<Option<UpdateInfo>, AppError>", "Result<UpdateInfo, AppError>"),
+        ("updates.rs", "(app: AppHandle<R>) -> Result<Option", "(app: AppHandle<R>, force: bool) -> Result<Option"),
+        ("updates.rs", "fn update_check<", "fn update_look<"),
+        ("updates.rs", "use crate::contracts::ipc::{", "use crate::contracts::screen::{"),
+        ("home.rs", "Channel<HomeUpdate>", "Channel<TargetDetail>"),
+        // FindingRef를 펼친 칸의 이름, 타입, 빠진 것
+        ("findings.rs", "finding_id: String", "id: String"),
+        ("findings.rs", "opened_at: IsoTime", "opened_at: String"),
+        ("findings.rs", "service_id: String, ", ""),
+        ("findings.rs", "folded: bool", "folded: Option<bool>"),
+        ("ai.rs", "use crate::contracts::common::IsoTime;", "use crate::contracts::screen::IsoTime;"),
     ] {
-        assert!(source.contains(from), "{from}");
-        assert_ne!(real(&source.replacen(from, to, 1)), promised(), "{to}");
+        let source = &sources[file];
+        assert!(source.contains(from), "{file}: {from}");
+        let changed: Sources =
+            sources.iter().map(|(name, text)| (name.clone(), if name == file { source.replacen(from, to, 1) } else { text.clone() })).collect();
+        assert_ne!(real(&changed), promised(), "{file}: {to}");
     }
+    let without: Sources = sources.iter().filter(|(name, _)| *name != "links.rs").map(|(name, text)| (name.clone(), text.clone())).collect();
+    assert_ne!(real(&without), promised(), "파일 하나를 통째로 빠뜨렸다");
 }

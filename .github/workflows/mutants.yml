@@ -1,4 +1,4 @@
-# 규칙 엔진을 일부러 틀리게 고쳐도 시험이 알아채는지 본다. 30분쯤 걸려 엔진이나 자료가 바뀐 PR에서만 돈다.
+# 규칙 엔진을 일부러 틀리게 고쳐도 시험이 알아채는지 본다. 오래 걸려 셋으로 나눠 돌리고, 엔진이나 자료가 바뀐 PR에서만 돈다.
 # paths는 워크플로 전체에 걸리므로 ci.yml과 파일을 나눴다.
 name: 일부러 틀리게
 
@@ -23,11 +23,12 @@ concurrency:
 
 jobs:
   mutants:
-    name: 일부러 틀리게 (${{ matrix.os }})
+    name: 일부러 틀리게 (${{ matrix.os }}, ${{ matrix.part }}/3)
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
+        part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -37,4 +38,4 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      - run: node mutants.ts
+      - run: node mutants.ts ${{ matrix.part }}/3

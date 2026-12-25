@@ -17,7 +17,7 @@
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.2초. teamId를 붙여 불렀고, 빼도 되는지는 4단계에서 확인한다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200, 약 0.2초. teamId를 붙여 불렀고, 빼도 되는지는 4단계에서 확인한다. 프로젝트가 있으면 사이트도 있다. 도메인이 없어도 사이트는 흐름도에 있다" }
     },
     {
       "id": "vercel.project",
@@ -53,11 +53,11 @@
       "timeoutSec": 10,
       "parser": "vercel_domains",
       "fields": { "rows": "domains", "name": "name", "verified": "verified", "redirect": "redirect" },
-      "outputs": { "topology": true, "facts": ["dns.status"] },
+      "outputs": { "facts": ["dns.status"] },
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. verified가 참이고 redirect가 빈 것만 확인 대상이다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. verified가 참이고 redirect가 빈 것만 확인 대상이다. 확인할 도메인이 하나도 없으면 사이트 접속 확인(IN-1)은 해당 없음(no_domain)이고, 이 조회가 실패했으면 지금은 확인할 수 없음이다" }
     },
     {
       "id": "vercel.deployments",
@@ -101,7 +101,7 @@
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "documented", "note": "공개 명세의 lambdas[].output[] 필드로 함수가 있는지 본다. 실제 응답은 확인하지 못했다. 서비스 중인 배포가 바뀔 때 한 번 부른다" }
+      "evidence": { "level": "documented", "note": "공개 명세의 lambdas[].output[] 필드로 함수가 있는지 본다. 실제 응답은 확인하지 못했다. 서비스 중인 배포가 바뀔 때 한 번 부른다. 함수 목록을 끝까지 읽었으면 topology의 complete가 true다. 앞에 있던 함수가 목록에 없으면 1분 뒤 한 번 더 읽는다. 두 번 이어서 없어야 사라진 것이다. 404와 실패는 알 수 없음이다" }
     },
     {
       "id": "vercel.runtime_logs",
@@ -125,12 +125,13 @@
       },
       "outputs": {
         "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.timeouts", "repeat.same_posts", "repeat.after_timeout"],
-        "events": ["stream.gap"]
+        "events": ["stream.gap"],
+        "topology": true
       },
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "documented", "note": "0단계에서 연결은 200으로 열렸지만 줄이 오지 않았다. 필드는 공개 명세 기준이다" }
+      "evidence": { "level": "documented", "note": "0단계에서 연결은 200으로 열렸지만 줄이 오지 않았다. 필드는 공개 명세 기준이다. 함수의 줄이 하나라도 오면 함수가 있다. 앱이 켜져 있는 동안만 읽으므로 topology의 complete는 늘 false다. 요청 하나가 몇 줄로 오는지, 미들웨어와 뒤에서 다시 만드는 화면을 어떻게 가르는지는 실제 줄을 보고 정한다" }
     }
   ]
 }

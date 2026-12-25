@@ -17,6 +17,14 @@ pub fn internal() -> AppError {
     app_error(ErrorCode::Internal, "error.internal", true)
 }
 
+pub fn not_found() -> AppError {
+    app_error(ErrorCode::NotFound, "error.not_found", false)
+}
+
+pub fn invalid_input() -> AppError {
+    app_error(ErrorCode::InvalidInput, "error.invalid_input", false)
+}
+
 /// dmg처럼 다음에는 없을 자리에서 켰다.
 pub fn autostart_not_lasting() -> AppError {
     app_error(ErrorCode::InvalidInput, "settings.autostart_not_lasting", false)

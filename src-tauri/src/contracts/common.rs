@@ -184,6 +184,7 @@ pub enum Nature {
 /// "확인 불가"·"판단 불가"·"해당 없음"에는 반드시 이유가 붙는다.
 /// no_new_data: 수집이 조용히 멈춰 새 값이 오지 않음(1-4).
 /// requests_stopped: 요청이 갑자기 끊김. no_rule: 실패는 보이는데 판단할 규칙이 없음. rule_off: 사용자가 규칙을 끔.
+/// no_domain: 확인할 도메인이 없음.
 /// site_blocks_probe: 로그인 벽이나 봇 차단에 막혀 사이트가 열리는지 알 수 없음(10-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -211,6 +212,7 @@ pub enum StatusReason {
     NoRule,
     RuleOff,
     SiteBlocksProbe,
+    NoDomain,
     NoFunctions,
     NoEdgeFunctions,
     PlanNotFree,

@@ -16,6 +16,16 @@
     "allow-settings-set",
     "allow-update-check",
     "allow-update-install",
-    "allow-still-open-seen"
+    "allow-still-open-seen",
+    "allow-demo-list",
+    "allow-demo-start",
+    "allow-demo-control",
+    "allow-demo-stop",
+    "allow-home-subscribe",
+    "allow-target-detail",
+    "allow-finding-fold",
+    "allow-intent-answer",
+    "allow-ai-preview",
+    "allow-link-open"
   ]
 }
