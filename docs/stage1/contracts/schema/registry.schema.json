@@ -96,6 +96,38 @@
       ],
       "type": "object"
     },
+    "CallerEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "caller": {
+          "$ref": "ingest.schema.json#/$defs/Caller"
+        },
+        "labels": {
+          "description": "꼬리표를 알아보는 법. 수집 SQL이 같은 글자를 쓰는지 형식 검사가 본다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "ingest.schema.json#/$defs/NodeKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "이 요청이 떠난 곳. null이면 알 수 없어, 흐름도에 있는 함수 종류(functions, edge_functions)가 하나일 때만 그곳으로 짐작한다."
+        }
+      },
+      "required": [
+        "caller",
+        "place",
+        "labels"
+      ],
+      "type": "object"
+    },
     "CheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -122,6 +154,16 @@
         "screens"
       ],
       "type": "object"
+    },
+    "DecidedBy": {
+      "description": "always: 늘 있다. project: 프로젝트가 연결되어 있으면 있다. list: 공급자의 목록이나 배포가 정한다. request: 어느 프로젝트에나 딸려 오므로 요청을 봐야 쓰는 곳이다.",
+      "enum": [
+        "always",
+        "project",
+        "list",
+        "request"
+      ],
+      "type": "string"
     },
     "EmptyPromise": {
       "additionalProperties": false,
@@ -301,7 +343,7 @@
         },
         "on": {
           "items": {
-            "$ref": "#/$defs/MetricTarget"
+            "$ref": "rules.schema.json#/$defs/TargetKind"
           },
           "type": "array"
         },
@@ -341,17 +383,37 @@
       ],
       "type": "string"
     },
-    "MetricTarget": {
-      "anyOf": [
-        {
-          "$ref": "rules.schema.json#/$defs/TargetKind"
+    "NotDrawn": {
+      "description": "details: 카드에서만 말한다. never: 있을 수 없는 길이라 말하지도 않는다.",
+      "enum": [
+        "details",
+        "never"
+      ],
+      "type": "string"
+    },
+    "NotDrawnEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
         },
-        {
-          "enum": [
-            "edge"
-          ]
+        "note": {
+          "type": "string"
+        },
+        "to": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        "told": {
+          "$ref": "#/$defs/NotDrawn"
         }
-      ]
+      },
+      "required": [
+        "from",
+        "to",
+        "told",
+        "note"
+      ],
+      "type": "object"
     },
     "ObjectSetEntry": {
       "additionalProperties": false,
@@ -400,6 +462,84 @@
       "required": [
         "stage",
         "items"
+      ],
+      "type": "object"
+    },
+    "OwnCheckEntry": {
+      "additionalProperties": false,
+      "description": "앱이 스스로 만드는 요청. 수집기가 요청 수에서 빼고, 뺀 수를 http.own_checks에 남긴다.",
+      "properties": {
+        "by": {
+          "description": "요청을 만드는 수집",
+          "type": "string"
+        },
+        "countedIn": {
+          "description": "그 요청이 섞이는 수집",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        "requests": {
+          "description": "한 번 부를 때 섞이는 요청 수",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "by",
+        "countedIn",
+        "place",
+        "requests"
+      ],
+      "type": "object"
+    },
+    "PlaceEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "absentForSec": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "온전히 읽은 지 이만큼 지나면 \"없다\"를 더는 믿지 않고 \"알 수 없다\"고 한다. null이면 다음 배포까지 그대로다."
+        },
+        "collectors": {
+          "description": "이 수집이 모두 온전히 읽고도 못 찾아야 \"없다\"고 한다. 그 밖의 수집은 있다는 것만 알려 줄 수 있다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decidedBy": {
+          "$ref": "#/$defs/DecidedBy"
+        },
+        "kind": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "ingest.schema.json#/$defs/Provider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "어느 공급자의 프로젝트 안에 있는가. 사용자는 null"
+        }
+      },
+      "required": [
+        "kind",
+        "provider",
+        "decidedBy",
+        "collectors",
+        "absentForSec"
       ],
       "type": "object"
     },
@@ -478,6 +618,141 @@
         "seconds_left",
         "unix_seconds",
         "none"
+      ],
+      "type": "string"
+    },
+    "RoadEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "$ref": "ingest.schema.json#/$defs/EdgeEvidence",
+          "description": "두 끝이 확실할 때의 값. 한쪽이라도 있는지 모르면 assumed다."
+        },
+        "failures": {
+          "$ref": "#/$defs/RoadFailures"
+        },
+        "from": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        "hasTime": {
+          "type": "boolean"
+        },
+        "lasting": {
+          "description": "한 번 열어 두고 오래 쓰는 길",
+          "type": "boolean"
+        },
+        "measured": {
+          "description": "숫자가 잰 것인가. false면 \"추정\"을 붙인다.",
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/RoadSource"
+        },
+        "to": {
+          "$ref": "ingest.schema.json#/$defs/NodeKind"
+        },
+        "when": {
+          "$ref": "#/$defs/RoadWhen"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "when",
+        "evidence",
+        "source",
+        "measured",
+        "failures",
+        "hasTime",
+        "note"
+      ],
+      "type": "object"
+    },
+    "RoadFailures": {
+      "description": "counted: 숫자와 같은 곳에서 센다. some: 일부가 실패한다는 것만 안다. unknown: 모른다",
+      "enum": [
+        "counted",
+        "some",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "RoadRegistry": {
+      "additionalProperties": false,
+      "description": "어떤 곳이 흐름도에 있고, 어떤 길이 언제 생기고, 길의 숫자를 어디서 가져오는가. 모형 엔진과 문서와 Rust 엔진이 함께 읽는다.",
+      "properties": {
+        "callers": {
+          "items": {
+            "$ref": "#/$defs/CallerEntry"
+          },
+          "type": "array"
+        },
+        "callsFrom": {
+          "description": "누가 불렀는지 알려 주는 수집. 이것을 읽지 못하는 동안만 쓰고 있는 곳에 짐작한 길을 둔다.",
+          "type": "string"
+        },
+        "notDrawn": {
+          "description": "그리지 않기로 한 길과 그 까닭",
+          "items": {
+            "$ref": "#/$defs/NotDrawnEntry"
+          },
+          "type": "array"
+        },
+        "ownChecks": {
+          "items": {
+            "$ref": "#/$defs/OwnCheckEntry"
+          },
+          "type": "array"
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/PlaceEntry"
+          },
+          "type": "array"
+        },
+        "roads": {
+          "description": "이 순서대로 보낸다.",
+          "items": {
+            "$ref": "#/$defs/RoadEntry"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "enum": [
+            1
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "callsFrom",
+        "places",
+        "callers",
+        "roads",
+        "notDrawn",
+        "ownChecks"
+      ],
+      "type": "object"
+    },
+    "RoadSource": {
+      "description": "길의 숫자를 어디서 가져오는가. callers: 받는 곳의 값을 부른 쪽으로 나눈 것. to: 받는 곳의 합계. from: 보내는 곳의 합계(추정). functions: 함수의 합계(추정). none: 알 수 없음",
+      "enum": [
+        "callers",
+        "to",
+        "from",
+        "functions",
+        "none"
+      ],
+      "type": "string"
+    },
+    "RoadWhen": {
+      "description": "always: 두 끝이 흐름도에 있으면 있다. called: 로그에서 그 요청을 봐야 있다.",
+      "enum": [
+        "always",
+        "called"
       ],
       "type": "string"
     },

@@ -207,7 +207,7 @@ test("1-3 켜기 전부터 조금씩 실패하는 동안 노드는 실패라는�
   for (const [perHour, ratio] of [[30, 0.2], [20, 0.15], [60, 0.13], [720, 0.03]] as const) {
     const load = randomTraffic(perHour * 31 + ratio * 1000, perHour, 0, 12 * HOUR + 1, () => ratio);
     const { moments } = play(worldOf({ from: 0, to: 12 * HOUR + 1, functions: load }), 1, 12 * HOUR);
-    const clash = moments.filter((one) => one.tone === "calm" && /실패/.test(one.functions)).length;
+    const clash = moments.filter((one) => one.tone === "calm" && /실패했어요/.test(one.functions)).length;
     assert.ok(clash <= 36, `시간당 ${perHour}건 ${ratio * 100}%: ${clash}분`);
   }
 });
@@ -237,10 +237,13 @@ test("1-4 인터넷이 막 끊겼을 때 사이트가 죽었다고 하지 않는
 });
 
 test("1-3 들어오는 연결선이 실패하면 노드도 첫 문장도 괜찮다고 하지 않는다", () => {
-  const world = steadyWorld();
-  const link = world.topology.edges.find((one) => one.to === NODE.api)!.id;
-  const flow = (metric: string, value: number) => count(metric, link, -60, Array.from({ length: 200 }, () => value));
-  const { moments } = play(addItems(world, [flow("http.requests", 10), flow("http.server_errors", 5)]), 0, 60);
+  // 서버에서 만드는 화면의 요청만 다섯에 하나씩 실패한다. 모든 요청 가운데서는 100건에 하나라 노드의 수로는 눈에 띄지 않는다.
+  const everyFourth = Array.from({ length: 400 }, (_, i) => (i % 4 === 0 ? 1 : 0));
+  const values = (metric: string, value: number | number[], dims?: Record<string, string>) => count(metric, NODE.api, -240, typeof value === "number" ? Array.from({ length: 400 }, () => value) : value, dims);
+  const { moments } = play(addItems(steadyWorld(), [
+    values("http.requests", 20), values("http.server_errors", everyFourth), values("http.requests", 19, { caller: "browser" }), values("http.server_errors", 0, { caller: "browser" }),
+    values("http.requests", 1, { caller: "server_page" }), values("http.server_errors", everyFourth, { caller: "server_page" }),
+  ]), 0, 60);
   assertNeverFine(moments, "api");
   const failed = stateOf(moments.at(-1)!, NODE.api).summary.params?.failed;
   assert.ok(failed && Number(failed.value) > 0, "실패가 0건이라고 했다");

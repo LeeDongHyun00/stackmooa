@@ -4,7 +4,8 @@
 import type { StatusReason, Verdict } from "../../../docs/stage1/contracts/common.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { isOff, type EngineInput, type EngineState } from "./engine.ts";
-import { allRejected, failingEdge, seen, share, standsOut } from "./seen.ts";
+import { ROADS } from "./map.ts";
+import { allRejected, hasFailingCaller, seen, share, troubleIn, worstOf, type Trouble } from "./seen.ts";
 import { lastSeenAt, nearest, readKnown, readUntil, readUsual } from "./world.ts";
 
 const HOUR = 3600;
@@ -24,9 +25,12 @@ export interface VerdictInput extends EngineInput {
 }
 
 /** "문제 없어요"라고 적으면 숫자나 들어오는 연결선의 색과 어긋나는가 */
-export function isFailing(input: VerdictInput, target: string): boolean {
-  if (failingEdge(input, target, 300) || allRejected(seen(input, target, HOUR))) return true;
-  return [300, HOUR].some((windowSec) => standsOut(seen(input, target, windowSec)));
+export function troubleOf(input: VerdictInput, target: string): Trouble | null {
+  return worstOf([
+    hasFailingCaller(input, target, 300) ? "failed" : null,
+    allRejected(seen(input, target, HOUR)) ? "refused" : null,
+    ...[300, HOUR].map((windowSec) => troubleIn(seen(input, target, windowSec))),
+  ]);
 }
 
 /** 실패는 뚜렷한데 그것을 판단할 규칙이 아직 없는가(3-1, 3-2, 3-3). */
@@ -89,12 +93,23 @@ export function unreadable(input: VerdictInput, target: string, kind: string): S
   return isFine ? null : (row.reason ?? "not_checked_yet");
 }
 
+/** Nobody could tell yet whether this place exists. */
+export const isUnknownPlace = ({ world }: Pick<VerdictInput, "world">, target: string): boolean =>
+  world.topology.nodes.some((node) => node.id === target && node.presence === "unknown");
+
+/** A place that a request decides is looked for in the same log as the Data API. If that can't be read, this is why nobody knows. */
+export function whyUnknownPlace(input: VerdictInput, target: string, kind: string): StatusReason {
+  const byRequest = ROADS.places.some((one) => one.kind === kind && one.decidedBy === "request");
+  return unreadable(input, target, kind) ?? (byRequest ? unreadable(input, target, "supabase.data_api") : null) ?? "not_checked_yet";
+}
+
 const rulesFor = (input: VerdictInput, kind: string): Rule[] => input.rules.filter((rule) => (rule.scope.kinds as string[]).includes(kind));
 export const hasDecider = (input: VerdictInput, kind: string): boolean => rulesFor(input, kind).some((rule) => rule.decides);
 
 /** 열린 문제가 없을 때의 판단. 앞의 것이 하나라도 걸리면 clear가 아니다. */
 export function judgeTarget(input: VerdictInput, state: EngineState, target: string, kind: string): Judged {
   const unread = unreadable(input, target, kind);
+  if (isUnknownPlace(input, target)) return { verdict: "unavailable", reason: whyUnknownPlace(input, target, kind) };
   if (unread) return { verdict: "unavailable", reason: unread };
   if (kind === "client") return { verdict: "not_applicable", reason: "no_rule" };
   const deciders = rulesFor(input, kind).filter((rule) => rule.decides);

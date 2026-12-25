@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CollectorFile, Collector } from "../../../docs/stage1/contracts/collectors.ts";
 import type { DemoScenario } from "../../../docs/stage1/contracts/demo.ts";
-import type { Budgets, ItemRegistry, PromiseRegistry, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
+import type { Budgets, ItemRegistry, PromiseRegistry, RoadRegistry, Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Rule, RuleFile } from "../../../docs/stage1/contracts/rules.ts";
 import type { Texts } from "./format.ts";
 
@@ -28,6 +28,7 @@ export interface Design {
   budgets: Budgets;
   registry: ItemRegistry;
   promises: PromiseRegistry;
+  roads: RoadRegistry;
   collectors: Collector[];
   rules: Rule[];
   texts: { ko: Texts; en: Texts };
@@ -39,6 +40,7 @@ export function loadDesign(): Design {
     budgets: readJson("registry/budgets.json"),
     registry: readJson("registry/items.json"),
     promises: readJson("registry/promises.json"),
+    roads: readJson("registry/roads.json"),
     collectors: jsonFiles("collectors").flatMap((path) => readJson<CollectorFile>(path).collectors),
     rules: jsonFiles("rules").flatMap((path) => readJson<RuleFile>(path).rules),
     texts: { ko: readJson("locales/ko.json"), en: readJson("locales/en.json") },

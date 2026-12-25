@@ -148,21 +148,32 @@ pub enum FlowBasis {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EdgeFlow {
     pub edge: EdgeId,
-    /// 최근 5분의 분당 요청 수. 모르면 null이고, 화면은 점을 흘리지 않는다.
+    /// windowSec 동안의 분당 요청 수. 0은 "아무도 오지 않았다", null은 "알 수 없다"다. 화면은 둘을 다르게 보인다.
     #[schemars(range(min = 0))]
     pub per_minute: Option<f64>,
-    /// 0~1. 모르면 null
+    /// 실패(500~599)한 몫. 0~1. 모르면 null이고 0%로 보이지 않는다. 거절한 요청(400~499)은 보통의 답이라 넣지 않는다.
     #[schemars(range(min = 0, max = 1))]
     pub error_ratio: Option<f64>,
     #[schemars(range(min = 0))]
     pub latency_ms: Option<f64>,
-    /// 위의 값이 몇 초 동안의 것인가
+    /// 답이 오지 않아 끊긴(504) 몫. errorRatio에 이미 들어 있다. 셀 수 있는 길(사이트 → 함수)에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[schemars(range(min = 0, max = 1))]
+    pub timeout_ratio: Option<f64>,
+    /// 위의 값이 몇 초 동안의 것인가. 보통 5분이고, 공급자가 더 긴 칸으로만 주면 그 칸의 길이다.
     pub window_sec: u32,
-    /// 선을 실패로 칠할까. 한두 건의 실패로 물들지 않게 엔진이 정한다. 노드의 글과 같은 기준이다.
+    /// 선을 실패로 칠할까. 실패가 눈에 띄면서 구간 안에 3건 이상이거나, 값을 준 곳에 벌어진 문제가 있을 때만 참이다.
+    /// 거짓인데 실패율이 0보다 크면 몇 건 안 되거나 드문 실패다. 화면은 선을 물들이지 않고 조용한 표시만 한다.
+    /// 참인데 실패율이 null이면 "일부가 실패한다"는 것만 알고 얼마나인지는 모른다(사용자 → 사이트).
     pub failing: bool,
-    /// 평소보다 느린가. 느리면 점이 천천히 간다.
+    /// 느린가. 도착하는 곳에 `sb-4.slow` 문제가 열려 있고, 이 길의 응답이 아직 그 규칙이 이어진다고 보는 기준(`holdWhen`)을 넘을 때만 참이다. 느리면 점이 천천히 간다. 504는 실패이지 느린 것이 아니다.
     pub slow: bool,
     pub basis: FlowBasis,
+    /// 한 번 열어 두고 오래 쓰는 길(실시간). 요청 수를 길에 적지 않으므로 perMinute이 null이어도 "알 수 없다"가 아니다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub lasting: bool,
 }
 
 /// 노드와 연결선에 붙는 상태. unknown은 "확인 불가"다.
@@ -415,4 +426,8 @@ pub struct TargetDetail {
     pub coverage: Vec<CoverageRow>,
     /// 공급자 대시보드로 가는 링크. 허용한 도메인만
     pub console_url: Option<String>,
+    /// 흐름도에 그리지 않는 것을 알리는 문장: 볼 수 없는 연결, 있는지 모르는 까닭, 실시간을 연 횟수
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Message>>")]
+    pub notes: Vec<Message>,
 }
