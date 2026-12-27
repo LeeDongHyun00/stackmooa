@@ -10,7 +10,13 @@ import { TokenPage } from "./TokenPage.tsx";
 
 const STEPS: Record<Provider, readonly TextKey[]> = {
   vercel: ["connect.make.vercel.name", "connect.make.vercel.scope", "connect.make.vercel.expiration", "connect.make.vercel.create"],
-  supabase: ["connect.make.supabase.name", "connect.make.supabase.projects", "connect.make.supabase.permissions", "connect.make.supabase.create"],
+  supabase: ["connect.make.supabase.name", "connect.make.supabase.scope", "connect.make.supabase.permissions", "connect.make.supabase.review", "connect.make.supabase.create"],
+};
+
+/** Where a token easily gets more power than this app needs */
+const WARNINGS: Record<Provider, { title: TextKey; body: TextKey }> = {
+  vercel: { title: "connect.make.writes.title", body: "connect.make.writes.body" },
+  supabase: { title: "connect.make.preset.title", body: "connect.make.preset.body" },
 };
 
 interface MakePageProps {
@@ -41,7 +47,7 @@ export function MakePage({ provider, tools, onDone, onBack, onSkip }: MakePagePr
       actions={<>{opening}{done}{onSkip && <Button onPress={onSkip}>{t("connect.make.skip", named(provider))}</Button>}<Button onPress={onBack}>{t("action.back")}</Button></>}
     >
       <ol className="connect-steps">{STEPS[provider].map((step) => <li key={step}>{t(step)}</li>)}</ol>
-      {provider === "vercel" && <Notice tone="warning" title={t("connect.make.writes.title")}><p>{t("connect.make.writes.body")}</p></Notice>}
+      <Notice tone="warning" title={t(WARNINGS[provider].title)}><p>{t(WARNINGS[provider].body)}</p></Notice>
       <div aria-live="polite">
         {error && <Notice tone="unknown" title={t("connect.make.unopened")}><p className="connect-url">{t("connect.make.unopened_body", { url: { type: "text", value: url } })}</p></Notice>}
       </div>

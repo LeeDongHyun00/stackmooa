@@ -47,7 +47,7 @@ describe("the first time", () => {
     await press("시작하기");
     await headline("Vercel 토큰을 만들어 주세요");
     await press("Vercel 열기");
-    expect(asked.find((one) => one.name === "link_open")?.args).toEqual({ url: "https://vercel.com/account/tokens" });
+    expect(asked.find((one) => one.name === "link_open")?.args).toEqual({ url: "https://vercel.com/account/settings/tokens" });
     await press("토큰을 복사했어요");
     await paste();
     await headline("Vercel 토큰을 확인했어요");
@@ -155,7 +155,7 @@ describe("the first time", () => {
     await press("내 서비스 연결하기");
     await press("시작하기");
     await press("Vercel 열기");
-    expect(await screen.findByText(/https:\/\/vercel.com\/account\/tokens/)).toBeTruthy();
+    expect(await screen.findByText(/https:\/\/vercel.com\/account\/settings\/tokens/)).toBeTruthy();
   });
 
   test("what the app doesn't see can be read before the map, and it can be left at any time", async () => {

@@ -92,7 +92,7 @@
 - 권한(capability)은 창 `main` 하나에, 이벤트 듣기, 우리 명령, 그리고 자기 창을 끌고 줄이고 키우고 닫는 것만 준다. 창의 크기나 자리, 제목을 바꾸는 권한은 주지 않는다. `core:default`처럼 묶음으로 주지 않고 하나씩 적는다. `shell`, `fs`, `http` 플러그인은 넣지 않는다. 우리 명령도 `AppManifest::commands`로 하나씩 적고, 권한 파일에서도 허용한다 [문서].
 - 원격 주소에는 IPC를 열지 않는다. 창 안에서 다른 주소로 이동하는 것을 막는다.
 - `withGlobalTauri`는 끈다. 배포판에서 개발자 도구를 끈다.
-- 링크는 `link_open` 명령으로만 연다. Rust가 URL을 해석해 `https`이고, 사용자 정보(`user@`)와 포트가 없고, 호스트가 허용 목록과 **정확히 같고**, 경로가 허용한 앞부분과 맞을 때만 연다. 글자 앞부분만 비교하지 않는다. 허용 목록은 공식 문서, 상태 페이지, `supabase.com/dashboard/`, `vercel.com`의 문서와 대시보드다. 토큰을 만드는 쪽은 둘이다. Supabase는 `supabase.com/dashboard/account/tokens`로 대시보드 안에 있고, Vercel은 `https://vercel.com/account/tokens` 이 주소 하나만 글자까지 같을 때 연다. 창에는 opener 권한을 주지 않는다.
+- 링크는 `link_open` 명령으로만 연다. Rust가 URL을 해석해 `https`이고, 사용자 정보(`user@`)와 포트가 없고, 호스트가 허용 목록과 **정확히 같고**, 경로가 허용한 앞부분과 맞을 때만 연다. 글자 앞부분만 비교하지 않는다. 허용 목록은 공식 문서, 상태 페이지, `supabase.com/dashboard/`, `vercel.com`의 문서와 대시보드다. 토큰을 만드는 쪽은 둘이다. Supabase는 `supabase.com/dashboard/account/tokens`로 대시보드 안에 있고, Vercel은 `https://vercel.com/account/settings/tokens` 이 주소 하나만 글자까지 같을 때 연다. 창에는 opener 권한을 주지 않는다.
 - `stackmooa://` 링크는 누구나 부를 수 있다. 알림 ID 모양만 받고 **화면을 여는 일만 한다.** 설정을 바꾸거나 무언가를 보내지 않는다. Windows에서는 새 프로세스의 인자로 오므로 `single-instance`와 함께 쓴다 [문서].
 
 ## 6. 컴퓨터 밖으로 나가는 것

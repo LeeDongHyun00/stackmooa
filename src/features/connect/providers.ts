@@ -9,7 +9,7 @@ export const PROVIDERS = ["vercel", "supabase"] as const satisfies readonly Prov
 /** Names, not words: they are the same in every language. */
 const NAMES: Record<Provider, string> = { vercel: "Vercel", supabase: "Supabase" };
 /** Rust opens exactly these two pages, see link.rs. */
-export const TOKEN_PAGES: Record<Provider, string> = { vercel: "https://vercel.com/account/tokens", supabase: "https://supabase.com/dashboard/account/tokens" };
+export const TOKEN_PAGES: Record<Provider, string> = { vercel: "https://vercel.com/account/settings/tokens", supabase: "https://supabase.com/dashboard/account/tokens" };
 
 export const nameOf = (provider: Provider): string => NAMES[provider];
 /** The value for `{provider}` in a text */

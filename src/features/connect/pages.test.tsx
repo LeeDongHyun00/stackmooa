@@ -53,10 +53,26 @@ test("a Vercel token is not made before it was said that it can do more", () => 
   expect(show("make-vercel")).toContain("이 토큰은 바꾸는 일도 할 수 있어요");
 });
 
-test("the two permissions of the organization stand out, and all 11 are there", () => {
+test("all 11 permissions are there in the order of the page, and what is easily missed stands out", () => {
   show("make-supabase");
-  expect(document.querySelectorAll(".paper-names li")).toHaveLength(11);
-  expect([...document.querySelectorAll('[data-stands-out="true"] li span')].map((one) => one.textContent)).toEqual(["Organizations", "Organization settings"]);
+  const words = (selector: string) => [...document.querySelectorAll(selector)].map((one) => one.textContent);
+  expect(words(".paper-names h2 span")).toEqual(["Project", "Database", "Application services", "Infrastructure and delivery", "Account and organization"]);
+  expect(words(".paper-names li span")).toEqual([
+    "Project settings", "Advisors", "Logs", "Usage analytics", "Backups", "Read-only mode", "Edge Functions", "Disk config", "Organizations", "Projects", "Organization settings",
+  ]);
+  expect([...document.querySelectorAll('[data-stands-out="true"] li span')].map((one) => one.textContent)).toEqual(["Organizations", "Projects", "Organization settings"]);
+});
+
+test("the choices on the page of Supabase that open too much or too little are named", () => {
+  const text = show("make-supabase");
+  expect(text).toContain("Organization과 내 조직을 골라요. Project로는 권한을 다 고를 수 없어요");
+  expect(text.split("Read on 11 capabilities, across 1 organization.")).toHaveLength(3);
+  expect(text).toMatch(/Preset의 Read-only는 고르지 마세요.*비밀 키까지/s);
+});
+
+test("the drawing of Vercel has the words of its page", () => {
+  show("make-vercel");
+  expect([...document.querySelectorAll(".paper-label, .paper-press")].map((one) => one.textContent)).toEqual(["Token Name", "Scope", "Expiration", "", "Create Token"]);
 });
 
 test("missing and could not be checked are two things, each with what it means", () => {

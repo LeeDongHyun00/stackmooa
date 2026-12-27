@@ -24,13 +24,13 @@
 
 /* Our own drawing, not a picture of their page */
 .paper { display: grid; gap: 10px; max-width: 640px; padding: var(--space-3) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
-.paper-field { display: grid; grid-template-columns: 24px 84px minmax(0, 1fr); align-items: start; gap: var(--space-3); }
+.paper-field { display: grid; grid-template-columns: 24px 88px minmax(0, 1fr); align-items: start; gap: var(--space-3); }
 .paper-label { font: var(--font-label) var(--font-family); line-height: 24px; }
 .paper-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
 .paper-box, .paper-press { min-height: 24px; padding: 2px 10px; border: 1px solid var(--edge); border-radius: 6px; font: var(--font-small) var(--font-family); }
 .paper-press { background: var(--ink); color: var(--sheet); }
 .paper-names { width: 100%; }
-.paper-names h3 { margin: 0 0 4px; }
+.paper-names h2 { margin: 0 0 4px; }
 .paper-names ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px var(--space-4); }
 .paper-names li { display: flex; justify-content: space-between; gap: var(--space-2); font: var(--font-small) var(--font-family); }
 .paper-names b { white-space: nowrap; }

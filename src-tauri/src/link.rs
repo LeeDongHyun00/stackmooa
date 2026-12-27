@@ -15,7 +15,7 @@ const ALLOWED: [(&str, &[&str]); 5] = [
 ];
 /// The page where a person makes a key for Vercel. Exactly this one: what else lies beside it belongs to teams and people.
 /// The one of Supabase is under `/dashboard`.
-const EXACT: [&str; 1] = ["https://vercel.com/account/tokens"];
+const EXACT: [&str; 1] = ["https://vercel.com/account/settings/tokens"];
 const LONGEST: usize = 2048;
 
 /// Opens the address as it was understood here, not as it was written, so that the browser cannot read it differently.
@@ -77,18 +77,18 @@ mod tests {
 
     #[test]
     fn opens_the_two_pages_where_a_person_makes_a_key_and_nothing_beside_them() {
-        for url in ["https://vercel.com/account/tokens", "https://supabase.com/dashboard/account/tokens"] {
+        for url in ["https://vercel.com/account/settings/tokens", "https://supabase.com/dashboard/account/tokens"] {
             assert_eq!(opened(url).as_deref(), Some(url));
         }
         for url in [
             "https://vercel.com/account",
             "https://vercel.com/account/",
-            "https://vercel.com/account/tokens/",
-            "https://vercel.com/account/tokens/new",
-            "https://vercel.com/account/tokens?next=https://evil.example",
-            "https://vercel.com/account/tokens#a",
-            "http://vercel.com/account/tokens",
-            "https://user@vercel.com/account/tokens",
+            "https://vercel.com/account/settings/tokens/",
+            "https://vercel.com/account/settings/tokens/new",
+            "https://vercel.com/account/settings/tokens?next=https://evil.example",
+            "https://vercel.com/account/settings/tokens#a",
+            "http://vercel.com/account/settings/tokens",
+            "https://user@vercel.com/account/settings/tokens",
         ] {
             assert_eq!(opened(url), None, "{url}");
         }
