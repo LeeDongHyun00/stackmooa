@@ -11,18 +11,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite_migration::Migrations;
 use serde::{Deserialize, Serialize};
 
 use super::copy::copy_table;
 use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
+use super::shape::is_of_version;
 use super::take_in::{Incoming, TakeInError};
-use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, tell_damaged};
+use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, step, tell_damaged};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
 const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
 const NAMES_SECRETS: [&str; 4] = ["connection", "channel", "ai_setup", "setting"];
+/// The first migration as the two builds of 2026-12-24 had it. They are the only ones that never had a table for the AI.
+pub(super) const BUILDS_WITHOUT_AI: [&str; 2] = [include_str!("builds/2026-12-24-first.sql"), include_str!("builds/2026-12-24-second.sql")];
 const REPORT: &str = "records.started_over";
 /// Everything that belongs to a file. The main file is moved last and back first, so its journals never lie beside a foreign one.
 const PARTS: [&str; 4] = ["-wal", "-journal", "-shm", ""];
@@ -138,16 +142,7 @@ impl Store {
         }
         // A change that an earlier try decided on is carried out now, and what it carried over is told now.
         if !finish(path)? {
-            let source = open_broken(path)?;
-            let fresh = prepare(&source.connection, path, now)?;
-            drop(source);
-            if let Err(error) = finish(path) {
-                // Something still has the file open. If this fails as well, the change stays decided and the next start carries it out.
-                if let Err(second) = undo(path, &fresh) {
-                    log::warn!("starting over is only half done: {second}");
-                }
-                return Err(error.into());
-            }
+            replace(open_broken(path)?, path, now)?;
         }
         let store = Self::open(path)?;
         let report = store.started_over()?.ok_or_else(|| StoreError::Other("the report of starting over is missing".to_owned()))?;
@@ -164,6 +159,25 @@ impl Store {
     pub fn started_over(&self) -> Result<Option<StartedOver>, StoreError> {
         self.setting(REPORT)
     }
+}
+
+/// Puts the file aside and a new one in its place, with what can be read from `source`.
+fn replace(source: Source, path: &Path, now: i64) -> Result<(), StoreError> {
+    let fresh = prepare(&source.connection, path, now)?;
+    drop(source);
+    finish(path).map(|_| ()).inspect_err(|_| {
+        // Something still has the file open. If this fails as well, the change stays decided and the next start carries it out.
+        if let Err(second) = undo(path, &fresh) {
+            log::warn!("starting over is only half done: {second}");
+        }
+    })
+}
+
+/// The file is sound, but its tables are not the ones of the version it names. Nobody is asked: this app could never write a record into it.
+pub(super) fn put_other_tables_aside(path: &Path, now: i64) -> Result<(), StoreError> {
+    log::warn!("the tables of the file are those of another build: it goes aside and a new one begins with what the user set up");
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    replace(Source { connection, _copy: None }, path, now)
 }
 
 /// The files that stores of this app have open now.
@@ -389,10 +403,20 @@ fn fill(source: &Connection, target: &Path, aside: &Path, now: i64) -> Result<()
 }
 
 fn carry_over(source: &Connection, target: &Connection, table: &str) -> Result<TableKept, StoreError> {
+    if table == "ai_setup" && never_had_ai(source) {
+        return Ok(TableKept { table: table.to_owned(), rows: 0, is_complete: true });
+    }
     let copied = copy_table(source, target, table)?;
     // Damage can also hide rows without an error while reading.
     let is_sound = source.query_row(&format!("PRAGMA quick_check({table})"), [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
     Ok(TableKept { table: table.to_owned(), rows: copied.rows, is_complete: copied.trouble.is_none() && is_sound })
+}
+
+/// Whether the file is one of a build without a table for the AI. That the table is missing doesn't say it: it may have been lost, and with it
+/// the name of a key. So all tables have to be the ones of such a build. If that can't be found out, the table counts as lost.
+fn never_had_ai(source: &Connection) -> bool {
+    let is_sound = source.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
+    is_sound && BUILDS_WITHOUT_AI.iter().any(|build| is_of_version(source, 1, &Migrations::new(vec![step(build)])).unwrap_or(false))
 }
 
 /// Carries out a decided change. True if there was one. Can be repeated after dying at any point.
