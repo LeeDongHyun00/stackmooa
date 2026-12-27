@@ -11,6 +11,7 @@ import {
 } from "./lib/world.ts";
 
 const RANDOM_CASES = 60;
+const MAP_CASES = 600;
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86400;
@@ -250,4 +251,41 @@ function randomCase(seed: number) {
   return { name: `random ${seed}`, steps: played };
 }
 
-process.stdout.write(JSON.stringify([...scenes(), ...Array.from({ length: RANDOM_CASES }, (_, i) => randomCase(i))]));
+// ── The map at the edges of its times ─────────────────────
+
+/** Just before and just after every length of time that decides something on the map (lib/map.ts and roads.json). */
+const EDGES = [0, 1, 2 * MINUTE, 2 * MINUTE + 1, 10 * MINUTE, 10 * MINUTE + 1, HOUR, HOUR + 1];
+
+/** Few projects and few times, so that reads, calls and deployments meet. Every message is followed by a look at the map. */
+function mapCase(seed: number) {
+  const random = randomFrom(seed * 104729 + 11);
+  const now = START + 40 * DAY;
+  const time = (before: number) => before - pick(random, EDGES);
+  const mine = pick(random, [PROJECTS.slice(1, 3), PROJECTS.slice(0, 3), PROJECTS]);
+  const [placeShare, callShare] = [pick(random, [0.05, 0.3]), pick(random, [0, 0.2])];
+  const topology = (): IngestItem => {
+    const project = pick(random, mine);
+    const places = ROADS.places.filter((one) => one.provider === project.provider);
+    const asOf = time(now - pick(random, [0, 0, DAY, 2 * DAY]));
+    const span = () => {
+      const last = time(asOf);
+      return { firstSeenAt: iso(time(last)), lastSeenAt: iso(last) };
+    };
+    const callers = project.provider === "supabase" ? ROADS.callers.filter(() => random() < callShare) : [];
+    const name = random() < 0.4 ? { label: { text: pick(random, ["shop", "shop-db"]) } } : {};
+    return {
+      type: "topology", collector: pick(random, places.flatMap((one) => one.collectors)), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.8,
+      places: places.filter(() => random() < placeShare).map(({ kind }) => ({ kind, ...span() })),
+      calls: callers.map(({ caller }) => ({ caller, to: pick(random, ["supabase.data_api", "supabase.auth"] as const), ...span() })),
+    };
+  };
+  let world = EMPTY;
+  const steps = listOf(12, () => {
+    const items = [random() < 0.25 ? randomEvent(random, time(now)) : topology()];
+    world = addItems(world, items);
+    return { sentAt: iso(now), items, questions: [now, now + 1, now + HOUR].flatMap((at) => askRest(world, at)) };
+  });
+  return { name: `map ${seed}`, steps };
+}
+
+process.stdout.write(JSON.stringify([...scenes(), ...Array.from({ length: RANDOM_CASES }, (_, i) => randomCase(i)), ...Array.from({ length: MAP_CASES }, (_, i) => mapCase(i))]));

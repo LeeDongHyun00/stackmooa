@@ -293,6 +293,23 @@ fn what_was_seen_of_a_project_stays_after_closing_and_goes_with_its_service() {
     }
 }
 
+/// What was read as "none" a moment ago may only have missed it: a request shows up in the log up to ten minutes late.
+#[test]
+fn a_place_is_news_only_if_it_was_called_after_the_app_had_looked() {
+    for (called, is_news) in [(NOON - 10 * MINUTE, true), (NOON - 10 * MINUTE - 1000, false)] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let read = |collector: &str, places: Value| {
+            json!({ "type": "topology", "collector": collector, "group": { "id": "supabase@r2", "provider": "supabase" }, "asOf": iso(NOON).unwrap(),
+                "complete": true, "places": places, "calls": [] })
+        };
+        store.take_in(batch(NOON, json!([read("supabase.usage_daily", json!([])), read("supabase.logs.edge", json!([]))])), NOON).unwrap();
+        let storage = json!([{ "kind": "supabase.storage", "firstSeenAt": iso(called).unwrap(), "lastSeenAt": iso(called).unwrap() }]);
+        store.take_in(batch(NOON, json!([read("supabase.logs.edge", storage)])), NOON).unwrap();
+        assert_eq!(count(&store, "event") == 1, is_news);
+    }
+}
+
 #[test]
 fn a_project_that_names_another_provider_is_refused() {
     let dir = TempDir::new();

@@ -25,17 +25,8 @@ const GIVE_UP: i64 = 10 * MINUTE;
 const GIVE_UP_PART: usize = 10;
 const TRY_AGAIN: i64 = MINUTE;
 /// What is read back except points: those are looked up on the disk and in memory. The services come first, the others point to them.
-const FROM_DISK: [&str; 9] = [
-    "service",
-    "event",
-    "object_set",
-    "inventory_object",
-    "coverage",
-    "collector_state",
-    "topology_group",
-    "topology_seen",
-    "topology_read",
-];
+const FROM_DISK: [&str; 9] =
+    ["service", "event", "object_set", "inventory_object", "coverage", "collector_state", "topology_group", "topology_seen", "topology_read"];
 /// One row for each run and each fact. The memory knows the latest, also from batches that were given up.
 const FROM_MEMORY: [&str; 2] = ["monitor_run", "fact"];
 
@@ -208,7 +199,7 @@ impl Store {
     fn give_up_new(&self, incoming: &Incoming, now: i64) -> TakenIn {
         log::warn!("the disk is full: a batch that is too large to wait was given up");
         GivenUp::of(incoming, now).add_to(&mut locked(&self.given_up));
-        TakenIn { skipped: Skipped { progress: incoming.progress.is_some(), ..Skipped::default() }, is_waiting: false, given_up: self.told() }
+        TakenIn { skipped: Skipped { progress: incoming.progress.is_some() }, is_waiting: false, given_up: self.told() }
     }
 
     /// For small notes of the store itself: they go to memory too while the disk is full.
