@@ -1,0 +1,127 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import logs from "../../../docs/stage1/collectors/supabase-logs.json";
+import plain from "../../../docs/stage1/collectors/supabase.json";
+import { SpeechContext, speechFor } from "../../i18n/texts.ts";
+import { AnswerPage } from "./AnswerPage.tsx";
+import { expiresAt } from "./Expiry.tsx";
+import { gapsOf, PERMISSIONS } from "./permissions.ts";
+import { PickPage } from "./PickPage.tsx";
+import { CHECK, PAIR, STATES } from "./states.tsx";
+
+const show = (state: string, locale: "ko" | "en" = "ko"): string => {
+  const { container } = render(<SpeechContext value={speechFor(locale)}>{STATES[state]!({ tools: null })}</SpeechContext>);
+  return container.textContent!;
+};
+const nothing = (): void => undefined;
+
+test("the list of permissions is the one the collectors need", () => {
+  const needed = [...plain.collectors, ...logs.collectors].flatMap((one) => ("permissions" in one ? one.permissions : []));
+  expect(new Set(PERMISSIONS.map((one) => one.name))).toEqual(new Set(needed));
+  expect(PERMISSIONS).toHaveLength(11);
+});
+
+describe.each(["ko", "en"] as const)("in %s", (locale) => {
+  test.each(Object.keys(STATES))("%s has one headline and one main button", (state) => {
+    const text = show(state, locale);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(document.querySelectorAll(".button.main")).toHaveLength(1);
+    expect(text).not.toMatch(/[{}]|undefined|괜찮아요$/);
+  });
+});
+
+test("the reader starts at the top of every page", () => {
+  show("paste");
+  expect(document.activeElement?.tagName).toBe("MAIN");
+});
+
+test("different troubles have different words, and none but a refusal blames the token", () => {
+  const troubles = ["paste-refused", "paste-no-list", "paste-offline", "paste-no-answer", "paste-limit", "paste-other", "paste-secret", "answer-vault"];
+  const titles = troubles.map((state) => {
+    const { container, unmount } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
+    const notice = container.querySelector(".notice")!;
+    const words = { title: notice.querySelector("h2")!.textContent, body: notice.textContent };
+    unmount();
+    return words;
+  });
+  expect(new Set(titles.map((one) => one.title)).size).toBe(troubles.length);
+  for (const one of [2, 3, 4]) expect(titles[one]!.body).toContain("토큰이 틀렸다는 뜻은 아니에요");
+});
+
+test("a Vercel token is not made before it was said that it can do more", () => {
+  expect(show("make-vercel")).toContain("이 토큰은 바꾸는 일도 할 수 있어요");
+});
+
+test("the two permissions of the organization stand out, and all 11 are there", () => {
+  show("make-supabase");
+  expect(document.querySelectorAll(".paper-names li")).toHaveLength(11);
+  expect([...document.querySelectorAll('[data-stands-out="true"] li span')].map((one) => one.textContent)).toEqual(["Organizations", "Organization settings"]);
+});
+
+test("missing and could not be checked are two things, each with what it means", () => {
+  const text = show("answer-mixed");
+  expect(text).toMatch(/빠진 권한이 있어요.*Logs.*있는지 확인하지 못한 권한이 있어요.*없다는 뜻은 아니에요.*Usage analytics/s);
+  expect(gapsOf(["Organizations", "Backups", "Organization settings", "New one"])).toEqual([
+    { names: ["Organizations", "Organization settings"], without: "connect.without.plan" },
+    { names: ["Backups"], without: "connect.without.backups" },
+    { names: ["New one"], without: null },
+  ]);
+});
+
+describe("the day a token runs out", () => {
+  const now = new Date("2026-12-27T10:00:00").getTime();
+
+  test("is counted from today, and an unknown or past one is never made up", () => {
+    expect(expiresAt({ kind: null, date: "" }, now)).toBeUndefined();
+    expect(expiresAt({ kind: "unknown", date: "" }, now)).toBeNull();
+    expect(expiresAt({ kind: "7", date: "" }, now)).toBe(new Date(now + 7 * 86_400_000).toISOString());
+    expect(expiresAt({ kind: "other", date: "2027-01-05" }, now)).toBe(new Date("2027-01-05T23:59:59").toISOString());
+    for (const date of ["", "2026-12-26", "x"]) expect(expiresAt({ kind: "other", date }, now)).toBeUndefined();
+  });
+
+  test("is asked for before the token is saved, and not asked when the provider told it", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(at: string | null) => void>();
+    const page = (at: string | null) => <AnswerPage check={{ ...CHECK, expiresAt: at }} error={null} isBusy={false} tools={null} onSave={onSave} onAgain={nothing} />;
+    const { rerender } = render(page(null));
+    await user.click(screen.getByRole("button", { name: "저장하고 계속하기" }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(/하나를 골라 주세요/)).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "모르겠어요" }));
+    expect(screen.getByText(/미리 알려 주지 못해요/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "저장하고 계속하기" }));
+    expect(onSave).toHaveBeenLastCalledWith(null);
+    rerender(page("2027-03-27T00:00:00Z"));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByText(/2027년 3월 27일에 끝나는 토큰/)).toBeTruthy();
+  });
+});
+
+describe("choosing the project", () => {
+  test("what fits is chosen already, but somebody says yes", async () => {
+    const onPick = vi.fn<(picked: unknown) => void>();
+    render(<PickPage candidates={PAIR} error={null} isBusy={false} tools={null} renew={() => null} onPick={onPick} onAgain={nothing} onBack={nothing} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("이 프로젝트를 지켜볼까요?");
+    expect(onPick).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole("button", { name: "네, 지켜봐 주세요" }));
+    expect(onPick).toHaveBeenCalledWith({ name: "my-shop-web", vercel: "v1", supabase: "s1" });
+  });
+
+  test("with several, nothing is chosen and the missing one is named", async () => {
+    const user = userEvent.setup();
+    show("pick-many");
+    expect(screen.getAllByRole("radio").every((one) => !(one as HTMLInputElement).checked)).toBe(true);
+    await user.click(screen.getByRole("radio", { name: /blog$/ }));
+    await user.click(screen.getByRole("button", { name: "네, 지켜봐 주세요" }));
+    expect(screen.getByText("Supabase 프로젝트를 골라 주세요.")).toBeTruthy();
+  });
+
+  test("an empty list and an unread one are not the same", () => {
+    expect(show("pick-none")).toContain("볼 수 있는 프로젝트가 없어요");
+    document.body.innerHTML = "";
+    render(<PickPage candidates={{ vercel: [], supabase: [], incomplete: ["vercel"], suggestion: null }} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+    expect(document.body.textContent).not.toContain("볼 수 있는 프로젝트가 없어요");
+    expect(document.body.textContent).toContain("Vercel 목록을 끝까지 읽지 못했어요");
+  });
+});

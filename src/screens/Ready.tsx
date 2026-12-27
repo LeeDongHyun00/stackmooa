@@ -1,7 +1,10 @@
-import { useCallback, useState } from "react";
-import type { AppStart } from "../../docs/stage1/contracts/ipc.ts";
+import { type ReactNode, useCallback, useState } from "react";
+import type { AppStart, ServiceSummary } from "../../docs/stage1/contracts/ipc.ts";
 import { Button } from "../components/Button.tsx";
 import { Notice } from "../components/Notice.tsx";
+import { Connect, type Purpose } from "../features/connect/Connect.tsx";
+import { Connections } from "../features/connect/Connections.tsx";
+import { LiveHome } from "../features/connect/LiveHome.tsx";
 import { DemoHome } from "../features/demo/DemoHome.tsx";
 import { useDemo } from "../features/demo/useDemo.ts";
 import { useRescueFocus } from "../hooks/useRescueFocus.ts";
@@ -23,6 +26,8 @@ interface ReadyProps {
 export function Ready({ start, control, focusMain }: ReadyProps) {
   const { t } = useSpeech();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [service, setService] = useState<ServiceSummary | null>(start.open === "home" ? start.service : null);
+  const [purpose, setPurpose] = useState<Purpose | null>(null);
   const stillOpen = useStillOpen(start.stillOpenNotice);
   const updates = useUpdates();
   const demo = useDemo();
@@ -36,7 +41,20 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
   // The button that opened the demo, and the one that ended it, are gone with their screen.
   useRescueFocus(demo.shown === null, focusMain);
   useRescueFocus(demo.shown !== null, focusMain);
+  useRescueFocus(purpose !== null, focusMain);
+  useRescueFocus(service !== null, focusMain);
 
+  const connect = (next: Purpose): void => {
+    closeSettings();
+    // A demo that is still opening would take the place of this way.
+    if (demo.isOpening) demo.stop();
+    setPurpose(next);
+  };
+  const finish = (connected: ServiceSummary | null): void => {
+    closeSettings();
+    setPurpose(null);
+    setService(connected);
+  };
   const tools = <Button onPress={() => setIsSettingsOpen(true)}>{t("action.settings")}</Button>;
   const notices = (
     <>
@@ -49,12 +67,16 @@ export function Ready({ start, control, focusMain }: ReadyProps) {
       <UpdateNotice updates={updates} />
     </>
   );
+  const screen = (): ReactNode => {
+    if (demo.shown) return <DemoHome shown={demo.shown} demo={demo} tools={tools} notices={notices} />;
+    if (purpose) return <Connect purpose={purpose} service={service} tools={tools} onDone={finish} onLeave={() => setPurpose(null)} />;
+    if (service) return <LiveHome service={service} tools={tools} notices={notices} focusMain={focusMain} />;
+    return <Welcome version={start.version} tools={tools} notices={notices} demo={demo} onConnect={() => connect({ kind: "new" })} />;
+  };
   return (
     <>
-      {demo.shown
-        ? <DemoHome shown={demo.shown} demo={demo} tools={tools} notices={notices} />
-        : <Welcome version={start.version} tools={tools} notices={notices} demo={demo} />}
-      {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} />}
+      {screen()}
+      {isSettingsOpen && <SettingsDrawer version={start.version} control={control} updates={updates} onClose={closeSettings} connections={service && !purpose && <Connections service={service} onConnect={connect} onGone={() => finish(null)} />} />}
     </>
   );
 }

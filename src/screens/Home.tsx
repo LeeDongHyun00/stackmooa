@@ -28,7 +28,7 @@ const FIRST_STAGE = { width: 1280, height: 528 };
 interface HomeProps {
   serviceId: string;
   snapshot: HomeSnapshot;
-  /** Name of a demo service. A real one has none in the snapshot yet. */
+  /** What the service is called. A demo without a name of its own is the shop. */
   name?: string | undefined;
   /** The right end of the header */
   tools?: ReactNode;
@@ -99,7 +99,8 @@ export function Home({ serviceId, snapshot, name, tools, notices }: HomeProps) {
           <div className="home-frame" data-asking={isAsking} data-open={opened !== null}>
             <header className="appbar" data-own-frame={hasOwnFrame()} data-tauri-drag-region="deep">
               <span className="home-logo"><Symbol /><span className="for-ears">StackMooa</span></span>
-              {snapshot.mode === "demo" && <><b className="home-service">{name ?? named.t("demo.service")}</b><DemoBadge /></>}
+              {(name ?? snapshot.mode === "demo") && <b className="home-service">{name ?? named.t("demo.service")}</b>}
+              {snapshot.mode === "demo" && <DemoBadge />}
               <LastChecked snapshot={snapshot} isOpen={isOpen({ kind: "monitor" })} onPress={() => toggle({ kind: "monitor" })} />
               <div className="home-tools">{tools}</div>
             </header>

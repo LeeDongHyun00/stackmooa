@@ -42,7 +42,7 @@ describe("opening the demo from the first screen", () => {
     answer();
     render(<App />);
     await tryDemo();
-    expect(document.body.textContent).toContain("지금은 데모로 둘러볼 수 있어요");
+    expect(document.body.textContent).toContain("먼저 데모로 둘러봐도 돼요");
     expect(document.body.textContent).not.toContain("앱의 뼈대");
   });
 
