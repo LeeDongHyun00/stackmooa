@@ -52,4 +52,4 @@ Values of a real answer; an open incident; the changed query for constraints on 
 
 ## Next
 
-Only these four points are looked at again. `collect-supabase` and `collect-vercel` stand on this piece, and are looked at once they stand on the repaired one.
+Only these four points are looked at again. The review of `collect-supabase` goes on meanwhile: the loop does not depend on them.
