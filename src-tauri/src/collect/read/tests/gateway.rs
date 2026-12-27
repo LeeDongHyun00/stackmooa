@@ -34,6 +34,15 @@ fn an_answer_without_rows_means_nobody_came() {
 }
 
 #[test]
+fn rows_about_another_time_do_not_mean_that_nobody_came() {
+    for step in [-1440, 10] {
+        let late = with(row(step, "auth", "browser", 40), &json!({"server_errors": 40}));
+        assert_eq!(Try::of("supabase.logs.edge").cells(T, 60, 10).read(&json!({ "result": [late] })), Err(Unread::Elsewhere));
+    }
+    assert_eq!(auth(&ask(&[row(10, "auth", "browser", 1), row(9, "auth", "browser", 2)]), "http.requests")[9], Some(2.0), "one at the edge is left out");
+}
+
+#[test]
 fn nothing_is_taken_out_for_the_apps_own_checks() {
     let own = OwnChecks::default().with(T + 30_000).with(T + 330_000);
     let question = Try { own, ..Try::of("supabase.logs.edge").cells(T, 60, 10) };
@@ -76,7 +85,7 @@ fn a_part_of_the_day_is_no_proof_that_a_place_is_not_used() {
 
 #[test]
 fn what_nobody_asked_for_is_left_out_and_what_nobody_knows_is_an_error() {
-    assert!(places(&ask(&[row(10, "auth", "browser", 1), row(-1, "auth", "browser", 1)])).is_empty());
+    assert_eq!(places(&ask(&[row(10, "auth", "browser", 1), row(0, "storage", "browser", 1), row(-1, "auth", "browser", 1)])), [NodeKind::SupabaseStorage]);
     let question = Try::of("supabase.logs.edge").cells(T, 60, 10);
     for wrong in [row(0, "mail", "browser", 1), row(0, "auth", "robot", 1), with(row(0, "auth", "browser", 1), &json!({"requests": null}))] {
         assert!(matches!(question.read(&json!({ "result": [wrong] })), Err(Unread::Shape(_))));

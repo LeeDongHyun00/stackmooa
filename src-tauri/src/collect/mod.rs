@@ -4,6 +4,7 @@
 //! carries the questions out. A project is read by this one loop only, so nothing here needs a lock.
 
 mod coverage;
+mod hands;
 pub mod read;
 mod spans;
 #[cfg(test)]
@@ -45,16 +46,19 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
     let mut runs = JoinSet::new();
     loop {
         let end = Instant::now() + EVERY;
-        house.look_after(&store, clock.now().wall_ms);
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
+        }
+        // Tidying by a wrong clock can't be taken back.
+        if watch.knows_the_time(clock.now()) {
+            house.look_after(&store, watch.time(clock.now()).wall_ms);
         }
         while let Ok(Some(done)) = timeout_at(end, runs.join_next()).await {
             // It can't have panicked: what could is caught in `carry_out`.
             let Ok((order, answer)) = done else { continue };
             let now = clock.now();
             if let Some(connection) = watch.take(order, answer, now)
-                && let Some(changed) = refused(&app.state::<Connections>(), &store, &connection, now.wall_ms).await
+                && let Some(changed) = refused(&app.state::<Connections>(), &store, &connection, watch.time(now).wall_ms).await
             {
                 events::send(&app, &changed);
             }

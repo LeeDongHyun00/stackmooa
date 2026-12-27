@@ -56,10 +56,19 @@ fn an_incident_that_was_open_never_stays_open_for_ever() {
     let later = |rows: Value| Try::of(INCIDENTS).at(T + 9 * DAY).memory(open.memory.clone()).read(&json!({ "incidents": rows })).unwrap();
     let ended = later(json!([incident("i1", "eu-west-1", "", Some(T + HOUR))]));
     assert_eq!(ends(&ended), vec![Some(T + HOUR)], "it ended long ago, while the app was off");
-    for gone in [later(json!([])), later(json!([incident("i1", "eu-west-2", "", None)]))] {
-        assert_eq!((ends(&gone), &events(&gone)[0].id), (vec![Some(T + 9 * DAY)], &events(&open)[0].id));
-        assert_eq!(gone.memory, json!({"open": {}}));
-    }
+    let gone = later(json!([]));
+    assert_eq!((ends(&gone), &events(&gone)[0].id), (vec![Some(T + 9 * DAY)], &events(&open)[0].id));
+    assert_eq!(gone.memory, json!({"open": {}}));
+}
+
+#[test]
+fn an_incident_the_page_still_lists_is_open_whatever_its_title_says_now() {
+    let look = |title: &str, ended, memory| Try::of(INCIDENTS).memory(memory).read(&json!({"incidents": [incident("i1", title, "", ended)]})).unwrap();
+    let first = look("eu-west-1", None, Value::Null);
+    let renamed = look("Trouble in several regions", None, first.memory.clone());
+    assert_eq!((ends(&renamed), &events(&renamed)[0].id), (vec![None], &events(&first)[0].id));
+    let over = look("Trouble in several regions", Some(T + HOUR), renamed.memory);
+    assert_eq!((ends(&over), over.memory), (vec![Some(T + HOUR)], json!({"open": {}})));
 }
 
 #[test]

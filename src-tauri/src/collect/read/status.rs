@@ -38,8 +38,8 @@ const ONLY_FOR_MAKERS: [&str; 19] = [
 const WELL: [&str; 2] = ["operational", "under_maintenance"];
 const TROUBLED: [&str; 3] = ["degraded_performance", "partial_outage", "major_outage"];
 
-/// Those that are open are remembered with their beginning. One that is no longer on the page, or no longer about this region,
-/// would otherwise stay open for ever.
+/// Those that are open are remembered with their beginning. As long as the page lists one without an end it is open, also if it
+/// no longer names the region. One that has left the page ends with this look, or it would stay open for ever.
 pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let region = match asked.provider {
         Provider::Supabase => Some(asked.region.ok_or(Unread::Shape("region"))?),
@@ -52,11 +52,11 @@ pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let started = moment(field(asked, row, "startedAt")).ok_or(Unread::Shape("startedAt"))?;
         let ended = field(asked, row, "endedAt").map(|end| moment(Some(end)).ok_or(Unread::Shape("endedAt"))).transpose()?;
         let title = text(asked, row, "title")?;
-        let is_mine = region.map_or_else(|| may_touch_a_site(asked, row), |region| Ok(is_named(region, title, row)))?;
-        if !is_mine {
+        let was_open = left.remove(&source).is_some();
+        let is_mine = || region.map_or_else(|| may_touch_a_site(asked, row), |region| Ok(is_named(region, title, row)));
+        if !was_open && !is_mine()? {
             continue;
         }
-        let was_open = left.remove(&source).is_some();
         let is_history = ended.is_some_and(|end| end < asked.as_of_ms - LOOK_BACK_MS);
         if ended.is_none() {
             open.insert(source.clone(), json!(started));

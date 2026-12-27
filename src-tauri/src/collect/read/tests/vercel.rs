@@ -164,3 +164,23 @@ fn trouble_no_visitor_can_notice_is_left_out() {
     assert_eq!(told(&found).iter().map(|one| one.2).collect::<Vec<_>>(), [None, None, Some(T + MIN)]);
     assert!(events(&found).iter().all(|one| one.target.0 == "vercel@r2"));
 }
+
+#[test]
+fn a_finished_deployment_in_a_state_nobody_knows_is_not_passed_over() {
+    let ask = |substate: Value| {
+        let one = json!({"uid": "d1", "createdAt": T, "readyState": "READY", "readySubstate": substate, "target": "production"});
+        Try::of(LIST).read(&json!({ "deployments": [one] }))
+    };
+    assert_eq!(ask(json!("HELD_BACK")), Err(Unread::Shape("substate")));
+    assert!(["ROLLING", "PROMOTED"].iter().all(|one| ask(json!(one)).is_ok_and(|found| events(&found).is_empty())));
+    assert!(ask(Value::Null).is_ok(), "an older one has none");
+}
+
+#[test]
+fn trouble_that_is_still_listed_stays_open_when_its_parts_change() {
+    let look = |parts: &[&str], memory| Try::of(PAGE).memory(memory).read(&json!({"incidents": [trouble("i1", "major", parts, None)]})).unwrap();
+    let first = look(&["Functions"], Value::Null);
+    let renamed = look(&["Logs"], first.memory);
+    assert_eq!(told(&renamed), [(EventKind::ProviderIncident, T, None)]);
+    assert_eq!(told(&Try::of(PAGE).memory(renamed.memory).read(&json!({"incidents": []})).unwrap())[0].2, Some(T + HOUR));
+}

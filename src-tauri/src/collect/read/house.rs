@@ -14,6 +14,7 @@ const HEALTH_STEP_SEC: u32 = 300;
 const DAY_SEC: u32 = 86_400;
 const DAY_MS: f64 = 86_400_000.0;
 const LONGEST_NAME: usize = 100;
+const STATES: [&str; 3] = ["ACTIVE_HEALTHY", "UNHEALTHY", "COMING_UP"];
 /// The parts a health answer names and the place they belong to. The database is only well if its doors are too.
 const PARTS: [(&str, NodeKind); 7] = [
     ("rest", NodeKind::SupabaseDataApi),
@@ -61,29 +62,36 @@ fn word(text: &str, part: &'static str) -> Result<String, Unread> {
 pub fn health(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let rows = answer.as_array().ok_or(Unread::Shape("list"))?;
     let mut places: BTreeMap<String, (NodeKind, Option<f64>)> = BTreeMap::new();
+    let mut is_understood = true;
     for row in rows {
         let name = text(asked, row, "name")?;
         let Some((_, kind)) = PARTS.iter().find(|(part, _)| *part == name) else { continue };
+        is_understood &= field(asked, row, "status").and_then(Value::as_str).is_none_or(|status| STATES.contains(&status));
         let value = is_well(asked, row)?.map(|is_well| if is_well { 1.0 } else { 0.0 });
         let place = places.entry(items::target(*kind, asked.alias).0).or_insert((*kind, Some(1.0)));
         // One broken part is enough. A part that is only just starting is neither well nor broken, and then neither is the place.
         place.1 = if place.1 == Some(0.0) || value == Some(0.0) { Some(0.0) } else { place.1.and(value) };
     }
-    if rows.is_empty() {
+    if places.is_empty() {
         return Err(Unread::Shape("list"));
     }
-    let known = places.values().filter_map(|(kind, value)| Some((*kind, (*value)?)));
+    let known: Vec<_> = places.values().filter_map(|(kind, value)| Some((*kind, (*value)?))).collect();
+    // What is broken is told in any case. Otherwise the rest would look like all of it.
+    if !is_understood && !known.iter().any(|(_, value)| *value == 0.0) {
+        return Err(Unread::Shape("status"));
+    }
     let gauge = |(kind, value)| items::gauge("service.healthy", items::target(kind, asked.alias), HEALTH_STEP_SEC, asked.as_of_ms, value);
-    Ok(Found::of(known.map(gauge).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()))
+    Ok(Found::of(known.into_iter().map(gauge).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()))
 }
 
-/// `healthy` is on its way out in the specification, `status` is not.
+/// `healthy` is on its way out in the specification, `status` is not. Beside a state nobody knows, `healthy` can only say no.
 fn is_well(asked: &Asked<'_>, row: &Value) -> Result<Option<bool>, Unread> {
     match field(asked, row, "status").and_then(Value::as_str) {
         Some("ACTIVE_HEALTHY") => Ok(Some(true)),
         Some("UNHEALTHY") => Ok(Some(false)),
         Some("COMING_UP") => Ok(None),
-        _ => flag(asked, row, "healthy").map(Some),
+        Some(_) => Ok(flag(asked, row, "healthy").ok().filter(|is_well| !is_well)),
+        None => flag(asked, row, "healthy").map(Some),
     }
 }
 

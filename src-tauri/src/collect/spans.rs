@@ -87,6 +87,22 @@ impl Reach {
         Self { up_to_ms: Some(up_to), missing: missing.unwrap_or_default(), recent_at_most: None, ..self.clone() }
     }
 
+    /// Whether anything was read yet
+    pub fn has_begun(&self) -> bool {
+        self.up_to_ms.is_some()
+    }
+
+    /// Something else wrote minutes from this seam on, which would win over longer cells. So that part of the past is read in minutes.
+    #[must_use]
+    pub fn in_minutes_since(&self, seam_ms: i64) -> Self {
+        let cut = |part: &Part| {
+            let older = Part { to_ms: part.to_ms.min(seam_ms), ..*part };
+            let newer = Part { from_ms: part.from_ms.max(seam_ms), in_minutes: true, ..*part };
+            [older, newer].into_iter().filter(|part| part.from_ms < part.to_ms)
+        };
+        Self { missing: self.missing.iter().flat_map(cut).collect(), ..self.clone() }
+    }
+
     /// The last minutes before a pause may have been read too early, so they are part of the gap.
     fn gap_before(&self, cells: Cells, oldest: i64) -> Vec<Part> {
         let Some(old) = self.up_to_ms else { return vec![Part { from_ms: oldest, to_ms: cells.from_ms, in_minutes: false }] };
@@ -188,6 +204,15 @@ mod tests {
         assert!(asked[0].to_ms() == first.from_ms && asked.windows(2).all(|two| two[1].to_ms() == two[0].from_ms), "newest first and without a hole");
         assert_eq!(asked.last().unwrap().from_ms, NOW - 24 * HOUR + 5 * MINUTE_MS);
         assert!(asked.iter().all(|cells| cells.step_sec == 300 && cells.count <= 36));
+    }
+
+    #[test]
+    fn where_minutes_were_written_the_past_is_read_in_minutes() {
+        let (reach, first) = after_first(NOW);
+        let since = first.from_ms - HOUR;
+        let (whole, asked) = all_of_the_past(reach.in_minutes_since(since), NOW);
+        assert!(whole.is_whole() && asked.windows(2).all(|two| two[1].to_ms() == two[0].from_ms), "without a hole");
+        assert!(asked.iter().all(|cells| (cells.step_sec == 60) == (cells.from_ms >= since)));
     }
 
     #[test]

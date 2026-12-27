@@ -23,13 +23,17 @@ const CONSTRAINT: &str = "constraint";
 /// A row and the cell it belongs to
 type Placed<'a> = (usize, &'a Value);
 
-/// The rows with the cell they belong to. Rows outside the cells that were asked for are left out.
+/// The rows with the cell they belong to. Some outside the cells that were asked for are left out, but not all.
 fn rows_in<'a>(asked: &Asked<'_>, answer: &'a Value) -> Result<(Cells, Vec<Placed<'a>>), Unread> {
     let cells = asked.cells.ok_or(Unread::Shape("cells"))?;
     let mut rows = Vec::new();
-    for row in log_rows(answer)? {
+    let all = log_rows(answer)?;
+    for row in all {
         let at = moment(row.get("minute")).ok_or(Unread::Shape("minute"))?;
         rows.extend(cells.index_of(at).map(|cell| (cell, row)));
+    }
+    if rows.is_empty() && !all.is_empty() {
+        return Err(Unread::Elsewhere);
     }
     Ok((cells, rows))
 }

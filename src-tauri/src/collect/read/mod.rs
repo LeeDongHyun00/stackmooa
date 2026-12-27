@@ -81,6 +81,8 @@ pub enum Unread {
     Error,
     /// The list was cut off at its limit. What is missing is not known.
     Cut,
+    /// There are rows, but none about the time that was asked for.
+    Elsewhere,
     /// The project is not in a list that was read to its end.
     NotListed,
 }

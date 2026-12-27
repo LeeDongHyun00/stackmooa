@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::coverage::{self, Looks, Read};
+use super::hands::{Hands, SLACK_MS};
 use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
@@ -18,7 +19,7 @@ use crate::contracts::common::{ItemId, StatusReason};
 use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
 use crate::contracts::ipc::ConnectionStatus;
 use crate::net::{Span, Values};
-use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso};
+use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso, millis};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -39,8 +40,6 @@ const ADVISORS: &str = "supabase.advisors";
 const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
 /// Their statistics take a request each. A part of them would look like all of them, so of more than that none is read.
 const MOST_FUNCTIONS: usize = 100;
-/// A clock that is wrong by less than this does no harm: a minute is asked about that long after it ended.
-const CLOCK_SLACK_MS: i64 = MINUTE_MS;
 /// What is read less often than this is not read again at every start of the app.
 const RARE_MS: i64 = HOUR_MS;
 
@@ -51,8 +50,8 @@ pub struct Order {
     /// The minutes of a log question
     cells: Option<Cells>,
     is_past: bool,
-    /// When it was given out, on the clock that never jumps
-    given_ms: i64,
+    /// When it was given out
+    given: Moment,
 }
 
 /// What a collector remembers over a restart. It is stored together with what was read.
@@ -64,6 +63,8 @@ struct Kept {
     looks: Looks,
     memory: Value,
     reach: Reach,
+    /// The first minute the plain counts wrote about, while the log had not answered yet
+    counted_from_ms: Option<i64>,
 }
 
 struct Job {
@@ -73,6 +74,8 @@ struct Job {
     is_asking_past: bool,
     progress: Progress,
     kept: Kept,
+    /// How often in a row the records did not take what was read
+    not_stored: u32,
 }
 
 /// Everything about one project
@@ -83,9 +86,6 @@ struct Book {
     jobs: BTreeMap<&'static str, Job>,
     /// The ids of the Edge Functions or of the live deployment, only here and never in the records
     ids: Vec<String>,
-    /// How far the clock of this PC is ahead of the one of the provider, if that is too much. A minute that has not begun
-    /// there would be read as one in which nothing happened.
-    ahead_ms: i64,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
 }
@@ -94,19 +94,31 @@ pub struct Watch {
     store: Arc<Store>,
     /// By our own id of the project
     books: BTreeMap<String, Book>,
+    hands: Hands,
 }
 
 impl Watch {
     pub fn new(store: Arc<Store>) -> Self {
-        Self { store, books: BTreeMap::new() }
+        Self { store, books: BTreeMap::new(), hands: Hands::default() }
+    }
+
+    /// Now, on the clock of the provider. Whoever asks the records about now has to use it too.
+    pub fn time(&self, now: Moment) -> Moment {
+        self.hands.right(now)
+    }
+
+    pub fn knows_the_time(&mut self, now: Moment) -> bool {
+        self.hands.are_set(now)
     }
 
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
+        let is_timed = self.knows_the_time(now);
+        let now = self.time(now);
         if let Err(error) = self.look_for_projects(now) {
             log::warn!("the projects can't be read: {error}");
             return Vec::new();
         }
-        self.books.values_mut().filter(|book| !book.is_refused).flat_map(|book| book.due(now, is_visible)).collect()
+        self.books.values_mut().filter(|book| !book.is_refused).flat_map(|book| book.due(now, is_visible, is_timed)).collect()
     }
 
     /// Opens a book for what is new, and for a project whose key was swapped. Closes those of projects that can't be read any more.
@@ -136,30 +148,38 @@ impl Watch {
 
     /// Takes in what came back. Gives the connection if the provider said no to its key.
     pub fn take(&mut self, order: Order, answer: Result<Reply, Missed>, now: Moment) -> Option<StoredConnection> {
-        let Order { question, cells, is_past, given_ms } = order;
+        let Order { question, cells, is_past, given } = order;
+        // The status pages come from a cache, so their date says little.
+        if let Some(reply) = answer.as_ref().ok().filter(|_| question.collector.auth != CollectorAuth::None) {
+            self.hands.hear(reply.ahead_ms, now);
+        }
+        let now = self.time(now);
         let book = self.books.get_mut(&question.project.id)?;
         // The answer to a question with an old key: the new book has its own.
         if !book.is_about(&book.service_id.clone(), &question.connection) || book.is_refused {
             return None;
         }
         let id = question.collector.id.as_str();
-        if let Some(ahead_ms) = answer.as_ref().ok().and_then(|reply| reply.ahead_ms) {
-            book.ahead_ms = if ahead_ms >= CLOCK_SLACK_MS { ahead_ms } else { 0 };
-        }
-        let provider_ms = book.provider_ms(now);
+        let is_log_read = book.is_log_read();
         let job = book.jobs.get_mut(id)?;
         if is_past {
             job.is_asking_past = false
         } else {
             job.is_asking = false
         }
-        if answer.is_ok() && cells.is_some_and(|cells| cells.to_ms() > provider_ms - (now.mono_ms - given_ms)) {
-            log::warn!("{id}: the clock of this PC is ahead, so minutes were asked about that are not over");
+        // What was asked about may not have happened yet, or be older than what the log keeps.
+        let given_ms = now.wall_ms - (now.mono_ms - given.mono_ms);
+        if answer.is_ok() && cells.is_some_and(|cells| cells.to_ms() > given_ms || (given_ms - given.wall_ms).abs() >= SLACK_MS) {
+            log::warn!("{id}: the clock of this PC was wrong, so it is asked again about the right minutes");
             job.timing = job.timing.at_once(now.mono_ms);
             return None;
         }
+        // The log was faster, and it knows more.
+        if id == RECENT_COUNTS && is_log_read {
+            return None;
+        }
         if id == HEALTH {
-            job.kept.memory = with_own_checks(&job.kept.memory, &answer, provider_ms);
+            job.kept.memory = with_own_checks(&job.kept.memory, &answer, now.wall_ms);
         }
         let result = answer
             .map_err(Trouble::Missed)
@@ -189,7 +209,7 @@ impl Trouble {
     fn reason(self) -> StatusReason {
         match self {
             Self::Missed(missed) => missed.reason,
-            Self::Unread(Unread::Shape(_)) => StatusReason::FormatChanged,
+            Self::Unread(Unread::Shape(_) | Unread::Elsewhere) => StatusReason::FormatChanged,
             Self::Unread(Unread::Error) => StatusReason::ProviderError,
             Self::Unread(Unread::Cut) => StatusReason::LogLineLimit,
             Self::Unread(Unread::NotListed) => StatusReason::MissingPermission,
@@ -231,7 +251,7 @@ impl Job {
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0 && collector.id != FUNCTIONS;
         let rest = longest_pause(&collector.schedule).filter(is_rare);
         let rest_ms = rest.map_or(0, |pause| (progress.next_ms - now.wall_ms).clamp(0, pause));
-        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, rest_ms), is_asking: false, is_asking_past: false, progress, kept })
+        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, rest_ms), is_asking: false, is_asking_past: false, progress, kept, not_stored: 0 })
     }
 }
 
@@ -244,27 +264,31 @@ impl Book {
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), ahead_ms: 0, is_refused: false })
+        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
         self.service_id == service_id && self.connection.id == connection.id && self.connection.secret_ref == connection.secret_ref
     }
 
-    /// Now, on the clock of the provider
-    fn provider_ms(&self, now: Moment) -> i64 {
-        now.wall_ms - self.ahead_ms
-    }
-
     fn memory(&self, id: &str) -> &Value {
         self.jobs.get(id).map_or(&Value::Null, |job| &job.kept.memory)
     }
 
+    /// Null if the last answer no longer counts
+    fn still_known(&self, id: &str, now_ms: i64) -> &Value {
+        let job = self.jobs.get(id).filter(|job| coverage::is_good(job.collector, &job.kept.looks, now_ms));
+        job.map_or(&Value::Null, |job| &job.kept.memory)
+    }
+
+    fn is_log_read(&self) -> bool {
+        self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.reach.has_begun())
+    }
+
     // ── What is due ──────────────────────────────────────────
 
-    fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
-        let is_log_read = self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.looks.reason.is_none() && job.kept.looks.success_ms.is_some());
-        let provider_ms = self.provider_ms(now);
+    fn due(&mut self, now: Moment, is_visible: bool, is_timed: bool) -> Vec<Order> {
+        let is_log_read = self.is_log_read();
         let is_placed = project_is_placed(self);
         let mut orders = Vec::new();
         let (project, connection, ids) = (&self.project, &self.connection, &self.ids);
@@ -274,11 +298,12 @@ impl Book {
                 continue;
             }
             let each = match *id {
-                // The log knows more, so the plain counts only stand in for it.
+                // The plain counts only stand in until the log answers for the first time. Later they would write over what it knows.
                 RECENT_COUNTS if is_log_read => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
                 // Without the region nobody can tell whom an incident is about.
-                _ if job.collector.auth == CollectorAuth::None && !is_placed => continue,
+                // The page doesn't tell the time either, and when trouble was first seen can't be put right later.
+                _ if job.collector.auth == CollectorAuth::None && !(is_placed && is_timed) => continue,
                 FUNCTION_STATS | DEPLOYMENT if ids.is_empty() || ids.len() > MOST_FUNCTIONS => continue,
                 FUNCTION_STATS => ids.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
                 DEPLOYMENT => ids.iter().map(|id| Values::from([("deploymentId".to_owned(), id.clone())])).collect(),
@@ -296,11 +321,11 @@ impl Book {
                 },
                 cells,
                 is_past,
-                given_ms: now.mono_ms,
+                given: now,
             };
             let is_log = matches!(job.collector.request, CollectorRequest::Logs { .. });
             if !job.is_asking && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
-                let cells = if is_log { job.kept.reach.recent(provider_ms) } else { None };
+                let cells = if is_log { job.kept.reach.recent(now.wall_ms) } else { None };
                 if cells.is_some() || !is_log {
                     orders.push(ask(share_of(id), cells, false));
                     job.is_asking = true;
@@ -308,7 +333,7 @@ impl Book {
                 }
             }
             let past = job.collector.backfill.as_ref().filter(|_| is_log && !job.is_asking_past);
-            if let Some(cells) = past.and_then(|plan| job.kept.reach.past(provider_ms, plan)) {
+            if let Some(cells) = past.and_then(|plan| job.kept.reach.past(now.wall_ms, plan)) {
                 orders.push(ask(Share::Backfill, Some(cells), true));
                 job.is_asking_past = true;
             }
@@ -320,9 +345,8 @@ impl Book {
 
     fn read(&self, collector: &Collector, bodies: &[Vec<u8>], (cells, is_past): (Option<Cells>, bool), given_ms: i64, now: Moment) -> Result<Found, Unread> {
         let kept = self.jobs.get(collector.id.as_str()).map(|job| &job.kept);
-        let provider_ms = self.provider_ms(now);
         let after =
-            |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, provider_ms, collector.backfill.as_ref()) };
+            |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref()) };
         let asked = Asked {
             collector,
             provider: self.project.provider,
@@ -330,7 +354,7 @@ impl Book {
             provider_id: &self.project.provider_id,
             region: region_of(self.memory(PROJECT)),
             as_of_ms: now.wall_ms,
-            cells: cells.or_else(|| counted_cells(&collector.id, (provider_ms - (now.mono_ms - given_ms), provider_ms))),
+            cells: cells.or_else(|| counted_cells(&collector.id, (given_ms, now.wall_ms))),
             is_whole: cells.is_none_or(|cells| kept.is_some_and(|kept| after(kept, cells).is_whole())),
             own: &own_checks(self.memory(HEALTH)),
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),
@@ -344,7 +368,6 @@ impl Book {
 
     fn went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Option<Cells>, now: Moment) {
         let reasons = sooner(&found);
-        let provider_ms = self.provider_ms(now);
         let is_replaced = collector.id == VERCEL_PROJECT && self.ids != found.ids;
         if collector.id == FUNCTIONS || collector.id == VERCEL_PROJECT {
             self.ids.clone_from(&found.ids);
@@ -352,20 +375,26 @@ impl Book {
         if is_replaced && let Some(job) = self.jobs.get_mut(DEPLOYMENT) {
             job.timing = job.timing.at_once(now.mono_ms);
         }
+        let counted_from_ms = self.jobs.get(RECENT_COUNTS).and_then(|job| job.kept.counted_from_ms);
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         let before = (job.kept.clone(), job.timing);
+        if collector.id == RECENT_COUNTS {
+            job.kept.counted_from_ms = job.kept.counted_from_ms.or_else(|| first_cell(&found.items));
+        }
         job.kept.looks = Looks::went_well(now.wall_ms);
         // The checks of the app itself were noted already.
         if collector.id != HEALTH {
             job.kept.memory = found.memory.clone();
         }
         if let Some(cells) = cells {
-            job.kept.reach = job.kept.reach.read_recent(cells, provider_ms, collector.backfill.as_ref());
+            let is_first = collector.id == EDGE_LOG && !job.kept.reach.has_begun();
+            let reach = job.kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref());
+            job.kept.reach = counted_from_ms.filter(|_| is_first).map_or_else(|| reach.clone(), |from| reach.in_minutes_since(from));
         }
         if found.is_doubtful {
             job.timing = job.timing.at_once(now.mono_ms + MINUTE_MS);
         }
-        if cells.is_some() && job.kept.reach.is_behind(provider_ms) {
+        if cells.is_some() && job.kept.reach.is_behind(now.wall_ms) {
             job.timing = job.timing.at_once(now.mono_ms);
         }
         let days_left = (collector.id == HEALTH).then(|| self.days_left(now.wall_ms)).flatten();
@@ -387,13 +416,13 @@ impl Book {
         if matches!(error, TakeInError::Invalid(_)) {
             self.failed(store, collector, &Trouble::Unread(Unread::Shape("batch")), now);
         } else if let Some(job) = self.jobs.get_mut(collector.id.as_str()) {
-            job.timing = job.timing.failed(&collector.schedule, 1, StatusReason::NotCheckedYet, now.mono_ms);
+            job.not_stored = job.not_stored.saturating_add(1);
+            job.timing = job.timing.failed(&collector.schedule, job.not_stored, StatusReason::NotCheckedYet, now.mono_ms);
         }
     }
 
     /// Only what was found and how far it goes. That the past was read says nothing about now.
     fn past_went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Cells, now: Moment) {
-        let provider_ms = self.provider_ms(now);
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         let before = job.kept.reach.clone();
         job.kept.reach = before.read_past(cells);
@@ -402,15 +431,14 @@ impl Book {
             && let Some(job) = self.jobs.get_mut(collector.id.as_str())
         {
             log::error!("{}: the past could not be stored: {error}", collector.id);
-            job.kept = Kept { looks, reach: before.past_failed(cells, provider_ms), ..job.kept.clone() };
+            job.kept = Kept { looks, reach: before.past_failed(cells, now.wall_ms), ..job.kept.clone() };
         }
     }
 
     fn past_failed(&mut self, id: &str, trouble: &Trouble, cells: Cells, now: Moment) {
-        let provider_ms = self.provider_ms(now);
         log::warn!("{id}: a part of the past could not be read: {:?}", trouble.reason());
         if let Some(job) = self.jobs.get_mut(id) {
-            job.kept.reach = job.kept.reach.past_failed(cells, provider_ms);
+            job.kept.reach = job.kept.reach.past_failed(cells, now.wall_ms);
         }
     }
 
@@ -469,20 +497,25 @@ impl Book {
 
     // ── Into the records ─────────────────────────────────────
 
-    /// What there is nothing to watch of in this project
-    fn absent(&self) -> BTreeMap<ItemId, StatusReason> {
-        let has_none = read::has_no_functions(self.memory(FUNCTIONS));
-        let plan = self.memory(ORGANIZATION).get("plan").and_then(Value::as_str);
+    /// What there is nothing to watch of in this project. Only as long as the answer that said so counts: a function or a plan
+    /// can have come since.
+    fn absent(&self, now_ms: i64) -> BTreeMap<ItemId, StatusReason> {
+        let has_none = read::has_no_functions(self.still_known(FUNCTIONS, now_ms));
+        let plan = self.still_known(ORGANIZATION, now_ms).get("plan").and_then(Value::as_str);
         let on_plan = plan.map(|plan| if plan == "free" { (ItemId::Op4, StatusReason::PlanFree) } else { (ItemId::Sb2, StatusReason::PlanNotFree) });
-        let is_read = self.jobs.get(DEPLOYMENT).is_some_and(|job| job.kept.looks.success_ms.is_some());
-        let is_static = is_read && read::has_no_vercel_functions(self.memory(DEPLOYMENT), self.memory(VERCEL_PROJECT));
+        let is_static = read::has_no_vercel_functions(self.still_known(DEPLOYMENT, now_ms), self.still_known(VERCEL_PROJECT, now_ms));
         let is_static = is_static.then_some((ItemId::Ap4, StatusReason::NoFunctions));
         has_none.then_some((ItemId::Sb6, StatusReason::NoEdgeFunctions)).into_iter().chain(is_static).chain(on_plan).collect()
     }
 
     fn coverage_after(&self, collector: &Collector, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
         let all: Vec<Read<'_>> = self.jobs.values().map(|job| (job.collector, &job.kept.looks)).collect();
-        coverage::after(collector, &all, &self.absent(), &self.project.alias, now_ms)
+        // Which deployment is live only the project knows, and the details of one are asked for once. So what is said about its
+        // functions rests on every look at the project.
+        let resting = self.jobs.get(DEPLOYMENT).filter(|_| collector.id == VERCEL_PROJECT).map(|job| job.collector);
+        let absent = self.absent(now_ms);
+        let about = |one| coverage::after(one, &all, &absent, &self.project.alias, now_ms);
+        Ok(std::iter::once(collector).chain(resting).map(about).collect::<Result<Vec<_>, _>>()?.concat())
     }
 
     /// Stores the items, what can be said about the watching now, and where the collector goes on, all or nothing.
@@ -496,6 +529,7 @@ impl Book {
         let batch = IngestBatch { schema_version: SchemaVersion, source, sent_at: iso(now.wall_ms)?, items };
         let taken = store.take_in(Incoming { service_id: self.service_id.clone(), batch, progress: Some(progress.clone()) }, now.wall_ms)?;
         job.progress = progress;
+        job.not_stored = 0;
         if taken.skipped.progress {
             // Something in between was lost. The stored one knows from where to go on.
             let fresh = Job::open(store, (&self.service_id, &self.connection.secret_ref), collector, &job.progress.target_id, now)?;
@@ -544,6 +578,10 @@ fn counted_cells(id: &str, (given_ms, now_ms): (i64, i64)) -> Option<Cells> {
         DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, given_ms, 86_400)),
         _ => None,
     }
+}
+
+fn first_cell(items: &[IngestItem]) -> Option<i64> {
+    items.iter().filter_map(|item| if let IngestItem::Metric(series) = item { millis(&series.start) } else { None }).min()
 }
 
 /// Which other collectors know more about what was just found

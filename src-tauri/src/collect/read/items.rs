@@ -46,6 +46,12 @@ impl Cells {
         usize::try_from((at_ms - self.from_ms).div_euclid(self.step_ms())).ok().filter(|index| *index < self.count)
     }
 
+    /// Where the provider sets the stretch of time itself, a row may also lie in the cell that is cut off at the beginning
+    /// or among the newest ones, which still grow. Nobody else came then. `margin_ms`: how much earlier such a cell can begin
+    pub fn are_touched_by(self, mut times: impl Iterator<Item = i64>, margin_ms: i64, as_of_ms: i64) -> bool {
+        times.any(|at| at >= self.from_ms - margin_ms && at < self.to_ms().max(as_of_ms))
+    }
+
     pub fn zeros(self) -> Vec<f64> {
         vec![0.0; self.count]
     }

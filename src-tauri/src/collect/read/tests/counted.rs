@@ -21,7 +21,7 @@ fn result(rows: &[Value]) -> Value {
 pub fn one_of_each() -> Vec<(&'static str, Found)> {
     let log = |id, row: Value| (id, Try::of(id).cells(T, 60, 5).read(&result(&[row])).unwrap());
     vec![
-        ("supabase.usage_recent", Try::of("supabase.usage_recent").cells(T, 60, 5).read(&result(&[usage(T, [1; 4])])).unwrap()),
+        ("supabase.usage_recent", Try::of("supabase.usage_recent").cells(T, 60, 5).read(&result(&[usage(T + MIN, [1; 4])])).unwrap()),
         ("supabase.usage_daily", Try::of("supabase.usage_daily").cells(T, 86_400, 2).read(&result(&[usage(T, [1; 4])])).unwrap()),
         (
             "supabase.function_stats",
@@ -52,7 +52,7 @@ fn recent_counts_become_one_series_for_each_place() {
 fn a_check_is_found_near_its_minute_and_takes_nothing_from_the_others() {
     let left = |counts: &[f64], at: i64| {
         let ask = Try { own: OwnChecks::default().with(T + at * 1000), ..Try::of("supabase.usage_recent").cells(T, 60, 10) };
-        let rows: Vec<Value> = counts.iter().zip(0..).map(|(count, minute)| usage(T + minute * MIN, [0, *count as u32, 0, 0])).collect();
+        let rows: Vec<Value> = counts.iter().zip(0..).map(|(count, minute)| usage(T + minute * MIN, [0, *count as u32, u32::from(minute == 1), 0])).collect();
         values(&ask.read(&result(&rows)).unwrap(), "http.requests", "auth@r2", &[])
     };
     let one_in = |cell: usize| std::array::from_fn::<_, 10, _>(|index| if index == cell { 1.0 } else { 0.0 });
@@ -80,6 +80,59 @@ fn rows_that_lie_between_the_cells_are_not_guessed_at() {
 }
 
 #[test]
+fn rows_about_another_time_are_no_quiet_time() {
+    let log = |id: &'static str, row: Value| Try::of(id).cells(T, 60, 5).read(&result(&[row]));
+    for at in [T - DAY, T + 5 * MIN] {
+        assert_eq!(log("supabase.logs.db_errors", json!({"minute": at, "sqlstate": "23505", "errors": 40})), Err(Unread::Elsewhere));
+        assert_eq!(log("supabase.logs.auth", json!({"minute": at, "login_failures": 2, "token_refreshes": 1})), Err(Unread::Elsewhere));
+    }
+    let counts = |id: &'static str, at| Try::of(id).cells(T, 60, 58).read(&result(&[usage(at, [40; 4])]));
+    assert_eq!(counts("supabase.usage_recent", T - DAY + MIN), Err(Unread::Elsewhere));
+    assert_eq!(counts("supabase.usage_recent", T + DAY + MIN), Err(Unread::Elsewhere));
+    let newest = counts("supabase.usage_recent", T + 59 * MIN).unwrap();
+    assert_eq!(values(&newest, "http.requests", "auth@r2", &[]), some(&[0.0; 58]), "the only visitor came in a minute that still grows");
+    let stats = |at| Try::of("supabase.function_stats").cells(T, 60, 58).stats(&[result(&[stat(at, 40, 40, 1.0)])]);
+    assert_eq!((stats(T - DAY), stats(T + DAY)), (Err(Unread::Elsewhere), Err(Unread::Elsewhere)));
+    assert!(stats(T + 59 * MIN).is_ok());
+    assert!(counts("supabase.usage_recent", T - 5 * MIN).is_ok(), "the hour began before the cells");
+    let hour = Try::of("supabase.function_stats").cells(T + 23 * MIN, 60, 58).memory(json!({ "stepSec": 3600 })).at(T + 83 * MIN);
+    assert!(hour.stats(&[result(&[stat(T, 1, 0, 1.0)])]).is_ok(), "the hour that was going on");
+}
+
+#[test]
+fn counts_of_five_minutes_are_no_busy_minute_with_four_empty_ones() {
+    let ask = |steps: &[i64]| {
+        let rows: Vec<Value> = steps.iter().map(|step| usage(T + step * MIN, [50, 0, 0, 0])).collect();
+        Try::of("supabase.usage_recent").cells(T, 60, 58).read(&result(&rows))
+    };
+    for steps in [&[5][..], &[0, 5], &[0, 5, 10, 15]] {
+        let found = ask(steps).unwrap();
+        assert_eq!(series(&found, "http.requests", "data_api@r2", &[]), None, "by chance or not, nobody knows");
+        assert_eq!(places(&found), [NodeKind::SupabaseDataApi]);
+    }
+    let own = OwnChecks::default().with(T + 5 * MIN);
+    let checked = Try { own, ..Try::of("supabase.usage_recent").cells(T, 60, 58) }.read(&result(&[usage(T + 5 * MIN, [1, 1, 0, 0])])).unwrap();
+    assert_eq!(values(&checked, "http.requests", "data_api@r2", &[]), some(&[0.0; 58]), "the app itself is nobody");
+    assert!(series(&ask(&[0, 5, 11]).unwrap(), "http.requests", "data_api@r2", &[]).is_some());
+}
+
+#[test]
+fn a_remembered_minute_does_not_make_minutes_of_hours() {
+    let ask = |rows: &[i64]| {
+        let rows: Vec<Value> = rows.iter().map(|at| stat(T + at * MIN, 6, 0, 1.0)).collect();
+        Try::of("supabase.function_stats").cells(T, 60, 180).memory(json!({ "stepSec": 60 })).stats(&[result(&rows)]).unwrap()
+    };
+    let hours = ask(&[0, 60, 120]);
+    let one = series(&hours, "http.requests", EDGE, &[]).unwrap();
+    assert_eq!((one.step_sec, one.values.clone()), (3600, some(&[6.0; 3])));
+    let two = ask(&[0, 60]);
+    let known = |found: &Found| values(found, "http.requests", EDGE, &[]).iter().flatten().count();
+    assert_eq!((known(&two), known(&ask(&[0])), known(&ask(&[5]))), (62, 121, 176), "what the rows could reach over is not known");
+    assert_eq!(two.memory, json!({ "stepSec": 60 }));
+    assert_eq!(known(&ask(&[0, 61])), 180);
+}
+
+#[test]
 fn all_functions_are_one_place_and_the_time_is_weighted() {
     let question = Try::of("supabase.function_stats").cells(T, 60, 3);
     let found = question.stats(&[result(&[stat(T, 3, 1, 100.0), stat(T + MIN, 1, 0, 100.0)]), result(&[stat(T, 1, 0, 500.0)])]).unwrap();
@@ -97,13 +150,14 @@ fn the_length_of_a_cell_is_read_from_the_answer() {
     assert_eq!((one.step_sec, one.values.clone()), (3600, some(&[6.0, 1.0, 0.0])));
     let alone = hours.stats(&[result(&[stat(T, 6, 0, 1.0)])]).unwrap();
     let told = values(&alone, "http.requests", EDGE, &[]);
-    assert_eq!((told[0], told[1..].iter().flatten().count(), places(&alone).len()), (Some(6.0), 0, 1), "one row doesn't say how long it lasts");
+    assert_eq!((told[0], &told[1..60], places(&alone).len()), (Some(6.0), &[None; 59][..], 1), "one row doesn't say how long it lasts");
+    assert_eq!(told[60..], some(&[0.0; 120]), "but never longer than an hour");
     let failing = hours.stats(&[result(&[stat(T, 1, 1, 1.0)])]).unwrap();
     assert!(has_failures(&failing), "a function that is called once an hour can fail too");
     let quarters = hours.stats(&[result(&[stat(T, 6, 0, 1.0), stat(T + 15 * MIN, 1, 0, 1.0)])]).unwrap();
     assert_eq!(values(&quarters, "http.requests", EDGE, &[])[1..15], [None; 14], "no zeros inside a quarter of an hour");
     let known = Try::of("supabase.function_stats").cells(T, 60, 3).memory(json!({ "stepSec": 60 }));
-    assert_eq!(values(&known.stats(&[result(&[stat(T, 6, 0, 1.0)])]).unwrap(), "http.requests", EDGE, &[]), some(&[6.0, 0.0, 0.0]));
+    assert_eq!(values(&known.stats(&[result(&[stat(T + MIN, 6, 0, 1.0)])]).unwrap(), "http.requests", EDGE, &[]), some(&[0.0, 6.0, 0.0]));
     assert_eq!(hours.stats(&[result(&[stat(T + 7000, 1, 0, 1.0)])]), Err(Unread::Shape("step")));
 }
 

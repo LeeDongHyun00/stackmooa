@@ -14,6 +14,8 @@ use crate::contracts::ingest::{EventKind, IngestItem, InventoryObject, NodeKind,
 const DAY_SEC: u32 = 86_400;
 const HOUR_MS: f64 = 3_600_000.0;
 const LONGEST_NAME: usize = 200;
+/// States of a backup that is not, or no longer, one to go by
+const UNDECIDED: [&str; 4] = ["PENDING", "REMOVED", "ARCHIVED", "CANCELLED"];
 /// Says that a check could not be run, so a list with it is not the whole truth.
 const NOT_CHECKED: &str = "advisor_check_unavailable";
 
@@ -41,13 +43,18 @@ pub fn advisors(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     Ok(Found::of(sets))
 }
 
-/// None for advice about speed, which nobody watches here
+/// None for advice about speed, which nobody watches here. A finding of a kind nobody knows could be about anything, and
+/// without it the list would look whole.
 fn lint(asked: &Asked<'_>, row: &Value) -> Result<Option<Lint>, Unread> {
-    let categories: Vec<&str> = list(asked, row, "categories")?.iter().filter_map(Value::as_str).collect();
-    let set = match categories.as_slice() {
-        all if all.contains(&"HEALTH") => "advisor.health",
-        all if all.contains(&"SECURITY") => "advisor.security",
-        _ => return Ok(None),
+    let categories = list(asked, row, "categories")?;
+    let set = if categories.iter().any(|one| one == "HEALTH") {
+        "advisor.health"
+    } else if categories.iter().any(|one| one == "SECURITY") {
+        "advisor.security"
+    } else if !categories.is_empty() && categories.iter().all(|one| one == "PERFORMANCE") {
+        return Ok(None);
+    } else {
+        return Err(Unread::Shape("categories"));
     };
     let name = text(asked, row, "lint")?;
     if !name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_') {
@@ -149,7 +156,7 @@ pub fn backups(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     }
     rows.sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
     let has_pitr = field(asked, answer, "pitr").and_then(Value::as_bool).ok_or(Unread::Shape("pitr"))?;
-    let physical = moment(field(asked, answer, "physicalLatest"));
+    let physical = field(asked, answer, "physicalLatest").map(|at| moment(Some(at)).ok_or(Unread::Shape("physicalLatest"))).transpose()?;
     let mode = if has_pitr {
         "pitr"
     } else if rows.is_empty() && physical.is_none() {
@@ -157,17 +164,19 @@ pub fn backups(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     } else {
         "daily"
     };
-    // One that is still running or was put away says nothing about how the last one ended.
-    let last = rows.iter().find_map(|(_, status)| match *status {
-        "COMPLETED" => Some("ok"),
-        "FAILED" => Some("failed"),
-        _ => None,
-    });
+    // One that is still running or was put away says nothing about how the last one ended. Behind a state nobody knows, an
+    // older one says nothing either.
+    let last = match rows.iter().map(|(_, status)| *status).find(|status| !UNDECIDED.contains(status)) {
+        Some("COMPLETED") => Some("ok"),
+        Some("FAILED") => Some("failed"),
+        Some(_) => None,
+        None => physical.map(|_| "ok"),
+    };
     let good = rows.iter().find(|(_, status)| *status == "COMPLETED").map(|(at, _)| *at).max(physical);
     let word = |text: &str| Scalar::Text(text.to_owned());
     let mut found = vec![
         items::fact("backup.mode", group.clone(), Some(word(mode)), asked.as_of_ms)?,
-        items::fact("backup.last_status", group.clone(), last.or(physical.map(|_| "ok")).map(word), asked.as_of_ms)?,
+        items::fact("backup.last_status", group.clone(), last.map(word), asked.as_of_ms)?,
     ];
     if let Some(good) = good {
         #[expect(clippy::cast_precision_loss, reason = "a length of time in milliseconds is far below 2^52")]

@@ -19,6 +19,9 @@ const FAILED: &str = "ERROR";
 /// Neither live nor being built: somebody or something has to let them go on.
 const HELD: [&str; 2] = ["BLOCKED", "QUEUED"];
 const ON_THE_WAY: [&str; 3] = ["BUILDING", "INITIALIZING", "READY"];
+/// What a finished one can be besides. Only the first of them waits.
+const SUBSTATES: [&str; 3] = [STAGED, "ROLLING", "PROMOTED"];
+const STAGED: &str = "STAGED";
 /// They take nobody's place: what waited before them still waits.
 const GIVEN_UP: [&str; 3] = ["CANCELED", "DELETED", FAILED];
 
@@ -78,7 +81,11 @@ pub fn deployments(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         if state == FAILED && at_ms > asked.as_of_ms - LOOK_BACK_MS {
             found.push(deployment(EventKind::DeploymentFailed, (&print, at_ms), asked, Some(at_ms), "event.deployment.failed")?);
         }
-        let is_staged = state == "READY" && field(asked, row, "substate").and_then(Value::as_str) == Some("STAGED");
+        let substate = field(asked, row, "substate").filter(|_| state == "READY").map(|one| one.as_str().unwrap_or_default());
+        if substate.is_some_and(|one| !SUBSTATES.contains(&one)) {
+            return Err(Unread::Shape("substate"));
+        }
+        let is_staged = substate == Some(STAGED);
         if !GIVEN_UP.contains(&state) && newest.as_ref().is_none_or(|(at, _, _)| at_ms > *at) {
             newest = Some((at_ms, print, is_staged || HELD.contains(&state)));
         }
