@@ -74,7 +74,9 @@ export function PickPage({ candidates, connected, error, isBusy, tools, renew, o
   const [missing, setMissing] = useState<Provider | null>(null);
   const offered = PROVIDERS.filter((provider) => candidates[provider].length > 0);
   const back = <Button onPress={onBack}>{t("action.back")}</Button>;
-  const again = <Button look={offered.length ? "normal" : "main"} isBusy={isBusy} onPress={onAgain}>{t("action.retry")}</Button>;
+  // As long as a list is not whole, the project that is meant may be missing from it.
+  const isWhole = offered.length > 0 && !candidates.incomplete.length;
+  const again = <Button look={isWhole ? "normal" : "main"} isBusy={isBusy} onPress={onAgain}>{t("action.retry")}</Button>;
   const others = renew(PROVIDERS.filter((provider) => !candidates[provider].length));
   const halves = candidates.incomplete.map((provider) => <p key={provider}>{t("connect.pick.incomplete", named(provider))}</p>);
   const isVercelEmpty = connected.includes("vercel") && !candidates.vercel.length;
@@ -99,7 +101,7 @@ export function PickPage({ candidates, connected, error, isBusy, tools, renew, o
     <Page
       headline={t(isReady ? "connect.pick.confirm" : "connect.pick.ask")} detail={t(isReady ? WHY[candidates.suggestion?.why ?? "only_one"] : "connect.start.reads")} tools={tools}
       aside={<div className="connect-lists">{offered.map((provider) => <Projects key={provider} provider={provider} projects={candidates[provider]} chosen={chosen[provider]} onChoose={(id) => { setChosen({ ...chosen, [provider]: id }); setMissing(null); }} />)}</div>}
-      actions={<><Button look="main" isBusy={isBusy} onPress={pick}>{t("connect.pick.go")}</Button>{halves.length > 0 && again}{others}{back}</>}
+      actions={<><Button look={isWhole ? "main" : "normal"} isBusy={isBusy} onPress={pick}>{t("connect.pick.go")}</Button>{halves.length > 0 && again}{others}{back}</>}
     >
       {offered.length > 1 && <p>{t("connect.pick.pair")}</p>}
       {halves}

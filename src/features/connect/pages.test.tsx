@@ -180,3 +180,19 @@ test("whoever misses a project at Vercel hears which token shows it, and at Supa
   expect(count([], [], ["vercel"])).toBe(1);
   expect(count([], PAIR.supabase, ["supabase"])).toBe(0);
 });
+
+test.each([
+  ["answer", "저장하고 계속하기"], ["answer-missing", "저장하고 계속하기"], ["answer-empty", "토큰 다시 만들기"], ["answer-legacy", "토큰 다시 만들기"],
+  ["pick", "네, 지켜봐 주세요"], ["pick-one-side", "다시 시도하기"], ["pick-none", "다시 시도하기"],
+])("on %s the main button leads on: %s", (state, name) => {
+  const { container } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
+  expect(container.querySelector(".button.main")?.textContent).toBe(name);
+});
+
+test.each([
+  ["paste-no-list", "토큰을 새로 만들어야 해요"], ["paste-other", "Supabase 토큰을 붙여 넣어 주세요"], ["paste-limit", "잠시 뒤에 다시 해 주세요"],
+  ["answer-vault", "PC를 다시 시작해 주세요"], ["pick-none", "토큰을 새로 만들어 주세요"],
+])("%s also says what to do", (state, text) => {
+  const { container } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
+  expect(container.textContent).toContain(text);
+});

@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { homeOf, stepOf } from "../test/home.ts";
+import { homeOf, liveNow, stepOf } from "../test/home.ts";
 import { answer, homeFeed, refusal } from "../test/rust.ts";
 import { useHome } from "./useHome.ts";
 
 const first = homeOf(stepOf("normal", 0));
 const second = homeOf(stepOf("normal", 1));
+const now = liveNow(stepOf("normal", 0));
+const newer = liveNow(stepOf("normal", 1));
 
 test("구독하고, 올 때마다 새 화면으로 바꾼다", async () => {
   const feed = homeFeed();
@@ -159,17 +161,60 @@ describe("the own service, where nobody says which picture is due", () => {
 
   test("a picture that got lost comes with the next question, and meanwhile the old one may not count as new", async () => {
     const { feed, result, wait, times } = await watch();
-    await feed.send("own", first);
+    await feed.send("own", now);
     await wait(2600);
-    await feed.send("own", first, 1);
+    await feed.send("own", now, 1);
     const before = times();
     // The second picture is lost, and the channel holds back everything after it.
     await wait(15_100);
     expect([times(), result.current.isLate]).toEqual([before + 1, false]);
     await wait(15_100);
+    expect(result.current.isLate, "one answer may get lost").toBe(false);
+    await wait(15_100);
     expect(result.current).toMatchObject({ update: { picture: 1 }, isLate: true, error: null });
-    await feed.send("own", second, 4);
-    expect(result.current).toMatchObject({ update: { picture: 4, snapshot: second }, isLate: false });
+    await feed.send("own", newer, 4);
+    expect(result.current).toMatchObject({ update: { picture: 4, snapshot: newer }, isLate: false });
+  });
+
+  test("a picture that Rust only repeats grows old, however often it comes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let picture = 1;
+    const made = Date.now();
+    answer({ home_subscribe: ({ updates }) => {
+      const { id } = updates as unknown as { id: number };
+      (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__.runCallback(id, { index: 0, message: { picture, snapshot: { ...now, asOf: new Date(picture === 1 ? made : Date.now()).toISOString() } } });
+      return null;
+    } });
+    const { result } = renderHook(() => useHome("own"));
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (let turn = 0; turn < 10; turn += 1) await wait(15_100);
+    expect(result.current).toMatchObject({ update: { picture: 1 }, isLate: false });
+    for (let turn = 0; turn < 3; turn += 1) await wait(15_100);
+    expect(result.current.isLate).toBe(true);
+    picture = 2;
+    await wait(15_100);
+    expect(result.current).toMatchObject({ update: { picture: 2 }, isLate: false });
+  });
+
+  test("whoever wakes the PC or opens the window doesn't read the old picture as new", async () => {
+    const { feed, result } = await watch();
+    await feed.send("own", now);
+    expect(result.current.isLate).toBe(false);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(result.current.isLate).toBe(true);
+    expect(result.current.ageMs).toBeGreaterThanOrEqual(3_600_000);
+    clock.mockRestore();
+  });
+
+  test("a picture that was made long ago is old in the moment it comes, unless only the clock is wrong", async () => {
+    const madeAgo = (ms: number, clockSkewSec: number | null = null) => ({ ...now, asOf: new Date(Date.now() - ms).toISOString(), monitor: { ...now.monitor, clockSkewSec } });
+    const { feed, result } = await watch();
+    await feed.send("own", madeAgo(8 * 3_600_000));
+    expect(result.current.isLate).toBe(true);
+    expect(result.current.ageMs).toBeGreaterThanOrEqual(8 * 3_600_000);
+    await feed.send("own", madeAgo(8 * 3_600_000, 8 * 3600));
+    expect(result.current.isLate).toBe(false);
   });
 
   test("why Rust says no stays the same while it is asked again", async () => {
@@ -188,7 +233,7 @@ describe("the own service, where nobody says which picture is due", () => {
     for (let turn = 0; turn < 4; turn += 1) await wait(2600);
     expect(result.current).toMatchObject({ update: null, error: { code: "internal" } });
     await wait(60_000);
-    await feed.send("own", first);
-    expect(result.current).toMatchObject({ update: { snapshot: first }, error: null });
+    await feed.send("own", now);
+    expect(result.current).toMatchObject({ update: { snapshot: now }, error: null });
   });
 });

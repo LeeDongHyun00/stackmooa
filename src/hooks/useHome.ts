@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppError, HomeUpdate } from "../../docs/stage1/contracts/ipc.ts";
+import type { HomeSnapshot } from "../../docs/stage1/contracts/screen.ts";
 import { call, channelTo, toAppError } from "../ipc/client.ts";
 
 export interface HomeState {
@@ -9,6 +10,8 @@ export interface HomeState {
   error: AppError | null;
   /** 와야 할 것이 오지 않아 다시 묻고 있으면 참. 보이는 화면은 옛것일 수 있다. */
   isLate: boolean;
+  /** How old the newest picture is, as of the last question or answer. Only for the own service, where the picture ages. */
+  ageMs: number;
   /** 마지막 화면과 소식을 다시 보내 달라고 한다. 번호로는 알 수 없는 것이 빠졌을 때 쓴다. */
   askAgain: () => void;
 }
@@ -19,6 +22,27 @@ const LATE_MS = 2500;
 const GIVE_UP_AFTER = 3;
 /** Without a number to compare with, a picture that got lost can only be found by asking again. */
 const ASK_AGAIN_MS = 15_000;
+/** Rust makes a new picture of the own service at least once a minute. One it only repeats is old after this. */
+const OLD_MS = 180_000;
+/** One answer may get lost. Two in a row are no accident. */
+const SILENT_TIMES = 2;
+/** Rust tells of a clock that is wrong by more than this. A smaller difference can't be told from age. */
+const CLOCK_SLACK_MS = 120_000;
+
+interface Newest {
+  snapshot: HomeSnapshot;
+  /** On the clock of this PC, which goes on while the PC sleeps */
+  wallMs: number;
+  /** On a clock that nobody can set back */
+  steadyMs: number;
+}
+
+/** Whoever subscribes gets the last picture, and that may have been made long before it came. */
+function ageOf({ snapshot, wallMs, steadyMs }: Newest): number {
+  const sinceItCame = Math.max(Date.now() - wallMs, performance.now() - steadyMs);
+  const sinceItWasMade = Date.now() - (snapshot.monitor.clockSkewSec ?? 0) * 1000 - Date.parse(snapshot.asOf);
+  return sinceItWasMade > sinceItCame + CLOCK_SLACK_MS ? sinceItWasMade : sinceItCame;
+}
 
 /** 한 서비스를 보는 동안의 일. 화면에 그리지 않는 것만 둔다. */
 interface Watch {
@@ -29,6 +53,8 @@ interface Watch {
   missed: number;
   /** The newest question that a picture came back for */
   heard: number;
+  /** The newest picture and when it came */
+  newest: Newest | null;
   /** 보일 화면 없이 실패했다. 뒤늦게 와도 받지 않는다. */
   isOver: boolean;
 }
@@ -48,17 +74,26 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
   const [latest, setLatest] = useState<{ serviceId: string | null; state: Pick<HomeState, "update" | "error"> }>({ serviceId, state: WAITING });
   const [turn, setTurn] = useState(0);
   const [isLate, setIsLate] = useState(false);
+  const [ageMs, setAgeMs] = useState(0);
   const watch = useRef<Watch | null>(null);
   const { update, error } = latest.serviceId === serviceId ? latest.state : WAITING;
   const picture = update?.picture ?? null;
   const isOnItsOwn = wanted === null;
   const isMissing = serviceId !== null && !isOnItsOwn && !error && (picture === null || (wanted !== null && picture !== wanted));
 
+  const judge = useCallback((mine: Watch): void => {
+    if (!mine.newest) return;
+    const age = ageOf(mine.newest);
+    setAgeMs(age);
+    setIsLate(age > OLD_MS || mine.missed >= SILENT_TIMES);
+  }, []);
+
   useEffect(() => {
-    watch.current = { asked: 0, picture: 0, missed: 0, heard: 0, isOver: false };
+    watch.current = { asked: 0, picture: 0, missed: 0, heard: 0, newest: null, isOver: false };
     return () => {
       watch.current = null;
       setIsLate(false);
+      setAgeMs(0);
       setLatest({ serviceId, state: WAITING });
     };
   }, [serviceId]);
@@ -83,13 +118,17 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
     const updates = channelTo<HomeUpdate>((next) => {
       if (!isOn()) return;
       mine.heard = Math.max(mine.heard, number);
-      if (isOnItsOwn) setIsLate(false);
-      if (next.picture <= mine.picture) return;
+      const isNew = next.picture > mine.picture;
+      if (isNew) mine.newest = { snapshot: next.snapshot, wallMs: Date.now(), steadyMs: performance.now() };
+      mine.missed = isOnItsOwn ? 0 : mine.missed;
+      // The same one again shows that Rust answers, not that it still looks.
+      if (isOnItsOwn) judge(mine);
+      if (!isNew) return;
       mine.picture = next.picture;
       setLatest({ serviceId, state: { update: next, error: null } });
     });
     call("home_subscribe", { serviceId, updates }).catch(fail);
-  }, [serviceId, turn, isOnItsOwn]);
+  }, [serviceId, turn, isOnItsOwn, judge]);
 
   // Whoever subscribes gets the last picture at once. If not even that comes, the one on the screen may be old.
   useEffect(() => {
@@ -97,13 +136,28 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
     if (serviceId === null || !isOnItsOwn || !mine) return undefined;
     const isStarting = mine.picture === 0 && mine.missed < GIVE_UP_AFTER;
     const timer = setTimeout(() => {
-      const isSilent = mine.heard < mine.asked;
-      mine.missed = isSilent ? mine.missed + 1 : 0;
-      setIsLate(isSilent && mine.picture > 0);
+      mine.missed = mine.heard < mine.asked ? mine.missed + 1 : 0;
+      judge(mine);
       setTurn((last) => last + 1);
     }, isStarting ? LATE_MS : ASK_AGAIN_MS);
     return () => clearTimeout(timer);
-  }, [serviceId, isOnItsOwn, turn]);
+  }, [serviceId, isOnItsOwn, turn, judge]);
+
+  // After a sleep, or with the window back in sight, nobody should read the old picture until the next question is due.
+  useEffect(() => {
+    if (serviceId === null || !isOnItsOwn) return undefined;
+    const look = (): void => {
+      if (document.visibilityState !== "visible" || !watch.current) return;
+      judge(watch.current);
+      setTurn((last) => last + 1);
+    };
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("focus", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+    };
+  }, [serviceId, isOnItsOwn, judge]);
 
   // 새 소식이 더 와도 처음 빠진 때부터 잰다. 그러지 않으면 소식이 잇달아 오는 동안 다시 묻지 못한다.
   useEffect(() => {
@@ -118,5 +172,5 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
   useEffect(() => (isMissing ? () => setIsLate(false) : undefined), [serviceId, isMissing]);
 
   const askAgain = useCallback(() => setTurn((last) => last + 1), []);
-  return { update, error, isLate: isLate && (isMissing || isOnItsOwn), askAgain };
+  return { update, error, isLate: isLate && (isMissing || isOnItsOwn), ageMs, askAgain };
 }

@@ -44,6 +44,8 @@ export function AnswerPage({ check, error, isBusy, tools, onSave, onAgain }: Ans
   };
   const problem = error && problemOf(error, provider, true, speech);
   const has = { missing: missing.length > 0, unchecked: unchecked.length > 0, tooMuch: provider === "supabase" && check.canWrite };
+  // With a token that shows nothing, or that could change anything, a new one is the better next step.
+  const isPoor = has.tooMuch || (check.allProjects && !check.projects.length);
   const aside = (has.missing || has.unchecked || has.tooMuch) && (
     <>
       {has.missing && <Notice tone="warning" title={t("connect.answer.missing.title")}><p>{t("connect.answer.missing.body")}</p><Gaps names={missing} /></Notice>}
@@ -54,7 +56,7 @@ export function AnswerPage({ check, error, isBusy, tools, onSave, onAgain }: Ans
   return (
     <Page
       headline={t("connect.answer.title", named(provider))} detail={projectsIn(check, speech)} aside={aside} tools={tools}
-      actions={<><Button look="main" isBusy={isBusy} onPress={save}>{t("connect.answer.go")}</Button><Button onPress={() => { if (!isBusy) onAgain(); }}>{t("connect.answer.redo")}</Button></>}
+      actions={<><Button look={isPoor ? "normal" : "main"} isBusy={isBusy} onPress={save}>{t("connect.answer.go")}</Button><Button look={isPoor ? "main" : "normal"} onPress={() => { if (!isBusy) onAgain(); }}>{t("connect.answer.redo")}</Button></>}
     >
       {check.expiresAt
         ? <p>{t("connect.answer.ends", { day: { type: "text", value: dayText(check.expiresAt, locale) } })}</p>

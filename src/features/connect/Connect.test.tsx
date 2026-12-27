@@ -1,10 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { App } from "../../App.tsx";
 import type { Connection, ConnectionCheck } from "../../../docs/stage1/contracts/ipc.ts";
 import { answer, homeFeed, later, refusal, START, tell } from "../../test/rust.ts";
-import { homeOf, stepOf } from "../../test/home.ts";
+import { liveNow, stepOf } from "../../test/home.ts";
 import { rememberOpened } from "../../first-open.ts";
 import { CHECK, CONNECTION, PAIR, REFUSED, SITE } from "./states.tsx";
 
@@ -64,7 +64,7 @@ describe("the first time", () => {
     await press("내 흐름도 보기");
     await headline("첫 값을 기다리고 있어요");
     expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
-    await feed.send("s", { ...homeOf(stepOf("normal", 0)), mode: "live" });
+    await feed.send("s", liveNow(stepOf("normal", 0)));
     expect(await screen.findByText("my-shop-web")).toBeTruthy();
     expect(screen.queryByText("데모 데이터")).toBeNull();
 
@@ -248,6 +248,47 @@ describe("a service that is watched", () => {
     expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
   });
 
+  test("once no new picture comes, nothing in the window says that it is fine", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const feed = homeFeed();
+      const { headline } = open({ ...watched, ...feed.answers });
+      const picture = liveNow(stepOf("normal", 0));
+      await feed.send("s", picture);
+      await headline("지금은 괜찮아요");
+      for (let turn = 0; turn < 4; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+      await headline("지금 어떤지 알 수 없어요");
+      expect(document.body.textContent).toMatch(/마지막 확인 .* 전/);
+      expect(document.body.textContent).not.toMatch(/괜찮아|정상|방금/);
+      expect(document.querySelectorAll('[data-tone="ok"], [data-mark="ok"]')).toHaveLength(0);
+      await feed.send("s", picture, 9);
+      await headline("지금은 괜찮아요");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a problem that was there when it was last seen is still named", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const feed = homeFeed();
+      const { headline } = open({ ...watched, ...feed.answers });
+      const picture = liveNow(stepOf("duplicate-requests", 3));
+      await feed.send("s", picture);
+      await screen.findByText("my-shop-web");
+      for (let turn = 0; turn < 4; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+      await headline("지금 어떤지 알 수 없어요");
+      expect(screen.getByRole("heading", { name: "마지막으로 봤을 때 있던 문제" })).toBeTruthy();
+      const heard = () => screen.getAllByRole("status").map((one) => one.textContent).join();
+      expect(heard()).toContain("지금 어떤지 알 수 없어요");
+      await feed.send("s", picture, 9);
+      await screen.findByText("my-shop-web");
+      expect(heard(), "what is known again is read out too").toContain(screen.getByRole("heading", { level: 1 }).textContent);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("the settings show when a token runs out, and an ended one says that nothing is watched", async () => {
     let all = [saved("vercel", { expiresAt: "2027-03-27T00:00:00Z" }), saved("supabase")];
     const { press } = open({ ...watched, connection_list: () => all });
@@ -308,10 +349,10 @@ describe("a service that is watched", () => {
   test("removing the service leads to the first screen", async () => {
     const { press, headline } = open({ ...watched, connection_list: () => [], service_remove: () => null });
     await press("설정");
-    await press("서비스와 기록 모두 지우기");
+    await press("이 앱의 연결과 기록 모두 지우기");
     const sure = await screen.findByRole("dialog", { name: /my-shop-web의 기록/ });
     expect(sure.textContent).toContain("되돌릴 수 없어요");
-    within(sure).getByRole("button", { name: "서비스와 기록 모두 지우기" }).click();
+    within(sure).getByRole("button", { name: "이 앱의 연결과 기록 모두 지우기" }).click();
     await headline("아직 지켜보는 서비스가 없어요");
   });
 
@@ -345,9 +386,9 @@ describe("a service that is watched", () => {
     const waiting = later<null>();
     const { press } = open({ ...watched, connection_list: () => [saved("vercel")], service_remove: async () => { await waiting.promise; throw refusal("error.secret_store_unavailable", { code: "secret_store_unavailable" }); } });
     await press("설정");
-    await press("서비스와 기록 모두 지우기");
+    await press("이 앱의 연결과 기록 모두 지우기");
     const sure = await screen.findByRole("dialog", { name: /my-shop-web의 기록/ });
-    within(sure).getByRole("button", { name: "서비스와 기록 모두 지우기" }).click();
+    within(sure).getByRole("button", { name: "이 앱의 연결과 기록 모두 지우기" }).click();
     within(sure).getByRole("button", { name: "그대로 두기" }).click();
     expect((sure as HTMLDialogElement).open).toBe(true);
     waiting.resolve(null);
@@ -384,7 +425,7 @@ describe("a service that is watched", () => {
     await user.click(screen.getByRole("button", { name: "닫기" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     screen.getByRole("main").focus();
-    await feed.send("s", { ...homeOf(stepOf("normal", 0)), mode: "live" });
+    await feed.send("s", liveNow(stepOf("normal", 0)));
     await screen.findByText("my-shop-web");
     expect(document.activeElement?.tagName).toBe("MAIN");
   });
