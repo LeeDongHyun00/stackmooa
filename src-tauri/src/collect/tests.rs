@@ -12,6 +12,7 @@ use crate::store::{Answer, CoverageNow, Labels, MetricQuery, NewProject, Span, S
 use crate::testing::TempDir;
 
 const START: i64 = 1_796_083_200_000;
+const DAY_MS: i64 = 24 * HOUR_MS;
 const SERVICE: &str = "shop";
 
 type Said = Result<Vec<Vec<u8>>, Missed>;
@@ -622,4 +623,52 @@ fn a_first_failure_with_a_new_key_is_not_covered_by_what_the_old_one_read() {
     world.answers = Box::new(|order, _| if is(order, "supabase.advisors") { miss(StatusReason::ProviderError, Some(500)) } else { None });
     world.runs(10_000);
     assert_eq!(world.state(ItemId::Sb3), (Some(Reading::Unavailable), Some(StatusReason::ProviderError)));
+}
+
+#[test]
+fn trouble_on_the_status_page_begins_at_the_right_time_after_a_restart_with_a_wrong_clock() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|order, _| {
+        let part = json!({"components": [{"name": "eu-west-1", "status": "major_outage"}]});
+        if is(order, "status.supabase_components") { say(&part) } else { None }
+    });
+    world.restart();
+    world.now.wall_ms += 2 * HOUR_MS;
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.runs(6 * MINUTE_MS);
+    let told = world.store.read(|view| view.events_between(SERVICE, START, START + DAY_MS)).unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(crate::store::millis(&told[0].at).unwrap() < START + 10 * MINUTE_MS);
+}
+
+#[test]
+fn a_status_page_is_read_also_while_the_provider_itself_is_down() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|order, _| if order.question.collector.id.starts_with("status.") { None } else { miss(StatusReason::ProviderError, Some(503)) });
+    world.restart();
+    world.passes(HOUR_MS);
+    world.runs(2 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb7), READ);
+}
+
+#[test]
+fn an_empty_answer_about_a_day_the_log_no_longer_keeps_is_no_silence() {
+    let mut world = World::new(busy);
+    world.runs(30 * MINUTE_MS);
+    let day_later = 25 * HOUR_MS;
+    world.passes(day_later);
+    world.restart();
+    // The clock of the PC stood still, and the log only knows the last day.
+    world.now.wall_ms -= day_later;
+    world.ahead_ms = Some(-day_later);
+    world.answers = Box::new(move |order, now| {
+        let is_kept = order.question.span.is_none_or(|span| span.start_ms > now + day_later - 24 * HOUR_MS);
+        if is_kept { busy(order, now + day_later) } else { None }
+    });
+    world.runs(MINUTE_MS);
+    let query = MetricQuery { metric: "http.requests".to_owned(), target: "data_api@r1".to_owned(), dims: Labels::new() };
+    let read = world.store.read(|view| view.known_sum(SERVICE, &query, START, START + 25 * MINUTE_MS)).unwrap();
+    assert!((read.sum - 25.0).abs() < 0.1, "{read:?}");
 }

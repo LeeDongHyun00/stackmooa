@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::coverage::{self, Looks, Read};
-use super::hands::Hands;
+use super::hands::{Hands, SLACK_MS};
 use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
@@ -48,8 +48,8 @@ pub struct Order {
     /// The minutes of a log question
     cells: Option<Cells>,
     is_past: bool,
-    /// When it was given out, on the clock that never jumps
-    given_ms: i64,
+    /// When it was given out
+    given: Moment,
 }
 
 /// What a collector remembers over a restart. It is stored together with what was read.
@@ -105,13 +105,18 @@ impl Watch {
         self.hands.right(now)
     }
 
+    pub fn knows_the_time(&mut self, now: Moment) -> bool {
+        self.hands.are_set(now)
+    }
+
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
+        let is_timed = self.knows_the_time(now);
         let now = self.time(now);
         if let Err(error) = self.look_for_projects(now) {
             log::warn!("the projects can't be read: {error}");
             return Vec::new();
         }
-        self.books.values_mut().filter(|book| !book.is_refused).flat_map(|book| book.due(now, is_visible)).collect()
+        self.books.values_mut().filter(|book| !book.is_refused).flat_map(|book| book.due(now, is_visible, is_timed)).collect()
     }
 
     /// Opens a book for what is new, and for a project whose key was swapped. Closes those of projects that can't be read any more.
@@ -141,7 +146,7 @@ impl Watch {
 
     /// Takes in what came back. Gives the connection if the provider said no to its key.
     pub fn take(&mut self, order: Order, answer: Result<Reply, Missed>, now: Moment) -> Option<StoredConnection> {
-        let Order { question, cells, is_past, given_ms } = order;
+        let Order { question, cells, is_past, given } = order;
         // The status pages come from a cache, so their date says little.
         if let Some(reply) = answer.as_ref().ok().filter(|_| question.collector.auth != CollectorAuth::None) {
             self.hands.hear(reply.ahead_ms, now);
@@ -160,8 +165,10 @@ impl Watch {
         } else {
             job.is_asking = false
         }
-        if answer.is_ok() && cells.is_some_and(|cells| cells.to_ms() > now.wall_ms - (now.mono_ms - given_ms)) {
-            log::warn!("{id}: the clock of this PC is ahead, so minutes were asked about that are not over");
+        // What was asked about may not have happened yet, or be older than what the log keeps.
+        let given_ms = now.wall_ms - (now.mono_ms - given.mono_ms);
+        if answer.is_ok() && cells.is_some_and(|cells| cells.to_ms() > given_ms || (given_ms - given.wall_ms).abs() >= SLACK_MS) {
+            log::warn!("{id}: the clock of this PC was wrong, so it is asked again about the right minutes");
             job.timing = job.timing.at_once(now.mono_ms);
             return None;
         }
@@ -274,7 +281,7 @@ impl Book {
 
     // ── What is due ──────────────────────────────────────────
 
-    fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
+    fn due(&mut self, now: Moment, is_visible: bool, is_timed: bool) -> Vec<Order> {
         let is_log_read = self.is_log_read();
         let has_region = region_of(self.memory(PROJECT)).is_some();
         let mut orders = Vec::new();
@@ -285,7 +292,8 @@ impl Book {
                 RECENT_COUNTS if is_log_read => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
                 // Without the region nobody can tell whom an incident is about.
-                _ if job.collector.auth == CollectorAuth::None && !has_region => continue,
+                // The page doesn't tell the time either, and when trouble was first seen can't be put right later.
+                _ if job.collector.auth == CollectorAuth::None && !(has_region && is_timed) => continue,
                 FUNCTION_STATS if functions.is_empty() || functions.len() > MOST_FUNCTIONS => continue,
                 FUNCTION_STATS => functions.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
                 _ => vec![Values::new()],
@@ -302,7 +310,7 @@ impl Book {
                 },
                 cells,
                 is_past,
-                given_ms: now.mono_ms,
+                given: now,
             };
             let is_log = matches!(job.collector.request, CollectorRequest::Logs { .. });
             if !job.is_asking && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
@@ -334,7 +342,7 @@ impl Book {
             provider_id: &self.project.provider_id,
             region: region_of(self.memory(PROJECT)),
             as_of_ms: now.wall_ms,
-            cells: cells.or_else(|| counted_cells(&collector.id, (now.wall_ms - (now.mono_ms - given_ms), now.wall_ms))),
+            cells: cells.or_else(|| counted_cells(&collector.id, (given_ms, now.wall_ms))),
             is_whole: cells.is_none_or(|cells| kept.is_some_and(|kept| after(kept, cells).is_whole())),
             own: &own_checks(self.memory(HEALTH)),
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),

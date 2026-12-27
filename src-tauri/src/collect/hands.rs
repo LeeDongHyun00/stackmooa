@@ -4,7 +4,9 @@
 use crate::budget::Moment;
 
 /// A clock that is wrong by less than this does no harm: a minute is asked about that long after it ended.
-const SLACK_MS: i64 = 60_000;
+pub const SLACK_MS: i64 = 60_000;
+/// Without an answer for so long the clock of this PC has to do.
+const PATIENCE_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Copy)]
 struct Heard {
@@ -15,14 +17,18 @@ struct Heard {
 }
 
 #[derive(Debug, Default)]
-pub struct Hands(Option<Heard>);
+pub struct Hands {
+    heard: Option<Heard>,
+    /// Since when nobody has told the time, on the clock that never jumps
+    waiting_since_ms: Option<i64>,
+}
 
 impl Hands {
     /// An answer came. `ahead_ms`: the difference, if the answer carried a date
     pub fn hear(&mut self, ahead_ms: Option<i64>, now: Moment) {
         let before = self.ahead_ms(now).unwrap_or(0);
         let ahead_ms = ahead_ms.filter(|ahead| (ahead - before).abs() >= SLACK_MS).unwrap_or(before);
-        self.0 = Some(Heard { ahead_ms, apart_ms: apart_ms(now) });
+        *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now) }), waiting_since_ms: None };
     }
 
     /// Now, on the clock of the provider. As long as nobody told it, on the one of this PC.
@@ -30,8 +36,17 @@ impl Hands {
         Moment { wall_ms: now.wall_ms - self.ahead_ms(now).unwrap_or(0), ..now }
     }
 
+    /// Whether the time can be used for what can't be asked again. False until the first answer after the start or after somebody
+    /// set the clock, but not for ever: the provider may be down.
+    pub fn are_set(&mut self, now: Moment) -> bool {
+        if self.ahead_ms(now).is_some() {
+            return true;
+        }
+        now.mono_ms - *self.waiting_since_ms.get_or_insert(now.mono_ms) >= PATIENCE_MS
+    }
+
     fn ahead_ms(&self, now: Moment) -> Option<i64> {
-        self.0.filter(|heard| (apart_ms(now) - heard.apart_ms).abs() < SLACK_MS).map(|heard| heard.ahead_ms)
+        self.heard.filter(|heard| (apart_ms(now) - heard.apart_ms).abs() < SLACK_MS).map(|heard| heard.ahead_ms)
     }
 }
 
@@ -57,6 +72,16 @@ mod tests {
             hands.hear(Some(ahead + 5000), NOW);
             assert_eq!(hands.right(NOW).wall_ms, NOW.wall_ms - ahead, "an answer that took a few seconds moves nothing");
         }
+    }
+
+    #[test]
+    fn nobody_waits_for_ever_to_be_told_the_time() {
+        let mut hands = Hands::default();
+        let later = |ms| Moment { wall_ms: NOW.wall_ms + ms, mono_ms: NOW.mono_ms + ms };
+        assert_eq!([0, 59_999, 60_000].map(|ms| hands.are_set(later(ms))), [false, false, true]);
+        hands.hear(None, later(60_000));
+        assert!(hands.are_set(later(HOUR)));
+        assert!(!hands.are_set(Moment { wall_ms: NOW.wall_ms, ..later(HOUR) }), "somebody set the clock");
     }
 
     #[test]
