@@ -88,7 +88,7 @@ Supabase가 공개한 점검 SQL(`supabase/splinter`)을 읽어 확인했다.
 | **부른 쪽의 꼬리표.** `X-Client-Info`와 `User-Agent`에 [roads.json](registry/roads.json)의 `labels`가 그대로 오는지 | **4단계에서 가장 먼저.** 공개된 코드에서 읽었을 뿐 실제 로그에서 본 적이 없다. 브라우저, 전화 앱, 서버에서 만드는 화면, Edge Function에서 한 번씩 부르고 Edge 로그의 두 값을 본다. 다르면 표와 SQL을 함께 고친다. 흐름도의 길이 여기에 걸려 있다 |
 | `aliasAssigned`가 서비스에 연결된 시각인지 | 4단계에서 새로 배포하고, 이전 배포로 되돌려 보고 값이 바뀌는지 비교한다(8-1, 8-6) |
 | Vercel 런타임 로그 줄의 실물 | 함수가 있는 테스트 배포에서 4단계 전에 |
-| 헬스 조회 한 번이 요청 수를 얼마나 늘리는지 | 4단계에서 헬스를 부르기 전과 뒤의 `usage.api-counts`와 Edge 로그를 비교한다. 지금은 로그인 1건, 요청 수 합계에는 Data API 1건까지로 본다(`roads.json`의 `ownChecks`). PC-15와 로그인을 쓰는지의 판단이 여기에 걸려 있다 |
+| 헬스 조회 한 번이 요청 수를 얼마나 늘리는지 | 확인했다. `usage.api-counts`에는 로그인과 Data API 1건씩 더해져 뺀다(`roads.json`의 `ownChecks`). Edge 로그에는 부른 쪽이 `@supabase-infra`인 두 줄이 남고 쿼리가 거르므로 빼지 않는다 |
 | 실시간 연결을 여는 요청이 Edge 로그에 어떤 경로와 상태로 남는지 | 4단계. `/realtime/v1/websocket`만 센다 |
 | Tauri가 넣는 nonce와 `style-src-attr`이 함께 먹는지 | 2단계의 빈 뼈대에서 |
 | Supabase 플랜 응답(`plan`) | 조직 권한이 있는 토큰으로 4단계에서 |

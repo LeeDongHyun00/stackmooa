@@ -87,18 +87,6 @@ fn is_well(asked: &Asked<'_>, row: &Value) -> Result<Option<bool>, Unread> {
     }
 }
 
-/// Whether the sign-in service answered well. The look at the health is a request to it, and it failed if this is false.
-pub fn sign_in_is_well(answer: &[u8]) -> bool {
-    let rows = serde_json::from_slice::<Value>(answer).unwrap_or_default();
-    let auth = rows.as_array().into_iter().flatten().find(|row| row.get("name").and_then(Value::as_str) == Some("auth"));
-    let Some(auth) = auth else { return true };
-    match auth.get("status").and_then(Value::as_str) {
-        Some("ACTIVE_HEALTHY" | "COMING_UP") => true,
-        Some("UNHEALTHY") => false,
-        _ => auth.get("healthy").and_then(Value::as_bool) != Some(false),
-    }
-}
-
 pub fn organization(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let plan = word(text(asked, answer, "plan")?, "plan")?;
     let fact = items::fact("supabase.plan", items::group(asked.alias), Some(Scalar::Text(plan.clone())), asked.as_of_ms)?;

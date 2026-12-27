@@ -198,7 +198,6 @@ const MUTANTS: Mutant[] = [
   { name: "a check just before the next minute makes login used", file: `${LIB}from-provider.ts`, from: "CLOCK_SLACKS_SEC.map(", to: "CLOCK_SLACKS_SEC.slice(0, 1).map(" },
   { name: "the card does not say that direct connections are not seen", file: `${LIB}card.ts`, from: "...(DIRECT.includes(node.kind) ? [{ key: \"note.direct_database\" }] : [])", to: "" },
   { name: "a failed check of the app is a user's failure", file: `${LIB}from-provider.ts`, from: "without(counts.serverErrors, \"failed\")", to: "counts.serverErrors" },
-  { name: "a failure is taken without knowing whose it was", file: `${LIB}from-provider.ts`, from: "own.filter((one) => one.answer === answer)", to: "own.filter((one) => one.answer === answer || one.answer === \"none\")" },
   { name: "refused openings of realtime are left out", file: `${LIB}from-provider.ts`, from: "      series(\"http.client_errors\", target,", to: "      series(\"http.client_errors\", kind === \"supabase.realtime\" ? group.id : target," },
   { name: "whoever realtime turned away counts as an opening", file: `${LIB}card.ts`, from: "requests - serverErrors - clientErrors", to: "requests - serverErrors + 0 * clientErrors" },
   { name: "storage is fine while its log can't be read", file: "docs/stage1/registry/items.json", from: "\"mainFor\": [\"supabase.data_api\", \"supabase.storage\", \"supabase.realtime\"]", to: "\"mainFor\": [\"supabase.data_api\"]" },

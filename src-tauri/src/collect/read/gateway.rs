@@ -4,7 +4,6 @@ use serde_json::Value;
 
 use super::answer::{column, log_rows, moment, number};
 use super::items::{self, Cells, Sightings, add, labels, when_seen};
-use super::own::{CheckAnswer, InLog, Lines, Own};
 use super::{Asked, Found, Unread};
 use crate::contracts::ingest::{Caller, IngestItem, NodeKind, SeenCall};
 use crate::store::Labels;
@@ -51,18 +50,8 @@ pub fn requests(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let mut seen = Sightings::default();
     let mut found = Vec::new();
     for (name, kind) in PLACES {
-        let mut heard = CALLERS.map(|(caller_name, caller)| heard_of(&rows, name, (caller_name, caller), cells));
-        // The app's own check carries no label.
-        let unknown = &mut heard[CALLERS.len() - 1];
-        let (own, perhaps) = match asked.own.in_log(&asked.collector.id, kind, &lines_of(unknown), cells) {
-            InLog::Found(own) => (own, Vec::new()),
-            InLog::Perhaps(own) => (Vec::new(), own),
-            InLog::Not => (Vec::new(), Vec::new()),
-        };
-        without_own(unknown, &own);
-        found.extend(series_of(asked, kind, &heard, &own, cells)?);
-        // What may be a check still counts, but it is no proof that anybody uses the place. The next look knows more.
-        without_own(&mut heard[CALLERS.len() - 1], &perhaps);
+        let heard = CALLERS.map(|(caller_name, caller)| heard_of(&rows, name, (caller_name, caller), cells));
+        found.extend(series_of(asked, kind, &heard, cells)?);
         look(&mut seen, kind, &heard, cells)?;
     }
     found.insert(0, items::topology(asked, asked.is_whole, seen)?);
@@ -103,22 +92,6 @@ fn heard_of(rows: &[Row<'_>], place: &str, (name, caller): (&'static str, Caller
     heard
 }
 
-fn lines_of(heard: &Heard) -> Lines {
-    let failures = heard.server_errors.iter().zip(&heard.client_errors);
-    let well = heard.requests.iter().zip(failures).map(|(all, (server, client))| all - server - client).collect();
-    Lines { well, failed: heard.server_errors.clone() }
-}
-
-/// Takes the app's own checks out, each with what it got.
-fn without_own(heard: &mut Heard, own: &[Own]) {
-    for one in own {
-        heard.requests[one.cell] -= 1.0;
-        if one.answer == CheckAnswer::Failed {
-            heard.server_errors[one.cell] -= 1.0;
-        }
-    }
-}
-
 fn look(seen: &mut Sightings, kind: NodeKind, heard: &[Heard], cells: Cells) -> Result<(), Unread> {
     if let Some(times) = when_seen(&sum(heard, cells, |one| &one.requests), cells) {
         seen.places.push(items::place(kind, times)?);
@@ -135,7 +108,7 @@ fn look(seen: &mut Sightings, kind: NodeKind, heard: &[Heard], cells: Cells) -> 
     Ok(())
 }
 
-fn series_of(asked: &Asked<'_>, kind: NodeKind, heard: &[Heard], own: &[Own], cells: Cells) -> Result<Vec<IngestItem>, Unread> {
+fn series_of(asked: &Asked<'_>, kind: NodeKind, heard: &[Heard], cells: Cells) -> Result<Vec<IngestItem>, Unread> {
     let target = items::target(kind, asked.alias);
     let count = |metric, dims: Labels, values: &[f64]| items::counts(metric, target.clone(), dims, cells, values);
     let time = |dims: Labels, values| items::measured("http.latency_ms", target.clone(), dims, cells, values);
@@ -150,11 +123,6 @@ fn series_of(asked: &Asked<'_>, kind: NodeKind, heard: &[Heard], own: &[Own], ce
     }
     if LIMITED.contains(&kind) {
         found.push(count("http.rate_limited", Labels::new(), &sum(heard, cells, |one| &one.rate_limited))?);
-    }
-    if !own.is_empty() {
-        let mut taken = cells.zeros();
-        own.iter().for_each(|one| taken[one.cell] += 1.0);
-        found.push(count("http.own_checks", Labels::new(), &taken)?);
     }
     // A connection that stays open has no answer time.
     let is_timed = kind != NodeKind::SupabaseRealtime;
@@ -179,7 +147,7 @@ fn sum(heard: &[Heard], cells: Cells, of: impl Fn(&Heard) -> &Vec<f64>) -> Vec<f
     total
 }
 
-/// Weighted by what is left without the app's own checks. A cell with nothing but a check has no time.
+/// Weighted by requests
 fn latency(heard: &[Heard], cells: Cells) -> Vec<Option<f64>> {
     let in_cell = |cell: usize| {
         let timed = heard.iter().filter_map(|one| one.p95_ms[cell].map(|ms| (ms, one.requests[cell])));

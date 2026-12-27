@@ -67,9 +67,6 @@ fn a_place_is_well_only_if_all_its_parts_are() {
     let old = Try::of("supabase.health").read(&json!([{"name": "auth", "healthy": false}])).unwrap();
     assert_eq!(values(&old, "service.healthy", "auth@r2", &[]), some(&[0.0]));
     assert_eq!(Try::of("supabase.health").read(&json!([])), Err(Unread::Shape("list")));
-    let told = |rows: &Value| house::sign_in_is_well(rows.to_string().as_bytes());
-    assert_eq!((told(&json!([part("auth", "UNHEALTHY")])), told(&rows)), (false, true));
-    assert!(!told(&json!([{"name": "auth", "healthy": false}])));
 }
 
 #[test]
