@@ -37,7 +37,7 @@ test("the reader starts at the top of every page", () => {
 });
 
 test("different troubles have different words, and none but a refusal blames the token", () => {
-  const troubles = ["paste-refused", "paste-no-list", "paste-offline", "paste-no-answer", "paste-limit", "paste-other", "paste-secret", "answer-vault"];
+  const troubles = ["paste-refused", "paste-no-list", "paste-offline", "paste-no-answer", "paste-limit", "paste-nobody-knows", "paste-other", "paste-secret", "answer-vault"];
   const titles = troubles.map((state) => {
     const { container, unmount } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
     const notice = container.querySelector(".notice")!;
@@ -46,7 +46,8 @@ test("different troubles have different words, and none but a refusal blames the
     return words;
   });
   expect(new Set(titles.map((one) => one.title)).size).toBe(troubles.length);
-  for (const one of [2, 3, 4]) expect(titles[one]!.body).toContain("토큰이 틀렸다는 뜻은 아니에요");
+  for (const one of [2, 3, 4, 5]) expect(titles[one]!.body).toContain("토큰이 틀렸다는 뜻은 아니에요");
+  expect(titles[5]!.title).toMatch(/인터넷 때문인지 .* 때문인지는 몰라요/);
 });
 
 test("a Vercel token is not made before it was said that it can do more", () => {

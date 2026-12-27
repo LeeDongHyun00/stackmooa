@@ -239,6 +239,7 @@
   "connect.pick.unwatched": "If you start like this, {provider} is not watched.",
   "connect.problem.no_answer": "{provider} did not answer",
   "connect.problem.no_projects_permission": "This token may not see the list of projects",
+  "connect.problem.nobody_knows": "No answer came. Whether it is the internet or {provider} is not known",
   "connect.problem.not_saved": "The token was not saved.",
   "connect.problem.not_the_token": "So it is not known yet whether the token works. It doesn't mean that the token is wrong.",
   "connect.problem.nothing_sent": "This was not sent anywhere.",

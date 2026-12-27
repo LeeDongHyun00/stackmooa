@@ -183,6 +183,7 @@
   "connect.pick.unwatched": "이대로 시작하면 {provider} 쪽은 지켜보지 않아요.",
   "connect.problem.no_answer": "{provider}에서 답이 오지 않았어요",
   "connect.problem.no_projects_permission": "프로젝트 목록을 볼 권한이 없는 토큰이에요",
+  "connect.problem.nobody_knows": "답이 오지 않았어요. 인터넷 때문인지 {provider} 때문인지는 몰라요",
   "connect.problem.not_saved": "토큰을 저장하지 않았어요.",
   "connect.problem.not_the_token": "그래서 토큰이 맞는지 아직 몰라요. 토큰이 틀렸다는 뜻은 아니에요.",
   "connect.problem.nothing_sent": "이 값은 아무 데도 보내지 않았어요.",
