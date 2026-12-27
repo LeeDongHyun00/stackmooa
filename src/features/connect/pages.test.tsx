@@ -65,7 +65,7 @@ test("all 11 permissions are there in the order of the page, and what is easily 
 
 test("the choices on the page of Supabase that open too much or too little are named", () => {
   const text = show("make-supabase");
-  expect(text).toContain("Organization과 내 조직을 골라요. Project로는 권한을 다 고를 수 없어요");
+  expect(text).toContain("그 조직의 프로젝트를 모두 읽을 수 있는 토큰이 돼요. Project로는 권한을 다 고를 수 없어요");
   expect(text.split("Read on 11 capabilities, across 1 organization.")).toHaveLength(3);
   expect(text).toMatch(/Preset의 Read-only는 고르지 마세요.*비밀 키까지/s);
 });

@@ -137,7 +137,7 @@
   "connect.make.supabase.name": "Generate new token을 누르고 이름과 끝나는 날을 정해요. 그대로 두면 7일 뒤에 끝나요.",
   "connect.make.supabase.permissions": "Preset은 No access 그대로 두고, 권한 11개를 하나씩 Read only로 바꿔요.",
   "connect.make.supabase.review": "Review access를 누르고 \"Read on 11 capabilities, across 1 organization.\"이라고 나오는지 봐요. 만든 뒤에는 못 바꿔요.",
-  "connect.make.supabase.scope": "Resource access에서 Organization과 내 조직을 골라요. Project로는 권한을 다 고를 수 없어요.",
+  "connect.make.supabase.scope": "Resource access에서 Organization과 내 조직을 골라요. 그 조직의 프로젝트를 모두 읽을 수 있는 토큰이 돼요. Project로는 권한을 다 고를 수 없어요.",
   "connect.make.title": "{provider} 토큰을 만들어 주세요",
   "connect.make.unopened": "브라우저를 열지 못했어요",
   "connect.make.unopened_body": "이 주소를 직접 열어 주세요: {url}",

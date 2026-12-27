@@ -193,7 +193,7 @@
   "connect.make.supabase.name": "Press Generate new token, then give it a name and an expiry date. If you leave the date as it is, it runs out after 7 days.",
   "connect.make.supabase.permissions": "Leave Preset on No access and set the 11 permissions to Read only, one by one.",
   "connect.make.supabase.review": "Press Review access and check that it says \"Read on 11 capabilities, across 1 organization.\" It can't be changed afterwards.",
-  "connect.make.supabase.scope": "Under Resource access choose Organization, then your organization. With Project you can't choose all the permissions.",
+  "connect.make.supabase.scope": "Under Resource access choose Organization, then your organization. The token can then read all projects in it. With Project you can't choose all the permissions.",
   "connect.make.title": "Make a {provider} token",
   "connect.make.unopened": "The browser could not be opened",
   "connect.make.unopened_body": "Please open this address yourself: {url}",
