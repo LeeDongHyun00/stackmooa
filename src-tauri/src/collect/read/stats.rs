@@ -31,8 +31,8 @@ pub fn functions(asked: &Asked<'_>, answers: &[Value]) -> Result<Found, Unread> 
         }
     }
     let known = asked.memory.get("stepSec").and_then(Value::as_u64).and_then(|step| u32::try_from(step).ok());
-    let step = step_of(&rows, known)?;
-    let memory = step.map_or(Value::Null, |step| json!({ "stepSec": step }));
+    let (step, longest_ms) = step_of(&rows, known)?;
+    let memory = step.or(known).map_or(Value::Null, |step| json!({ "stepSec": step }));
     let mut seen = Sightings::default();
     let used: Vec<i64> = rows.iter().filter(|row| row.requests > 0.0).map(|row| row.at_ms).collect();
     if let Some((first, last)) = used.iter().min().zip(used.iter().max()) {
@@ -40,9 +40,12 @@ pub fn functions(asked: &Asked<'_>, answers: &[Value]) -> Result<Found, Unread> 
     }
     let map = items::topology(asked, false, seen)?;
     let cells = Cells::between(stretch.from_ms, stretch.to_ms(), step.unwrap_or(MINUTE_SEC));
+    if !rows.is_empty() && !stretch.are_touched_by(rows.iter().map(|row| row.at_ms), longest_ms, asked.as_of_ms) {
+        return Err(Unread::Elsewhere);
+    }
     let mut found = vec![Some(map)];
-    // Rows that don't show how long they last still tell what happened. What lies next to them stays unknown.
-    found.extend(series_of(asked, &rows, cells, step.is_some() || rows.is_empty())?);
+    // Rows that don't show how long they last still tell what happened. As much after them as they could last stays unknown.
+    found.extend(series_of(asked, &rows, cells, if step.is_some() { 0 } else { longest_ms })?);
     Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() })
 }
 
@@ -57,9 +60,11 @@ fn row_of(asked: &Asked<'_>, row: &Value) -> Result<Row, Unread> {
     })
 }
 
-/// The specification doesn't say how long a cell is. Two rows show that it can't be longer than what lies between them, and a
-/// shorter one that was seen before counts more. Taking an hour for a minute would show an hour without requests.
-fn step_of(rows: &[Row], known: Option<u32>) -> Result<Option<u32>, Unread> {
+/// The specification doesn't say how long a cell is. Two rows show that it can't be longer than what lies between them. A
+/// shorter one that was seen before raises a doubt as long as chance can explain the rows: two calls can both come on the full
+/// hour, three hardly. Taking an hour for a minute would show an hour without requests, so in doubt it is None. The second
+/// number is the longest a cell can be, in milliseconds.
+fn step_of(rows: &[Row], known: Option<u32>) -> Result<(Option<u32>, i64), Unread> {
     let mut times: Vec<i64> = rows.iter().map(|row| row.at_ms).collect();
     times.sort_unstable();
     times.dedup();
@@ -68,15 +73,17 @@ fn step_of(rows: &[Row], known: Option<u32>) -> Result<Option<u32>, Unread> {
         times.iter().all(|at| at.rem_euclid(step) == 0) && times.windows(2).all(|two| two[1] - two[0] >= step)
     };
     let longest = STEPS_SEC.into_iter().find(fits).ok_or(Unread::Shape("step"))?;
-    let read = (times.len() > 1 && longest != QUARTER_SEC).then_some(longest);
-    Ok(match (read, known) {
-        (Some(read), Some(known)) => Some(read.min(known)),
-        (None, Some(known)) => Some(known.min(longest)),
-        (read, None) => read,
-    })
+    let read = Some(longest).filter(|step| *step != QUARTER_SEC);
+    let step = match (times.len(), known) {
+        (0, known) => known,
+        (1, None) => None,
+        (1 | 2, Some(known)) if known < longest => None,
+        _ => read,
+    };
+    Ok((step, i64::from(longest) * 1000))
 }
 
-fn series_of(asked: &Asked<'_>, rows: &[Row], cells: Cells, is_sure: bool) -> Result<Vec<Option<IngestItem>>, Unread> {
+fn series_of(asked: &Asked<'_>, rows: &[Row], cells: Cells, doubt_ms: i64) -> Result<Vec<Option<IngestItem>>, Unread> {
     let target = items::target(NodeKind::SupabaseEdgeFunctions, asked.alias);
     let sum = |of: fn(&Row) -> f64| {
         let mut total = cells.zeros();
@@ -88,7 +95,8 @@ fn series_of(asked: &Asked<'_>, rows: &[Row], cells: Cells, is_sure: bool) -> Re
         total
     };
     let has_row = |cell: usize| rows.iter().any(|row| cells.index_of(row.at_ms) == Some(cell));
-    let known: Vec<bool> = (0..cells.count).map(|cell| is_sure || has_row(cell)).collect();
+    let is_doubtful = |at: i64| rows.iter().any(|row| (row.at_ms..row.at_ms + doubt_ms).contains(&at));
+    let known: Vec<bool> = (0..cells.count).map(|cell| has_row(cell) || !is_doubtful(cells.start(cell))).collect();
     let count = |metric, values: &[f64]| {
         let values = values.iter().zip(&known).map(|(value, is_known)| is_known.then_some(*value)).collect();
         items::partly_counted(metric, target.clone(), cells, values)

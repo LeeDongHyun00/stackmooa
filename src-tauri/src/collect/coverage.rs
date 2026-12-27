@@ -117,6 +117,11 @@ fn weight(reason: StatusReason) -> u8 {
     }
 }
 
+/// Whether what was read still counts. It doesn't after a failure that is sure, with another key, or once it has grown old.
+pub fn is_good(collector: &Collector, looks: &Looks, now_ms: i64) -> bool {
+    looks.trouble().is_none() && good_until(collector, looks).is_none_or(|end| end > now_ms)
+}
+
 /// None for what is read only once: it doesn't grow old.
 fn good_until(collector: &Collector, looks: &Looks) -> Option<i64> {
     Some(looks.success_ms? + (3 * longest_pause(&collector.schedule)?).max(SHORTEST_READING_MS))

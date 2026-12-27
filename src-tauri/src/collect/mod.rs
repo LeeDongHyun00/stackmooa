@@ -4,6 +4,7 @@
 //! carries the questions out. A project is read by this one loop only, so nothing here needs a lock.
 
 mod coverage;
+mod hands;
 pub mod read;
 mod spans;
 #[cfg(test)]
@@ -45,7 +46,7 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
     let mut runs = JoinSet::new();
     loop {
         let end = Instant::now() + EVERY;
-        house.look_after(&store, clock.now().wall_ms);
+        house.look_after(&store, watch.time(clock.now()).wall_ms);
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }
