@@ -4,10 +4,11 @@
 import type { IngestItem, InventoryObject, ObjectSet } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Answers } from "./conditions.ts";
+import { NODE } from "./demo-data.ts";
 import { canFold, fold, keepAcks, tick, visibleFindings, type Acks, type EngineState } from "./engine.ts";
 import { loadDemos } from "./load.ts";
-import { pick, rowsOf, sceneOf, START, worldAt } from "./random-scene.ts";
-import { design, randomFrom, SITE, timeOf } from "./scenes.ts";
+import { END, pick, rowsOf, sceneOf, START, worldAt } from "./random-scene.ts";
+import { deploy, design, randomFrom, SITE, stamp, timeOf, worldOf, type Row, type Traffic } from "./scenes.ts";
 import { addItems, EMPTY, seconds, type World } from "./world.ts";
 
 type Random = () => number;
@@ -19,6 +20,37 @@ const ORDINARY_SEC = [60, 60, 60, 60, 120, 180, 300];
 const LEVELS = ["INFO", "WARN", "ERROR"] as const;
 const LISTS: [set: string, target: string][] = design.rules.flatMap((rule) =>
   Object.values(rule.values).flatMap((value) => ("objects" in value ? [[value.objects, rule.scope.kinds[0]!] as [string, string]] : [])));
+
+/** Requests and failures whose share or count lies right on a limit of the rules, in pieces of a few minutes. */
+const ROWS: Row[] = ([[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 0, 2], [3, 3, 0], [4, 0, 0], [5, 1, 0], [10, 0, 2], [10, 1, 0], [10, 2, 5], [20, 1, 0], [20, 4, 4], [25, 0, 5], [50, 1, 0], [50, 10, 10], [100, 2, 0], [100, 5, 20]] as const)
+  .map(([requests, errors, clientErrors]) => ({ requests, errors, clientErrors }));
+const PIECES = [1, 2, 5, 10, 30, 60, 240];
+
+function onTheLimit(random: Random, from: number, to: number): Traffic {
+  const rows: (Row | null)[] = [];
+  const isSparse = random() < 0.6;
+  while (rows.length < to - from) {
+    const row = random() < 0.05 ? null : pick(random, ROWS);
+    // One minute with requests and then none is how a count stays exactly on its limit for a whole window.
+    rows.push(...Array.from({ length: pick(random, PIECES) }, (_, i) => (row && isSparse && i > 0 ? NOTHING : row)));
+  }
+  return (minute) => rows[minute - from] ?? null;
+}
+const NOTHING: Row = { requests: 0, errors: 0, clientErrors: 0 };
+
+/** A place whose values come by the hour, on top of what comes by the minute. */
+function byTheHour(random: Random): IngestItem[] {
+  if (random() < 0.7) return [];
+  const rows = Array.from({ length: 13 }, () => pick(random, ROWS));
+  const series = (metric: string, values: number[]): IngestItem => ({ type: "metric", metric, target: NODE.edgeFunctions, start: stamp(START), stepSec: 3600, values, quality: "measured" });
+  return [series("http.requests", rows.map((row) => row.requests)), series("http.server_errors", rows.map((row) => row.errors)), series("http.client_errors", rows.map((row) => row.clientErrors ?? 0))];
+}
+
+function limitWorld(random: Random): World {
+  const load = () => onTheLimit(random, START, END);
+  const deploys = Array.from({ length: Math.floor(random() * 4) }, () => deploy(Math.floor(random() * 600) - 180));
+  return worldOf({ from: START, to: END, functions: load(), api: load(), auth: load(), isUp: () => random() < 0.8, more: [...deploys, ...byTheHour(random)] });
+}
 
 /** Every time that means something, moved by every limit. */
 function edgesOf(state: EngineState, rules: Rule[]): number[] {
@@ -73,9 +105,9 @@ export function playEdges(seed: number): void {
   const { scene, random: ofScene } = sceneOf(seed);
   const random = randomFrom(seed * 104_729 + 5);
   const demo = pick(random, loadDemos());
-  const isDemo = random() < 0.35;
+  const isDemo = random() < 0.25;
   const steps: IngestItem[] = demo.steps.flatMap((step) => step.ingest);
-  let world = isDemo ? addItems(EMPTY, steps) : worldAt(scene, rowsOf(scene, ofScene), 0);
+  let world = isDemo ? addItems(EMPTY, steps) : random() < 0.65 ? limitWorld(random) : worldAt(scene, rowsOf(scene, ofScene), 0);
   let now = isDemo ? seconds(demo.steps[0]!.asOf) - 300 : timeOf(START + 60);
   let [state, acks, answers, given]: [EngineState, Acks, Answers, ReturnType<typeof rulesOf>] = [{}, {}, {}, { rules: design.rules, rulesOff: [] }];
   let runningSince: number | undefined;

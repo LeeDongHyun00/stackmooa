@@ -34,17 +34,24 @@ pub struct Cell {
     pub known: i64,
 }
 
+/// Which file or memory, and the number of the series there.
+type Place = (usize, i64);
+/// Service, metric and target.
+type SeriesOf = (String, String, String);
+/// The series that are asked about, and the moment.
+type NewestAt = (Vec<Place>, i64);
+
 /// A series and its number in every place that has it. Later places win.
 pub struct Series {
     dims: Labels,
-    places: Vec<(usize, i64)>,
+    places: Vec<Place>,
 }
 
 /// What was asked before of the same snapshot. One judgement asks for the same few series hundreds of times, and a snapshot never changes.
 #[derive(Default)]
 pub struct Known {
-    series: RefCell<HashMap<(String, String, String), Rc<[Series]>>>,
-    newest: RefCell<HashMap<(Vec<(usize, i64)>, i64), Option<Cell>>>,
+    series: RefCell<HashMap<SeriesOf, Rc<[Series]>>>,
+    newest: RefCell<HashMap<NewestAt, Option<Cell>>>,
 }
 
 /// The series a question is about.
@@ -93,7 +100,7 @@ impl Snapshot<'_> {
     }
 
     fn find_series(&self, service: &str, metric: &str, target: &str) -> Result<Vec<Series>, StoreError> {
-        let mut found: BTreeMap<String, Vec<(usize, i64)>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Vec<Place>> = BTreeMap::new();
         for (place, connection) in self.places().enumerate() {
             let mut query = connection.prepare_cached("SELECT dims_json, id FROM metric_series WHERE service_id = ?1 AND metric = ?2 AND target_id = ?3")?;
             let mut rows = query.query([service, metric, target])?;

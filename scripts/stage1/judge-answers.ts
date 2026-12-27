@@ -277,7 +277,7 @@ function playRandom(): void {
   }
 }
 
-const EDGES = 60;
+const EDGES = 120;
 function playAllEdges(): void {
   for (let seed = FIRST_SEED; seed < FIRST_SEED + EDGES; seed += 1) {
     label = `edges, seed ${seed}`;

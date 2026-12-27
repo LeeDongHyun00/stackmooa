@@ -145,14 +145,9 @@ fn difference(got: &Value, told: &Value, at: &str) -> Option<String> {
 fn ask_the_model(source: &str) -> (Vec<Rule>, Vec<Case>) {
     let dir = TempDir::new();
     let file = dir.path().join("answers.jsonl");
-    let kept = std::env::var("TEMP_ANSWERS").ok().map(|kept| Path::new(&kept).join(format!("{source}.jsonl"))); // TEMPORARY
-    let file = kept.clone().unwrap_or(file); // TEMPORARY
-    if kept.is_none() {
-        // TEMPORARY
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/stage1/judge-answers.ts");
-        let output = Command::new("node").arg(script).arg(source).arg(&file).output().expect("node has to be installed");
-        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    } // TEMPORARY
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/stage1/judge-answers.ts");
+    let output = Command::new("node").arg(script).arg(source).arg(&file).output().expect("node has to be installed");
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     let (mut rules, mut cases) = (Vec::new(), Vec::<Case>::new());
     for line in std::fs::read_to_string(&file).unwrap().lines() {
         match serde_json::from_str(line).unwrap() {
@@ -198,13 +193,6 @@ enum Halfway {
     Full,
 }
 
-/// A power cut is not what is tested here, so nothing waits until the disk has really written.
-fn open(path: &Path) -> Store {
-    let store = Store::open(path).unwrap();
-    crate::store::never_wait_for_the_disk(&store);
-    store
-}
-
 /// Small batches can still fit into the last pages. This one of another service doesn't, so from here on everything waits.
 fn fill(store: &Store) {
     store.fill_up();
@@ -217,7 +205,7 @@ fn fill(store: &Store) {
 fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> {
     let dir = TempDir::new();
     let path = dir.path().join("model.db");
-    let mut store = open(&path);
+    let mut store = Store::open(&path).unwrap();
     crate::store::add_test_service(&store, SERVICE);
     let start: States = case.states.iter().map(|(id, told)| (id.clone(), entry_of(told.as_ref().unwrap()))).collect();
     if !start.is_empty() {
@@ -232,7 +220,7 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             Halfway::Nothing => {}
             Halfway::Closed => {
                 drop(store);
-                store = open(&path);
+                store = Store::open(&path).unwrap();
             }
             Halfway::Full => fill(&store),
         }
@@ -351,5 +339,5 @@ fn long_runs_are_judged_like_in_the_model() {
 /// Judged at uneven times, most of them right at a limit. The seeds change every day here too.
 #[test]
 fn moments_at_the_edge_of_a_time_are_judged_like_in_the_model() {
-    compare("edges", 6_000);
+    compare("edges", 12_000);
 }

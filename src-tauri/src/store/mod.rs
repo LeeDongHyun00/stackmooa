@@ -389,8 +389,3 @@ pub fn add_test_service(store: &Store, id: &str) {
 pub fn large_test_batch(service: &str) -> Incoming {
     Incoming { service_id: service.to_owned(), ..trouble_tests::many(0, 1.0) }
 }
-
-#[cfg(test)]
-pub fn never_wait_for_the_disk(store: &Store) {
-    store.with(|connection| Ok(connection.pragma_update(None, "synchronous", "OFF")?)).unwrap();
-}
