@@ -23,6 +23,8 @@ use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, l
 const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
 const NAMES_SECRETS: [&str; 4] = ["connection", "channel", "ai_setup", "setting"];
+/// Tables that a build before the first release didn't have yet. If a sound file lacks one, nothing was lost.
+const ADDED_LATER: [&str; 1] = ["ai_setup"];
 const REPORT: &str = "records.started_over";
 /// Everything that belongs to a file. The main file is moved last and back first, so its journals never lie beside a foreign one.
 const PARTS: [&str; 4] = ["-wal", "-journal", "-shm", ""];
@@ -138,16 +140,7 @@ impl Store {
         }
         // A change that an earlier try decided on is carried out now, and what it carried over is told now.
         if !finish(path)? {
-            let source = open_broken(path)?;
-            let fresh = prepare(&source.connection, path, now)?;
-            drop(source);
-            if let Err(error) = finish(path) {
-                // Something still has the file open. If this fails as well, the change stays decided and the next start carries it out.
-                if let Err(second) = undo(path, &fresh) {
-                    log::warn!("starting over is only half done: {second}");
-                }
-                return Err(error.into());
-            }
+            replace(open_broken(path)?, path, now)?;
         }
         let store = Self::open(path)?;
         let report = store.started_over()?.ok_or_else(|| StoreError::Other("the report of starting over is missing".to_owned()))?;
@@ -164,6 +157,25 @@ impl Store {
     pub fn started_over(&self) -> Result<Option<StartedOver>, StoreError> {
         self.setting(REPORT)
     }
+}
+
+/// Puts the file aside and a new one in its place, with what can be read from `source`.
+fn replace(source: Source, path: &Path, now: i64) -> Result<(), StoreError> {
+    let fresh = prepare(&source.connection, path, now)?;
+    drop(source);
+    finish(path).map(|_| ()).inspect_err(|_| {
+        // Something still has the file open. If this fails as well, the change stays decided and the next start carries it out.
+        if let Err(second) = undo(path, &fresh) {
+            log::warn!("starting over is only half done: {second}");
+        }
+    })
+}
+
+/// The file is sound, but its tables are not the ones of the version it names. Nobody is asked: this app could never write a record into it.
+pub(super) fn put_other_tables_aside(path: &Path, now: i64) -> Result<(), StoreError> {
+    log::warn!("the tables of the file are those of another build: it goes aside and a new one begins with what the user set up");
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    replace(Source { connection, _copy: None }, path, now)
 }
 
 /// The files that stores of this app have open now.
@@ -389,10 +401,21 @@ fn fill(source: &Connection, target: &Path, aside: &Path, now: i64) -> Result<()
 }
 
 fn carry_over(source: &Connection, target: &Connection, table: &str) -> Result<TableKept, StoreError> {
+    if ADDED_LATER.contains(&table) && never_had(source, table) {
+        return Ok(TableKept { table: table.to_owned(), rows: 0, is_complete: true });
+    }
     let copied = copy_table(source, target, table)?;
     // Damage can also hide rows without an error while reading.
     let is_sound = source.query_row(&format!("PRAGMA quick_check({table})"), [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
     Ok(TableKept { table: table.to_owned(), rows: copied.rows, is_complete: copied.trouble.is_none() && is_sound })
+}
+
+/// Only a sound file with the tables of every build can say so. In a damaged one the table may have been there.
+fn never_had(source: &Connection, table: &str) -> bool {
+    const HAS: &str = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)";
+    let has = |name: &str| source.query_row(HAS, [name], |row| row.get::<_, bool>(0));
+    let is_sound = || source.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
+    has(table).is_ok_and(|has| !has) && CARRIED.iter().filter(|name| !ADDED_LATER.contains(name)).all(|name| has(name).unwrap_or(false)) && is_sound()
 }
 
 /// Carries out a decided change. True if there was one. Can be repeated after dying at any point.
