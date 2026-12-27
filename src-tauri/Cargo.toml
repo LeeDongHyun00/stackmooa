@@ -78,3 +78,10 @@ expect_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The comparisons with the model ask the store hundreds of thousands of questions.
+[profile.test.package]
+stackmooa = { opt-level = 1 }
+libsqlite3-sys = { opt-level = 3 }
+rusqlite = { opt-level = 3 }
+serde_json = { opt-level = 3 }

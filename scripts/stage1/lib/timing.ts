@@ -43,14 +43,14 @@ function delay(seed: number, start: Start, perHour: number, ratio: number, limit
 }
 
 /** RUNS번 돌려 목표 시간 안에 알린 횟수 */
-export function inTime(start: Start, perHour: number, ratio: number, minutes: number): number {
-  const seeds = Array.from({ length: RUNS }, (_, i) => 900000 + perHour * 1000 + ratio * 100 + i);
+export function inTime(start: Start, perHour: number, ratio: number, minutes: number, runs = RUNS): number {
+  const seeds = Array.from({ length: runs }, (_, i) => 900000 + perHour * 1000 + ratio * 100 + i);
   return seeds.filter((seed) => delay(seed, start, perHour, ratio, minutes) <= minutes).length;
 }
 
 /** 평소 0.5%가 실패하는 일주일 동안 보낸 알림 수. 정상화 알림은 세지 않는다. */
-export function falseNotices(seed: number, perHour: number): number {
-  const week = 7 * 24 * HOUR;
+export function falseNotices(seed: number, perHour: number, days = 7): number {
+  const week = days * 24 * HOUR;
   const world = worldOf({ from: -240, to: week, functions: randomTraffic(seed * 7919 + perHour, perHour, -240, week, () => 0.005) });
   return play(world, 0, week, { rules: RULES }).moments.flatMap((one) => one.notices).filter((one) => one.kind !== "recovered").length;
 }

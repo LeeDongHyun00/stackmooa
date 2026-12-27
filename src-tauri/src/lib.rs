@@ -15,6 +15,7 @@ mod menu;
 pub mod net;
 mod place;
 pub mod redact;
+pub mod rules;
 pub mod secrets;
 pub mod settings;
 mod shape;

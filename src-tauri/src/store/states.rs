@@ -1,0 +1,282 @@
+//! What the judging remembers from one minute to the next, and what the user answered.
+//!
+//! A judgement reads all of it, together with the measured values, from one state of the data, and writes it back in one step.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::{Connection, params};
+
+use super::convert::{from_json, from_name, json_of, millis, name_of};
+use super::full::GivenUp;
+use super::snapshot::Snapshot;
+use super::{Store, StoreError, locked};
+use crate::contracts::common::{Severity, StatusReason, Verdict};
+use crate::contracts::ingest::ObjectLevel;
+use crate::contracts::screen;
+
+/// What is known of one rule at one place (and of one group of a list there).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub verdict: Verdict,
+    /// Why, unless the verdict is "clear" or "firing".
+    pub reason: Option<StatusReason>,
+    /// When the rule was last run, whether it could judge or not.
+    pub at: i64,
+    /// The value of `worseBy`. It is kept with the answer "I have seen it".
+    pub measure: Option<f64>,
+    /// Since when the condition of each severity has been true.
+    pub pending: BTreeMap<Severity, i64>,
+    pub clear_since: Option<i64>,
+    pub finding: Option<screen::Finding>,
+    /// Problems that would cover this one, but that it once stood before because it was worse.
+    pub led_over: BTreeSet<String>,
+}
+
+/// By the id of the finding: rule, place and group with `|` between them.
+pub type States = BTreeMap<String, Entry>;
+
+/// "I have seen it". It outlives the finding if that comes back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ack {
+    pub at: i64,
+    pub severity: Severity,
+    pub measure: Option<f64>,
+}
+
+/// By the id of the finding.
+pub type Acks = BTreeMap<String, Ack>;
+
+/// The answer to "is this on purpose?" about one object of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntentAnswer {
+    pub answer: screen::Answer,
+    /// The level the object had then. If it rises, the question is asked again.
+    pub level: ObjectLevel,
+    pub at: i64,
+}
+
+/// By the name of the list and the key of the object.
+pub type IntentAnswers = BTreeMap<(String, String), IntentAnswer>;
+
+/// Everything about one service that is not measured.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Remembered {
+    pub states: States,
+    pub acks: Acks,
+    pub answers: IntentAnswers,
+    pub rules_off: BTreeSet<String>,
+}
+
+/// The parts of a judgement that change with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Judged {
+    pub states: States,
+    pub acks: Acks,
+}
+
+impl Store {
+    /// Reads, judges and writes as one step: nothing else can change what is remembered meanwhile. All of it is written or nothing.
+    ///
+    /// The work may only ask the snapshot, never the store itself.
+    pub fn judge<T>(
+        &self,
+        service: &str,
+        now: i64,
+        work: impl FnOnce(&Snapshot<'_>, &Remembered) -> Result<(Judged, T), StoreError>,
+    ) -> Result<(T, Vec<GivenUp>), StoreError> {
+        let _turn = locked(&self.judging);
+        let (before, (after, result)) = self.read(|view| {
+            let remembered = view.remembered(service)?;
+            let done = work(view, &remembered)?;
+            Ok((remembered, done))
+        })?;
+        let given_up = self.write_or_note(now, |connection| write_judged(connection, service, &before, &after))?;
+        Ok((result, given_up))
+    }
+}
+
+impl Snapshot<'_> {
+    pub fn remembered(&self, service: &str) -> Result<Remembered, StoreError> {
+        let connection = self.small();
+        Ok(Remembered {
+            states: read_states(connection, service)?,
+            acks: read_acks(connection, service)?,
+            answers: read_answers(connection, service)?,
+            rules_off: read_rules_off(connection, service)?,
+        })
+    }
+}
+
+fn read_states(connection: &Connection, service: &str) -> Result<States, StoreError> {
+    let mut query = connection.prepare_cached(
+        "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json
+         FROM rule_state s LEFT JOIN finding f ON f.service_id = s.service_id AND f.opened_ms = s.opened_ms
+             AND f.id = s.rule_id || '|' || s.target_id || CASE s.group_key WHEN '' THEN '' ELSE '|' || s.group_key END
+         WHERE s.service_id = ?1",
+    )?;
+    let mut rows = query.query([service])?;
+    let mut states = States::new();
+    while let Some(row) = rows.next()? {
+        let group: String = row.get(2)?;
+        let id = id_of(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, Some(&group).filter(|group| !group.is_empty()).map(String::as_str));
+        let entry = Entry {
+            verdict: from_name(row.get(3)?)?,
+            reason: row.get::<_, Option<String>>(4)?.map(from_name).transpose()?,
+            at: row.get(5)?,
+            measure: row.get(6)?,
+            pending: from_json(&row.get::<_, String>(7)?)?,
+            clear_since: row.get(8)?,
+            led_over: from_json(&row.get::<_, String>(9)?)?,
+            finding: row.get::<_, Option<String>>(10)?.map(|body| from_json(&body)).transpose()?,
+        };
+        states.insert(id, entry);
+    }
+    Ok(states)
+}
+
+fn read_acks(connection: &Connection, service: &str) -> Result<Acks, StoreError> {
+    let mut query = connection.prepare_cached("SELECT finding_id, severity_then, measure_then, answered_ms FROM finding_ack WHERE service_id = ?1")?;
+    let mut rows = query.query([service])?;
+    let mut acks = Acks::new();
+    while let Some(row) = rows.next()? {
+        acks.insert(row.get(0)?, Ack { severity: from_name(row.get(1)?)?, measure: row.get(2)?, at: row.get(3)? });
+    }
+    Ok(acks)
+}
+
+fn read_answers(connection: &Connection, service: &str) -> Result<IntentAnswers, StoreError> {
+    let mut query = connection.prepare_cached("SELECT set_name, object_key, answer, level_then, answered_ms FROM intent_answer WHERE service_id = ?1")?;
+    let mut rows = query.query([service])?;
+    let mut answers = IntentAnswers::new();
+    while let Some(row) = rows.next()? {
+        let answer = IntentAnswer { answer: from_name(row.get(2)?)?, level: from_name(row.get(3)?)?, at: row.get(4)? };
+        answers.insert((row.get(0)?, row.get(1)?), answer);
+    }
+    Ok(answers)
+}
+
+fn read_rules_off(connection: &Connection, service: &str) -> Result<BTreeSet<String>, StoreError> {
+    let mut query = connection.prepare_cached("SELECT rule_id FROM rule_off WHERE service_id = ?1")?;
+    let rows = query.query_map([service], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The id of a finding, which is also the key of its state.
+pub fn id_of(rule: &str, target: &str, group: Option<&str>) -> String {
+    match group {
+        Some(group) => format!("{rule}|{target}|{group}"),
+        None => format!("{rule}|{target}"),
+    }
+}
+
+/// The rule, the place and the group of an id. The group can hold any sign.
+pub fn parts_of(id: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (rule, rest) = id.split_once('|')?;
+    Some(match rest.split_once('|') {
+        Some((target, group)) => (rule, target, Some(group)),
+        None => (rule, rest, None),
+    })
+}
+
+fn write_judged(connection: &Connection, service: &str, before: &Remembered, after: &Judged) -> Result<(), StoreError> {
+    let transaction = connection.unchecked_transaction()?;
+    for id in before.states.keys().filter(|id| !after.states.contains_key(*id)) {
+        let (rule, target, group) = parts(id)?;
+        transaction.prepare_cached("DELETE FROM rule_state WHERE service_id = ?1 AND rule_id = ?2 AND target_id = ?3 AND group_key = ?4")?.execute(params![
+            service,
+            rule,
+            target,
+            group.unwrap_or_default()
+        ])?;
+    }
+    for (id, entry) in &after.states {
+        let known = before.states.get(id);
+        if let Some(finding) = entry.finding.as_ref().filter(|finding| known.and_then(|known| known.finding.as_ref()) != Some(*finding)) {
+            write_finding(&transaction, service, finding)?;
+        }
+        if known != Some(entry) {
+            write_state(&transaction, service, id, entry)?;
+        }
+    }
+    for id in before.acks.keys().filter(|id| !after.acks.contains_key(*id)) {
+        transaction.prepare_cached("DELETE FROM finding_ack WHERE service_id = ?1 AND finding_id = ?2")?.execute([service, id])?;
+    }
+    for (id, ack) in after.acks.iter().filter(|(id, ack)| before.acks.get(*id) != Some(ack)) {
+        transaction
+            .prepare_cached(
+                "INSERT INTO finding_ack (service_id, finding_id, severity_then, measure_then, answered_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (service_id, finding_id) DO UPDATE SET
+                     severity_then = excluded.severity_then, measure_then = excluded.measure_then, answered_ms = excluded.answered_ms",
+            )?
+            .execute(params![service, id, name_of(&ack.severity)?, ack.measure, ack.at])?;
+    }
+    Ok(transaction.commit()?)
+}
+
+fn parts(id: &str) -> Result<(&str, &str, Option<&str>), StoreError> {
+    parts_of(id).ok_or_else(|| StoreError::Other("the id of a finding has no place".to_owned()))
+}
+
+fn write_state(connection: &Connection, service: &str, id: &str, entry: &Entry) -> Result<(), StoreError> {
+    let (rule, target, group) = parts(id)?;
+    let opened = entry.finding.as_ref().map(|finding| time(&finding.started_at)).transpose()?;
+    connection
+        .prepare_cached(
+            "INSERT INTO rule_state (service_id, rule_id, target_id, group_key, verdict, reason, judged_ms, measure, pending_json, clear_ms, led_over_json, opened_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (service_id, rule_id, target_id, group_key) DO UPDATE SET
+                 verdict = excluded.verdict, reason = excluded.reason, judged_ms = excluded.judged_ms, measure = excluded.measure,
+                 pending_json = excluded.pending_json, clear_ms = excluded.clear_ms, led_over_json = excluded.led_over_json, opened_ms = excluded.opened_ms",
+        )?
+        .execute(params![
+            service,
+            rule,
+            target,
+            group.unwrap_or_default(),
+            name_of(&entry.verdict)?,
+            entry.reason.as_ref().map(name_of).transpose()?,
+            entry.at,
+            entry.measure,
+            json_of(&entry.pending)?,
+            entry.clear_since,
+            json_of(&entry.led_over)?,
+            opened
+        ])?;
+    Ok(())
+}
+
+/// The whole finding stands in `body_json`. The columns repeat what is searched for.
+fn write_finding(connection: &Connection, service: &str, finding: &screen::Finding) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO finding (service_id, id, opened_ms, rule_id, source_id, nature, severity, confidence, status, body_json, updated_ms, resolved_ms,
+                 reopened, unconfirmed_ms, folded_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT (service_id, id, opened_ms) DO UPDATE SET
+                 severity = excluded.severity, confidence = excluded.confidence, status = excluded.status, body_json = excluded.body_json,
+                 updated_ms = excluded.updated_ms, resolved_ms = excluded.resolved_ms, reopened = excluded.reopened,
+                 unconfirmed_ms = excluded.unconfirmed_ms, folded_ms = excluded.folded_ms",
+        )?
+        .execute(params![
+            service,
+            finding.id,
+            time(&finding.started_at)?,
+            finding.rule_id,
+            name_of(&finding.source)?,
+            name_of(&finding.nature)?,
+            name_of(&finding.severity)?,
+            name_of(&finding.confidence)?,
+            name_of(&finding.status)?,
+            json_of(finding)?,
+            time(&finding.updated_at)?,
+            finding.resolved_at.as_ref().map(time).transpose()?,
+            finding.reopened,
+            finding.unconfirmed_since.as_ref().map(time).transpose()?,
+            finding.folded_at.as_ref().map(time).transpose()?
+        ])?;
+    Ok(())
+}
+
+pub fn time(text: &crate::contracts::common::IsoTime) -> Result<i64, StoreError> {
+    millis(text).ok_or_else(|| StoreError::Other("a time of a finding can't be read".to_owned()))
+}

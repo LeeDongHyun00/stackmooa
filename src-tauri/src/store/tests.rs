@@ -2,18 +2,21 @@ use std::fs;
 use std::path::PathBuf;
 
 use rusqlite::Connection;
-use rusqlite_migration::Migrations;
+use rusqlite_migration::{M, Migrations};
 
 use super::backup::{backup_path, row_counts};
-use super::{Store, StoreError, Waiting, is_damage, is_full, migrations, step, tell_damaged, tell_full};
+use super::{STEPS, Store, StoreError, Waiting, is_damage, is_full, migrations, step, tell_damaged, tell_full};
 use crate::testing::{TempDir, logged};
 
-const FIRST: &str = include_str!("../../migrations/0001_init.sql");
-const SECOND: &str = include_str!("../../migrations/0003_map.sql");
 const DESIGN: &str = include_str!("../../../docs/stage1/contracts/schema.sql");
 
 fn database(dir: &TempDir) -> PathBuf {
     dir.path().join("data").join("stackmooa.db")
+}
+
+/// 지금까지의 단계 뒤에 더한다.
+fn followed_by(more: Vec<M<'static>>) -> Migrations<'static> {
+    Migrations::new(STEPS.iter().map(|sql| step(sql)).chain(more).collect())
 }
 
 fn definitions(connection: &Connection) -> Vec<(String, String)> {
@@ -61,12 +64,12 @@ fn backs_up_and_keeps_data_when_moving_to_a_newer_version() {
     let dir = TempDir::new();
     let path = database(&dir);
     Store::open(&path).unwrap().save_setting("locale", &"en").unwrap();
-    let next = Migrations::new(vec![step(FIRST), step(SECOND), step("CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;")]);
+    let next = followed_by(vec![step("CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;")]);
 
     let store = Store::open_with(&path, &next).unwrap();
 
     assert_eq!(store.setting::<String>("locale").unwrap().as_deref(), Some("en"));
-    let backup = Connection::open(backup_path(&path, 2)).unwrap();
+    let backup = Connection::open(backup_path(&path, STEPS.len())).unwrap();
     let counts = row_counts(&backup).unwrap();
     assert_eq!(counts.get("setting"), Some(&1));
     assert!(!counts.contains_key("added"));
@@ -82,7 +85,7 @@ fn a_failed_step_leaves_the_old_data_as_it_was() {
     let dir = TempDir::new();
     let path = database(&dir);
     Store::open(&path).unwrap().save_setting("locale", &"en").unwrap();
-    let broken = Migrations::new(vec![step(FIRST), step(SECOND), step(FAILS_WITH_DATA)]);
+    let broken = followed_by(vec![step(FAILS_WITH_DATA)]);
     assert!(Store::open_with(&path, &broken).is_err());
     assert_eq!(Store::open(&path).unwrap().setting::<String>("locale").unwrap().as_deref(), Some("en"));
 }
@@ -121,9 +124,9 @@ fn rebuilding_a_parent_table_keeps_the_rows_that_belong_to_it() {
     let path = database(&dir);
     let rebuild = "CREATE TABLE new_parent (id INTEGER PRIMARY KEY, name TEXT) STRICT;
         INSERT INTO new_parent (id) SELECT id FROM parent; DROP TABLE parent; ALTER TABLE new_parent RENAME TO parent;";
-    drop(Store::open_with(&path, &Migrations::new(vec![step(FIRST), step(SECOND), step(FAMILY)])).unwrap());
+    drop(Store::open_with(&path, &followed_by(vec![step(FAMILY)])).unwrap());
 
-    let store = Store::open_with(&path, &Migrations::new(vec![step(FIRST), step(SECOND), step(FAMILY), step(rebuild)])).unwrap();
+    let store = Store::open_with(&path, &followed_by(vec![step(FAMILY), step(rebuild)])).unwrap();
 
     assert_eq!(count(&path, "child"), 2);
     store.with(|connection| Ok(connection.execute("DELETE FROM parent WHERE id = 1", [])?)).unwrap();
@@ -134,8 +137,8 @@ fn rebuilding_a_parent_table_keeps_the_rows_that_belong_to_it() {
 fn a_step_that_leaves_orphans_is_not_committed() {
     let dir = TempDir::new();
     let path = database(&dir);
-    drop(Store::open_with(&path, &Migrations::new(vec![step(FIRST), step(SECOND), step(FAMILY)])).unwrap());
-    let careless = Migrations::new(vec![step(FIRST), step(SECOND), step(FAMILY), step("DELETE FROM parent WHERE id = (SELECT max(id) FROM parent);")]);
+    drop(Store::open_with(&path, &followed_by(vec![step(FAMILY)])).unwrap());
+    let careless = followed_by(vec![step(FAMILY), step("DELETE FROM parent WHERE id = (SELECT max(id) FROM parent);")]);
     assert!(Store::open_with(&path, &careless).is_err());
     assert_eq!((count(&path, "parent"), count(&path, "child")), (2, 2));
 }
@@ -189,10 +192,10 @@ fn a_file_of_no_bytes_is_refused_and_can_be_started_over() {
         let path = database(&dir);
         drop(Store::open(&path).unwrap());
         if has_backup {
-            fs::copy(&path, backup_path(&path, 2)).unwrap();
+            fs::copy(&path, backup_path(&path, STEPS.len())).unwrap();
         }
         fs::write(&path, "").unwrap();
-        let backup = || fs::read(backup_path(&path, 2)).ok();
+        let backup = || fs::read(backup_path(&path, STEPS.len())).ok();
         let before = backup();
         for _ in 0..2 {
             assert!(matches!(Store::open(&path), Err(StoreError::Corrupt(_))), "with a backup: {has_backup}");
@@ -217,7 +220,7 @@ fn dying_while_the_first_file_is_made_leaves_no_half_one() {
         names.sort();
         names
     };
-    let stops_halfway = Migrations::new(vec![step(FIRST), step(SECOND), step("CREATE TABLE half (id INTEGER) STRICT; INSERT INTO nowhere VALUES (1);")]);
+    let stops_halfway = followed_by(vec![step("CREATE TABLE half (id INTEGER) STRICT; INSERT INTO nowhere VALUES (1);")]);
     assert!(Store::open_with(&path, &stops_halfway).is_err());
     assert!(!path.exists(), "{:?}", names());
     // What a dead process left of its try, at any moment of it.

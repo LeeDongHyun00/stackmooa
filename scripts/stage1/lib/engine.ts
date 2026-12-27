@@ -10,7 +10,7 @@ import {
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
-import { expireCoverage, nearest, readKnown, related, seconds, targetsOf, type Value, type World } from "./world.ts";
+import { byText, expireCoverage, nearest, readKnown, related, seconds, targetsOf, type Value, type World } from "./world.ts";
 
 const RELATED_DEPLOY_SEC = 1800;
 const COVER_AFTER_SEC = 1800;
@@ -78,7 +78,7 @@ function blockedBy(context: RuleContext): Blocked | null {
   const rows = [...needed].flatMap((itemId) => {
     const all = context.world.coverage.filter((row) => row.itemId === itemId);
     const near = nearest(context.world, context.target, all.map((row) => row.target));
-    return all.filter((row) => near.includes(row.target));
+    return all.filter((row) => near.includes(row.target)).toSorted((a, b) => byText(a.target, b.target));
   });
   const missing = rows.find((row) => row.capability === "not_applicable");
   if (missing) return { verdict: "not_applicable", reason: missing.reason ?? "not_checked_yet" };
@@ -191,7 +191,7 @@ function questionOf(context: RuleContext): Finding["question"] {
   const { rule } = context;
   const def = objectsDef(rule);
   if (!rule.question || !def) return null;
-  const subjects = (listedObjects(context, def) ?? []).map((item) => {
+  const subjects = (listedObjects(context, def) ?? []).toSorted((a, b) => byText(a.key, b.key)).map((item) => {
     const found = answerFor(context, def.objects, item);
     return { key: item.key, label: item.label, answer: found?.answer ?? null, answeredAt: found?.at ?? null };
   });
@@ -205,7 +205,7 @@ function relatedDeploys(context: RuleContext, start: number): string[] {
   return context.world.events.filter((event) => {
     const before = start - seconds(event.at);
     return ["deployment.live", "function.deployed"].includes(event.kind) && before >= 0 && before <= RELATED_DEPLOY_SEC;
-  }).map((event) => event.id);
+  }).toSorted((a, b) => seconds(a.at) - seconds(b.at) || byText(a.id, b.id)).map((event) => event.id);
 }
 
 const measureOf = (rule: Rule, values: Values): number | null => numberOr(rule.worseBy ? values[rule.worseBy] : null);
@@ -449,8 +449,17 @@ function withAck(entry: Entry, id: string, acks: Acks | undefined): Entry {
   return { ...entry, finding: { ...finding, acknowledgedAt: acks?.[id]?.at ?? null } };
 }
 
+/** judge-answers.ts listens here, so that the Rust engine can be given every step that any test plays. */
+export const watching: { onTick?: (given: EngineInput, before: EngineState, now: number, after: EngineState) => void } = {};
+
 /** 1분마다 한 번 부른다. 받은 상태를 고치지 않고 새 상태를 돌려준다. */
 export function tick(given: EngineInput, state: EngineState, now: number): EngineState {
+  const after = judged(given, state, now);
+  watching.onTick?.(given, state, now, after);
+  return after;
+}
+
+function judged(given: EngineInput, state: EngineState, now: number): EngineState {
   const input = { ...given, world: expireCoverage(given.world, now) };
   const contexts = input.rules.filter((rule) => !isOff(input, rule)).flatMap((rule) => contextsFor(input, rule, now, state));
   const evaluated = new Set(contexts.map(stateKey));
@@ -480,7 +489,7 @@ function withLeads(input: EngineInput, before: EngineState, state: EngineState):
     const { finding } = entry;
     if (finding?.status !== "open") return [id, entry];
     const now = open.filter((other) => SEVERITY_RANK[finding.severity] > SEVERITY_RANK[other.severity] && isLinked(input, other, finding));
-    const ledOver = [...new Set([...(before[id]?.ledOver ?? []), ...now.map((other) => other.id)])];
+    const ledOver = [...new Set([...(before[id]?.ledOver ?? []), ...now.map((other) => other.id)])].sort(byText);
     return [id, ledOver.length ? { ...entry, ledOver } : entry];
   }));
 }
@@ -509,7 +518,7 @@ function urgency(finding: Finding): number[] {
 function byUrgency(a: Finding, b: Finding): number {
   const [left, right] = [urgency(a), urgency(b)];
   const at = left.findIndex((value, i) => value !== right[i]);
-  return at >= 0 ? left[at]! - right[at]! : b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id);
+  return at >= 0 ? left[at]! - right[at]! : seconds(b.startedAt) - seconds(a.startedAt) || byText(a.id, b.id);
 }
 
 const valuesOf = (input: EngineInput, finding: Finding) => Object.values(input.rules.find((rule) => rule.id === finding.ruleId)?.values ?? {});

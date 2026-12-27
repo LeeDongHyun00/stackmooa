@@ -4,7 +4,7 @@ import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { MonitorEvent } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Finding, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { stepKey, type Steps } from "./steps.ts";
-import { seconds, type World } from "./world.ts";
+import { byText, seconds, type World } from "./world.ts";
 
 /** 예전에 연결됐던 배포가, 다른 배포를 사이에 두고 다시 연결됐으면 되돌리기다(8-6). */
 function isRollback(event: MonitorEvent, all: MonitorEvent[]): boolean {
@@ -43,5 +43,5 @@ export interface Remembered {
 export function timelineOf(world: World, findings: Finding[], now: number, { steps = {}, unread = [] }: Remembered = {}): TimelineEntry[] {
   const events = world.events.filter((event) => seconds(event.at) <= now).toSorted((a, b) => seconds(a.at) - seconds(b.at));
   return [...events.map((event) => fromEvent(event, events)), ...unread, ...findings.flatMap((finding) => fromFinding(finding, steps))]
-    .toSorted((a, b) => seconds(b.at) - seconds(a.at) || a.id.localeCompare(b.id));
+    .toSorted((a, b) => seconds(b.at) - seconds(a.at) || byText(a.id, b.id));
 }

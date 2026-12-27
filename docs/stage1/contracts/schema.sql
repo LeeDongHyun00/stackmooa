@@ -222,6 +222,7 @@ CREATE TABLE rule_state (                   -- 앱을 껐다 켜도 지속 시�
   pending_json  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(pending_json)),  -- 심각도마다 조건이 참이 된 시각
   clear_ms      INTEGER,                    -- 조건이 풀린 시각. 지속 시간이 지나면 정상화로 본다
   led_over_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(led_over_json)),  -- 더 심해서 앞에 선 적이 있는, 이 문제를 덮던 문제의 id들. 닫힐 때까지 남는다
+  opened_ms     INTEGER,                    -- 이 상태가 가리키는 finding의 opened_ms. NULL이면 문제가 없다
   PRIMARY KEY (service_id, rule_id, target_id, group_key)
 ) STRICT;
 
@@ -321,4 +322,4 @@ CREATE TABLE setting (
   value_json    TEXT NOT NULL CHECK (json_valid(value_json))
 ) STRICT;
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

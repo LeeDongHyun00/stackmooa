@@ -21,6 +21,9 @@ mod rescue;
 mod samples;
 mod settings;
 mod snapshot;
+pub mod states;
+#[cfg(test)]
+mod states_tests;
 mod take_in;
 #[cfg(test)]
 mod take_in_tests;
@@ -34,6 +37,7 @@ mod vocabulary;
 
 pub use awake::OffTime;
 pub use cells::Labels;
+pub use convert::{iso, millis};
 pub use full::GivenUp;
 pub use map::FlowMap;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
@@ -43,6 +47,7 @@ pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
 pub use samples::LogSample;
 pub use settings::Stored;
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
+pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, id_of, parts_of, time};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
 use std::fs;
@@ -60,9 +65,12 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
 const STATEMENTS: usize = 64;
 
+const STEPS: [&str; 3] =
+    [include_str!("../../migrations/0001_init.sql"), include_str!("../../migrations/0003_map.sql"), include_str!("../../migrations/0004_judging.sql")];
+
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![step(include_str!("../../migrations/0001_init.sql")), step(include_str!("../../migrations/0003_map.sql"))])
+    Migrations::new(STEPS.iter().map(|sql| step(sql)).collect())
 }
 
 /// 이전하는 동안에는 외래 키가 꺼져 있다. 그래서 단계마다 커밋하기 전에 어긋난 줄이 없는지 본다.
@@ -144,6 +152,8 @@ pub struct Store {
     reader: Mutex<Connection>,
     /// 쓰는 차례. "디스크가 가득 찼나"를 보고 쓰기까지 다른 쓰기가 끼어들지 못하게 한다. 읽는 쪽은 기다리지 않는다.
     writing: Mutex<()>,
+    /// 판단하는 차례. 읽고 판단하고 적는 동안 기억한 것이 바뀌지 않게 한다. 다른 모든 잠금보다 먼저 잡는다.
+    judging: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
     /// 앱이 켜져 있던 동안들. 적지 못한 것은 적을 수 있을 때까지 들고 있다.
@@ -173,6 +183,7 @@ impl Store {
             folder,
             reader: Mutex::new(reader),
             writing: Mutex::new(()),
+            judging: Mutex::new(()),
             held: Mutex::new(None),
             awake: Mutex::default(),
             given_up: Mutex::default(),
@@ -345,4 +356,20 @@ fn check_head(connection: &Connection, path: &Path) -> Result<(), StoreError> {
 fn check(connection: &Connection) -> Result<(), StoreError> {
     let result: String = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
     if result == "ok" { Ok(()) } else { Err(StoreError::Corrupt(result)) }
+}
+
+#[cfg(test)]
+pub fn add_test_service(store: &Store, id: &str) {
+    take_in_tests::add_service(store, id);
+}
+
+/// More than fits into the pages that a file already has.
+#[cfg(test)]
+pub fn large_test_batch(service: &str) -> Incoming {
+    Incoming { service_id: service.to_owned(), ..trouble_tests::many(0, 1.0) }
+}
+
+#[cfg(test)]
+pub fn never_wait_for_the_disk(store: &Store) {
+    store.with(|connection| Ok(connection.pragma_update(None, "synchronous", "OFF")?)).unwrap();
 }
