@@ -12,15 +12,17 @@ import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
-import { checkCollectors, placesFor } from "./lib/cross.ts";
+import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
 import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
 import { glanceOf } from "./lib/glance.ts";
 import { statesOf } from "./lib/home.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
+import { readingOf, type Answer } from "./lib/reading.ts";
 import { replay } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
+import { seen } from "./lib/seen.ts";
 import { addItems, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
 
 const REALTIME = NODE.realtime;
@@ -489,6 +491,12 @@ test("failures that come as one value an hour are seen at any minute of the next
   }
 });
 
+test("five minutes of a place that gives one value an hour hold that value, not nothing", () => {
+  const world = hourly(-240, each(4, 120), [0, 0, 0, 30]);
+  const { requests, serverErrors } = seen({ world, vocabulary: design.vocabulary, now: timeOf(15) }, EDGE, 300);
+  assert.deepEqual([requests, serverErrors], [120, 30]);
+});
+
 test("a place that gives one value an hour is not told to be quiet between two of them", () => {
   const state = play(hourly(-240, each(4, 120), each(4, 0)), 30, 31).moments.at(-1)!.states.find((one) => one.target === EDGE)!;
   assert.ok(!["summary.quiet", "summary.unavailable"].includes(state.summary.key), state.summary.key);
@@ -512,4 +520,43 @@ test("a place first used today tells its one failure", () => {
   const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: addItems(world, [news]), now: timeOf(60), dayStart: timeOf(-60) };
   const state = statesOf(input, [], {}).find((one) => one.target === NODE.auth)!;
   assert.deepEqual([state.summary.key, Object.values(state.summary.params ?? {}).map((one) => one.value)], ["summary.requests_failed", [50, 1]]);
+});
+
+// ── Several collectors, one item ────────────────────────────
+
+const itemOf = (id: string) => design.registry.items.find((one) => one.id === id)!;
+const answered = (minute: number, more: Partial<Answer> = {}): Answer =>
+  ({ capability: "on", reading: "ok", reason: null, lastSuccessAt: stamp(minute), lastAttemptAt: stamp(minute), staleAfter: stamp(minute + 10), ...more });
+const failed = (reason: Answer["reason"]): Answer => answered(5, { reading: "unavailable", reason, lastSuccessAt: stamp(0) });
+
+test("only the collectors that decide can make an item unread", () => {
+  const api = (answers: Record<string, Answer>) => readingOf(itemOf("SB-4"), DATA_API, answers);
+  const others = { "supabase.logs.repeats": failed("timeout"), "supabase.usage_recent": failed("rate_limited") };
+  assert.equal(api({ "supabase.logs.edge": answered(5), ...others }).reading, "ok");
+  const lost = api({ "supabase.logs.edge": failed("timeout"), "supabase.logs.repeats": answered(5), "supabase.usage_recent": answered(5) });
+  assert.deepEqual([lost.reading, lost.reason], ["unavailable", "timeout"], "the counts say nothing about failures");
+});
+
+test("an item that needs two collectors is as good as the worse of them", () => {
+  const disk = (answers: Record<string, Answer>) => readingOf(itemOf("DB-6"), DATA_API, answers);
+  assert.deepEqual([disk({ "supabase.disk": answered(5) }).reading, disk({ "supabase.disk": answered(5) }).reason], ["unavailable", "not_checked_yet"]);
+  const half = disk({ "supabase.disk": answered(5), "supabase.readonly": failed("provider_error") });
+  assert.deepEqual([half.reading, half.reason], ["unavailable", "provider_error"]);
+  const both = disk({ "supabase.disk": answered(2), "supabase.readonly": answered(7) });
+  assert.deepEqual([both.reading, both.lastSuccessAt, both.lastAttemptAt, both.staleAfter], ["ok", stamp(2), stamp(7), stamp(12)], "as old as the older one");
+  const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Read-only mode"], lastSuccessAt: null });
+  const locked = disk({ "supabase.disk": answered(5), "supabase.readonly": denied });
+  assert.deepEqual([locked.capability, locked.reading, locked.missingPermissions, locked.lastSuccessAt], ["needs_setup", null, ["Read-only mode"], null]);
+});
+
+test("an item that does not apply is not called unread", () => {
+  const free = answered(5, { capability: "not_applicable", reading: null, reason: "plan_free", staleAfter: null });
+  const backups = readingOf(itemOf("OP-4"), DATA_API, { "supabase.organization": free, "supabase.backups": failed("provider_error") });
+  assert.deepEqual([backups.capability, backups.reason], ["not_applicable", "plan_free"]);
+});
+
+test("an old answer cannot hide behind a collector that does not decide", () => {
+  const without = (id: string, readBy: string[]) => checkRegistry({ ...design, registry: { ...design.registry, items: design.registry.items.map((one) => (one.id === id ? { ...one, readBy } : one)) } });
+  assert.deepEqual(checkRegistry(design), []);
+  for (const [id, readBy] of [["DB-6", ["supabase.disk"]], ["OP-1", ["vercel.project"]], ["SB-4", []], ["SB-4", ["supabase.metrics"]]] as const) assert.notDeepEqual(without(id, [...readBy]), [], id);
 });

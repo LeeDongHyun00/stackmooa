@@ -364,3 +364,22 @@ fn half_hours_only_count_where_no_hour_covers_the_time() {
 fn the_time_of_the_tests_is_what_it_says() {
     assert_eq!(millis(&IsoTime("2026-12-15T06:00:00Z".to_owned())), Some(NOON));
 }
+
+#[test]
+fn a_map_from_the_future_is_refused() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let late = iso(NOON + 86_400_000).unwrap();
+    let now = iso(NOON).unwrap();
+    let topology = |as_of: &IsoTime, seen: &IsoTime| {
+        batch(
+            NOON,
+            json!([{ "type": "topology", "collector": "c", "group": { "id": "supabase@r2", "provider": "supabase" }, "asOf": as_of, "complete": true, "places": [],
+            "calls": [{ "caller": "browser", "to": "supabase.auth", "firstSeenAt": now, "lastSeenAt": seen }] }]),
+        )
+    };
+    for (as_of, seen) in [(&late, &now), (&now, &late)] {
+        assert!(matches!(store.take_in(topology(as_of, seen), NOON), Err(TakeInError::Invalid(_))), "{as_of:?} {seen:?}");
+    }
+    assert!(store.take_in(topology(&now, &now), NOON).is_ok());
+}

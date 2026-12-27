@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::StoreError;
-use super::cells::{Asked, Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
+use super::cells::{Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
 use super::convert::{DAY, MINUTE};
 use super::snapshot::Snapshot;
 use super::vocabulary::{Kind, kind_of};

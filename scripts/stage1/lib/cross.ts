@@ -253,7 +253,30 @@ export function checkRules(design: Design): string[] {
 
 // ── 감시 항목과 점검 ──────────────────────────────────────────
 
-export function checkRegistry({ registry, vocabulary, texts: { ko } }: Design): string[] {
+/** These say what kind of project it is. They only decide whether a rule applies. */
+const ONLY_KNOWN = ["supabase.plan", "supabase.has_edge_functions", "vercel.has_functions"];
+
+/**
+ * Who decides whether an item was read? A metric runs out by itself. A fact, a list or an event stays as it was,
+ * so the collector that sends it has to be one of those that decide, or the old answer would go on looking like a new one.
+ */
+function checkReadBy({ registry, collectors, rules }: Design): string[] {
+  return registry.items.flatMap(({ id, readBy }) => {
+    const deciding = collectors.filter((one) => readBy.includes(one.id));
+    const lasting = rules.filter((rule) => rule.source === id).flatMap((rule) => Object.values(rule.values))
+      .flatMap((value) => ("fact" in value ? [value.fact] : "objects" in value ? [value.objects] : "event" in value ? [value.event] : []))
+      .filter((name) => !ONLY_KNOWN.includes(name));
+    const sends = (name: string) => deciding.some(({ outputs: { facts = [], objects = [], events = [] } }) => [...facts, ...objects, ...events].some((one) => one === name));
+    return [
+      ...(readBy.length ? [] : [`registry ${id}: no collector decides`]),
+      ...readBy.filter((one) => !collectors.some((collector) => collector.id === one && collector.items.includes(id))).map((one) => `registry ${id}: ${one} does not serve it`),
+      ...[...new Set(lasting)].filter((name) => !sends(name)).map((name) => `registry ${id}: ${name} would stay after its collector failed`),
+    ];
+  });
+}
+
+export function checkRegistry(design: Design): string[] {
+  const { registry, vocabulary, texts: { ko } } = design;
   const same = (given: string[], wanted: readonly string[], what: string) =>
     given.toSorted().join() === wanted.toSorted().join() ? [] : [`registry: ${what} 목록이 common.ts와 다르다`];
   const names = new Set([...vocabulary.metrics, ...vocabulary.facts, ...vocabulary.objectSets].filter((one) => one.uses.some((use) => use !== "rule")).map((one) => one.name));
@@ -262,6 +285,7 @@ export function checkRegistry({ registry, vocabulary, texts: { ko } }: Design): 
   const labels = [...vocabulary.metrics.map((one) => [one.name, `metric.${one.name}`]), ...vocabulary.facts.map((one) => [one.name, `fact.${one.name}`]), ...vocabulary.objectSets.map((one) => [one.name, `set.${one.name}`])];
   const inCards = [...vocabulary.metrics, ...vocabulary.facts, ...vocabulary.objectSets].filter((one) => one.uses.includes("card")).map((one) => one.name);
   return [
+    ...checkReadBy(design),
     ...same(registry.items.map((item) => item.id), ITEM_IDS, "감시 항목"), ...same(registry.checks.map((item) => item.id), CHECK_IDS, "점검"),
     ...repeated(registry.items.flatMap((item) => item.mainFor), "대표 항목 대상"),
     ...registry.items.flatMap((item) => item.card.filter((name) => !names.has(name)).map((name) => `registry ${item.id}: 화면에 쓰지 않는 이름 ${name}`)),

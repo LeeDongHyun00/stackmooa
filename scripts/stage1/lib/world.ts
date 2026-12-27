@@ -48,7 +48,7 @@ export type CoverageState = CoverageUpdate & { since: string | null };
 export function expireCoverage(world: World, now: number): World {
   const isExpired = (row: CoverageState) =>
     row.capability === "on" && row.reading === "ok" && Boolean(row.staleAfter) && now > seconds(row.staleAfter!);
-  const topology = isMapOld(world.memory, now) ? mapOf(world.memory, now) : world.topology;
+  const topology = isMapOld(world.memory, now, world.events) ? mapOf(world.memory, now, world.events) : world.topology;
   if (!world.coverage.some(isExpired)) return topology === world.topology ? world : { ...world, topology };
   const coverage = world.coverage.map((row): CoverageState =>
     (isExpired(row) ? { ...row, reading: "unavailable", reason: "no_new_data", since: row.staleAfter! } : row));
