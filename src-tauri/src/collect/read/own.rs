@@ -46,6 +46,48 @@ pub struct Own {
     pub answer: CheckAnswer,
 }
 
+/// The requests without a label in each cell: those that went well and those the server failed at
+pub struct Lines {
+    pub well: Vec<f64>,
+    pub failed: Vec<f64>,
+}
+
+/// What a log says about the checks
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InLog {
+    Found(Vec<Own>),
+    /// No check is old enough to tell. These lines could be some.
+    Perhaps(Vec<Own>),
+    /// One that got its answer is not there, so they are not written down. Every line belongs to the users.
+    Not,
+}
+
+impl Lines {
+    /// A check only takes a line that fits its answer, so it never hides what went wrong for somebody else.
+    fn find(&self, checks: &[&(i64, CheckAnswer)], cells: Cells) -> Vec<Own> {
+        let (mut well, mut failed) = (self.well.clone(), self.failed.clone());
+        let mut found = Vec::new();
+        for (at, answer) in checks {
+            let is_failed = *answer == CheckAnswer::Failed;
+            // The line of one before the first cell most likely lies there too. Better a check that counts as a user's failure.
+            if is_failed && cells.index_of(*at).is_none() {
+                continue;
+            }
+            let left = if is_failed { &mut failed } else { &mut well };
+            if let Some(cell) = near(*at, left, cells) {
+                left[cell] -= 1.0;
+                found.push(Own { cell, answer: *answer });
+            }
+        }
+        found
+    }
+}
+
+/// The provider writes its own time. Near the edge of a cell the request may be in the next one or the one before.
+fn near(at_ms: i64, left: &[f64], cells: Cells) -> Option<usize> {
+    SLACKS.iter().filter_map(|slack| cells.index_of(at_ms + slack)).find(|cell| left[*cell] >= 1.0)
+}
+
 impl OwnChecks {
     #[must_use]
     pub fn with(&self, at_ms: i64, answer: CheckAnswer) -> Self {
@@ -62,23 +104,25 @@ impl OwnChecks {
         let checks = self.recent.iter().flat_map(|check| (0..each(counted_in, place)).map(move |_| check));
         checks
             .filter_map(|(at, answer)| {
-                // The provider writes its own time. Near the edge of a cell the request may be in the next one or the one before.
-                let cell = SLACKS.iter().filter_map(|slack| cells.index_of(at + slack)).find(|cell| left[*cell] >= 1.0)?;
+                let cell = near(*at, &left, cells)?;
                 left[cell] -= 1.0;
                 Some(Own { cell, answer: *answer })
             })
             .collect()
     }
 
-    /// The same where nobody knows whether the checks are written down at all. If one that got its answer can't be found, they are
-    /// not: what stands there belongs to the users, and nothing is taken out.
-    pub fn among_if_written(&self, counted_in: &str, place: NodeKind, counts: &[f64], cells: Cells) -> Vec<Own> {
-        let found = self.among(counted_in, place, counts, cells);
+    /// The same for a log that tells how each request went, and of which nobody knows whether it holds the checks at all.
+    pub fn in_log(&self, counted_in: &str, place: NodeKind, log: &Lines, cells: Cells) -> InLog {
+        let each = each(counted_in, place);
         let is_due = |at: i64| cells.index_of(at).is_some_and(|cell| cell + LATE_CELLS < cells.count);
-        let due = self.recent.iter().filter(|(at, answer)| *answer == CheckAnswer::Ok && is_due(*at)).count();
-        let each = usize::try_from(each(counted_in, place)).unwrap_or(0);
-        let answered = found.iter().filter(|one| one.answer == CheckAnswer::Ok).count();
-        if answered < due * each { Vec::new() } else { found }
+        let due: Vec<_> =
+            self.recent.iter().filter(|(at, answer)| *answer == CheckAnswer::Ok && is_due(*at)).flat_map(|check| (0..each).map(move |_| check)).collect();
+        let all: Vec<_> = self.recent.iter().flat_map(|check| (0..each).map(move |_| check)).collect();
+        if log.find(&due, cells).len() < due.len() {
+            return InLog::Not;
+        }
+        let found = log.find(&all, cells);
+        if due.is_empty() { InLog::Perhaps(found) } else { InLog::Found(found) }
     }
 
     /// The same for whole days

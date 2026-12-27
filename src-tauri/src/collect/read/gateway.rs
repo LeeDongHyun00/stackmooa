@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::answer::{column, log_rows, moment, number};
 use super::items::{self, Cells, Sightings, add, labels, when_seen};
-use super::own::{CheckAnswer, Own};
+use super::own::{CheckAnswer, InLog, Lines, Own};
 use super::{Asked, Found, Unread};
 use crate::contracts::ingest::{Caller, IngestItem, NodeKind, SeenCall};
 use crate::store::Labels;
@@ -54,10 +54,16 @@ pub fn requests(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let mut heard = CALLERS.map(|(caller_name, caller)| heard_of(&rows, name, (caller_name, caller), cells));
         // The app's own check carries no label.
         let unknown = &mut heard[CALLERS.len() - 1];
-        let own = asked.own.among_if_written(&asked.collector.id, kind, &unknown.requests, cells);
-        without_own(unknown, &own, cells);
-        look(&mut seen, kind, &heard, cells)?;
+        let (own, perhaps) = match asked.own.in_log(&asked.collector.id, kind, &lines_of(unknown), cells) {
+            InLog::Found(own) => (own, Vec::new()),
+            InLog::Perhaps(own) => (Vec::new(), own),
+            InLog::Not => (Vec::new(), Vec::new()),
+        };
+        without_own(unknown, &own);
         found.extend(series_of(asked, kind, &heard, &own, cells)?);
+        // What may be a check still counts, but it is no proof that anybody uses the place. The next look knows more.
+        without_own(&mut heard[CALLERS.len() - 1], &perhaps);
+        look(&mut seen, kind, &heard, cells)?;
     }
     found.insert(0, items::topology(asked, asked.is_whole, seen)?);
     Ok(Found::of(found))
@@ -97,22 +103,19 @@ fn heard_of(rows: &[Row<'_>], place: &str, (name, caller): (&'static str, Caller
     heard
 }
 
-/// Takes the app's own checks out, with what they got. What is left never has more failures than requests.
-/// A failure is taken only from the cell the request was taken from. Any other is left to the users: better one too many than one hidden.
-fn without_own(heard: &mut Heard, own: &[Own], cells: Cells) {
+fn lines_of(heard: &Heard) -> Lines {
+    let failures = heard.server_errors.iter().zip(&heard.client_errors);
+    let well = heard.requests.iter().zip(failures).map(|(all, (server, client))| all - server - client).collect();
+    Lines { well, failed: heard.server_errors.clone() }
+}
+
+/// Takes the app's own checks out, each with what it got.
+fn without_own(heard: &mut Heard, own: &[Own]) {
     for one in own {
         heard.requests[one.cell] -= 1.0;
         if one.answer == CheckAnswer::Failed {
             heard.server_errors[one.cell] -= 1.0;
         }
-    }
-    for cell in 0..cells.count {
-        let requests = heard.requests[cell];
-        let server_errors = heard.server_errors[cell].max(0.0).min(requests);
-        let client_errors = heard.client_errors[cell].min(requests - server_errors);
-        heard.server_errors[cell] = server_errors;
-        heard.client_errors[cell] = client_errors;
-        heard.rate_limited[cell] = heard.rate_limited[cell].min(client_errors);
     }
 }
 

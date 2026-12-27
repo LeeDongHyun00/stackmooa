@@ -62,14 +62,40 @@ fn a_clock_that_is_a_little_off_still_finds_the_check() {
 
 #[test]
 fn a_check_that_failed_does_not_look_like_a_failing_user() {
+    // The check in the sixth minute shows that this log holds them.
     let of = |changes: &Value, requests, own: &[_]| {
-        let found = ask(&[with(row(0, "auth", "unknown", requests), changes)], own);
+        let all: Vec<_> = own.iter().copied().chain([(330, Well)]).collect();
+        let found = ask(&[with(row(0, "auth", "unknown", requests), changes), row(5, "auth", "unknown", 1)], &all);
         ["http.requests", "http.server_errors", "http.client_errors"].map(|metric| auth(&found, metric)[0].unwrap())
     };
     assert_eq!(of(&json!({"server_errors": 3}), 4, &[(10, Failed), (20, Failed), (30, Failed)]), [1.0, 0.0, 0.0]);
     assert_eq!(of(&json!({"server_errors": 1}), 2, &[(30, Well)]), [1.0, 1.0, 0.0], "a user's failure stays");
     assert_eq!(of(&json!({"server_errors": 1}), 2, &[(30, Unknown)]), [1.0, 1.0, 0.0], "nobody knows whose failure it was");
-    assert_eq!(of(&json!({"server_errors": 1, "p95_ms": 900}), 1, &[(30, Well)]), [0.0, 0.0, 0.0], "never more failures than requests");
+    assert_eq!(of(&json!({"server_errors": 1}), 1, &[(30, Unknown)]), [1.0, 1.0, 0.0], "nor here");
+    assert_eq!(of(&json!({"server_errors": 1}), 1, &[(-90, Failed)]), [1.0, 1.0, 0.0], "its line lies before the first minute");
+}
+
+#[test]
+fn a_check_that_went_well_never_takes_a_failure() {
+    for failure in ["server_errors", "client_errors"] {
+        let found = ask(&[with(row(0, "auth", "unknown", 1), &json!({failure: 1}))], &[(30, Well)]);
+        let metric = format!("http.{failure}");
+        assert_eq!((auth(&found, "http.requests")[0], auth(&found, &metric)[0]), (Some(1.0), Some(1.0)), "{failure}");
+    }
+}
+
+#[test]
+fn nothing_is_taken_out_before_a_check_shows_that_the_log_holds_them() {
+    let failing = with(row(9, "auth", "unknown", 1), &json!({"server_errors": 1}));
+    for own in [&[(570, Failed)][..], &[(150, Well), (570, Failed)]] {
+        let found = ask(std::slice::from_ref(&failing), own);
+        assert_eq!((auth(&found, "http.requests")[9], auth(&found, "http.server_errors")[9]), (Some(1.0), Some(1.0)));
+    }
+    let other = ask(&[row(9, "auth", "unknown", 1)], &[(150, Well), (570, Well)]);
+    assert_eq!(auth(&other, "http.requests")[9], Some(1.0), "the late one doesn't stand in for the one that is missing");
+    let newest = ask(&[row(9, "auth", "unknown", 1)], &[(570, Well)]);
+    assert_eq!(auth(&newest, "http.requests")[9], Some(1.0));
+    assert!(places(&newest).is_empty(), "but it is no proof that somebody signs in");
 }
 
 #[test]
