@@ -34,6 +34,10 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let label = Some(Label::Text { text: name });
     let mut found = vec![items::topology(asked, true, Sightings { label, ..Sightings::default() })?];
     let Some(live) = field(asked, answer, "liveDeployment") else {
+        // It doesn't go by itself. Without it nobody would watch the one that is live, and it would be told as new later.
+        if asked.memory.get("live").is_some_and(Value::is_string) {
+            return Err(Unread::Shape("liveDeployment"));
+        }
         // Nothing was put live yet.
         return Ok(Found { items: found, memory: json!({ "seenMs": asked.as_of_ms }), ..Found::default() });
     };
@@ -69,8 +73,9 @@ fn live_since(asked: &Asked<'_>, answer: &Value, print: &str) -> Option<i64> {
 pub fn deployments(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let (mut found, mut newest) = (Vec::new(), None);
     for row in list(asked, answer, "rows")? {
-        if field(asked, row, "target").and_then(Value::as_str) != Some("production") {
-            continue;
+        // Only those were asked for. Another one means that the question was not understood, or that the word has changed.
+        if text(asked, row, "target")? != "production" {
+            return Err(Unread::Shape("target"));
         }
         let print = fingerprint(text(asked, row, "id")?);
         let at_ms = moment(field(asked, row, "createdAt")).ok_or(Unread::Shape("createdAt"))?.min(asked.as_of_ms);

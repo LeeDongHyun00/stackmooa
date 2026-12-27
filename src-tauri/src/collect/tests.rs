@@ -510,7 +510,7 @@ fn a_new_deployment_is_looked_at_and_its_functions_are_not_called_well() {
 fn a_refused_vercel_key_is_said_everywhere_and_not_used_again() {
     let mut world = World::of(Provider::Vercel, |_, now| if now >= START + 5 * MINUTE_MS { miss(StatusReason::TokenInvalid, Some(403)) } else { None });
     world.runs(10 * MINUTE_MS);
-    assert_eq!(world.state(ItemId::Op1).1, Some(StatusReason::TokenInvalid));
+    assert_eq!([ItemId::Op1, ItemId::Ap4].map(|item| world.state(item).1), [Some(StatusReason::TokenInvalid); 2]);
     assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
 }
 
@@ -757,4 +757,49 @@ fn a_site_is_without_functions_only_as_long_as_its_project_can_be_read() {
     assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
     world.runs(5 * MINUTE_MS);
     assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).0), (Capability::On, Some(Reading::Unavailable)));
+}
+
+#[test]
+fn a_project_whose_live_deployment_went_missing_is_not_called_read() {
+    let mut world = World::of(Provider::Vercel, |order, now| {
+        let is_cut = is(order, "vercel.project") && (START + 5 * MINUTE_MS..START + 15 * MINUTE_MS).contains(&now);
+        if is_cut { say(&json!({"id": "prj_made_up", "name": "Shop"})) } else { None }
+    });
+    let lives = |world: &World| {
+        let all = world.store.read(|view| view.events_between(SERVICE, START - 30 * DAY_MS, world.time())).unwrap();
+        all.iter().filter(|one| one.kind == crate::contracts::ingest::EventKind::DeploymentLive).count()
+    };
+    world.runs(5 * MINUTE_MS);
+    let before = lives(&world);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Op1), (Some(Reading::Unavailable), Some(StatusReason::FormatChanged)));
+    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::On);
+    world.runs(10 * MINUTE_MS);
+    assert_eq!((world.state(ItemId::Op1), lives(&world)), (READ, before), "the same one is not told as new");
+}
+
+#[test]
+fn of_a_project_that_was_never_live_nobody_knows_whether_it_has_functions() {
+    let mut world =
+        World::of(
+            Provider::Vercel,
+            |order, _| {
+                if is(order, "vercel.project") { say(&json!({"id": "prj_made_up", "name": "Shop", "targets": {}})) } else { None }
+            },
+        );
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.state(ItemId::Op1), world.state(ItemId::Ap4)), (READ, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
+}
+
+#[test]
+fn a_failed_deployment_is_one_event_also_with_a_clock_that_is_behind() {
+    let mut world = World::of(Provider::Vercel, |order, now| {
+        let failed = json!({"uid": "dpl_9", "createdAt": START + 9 * MINUTE_MS, "readyState": "ERROR", "target": "production"});
+        let is_there = is(order, "vercel.deployments") && now >= START;
+        if is_there { say(&json!({ "deployments": [failed] })) } else { None }
+    });
+    world.ahead_ms = Some(-10 * MINUTE_MS);
+    world.runs(15 * MINUTE_MS);
+    let all = world.store.read(|view| view.events_between(SERVICE, START - DAY_MS, world.time())).unwrap();
+    assert_eq!(all.iter().filter(|one| one.kind == crate::contracts::ingest::EventKind::DeploymentFailed).count(), 1);
 }

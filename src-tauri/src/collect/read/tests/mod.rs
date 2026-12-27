@@ -132,6 +132,12 @@ fn no_parser_takes_an_error_or_another_shape_for_nothing() {
             assert!(answer.is_err(), "{id}: {wrong}");
         }
     }
+    // The details of a deployment may say nothing about functions, and then that is not known.
+    for id in ["vercel.project", "vercel.deployments", "vercel.domains"] {
+        for wrong in ["", "[1", "{}", "null", "7", r#"{"message":"x"}"#, r#"{"error":{"code":"x"}}"#] {
+            assert!(Try::of(id).text(wrong).is_err(), "{id}: {wrong}");
+        }
+    }
 }
 
 #[test]

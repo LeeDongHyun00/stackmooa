@@ -76,6 +76,14 @@ fn a_time_nobody_knows_is_not_made_up() {
 }
 
 #[test]
+fn a_live_deployment_that_is_missing_from_the_answer_is_not_forgotten() {
+    let first = Try::of(PROJECT).read(&live("d1", json!(T))).unwrap();
+    for without in [json!({"id": "madeupref", "name": "Shop"}), json!({"id": "madeupref", "name": "Shop", "targets": {"production": null}})] {
+        assert_eq!(Try::of(PROJECT).memory(first.memory.clone()).read(&without), Err(Unread::Shape("liveDeployment")));
+    }
+}
+
+#[test]
 fn only_what_is_needed_is_taken_from_the_project() {
     let found = Try::of(PROJECT).read(&live("d1", json!(T))).unwrap();
     let text = format!("{}{}", serde_json::to_string(&found.items).unwrap(), found.memory);
@@ -85,12 +93,16 @@ fn only_what_is_needed_is_taken_from_the_project() {
 }
 
 #[test]
-fn a_failed_deployment_is_told_and_one_for_a_preview_is_not() {
+fn a_failed_deployment_is_told_and_a_list_with_others_is_not_read() {
     let rows = json!({"deployments": [
-        row("d1", T, "ERROR", "", Some("production")), row("d2", T, "ERROR", "", None), row("d3", T, "ERROR", "", Some("staging")),
+        row("d1", T, "ERROR", "", Some("production")),
         row("d4", T - 40 * DAY, "ERROR", "", Some("production")), row("d5", T - DAY, "CANCELED", "", Some("production")),
     ]});
     assert_eq!(told(&Try::of(LIST).read(&rows).unwrap()), [(EventKind::DeploymentFailed, T, Some(T))]);
+    for target in [None, Some("PRODUCTION"), Some("staging")] {
+        let mixed = json!({"deployments": [row("d1", T, "READY", "PROMOTED", Some("production")), row("d2", T, "ERROR", "", target)]});
+        assert_eq!(Try::of(LIST).read(&mixed), Err(Unread::Shape("target")), "{target:?}: nobody would hear that it failed");
+    }
     assert_eq!(Try::of(LIST).read(&json!({"deployments": [row("d1", T, "MELTED", "", Some("production"))]})), Err(Unread::Shape("state")));
 }
 
