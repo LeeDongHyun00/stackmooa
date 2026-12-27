@@ -212,6 +212,6 @@ fn an_earlier_file_that_is_in_use_stays_until_the_next_start() {
 fn a_new_file_has_the_tables_of_its_version() {
     let mut connection = Connection::open_in_memory().unwrap();
     migrations().to_latest(&mut connection).unwrap();
-    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    assert!(super::shape::is_of_version(&connection, version, &migrations()).unwrap());
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+    assert!(super::shape::is_of_version(&connection, version.try_into().unwrap(), &migrations()).unwrap());
 }
