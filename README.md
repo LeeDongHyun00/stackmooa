@@ -93,7 +93,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | `collect-vercel` | project, domains, deployments, rollback, planned jobs | connect | middle | `collect-supabase` |
 | **the first real picture** | the owner's own service in the app (chapter 7) | coordinator | | all above |
 | `own-site` | the site from outside: answer, certificate, name, files that should not be public | judge | high | |
-| `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines from a test project |
+| `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
 | `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
 
 "Needs" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict. A piece with more than about 1,500 changed lines of program, tests not counted, is cut in two: nobody reviews more than that well.
@@ -179,7 +179,7 @@ Once everything up to `collect-vercel` is in `main`, the coordinator builds an i
 - requests and errors, place by place and over the same time, with the pages of Vercel and Supabase: at most 2 % apart where the app was on,
 - what the app says without internet, after the PC has slept, and with a key that was taken back.
 
-What differs goes to its builder with the way to see it. Failures that the owner's service does not show (a crash, a timeout, a key that has run out) are tried on test projects, if the owner allows them.
+What differs goes to its builder with the way to see it. Failures that the owner's service does not show (a crash, a timeout) stay open and are named as open: nothing is broken there on purpose. How a key runs out shows itself when the first real key reaches its end.
 
 ## 8. Stop
 
