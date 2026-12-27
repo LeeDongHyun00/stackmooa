@@ -28,7 +28,7 @@ pub use house::{days_left, sign_in_is_well};
 pub use items::Cells;
 pub use own::{CheckAnswer, OwnChecks};
 pub use stats::has_failures;
-pub use vercel::has_no_functions as has_no_vercel_functions;
+pub use vercel::{about, has_no_functions as has_no_vercel_functions};
 
 /// What a parser has to know besides the answer
 pub struct Asked<'a> {

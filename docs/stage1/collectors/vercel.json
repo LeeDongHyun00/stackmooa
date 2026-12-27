@@ -72,7 +72,7 @@
         "liveSince": "targets.production.aliasAssigned",
         "plan": "targets.production.plan"
       },
-      "outputs": { "events": ["deployment.live"], "facts": ["vercel.plan"], "topology": true },
+      "outputs": { "events": ["deployment.live"], "facts": ["vercel.plan", "vercel.has_functions"], "topology": true },
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
@@ -101,7 +101,7 @@
       "auth": "vercel_token",
       "permissions": [],
       "budget": "vercel.default",
-      "request": { "kind": "http", "host": "vercel_api", "path": "/v7/deployments", "query": {"projectId": "{projectId}", "limit": "20"} },
+      "request": { "kind": "http", "host": "vercel_api", "path": "/v7/deployments", "query": {"projectId": "{projectId}", "target": "production", "limit": "20"} },
       "schedule": { "phase": "first", "visibleSec": 60, "hiddenSec": 300 },
       "timeoutSec": 10, "tries": 3,
       "parser": "vercel_deployments",
@@ -118,7 +118,7 @@
       "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 200. READY여도 readySubstate가 STAGED면 아직 서비스 중이 아니다. 파서는 target이 production인 것만 이벤트로 만든다. 미리보기 배포의 실패는 알리지 않는다. 서비스에 연결하지 않은 배포가 여럿 쌓일 수 있어, 기다리는 것은 가장 새것 하나만 알린다" }
+      "evidence": { "level": "measured", "note": "0단계에서 200. READY여도 readySubstate가 STAGED면 아직 서비스 중이 아니다. 미리보기가 많으면 운영 배포가 목록에서 밀려나므로 target으로 거른다(공개 문서, 아직 불러 보지 않았다). 파서도 target이 production인 것만 이벤트로 만든다. 미리보기 배포의 실패는 알리지 않는다. 서비스에 연결하지 않은 배포가 여럿 쌓일 수 있어, 기다리는 것은 가장 새것 하나만 알린다" }
     },
     {
       "id": "vercel.deployment_detail",

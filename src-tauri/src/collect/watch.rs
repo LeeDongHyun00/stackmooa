@@ -164,6 +164,8 @@ impl Watch {
         let result = answer
             .map_err(Trouble::Missed)
             .and_then(|reply| book.read(question.collector, &reply.bodies, (cells, is_past), given_ms, now).map_err(Trouble::Unread));
+        let deployment = question.each.first().and_then(|values| values.get("deploymentId"));
+        let result = result.map(|found| if let Some(id) = deployment { read::about(found, id) } else { found });
         match (result, cells, is_past) {
             (Ok(found), _, false) => book.went_well(&self.store, question.collector, found, cells, now),
             (Ok(found), Some(cells), true) => book.past_went_well(&self.store, question.collector, found, cells, now),
@@ -472,7 +474,9 @@ impl Book {
         let has_none = read::has_no_functions(self.memory(FUNCTIONS));
         let plan = self.memory(ORGANIZATION).get("plan").and_then(Value::as_str);
         let on_plan = plan.map(|plan| if plan == "free" { (ItemId::Op4, StatusReason::PlanFree) } else { (ItemId::Sb2, StatusReason::PlanNotFree) });
-        let is_static = read::has_no_vercel_functions(self.memory(DEPLOYMENT)).then_some((ItemId::Ap4, StatusReason::NoFunctions));
+        let is_read = self.jobs.get(DEPLOYMENT).is_some_and(|job| job.kept.looks.success_ms.is_some());
+        let is_static = is_read && read::has_no_vercel_functions(self.memory(DEPLOYMENT), self.memory(VERCEL_PROJECT));
+        let is_static = is_static.then_some((ItemId::Ap4, StatusReason::NoFunctions));
         has_none.then_some((ItemId::Sb6, StatusReason::NoEdgeFunctions)).into_iter().chain(is_static).chain(on_plan).collect()
     }
 

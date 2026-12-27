@@ -18,7 +18,9 @@ const LOOK_BACK_MS: i64 = 30 * DAY_MS;
 const FAILED: &str = "ERROR";
 /// Neither live nor being built: somebody or something has to let them go on.
 const HELD: [&str; 2] = ["BLOCKED", "QUEUED"];
-const OTHER_STATES: [&str; 5] = ["BUILDING", "CANCELED", "DELETED", "INITIALIZING", "READY"];
+const ON_THE_WAY: [&str; 3] = ["BUILDING", "INITIALIZING", "READY"];
+/// They take nobody's place: what waited before them still waits.
+const GIVEN_UP: [&str; 3] = ["CANCELED", "DELETED", FAILED];
 
 /// The live deployment. Another one than the last time is an event, also when an older one came back.
 pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
@@ -36,6 +38,10 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let print = fingerprint(id);
     if let Some(at_ms) = live_since(asked, answer, &print) {
         found.push(deployment(EventKind::DeploymentLive, (&print, at_ms), asked, Some(at_ms), "event.deployment.live")?);
+    }
+    if asked.memory.get("live").and_then(Value::as_str).is_some_and(|before| before != print) {
+        // What was read about the old one says nothing about this one.
+        found.push(items::fact("vercel.has_functions", items::group_of(asked), None, asked.as_of_ms)?);
     }
     let plan = text(asked, answer, "plan")?;
     if !plan.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_') {
@@ -66,14 +72,14 @@ pub fn deployments(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let print = fingerprint(text(asked, row, "id")?);
         let at_ms = moment(field(asked, row, "createdAt")).ok_or(Unread::Shape("createdAt"))?.min(asked.as_of_ms);
         let state = text(asked, row, "state")?;
-        if state != FAILED && !HELD.contains(&state) && !OTHER_STATES.contains(&state) {
+        if ![&HELD[..], &ON_THE_WAY, &GIVEN_UP].concat().contains(&state) {
             return Err(Unread::Shape("state"));
         }
         if state == FAILED && at_ms > asked.as_of_ms - LOOK_BACK_MS {
             found.push(deployment(EventKind::DeploymentFailed, (&print, at_ms), asked, Some(at_ms), "event.deployment.failed")?);
         }
         let is_staged = state == "READY" && field(asked, row, "substate").and_then(Value::as_str) == Some("STAGED");
-        if newest.as_ref().is_none_or(|(at, _, _)| at_ms > *at) {
+        if !GIVEN_UP.contains(&state) && newest.as_ref().is_none_or(|(at, _, _)| at_ms > *at) {
             newest = Some((at_ms, print, is_staged || HELD.contains(&state)));
         }
     }
@@ -124,11 +130,17 @@ pub fn domains(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         }
         known.insert(name.to_owned(), json!(is_verified));
     }
-    let gone = before.into_iter().flatten().filter(|(name, was)| **was == json!(false) && !known.contains_key(*name));
-    for (name, _) in gone {
-        found.push(status(asked, name, None)?);
-    }
     let is_whole = field(asked, answer, "next").is_none();
+    // On a page of its own it may still be there.
+    let unseen = before.into_iter().flatten().filter(|(name, _)| !known.contains_key(*name));
+    let unseen: Vec<_> = unseen.map(|(name, was)| (name.clone(), was.clone())).collect();
+    for (name, was) in unseen {
+        if !is_whole {
+            known.insert(name, was);
+        } else if was == json!(false) {
+            found.push(status(asked, &name, None)?);
+        }
+    }
     Ok(Found { items: found, memory: json!({ "domains": known, "isWhole": is_whole }), ..Found::default() })
 }
 
@@ -169,7 +181,18 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
 const HAS: &str = "hasFunctions";
 const DOUBTED: &str = "doubted";
 
-/// Whether the live deployment is known to have none
-pub fn has_no_functions(memory: &Value) -> bool {
-    memory.get(HAS).and_then(Value::as_bool) == Some(false)
+/// Under this name it is remembered which deployment was looked at.
+const OF: &str = "of";
+
+/// Whether the live deployment is known to have none. What was read about another one doesn't count.
+pub fn has_no_functions(memory: &Value, project: &Value) -> bool {
+    let live = project.get("live").and_then(Value::as_str);
+    memory.get(HAS).and_then(Value::as_bool) == Some(false) && live.is_some() && memory.get(OF).and_then(Value::as_str) == live
+}
+
+/// Notes which deployment the answer is about. The answer itself is not asked, the question knows.
+pub fn about(found: Found, deployment: &str) -> Found {
+    let known = found.memory.as_object().cloned().unwrap_or_default();
+    let memory = known.into_iter().chain([(OF.to_owned(), json!(fingerprint(deployment)))]).collect();
+    Found { memory: Value::Object(memory), ..found }
 }

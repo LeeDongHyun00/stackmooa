@@ -505,3 +505,26 @@ fn a_refused_vercel_key_is_said_everywhere_and_not_used_again() {
     assert_eq!(world.state(ItemId::Op1).1, Some(StatusReason::TokenInvalid));
     assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
 }
+
+#[test]
+fn a_new_deployment_nobody_could_look_at_is_not_one_without_functions() {
+    let world = World::of(Provider::Vercel, |order, now| {
+        let live =
+            json!({"id": "prj_made_up", "name": "Shop", "targets": {"production": {"id": "dpl_2", "aliasAssigned": START + 9 * MINUTE_MS, "plan": "hobby"}}});
+        match order.question.collector.id.as_str() {
+            _ if now < START + 10 * MINUTE_MS => None,
+            "vercel.project" => say(&live),
+            "vercel.deployment_detail" => miss(StatusReason::ProviderError, Some(500)),
+            _ => None,
+        }
+    });
+    let mut world = world;
+    world.runs(9 * MINUTE_MS);
+    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
+    world.restart();
+    world.runs(10 * MINUTE_MS);
+    assert_eq!(
+        (world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)),
+        (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::ProviderError)))
+    );
+}
