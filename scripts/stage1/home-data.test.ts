@@ -416,15 +416,19 @@ const longer = (metric: string, target: string, from: number, stepSec: number, v
   ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: stamp(from), stepSec, values, quality: "measured" });
 const holding = (...items: IngestItem[]): World => addItems(EMPTY, items);
 const each = (length: number, value: number): number[] => Array.from({ length }, () => value);
-const requestsIn = (world: World, minute: number, windowSec: number, agg: "sum" | "avg" = "sum", metric = "http.requests") =>
+const requestsIn = (world: World, minute: number, windowSec: number, agg: "sum" | "avg" | "max" = "sum", metric = "http.requests") =>
   readMetric(world, design.vocabulary, { metric, target: DATA_API }, { agg, windowSec, offsetSec: 0, now: timeOf(minute) });
 
 test("a few minutes seen live do not hide the hour they are part of", () => {
   const hour = longer("http.requests", DATA_API, 0, 3600, [600]);
   assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 50, each(10, 10))), 60, 3600), 600, "ten minutes");
   assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 0, each(57, 11))), 60, 3600), 627, "57 of 60 minutes count themselves");
-  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 12, each(48, 1))), 60, 3600), 48, "80 % are enough");
-  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 13, each(47, 1))), 60, 3600), 600, "a minute less is not");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 12, each(48, 13))), 60, 3600), 624, "80 % are enough if the hour knows of nothing more");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 13, each(47, 13))), 60, 3600), 600, "a minute less is not");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 1, each(59, 10))), 60, 3600), 600, "the hour knows what came in the minute that is missing");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 0, each(60, 9))), 60, 3600), 540, "nothing is missing in the minutes");
+  const cpu = [longer("host.cpu_ratio", DATA_API, 0, 3600, [0.9]), count("host.cpu_ratio", DATA_API, 12, each(48, 0.5))];
+  assert.equal(requestsIn(holding(...cpu), 60, 3600, "max", "host.cpu_ratio"), 0.5, "a measurement is not a sum: the finer ones say more");
 });
 
 test("an hour that sticks out of the time asked about takes nothing away from the minutes inside it", () => {
@@ -489,6 +493,36 @@ test("failures that come as one value an hour are seen at any minute of the next
     assert.notEqual(state.health, "ok", `minute ${minute}`);
     assert.deepEqual([state.summary.key, Object.values(state.summary.params ?? {}).map((one) => one.value)], ["summary.failed", [120, 30]], `minute ${minute}`);
   }
+});
+
+/** An hour that came as one value, or was partly seen live as well, and twenty good minutes after it. */
+const EDGE_METRICS = ["http.requests", "http.server_errors", "http.client_errors"];
+const cardAfter = (hours: number[], live: { from: number; values: number[][] }, minute: number, byHour = EDGE_METRICS) => {
+  const world = addItems(hourly(-60, [], []), [
+    ...EDGE_METRICS.flatMap((metric, i) => (byHour.includes(metric) ? [longer(metric, EDGE, 0, 3600, [hours[i]!])] : [count(metric, EDGE, 0, each(60, hours[i]! / 60))])),
+    ...EDGE_METRICS.flatMap((metric, i) => (byHour.includes(metric) || live.from >= 60 ? [count(metric, EDGE, live.from, live.values[i]!)] : [])),
+  ]);
+  const { summary, health, verdict } = play(world, minute, minute + 1).moments.at(-1)!.states.find((one) => one.target === EDGE)!;
+  return { key: summary.key, values: Object.values(summary.params ?? {}).map((one) => one.value), health, verdict };
+};
+const TWENTY_GOOD = { from: 60, values: [each(20, 20), each(20, 0), each(20, 0)] };
+
+test("an hour in one value that sticks out of the last hour is not counted as read", () => {
+  for (const failed of [30, 100]) {
+    const card = cardAfter([120, failed, 0], TWENTY_GOOD, 80);
+    assert.deepEqual([card.key, card.values], ["summary.requests_part", [1200, 400]], `${failed} failed`);
+  }
+});
+
+test("failures of an hour are told although most of its minutes were read and show none", () => {
+  const card = cardAfter([120, 30, 0], { from: 12, values: [each(48, 2), each(48, 0), each(48, 0)] }, 60);
+  assert.deepEqual([card.key, card.values], ["summary.failed", [120, 30]]);
+  assert.notEqual(card.health, "ok");
+});
+
+test("requests are not said to be fine while their failures come only by the hour", () => {
+  const card = cardAfter([120, 100, 0], { from: 60, values: [each(20, 20), [], each(20, 0)] }, 80, ["http.server_errors"]);
+  assert.deepEqual([card.key, card.health, card.verdict], ["summary.unavailable", "unknown", "unavailable"]);
 });
 
 test("five minutes of a place that gives one value an hour hold that value, not nothing", () => {
