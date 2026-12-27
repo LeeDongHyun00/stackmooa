@@ -11,20 +11,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite_migration::Migrations;
 use serde::{Deserialize, Serialize};
 
 use super::copy::copy_table;
 use super::full::{GivenUp, size_of};
 use super::removal::SECRETS_LOST;
+use super::shape::is_of_version;
 use super::take_in::{Incoming, TakeInError};
-use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, tell_damaged};
+use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, step, tell_damaged};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
 const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
 const NAMES_SECRETS: [&str; 4] = ["connection", "channel", "ai_setup", "setting"];
-/// Tables that a build before the first release didn't have yet. If a sound file lacks one, nothing was lost.
-const ADDED_LATER: [&str; 1] = ["ai_setup"];
+/// The first migration as the two builds of 2026-12-24 had it. They are the only ones that never had a table for the AI.
+pub(super) const BUILDS_WITHOUT_AI: [&str; 2] = [include_str!("builds/2026-12-24-first.sql"), include_str!("builds/2026-12-24-second.sql")];
 const REPORT: &str = "records.started_over";
 /// Everything that belongs to a file. The main file is moved last and back first, so its journals never lie beside a foreign one.
 const PARTS: [&str; 4] = ["-wal", "-journal", "-shm", ""];
@@ -401,7 +403,7 @@ fn fill(source: &Connection, target: &Path, aside: &Path, now: i64) -> Result<()
 }
 
 fn carry_over(source: &Connection, target: &Connection, table: &str) -> Result<TableKept, StoreError> {
-    if ADDED_LATER.contains(&table) && never_had(source, table) {
+    if table == "ai_setup" && never_had_ai(source) {
         return Ok(TableKept { table: table.to_owned(), rows: 0, is_complete: true });
     }
     let copied = copy_table(source, target, table)?;
@@ -410,12 +412,11 @@ fn carry_over(source: &Connection, target: &Connection, table: &str) -> Result<T
     Ok(TableKept { table: table.to_owned(), rows: copied.rows, is_complete: copied.trouble.is_none() && is_sound })
 }
 
-/// Only a sound file with the tables of every build can say so. In a damaged one the table may have been there.
-fn never_had(source: &Connection, table: &str) -> bool {
-    const HAS: &str = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)";
-    let has = |name: &str| source.query_row(HAS, [name], |row| row.get::<_, bool>(0));
-    let is_sound = || source.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
-    has(table).is_ok_and(|has| !has) && CARRIED.iter().filter(|name| !ADDED_LATER.contains(name)).all(|name| has(name).unwrap_or(false)) && is_sound()
+/// Whether the file is one of a build without a table for the AI. That the table is missing doesn't say it: it may have been lost, and with it
+/// the name of a key. So all tables have to be the ones of such a build. If that can't be found out, the table counts as lost.
+fn never_had_ai(source: &Connection) -> bool {
+    let is_sound = source.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)).is_ok_and(|result| result == "ok");
+    is_sound && BUILDS_WITHOUT_AI.iter().any(|build| is_of_version(source, 1, &Migrations::new(vec![step(build)])).unwrap_or(false))
 }
 
 /// Carries out a decided change. True if there was one. Can be repeated after dying at any point.

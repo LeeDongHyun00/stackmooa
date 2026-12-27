@@ -12,8 +12,7 @@ use crate::testing::TempDir;
 
 const NOW: &str = include_str!("../../migrations/0001_init.sql");
 const BUILD_OF_12_25: &str = include_str!("builds/2026-12-25.sql");
-const OTHER_BUILDS: [(&str, &str); 2] =
-    [("first of 12-24", include_str!("builds/2026-12-24-first.sql")), ("second of 12-24", include_str!("builds/2026-12-24-second.sql"))];
+const OTHER_BUILDS: [(&str, &str); 2] = [("first of 12-24", rescue::BUILDS_WITHOUT_AI[0]), ("second of 12-24", rescue::BUILDS_WITHOUT_AI[1])];
 
 /// What every build could store.
 const SET_UP: &str = "
@@ -170,6 +169,25 @@ fn a_missing_table_of_every_build_counts_as_lost() {
     let store = Store::open(&path).unwrap();
     assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown);
     assert_eq!(store.setting::<String>("locale").unwrap().as_deref(), Some("en"));
+}
+
+/// Only the builds of 12-24 had no table for the AI. In any other file it was there, and with it the name of a key.
+#[test]
+fn a_missing_table_for_the_ai_counts_as_lost_unless_the_build_never_had_it() {
+    let changed = "ALTER TABLE event ADD COLUMN added TEXT;";
+    let files = [
+        ("12-25", BUILD_OF_12_25, vec![SET_UP, RECORDED, "DROP TABLE ai_setup;"]),
+        ("12-25, empty", BUILD_OF_12_25, vec!["DROP TABLE ai_setup;"]),
+        ("a build nobody knows", OTHER_BUILDS[1].1, vec![SET_UP, changed]),
+    ];
+    for (name, build, rows) in files {
+        let dir = TempDir::new();
+        let store = Store::open(&file_of(&dir, build, &rows)).unwrap();
+        assert_eq!(store.secret_refs().unwrap(), SecretRefs::NotKnown, "{name}");
+        let report = store.started_over().unwrap().unwrap();
+        let incomplete: Vec<_> = report.tables.iter().filter(|table| !table.is_complete).map(|table| table.table.as_str()).collect();
+        assert_eq!(incomplete, ["ai_setup"], "{name}");
+    }
 }
 
 /// Only Windows refuses to rename a file that is open.
