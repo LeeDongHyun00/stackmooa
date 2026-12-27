@@ -311,6 +311,28 @@ fn a_place_is_news_only_if_it_was_called_after_the_app_had_looked() {
 }
 
 #[test]
+fn a_place_is_gone_since_the_newest_list_without_it_whatever_the_order() {
+    for order in [[20, 10], [10, 20]] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let list = |minutes: i64, places: Value| {
+            json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(NOON + minutes * MINUTE).unwrap(),
+                "complete": true, "places": places, "calls": [] })
+        };
+        let other = json!({ "type": "topology", "collector": "supabase.projects", "group": { "id": "supabase@r2", "provider": "supabase" }, "asOf": iso(NOON + 50 * MINUTE).unwrap(),
+            "complete": true, "places": [], "calls": [] });
+        let functions = json!([{ "kind": "vercel.functions", "firstSeenAt": iso(NOON).unwrap(), "lastSeenAt": iso(NOON).unwrap() }]);
+        let now = NOON + 60 * MINUTE;
+        store.take_in(batch(now, json!([list(0, functions)])), now).unwrap();
+        store.take_in(batch(now, json!([list(order[0], json!([]))])), now).unwrap();
+        store.take_in(batch(now, json!([list(order[1], json!([])), other])), now).unwrap();
+        let told: (String, i64) =
+            store.with(|connection| Ok(connection.query_row("SELECT kind, at_ms FROM event", [], |row| Ok((row.get(0)?, row.get(1)?)))?)).unwrap();
+        assert_eq!(told, ("place.gone".to_owned(), NOON + 20 * MINUTE));
+    }
+}
+
+#[test]
 fn a_project_that_names_another_provider_is_refused() {
     let dir = TempDir::new();
     let store = new_store(&dir);
