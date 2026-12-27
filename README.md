@@ -4,7 +4,7 @@ The owner set these rules on 2026-12-25 and made the checking lighter the same e
 
 This branch holds only papers: criteria, promises, submissions, verdicts. It is never merged into `main`.
 
-**The work rests since 2026-12-25, night.** The owner wanted it to stop before the test with people. Everything in the table of pieces is in `main`; no piece is open. Whoever takes it up again begins with the last rows of `log.md` and the "can wait" lines of the verdicts.
+**Stage 4 began on 2026-12-27: the app is connected to real accounts.** The owner has put off the test of the home screen with people. All pieces of stage 3 are in `main`, their papers in `pieces/`.
 
 **The repository is public.** No names, e-mail addresses, paths of a PC, links to private pages, session ids or values measured on a real service in any paper.
 
@@ -12,11 +12,13 @@ In all papers `main` means `origin/main` after a `git fetch`.
 
 ## What we build
 
-**Goal.** The home screen the owner chose runs in the app with the demo scenes. Behind it the engine keeps tokens safe, limits its requests, hides secrets and keeps records. No real account is connected yet.
+**Goal.** Somebody who uses Vercel and Supabase gives the app two keys, and within 30 seconds the map shows their own service with its real numbers. From then on the app says in plain words what goes wrong while it is on, and says so when it cannot know.
 
-**Compared with** the version before it. For the home screen the verifier also notes in the verdict, without a vote, where the owner's reference design is still better. Jurors never see the reference.
+**Compared with** the version before it. A screen that has nothing before it is judged with questions instead (chapter 4). Numbers are compared with the pages of Vercel and Supabase themselves (chapter 7).
 
-**Must-keep points.** Yes or no. One "no", and the piece goes back. A piece is looked at only for the points it can touch; all of them are gone through once, for `home`. A point that `main` itself misses today counts only for the piece that is meant to repair it.
+**Must-keep points.** Yes or no. One "no", and the piece goes back. A piece is looked at only for the points it can touch. A point that `main` itself misses today counts only for the piece that is meant to repair it.
+
+For everything:
 
 1. Every check passes on Windows, and the window's console shows no error.
 2. From the second start on, the first screen (not the start animation) stands within 1 second. What opens or moves is drawn 60 times a second, the small signs on the roads at least 24 times. Motion takes at most 10 % of one processor core.
@@ -25,7 +27,7 @@ In all papers `main` means `origin/main` after a `git fetch`.
 5. The app says what is wrong. It never says how to repair it; it leads to an AI or to the official documentation.
 6. No token, key or personal data gets into a log, a picture, a paper or anything sent to an AI.
 
-For the home screen also:
+For the home screen:
 
 7. All connections are the same kind of road. The direction of request and answer is read from arrows, not from colours or dots.
 8. No description stands under a place.
@@ -35,38 +37,66 @@ For the home screen also:
 12. What may be intended is asked about, not ruled on.
 13. The background shows how serious a problem is.
 
-**Never without the owner's yes:** a public release (tag, release, store, post), a payment, a paid API, deleting data, a real account or token, a signing key, registering a name or a domain, anything for macOS. Data means branches, records, notes, work that is not committed, and vault entries that a test did not make itself. Build folders and leftovers of a test are not data.
+New in this stage:
+
+14. A key goes from the window to the Rust side once and is kept only in the vault of Windows. The person is told what the key could do, also where it could do more than the app needs, and can take it away again at any time.
+15. When a key has run out, the PC has slept, the internet is gone or a limit is reached, "everything is fine" disappears.
+16. The rules in Rust give the same answers as the model: in every scene and in random situations.
+17. The map moves within 30 seconds after the second key.
+18. Whoever has connected an account can say that the app only watches while it is on.
+19. A data file that an earlier version wrote is opened or put aside. It is never broken or lost.
+
+**Never without the owner's yes:** a public release (tag, release, store, post), a payment, a paid API, deleting data, making or changing anything in the owner's accounts (a key, a project, a deployment, a setting), a signing key, registering a name or a domain, anything for macOS. Data means branches, records, notes, work that is not committed, and vault entries that a test did not make itself. Build folders and leftovers of a test are not data.
+
+**Real accounts are only read, and only by two:** the finished app, with keys that the owner makes and pastes, and the session that measures (GET only). Builders and verifier use a server of their own with made-up answers in the measured shape. Nobody asks for a key. No key, project name or measured number comes into a paper, a test, a picture or a message.
 
 ## Who does what
 
 | | Does | Never |
 |---|---|---|
-| **window**, builder | what people see and read: the window, the demo data, the rules and their sentences, the documents | gives a verdict |
-| **engine**, builder | what runs behind it: the Rust code, the release scripts | gives a verdict |
+| **connect**, builder | what comes in, and the window: keys, permissions, projects, collecting, every screen, the documents | gives a verdict |
+| **judge**, builder | what it means: the model and its rules, the same rules in Rust, the picture for the home screen, the records | gives a verdict |
 | **verifier** | reads what GitHub ran, calls reviewers and jurors as deep as the risk asks for, writes the verdict | builds, repairs or votes; repeats a run that GitHub has done |
-| **coordinator** | splits the work, merges what has passed, looks at the run on `main` after it, and at the real window when something visible has come in. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
+| **measuring** | asks the real services what no document says; tells the builders what is true in general | writes code of the app |
+| **coordinator** | splits the work, merges what has passed, looks at the run on `main` after it, at the real window when something visible has come in, and compares the app with the providers' pages. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
 | **owner** | decides the direction, and everything in the list above | |
 
 ## Files and branches
 
-A file has one owner, a branch has one builder. Nobody else writes there.
+A file has one owner, a branch has one builder. Nobody else writes there. The division is new, because a connection runs through window, Rust and documents alike.
 
 | Builder | Writes in |
 |---|---|
-| **window** | `src/`, `docs/`, `scripts/stage0/`, `scripts/stage1/`, `scripts/build-icons.ts`, `.github/`, every file in the root, and the contract: `src-tauri/src/contracts/`, `src-tauri/migrations/`, `scripts/write-contracts.ts` |
-| **engine** | the rest of `src-tauri/`, `scripts/release/`, `scripts/update-test/`, and one script: `scripts/stage1/store-answers.ts` |
+| **judge** | `scripts/stage1/`; in `docs/stage1/`: `rules/`, `registry/`, `demo/`, `02-data-format.md`, `03-rules.md`, `08-demo-scenarios.md`, `09-traceability.md`; in `src-tauri/`: `migrations/`, `src/rules/` and `src/probe/` (both new), `src/store/`, `src/home/`, `src/texts.rs`, `src/texts/`, `src/contracts/{rules,registry,screen,demo}.rs`, `src/commands/{home,findings}.rs` and new command files that only read records (timeline, charts, one finding) |
+| **connect** | everything else: `src/`, the rest of `src-tauri/`, `docs/`, `scripts/`, `.github/` and the root |
 
-- If a change of the contract breaks code of the engine, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
-- Whoever needs something from the other side asks its builder directly.
+- **Lists that both need:** `src-tauri/src/lib.rs`, `src/command_names.rs`, `src/commands/mod.rs`, `capabilities/main.json` with `permissions/`, `Cargo.toml` with its lock, `locales/ko.json`, `locales/en.json`, `registry/promises.json`. Add your own lines, change nobody else's, reorder nothing.
+- `docs/stage1/contracts/` is written by `npm run contracts`. Whoever changes a contract commits what it writes.
+- Whoever needs something from the other side asks its builder directly. If a change of a contract breaks code of the other side, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
 
-| Piece | Branch | Builder | Risk | Merged after |
+**Where the two meet:**
+
+- What is collected gets into the records only through `Store::take_in`. Collecting judges nothing.
+- The rules read only the records and write only findings and their states there. They know no network and no window.
+- After every intake, and at least once a minute, the loop asks the rules for the new picture and hands it to `home/feed.rs`. The loop belongs to **connect**, the function it calls to **judge**. Agree on its signature before either side builds on it.
+- A new table or column is a new migration by **judge**; **connect** asks for it. `0001_init.sql` is never changed again: people have files that it wrote.
+
+| Piece | What is in it | Builder | Risk | Needs |
 |---|---|---|---|---|
-| `home-design`, `ci-windows`, `map-rules` with `demo-data`, `home-data`, `mutants-paths`, `home`, `stage-3-papers` | done | window | | |
-| `request-limits`, `vault-leftovers`, `redact`, `player`, `records` with `store-leftovers`, `records-condensing`, `engine-leftovers` | done | engine | | |
+| `old-data-file` | a data file with the tables of an earlier build is recognised and put aside | judge | high | |
+| `connect-keys` | take, check, keep, swap and remove a key; find the projects; begin and remove a service; what each missing permission means | connect | high | |
+| `model-faults` | the faults of the model that the Rust side would otherwise copy | judge | middle | |
+| `connect-screens` | the way from the first screen to the own home screen; connections and permissions later on; "it only watches while it is on" | connect | visible | `connect-keys`, `old-data-file` |
+| `judge-rust` | conditions, states and findings in Rust | judge | high | `model-faults` |
+| `collect-supabase` | the timetable; answers, logs and status pages become records | connect | high | `connect-keys`, the measured facts |
+| `home-rust` | the home picture, an opened place, the timeline and the charts from the records | judge | high | `judge-rust` |
+| `collect-vercel` | project, domains, deployments, rollback, planned jobs | connect | middle | `collect-supabase` |
+| **the first real picture** | the owner's own service in the app (chapter 7) | coordinator | | all above |
+| `own-site` | the site from outside: answer, certificate, name, files that should not be public | judge | high | |
+| `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines from a test project |
+| `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
 
-"Merged after" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict.
-
-`map-rules`, `player` and `home-data` change words and a bar on the bare screen that `main` shows today. The jury sees all of it as part of `home`; their verdicts say under "not checked" that no jury has seen what is visible. The owner has been told.
+"Needs" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict. A piece with more than about 1,500 changed lines of program, tests not counted, is cut in two: nobody reviews more than that well.
 
 ## 1. How much is checked
 
@@ -82,12 +112,12 @@ A file has one owner, a branch has one builder. Nobody else writes there.
 |---|---|---|
 | low | papers, workflows, tests, words | the verifier reads the difference |
 | middle | code that shows demo data, or that nothing calls yet | one reviewer |
-| high | tokens, keys, personal data, deleting | two reviewers; the verifier breaks up to five promises, those about secrets, loss and false comfort |
-| visible | the home screen | one reviewer, eight jurors, the console, start time and processor share |
+| high | keys, personal data, records, deleting, and whatever decides that something is fine | two reviewers; the verifier breaks up to five promises, those about secrets, loss and false comfort |
+| visible | a screen | one reviewer, eight jurors, the console |
 
-**Start time and processor share are measured once,** for `home`, when the PC is quiet; the open part of the trial, a slower start, is tried then. No other piece waits for it.
+**Start time and processor share are measured once,** with the first real picture, when the PC is quiet. No other piece waits for it.
 
-The criteria stand and have been tried (`criteria/`). They are tried again only if they change.
+The criteria stand and have been tried (`criteria/`). They are tried again only if they change; what is new in chapter 4 is tried once.
 
 ## 2. Submit
 
@@ -104,23 +134,31 @@ The verifier looks at GitHub's jobs for the submitted commit: all green, and no 
 - **It stops the piece only if** it breaks a must-keep point, loses data, lets a secret out, calls something fine that is not, blames the wrong one, or ends the app. Everything else goes on the list in the verdict and is taken along with a later piece; the piece passes.
 - **After a FAIL** only the points that stopped the piece are looked at again: the repair, and the test that shows it. One new reviewer reads the changed lines only if the repair went well beyond them.
 
-`home` is also compared with the drawing that has passed: places, colours and words in the same scenes. A difference that the submission does not name and explain is a "no".
-
 ## 4. What people see: eight jurors
 
-Only for `home`, once its checks and its review are through.
+Only for visible pieces, once their checks and their review are through.
 
-- Eight new agents for every submission. None has seen the project, this branch or another juror's answer. Each is an expert with ten years in a field that fits the piece. The eight cover at least four fields, and at least two of them run a small online service themselves.
-- They compare the new version with the one before it: the last one that passed or, if none has, the last finished home screen in the app (`feat/home-redesign`). A version that failed is never the other side. Same scenes, moment, window size, language and theme, side by side. For every juror the side is drawn at random.
-- They are not told how it was made, what was changed or why, what it aims at, which one is new, or how many votes it takes. File names, times and texts give nothing away. They hear in two sentences what kind of app it is, the same for both sides.
+Eight new agents for every submission. None has seen the project, this branch or another juror's answer. Each is an expert with ten years in a field that fits the piece. The eight cover at least four fields, and at least two of them run a small online service themselves. They are not told how it was made, what was changed or why, what it aims at, which side is new, or how many votes it takes. File names, times and texts give nothing away. They hear in two sentences what kind of app it is. Nobody is asked twice or persuaded. An agent that ends without an answer, or has opened anything outside its packet, is replaced by a new one, and the verdict says so.
+
+**A screen that has an earlier version: compare.**
+
+- The new version stands beside the last one that passed or, if none has, the last finished one in the app. A version that failed is never the other side. Same scenes, moment, window size, language and theme, side by side. For every juror the side is drawn at random.
 - Each answers alone: what each side tells about the service; left, right or no difference; every defect, on which side, and whether it would stop a release; what they could not see.
-- **Eight of eight for the new version: passed. Seven: one more juror is called, and eight of nine pass. Six or fewer: failed.** "No difference" is not a vote for the new version.
-- **Failed as well, whatever the votes, if three or more jurors say that the new version has a defect that would stop a release.** It need not be the same defect.
-- The key is opened after the eighth answer. Nobody is asked twice or persuaded. An agent that ends without an answer, or has opened anything outside its packet, is replaced by a new one, and the verdict says so.
+- **Eight of eight for the new version: passed. Seven: one more juror is called, and eight of nine pass. Six or fewer: failed.** "No difference" is not a vote for the new version. The key is opened after the eighth answer.
+
+**A screen that has nothing before it: questions.**
+
+- Each juror gets pictures of the whole way in the right order, four in Korean and four in English, light or dark drawn at random.
+- Each says in their own words what the app wants from them and why, what it could do with what they give and what it does, what they would press next on every picture, and what the app will not tell them later. Then every defect, and whether it would stop a release.
+- The verifier writes down what counts as understood before the first juror is called, and does not show it to the builder.
+- **At least seven of eight have understood everything that was written down: passed.**
+- Before the first use the verifier tries the questions on a version in which one important sentence is missing. If three jurors do not stumble there, the questions are changed first.
+
+**In both cases it has failed, whatever the votes, if three or more jurors say that the new version has a defect that would stop a release.** It need not be the same defect.
 
 ## 5. Verdict
 
-`pieces/<piece>/verdict-<n>.md`, one page: PASS or FAIL and the commit it is about; the votes, if there was a jury, with the side of the new version for every juror; what stopped the piece, the largest first (where, how to see it, why it matters); the list of what can wait; what was not checked. It says that jurors and reviewers are AI, and which model.
+`pieces/<piece>/verdict-<n>.md`, one page: PASS or FAIL and the commit it is about; the votes, if there was a jury; what stopped the piece, the largest first (where, how to see it, why it matters); the list of what can wait; what was not checked. It says that jurors and reviewers are AI, and which model.
 
 After a FAIL the builder repairs what stopped the piece, from the top, and submits again. A point that is wrong, or against a decision of the owner, is answered in the next submission instead.
 
@@ -131,12 +169,21 @@ The coordinator takes only commits that passed, several at once where they fit, 
 - If `main` has moved since the run on GitHub, the merged state is compiled on the PC before the push (type check, `cargo check`).
 - If a piece that passed no longer merges without conflicts, its builder takes `main` in, resolves only that, pushes, and tells the coordinator the commit. GitHub's run on it is the check, and the coordinator reads how the conflicts were resolved. It needs no new submission and no new verdict.
 - **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
-- The coordinator looks at the real window when something visible has come in: with `home`, and before a release.
 - After a merge or revert the coordinator tells the builder whose work builds on it: the piece and the new commit of `main`.
 
-## 7. Stop
+## 7. With the owner's account
 
-The verifier writes STOPPED at the top of the verdict and tells the builder and the coordinator, who asks the owner, when a piece has failed three times in a row, or when it hardly gets better: the first point of the last verdict is still there, and the builder has not shown that it was wrong; or a second failed jury gave the new version at most one vote more than the first. The builder leaves that piece until the coordinator writes, and goes on with another.
+Once everything up to `collect-vercel` is in `main`, the coordinator builds an installer. The owner installs it, makes the two keys and pastes them. Then the coordinator compares, without writing a number into a paper:
+
+- how long it takes until the map moves,
+- requests and errors, place by place and over the same time, with the pages of Vercel and Supabase: at most 2 % apart where the app was on,
+- what the app says without internet, after the PC has slept, and with a key that was taken back.
+
+What differs goes to its builder with the way to see it. Failures that the owner's service does not show (a crash, a timeout, a key that has run out) are tried on test projects, if the owner allows them.
+
+## 8. Stop
+
+The verifier writes STOPPED at the top of the verdict and tells the builder and the coordinator, who asks the owner, when a piece has failed three times in a row, or when it hardly gets better: the first point of the last verdict is still there, and the builder has not shown that it was wrong; or a second failed jury was at most one vote better than the first. The builder leaves that piece until the coordinator writes, and goes on with another.
 
 ## Papers
 
