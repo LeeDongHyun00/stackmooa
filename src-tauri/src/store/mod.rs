@@ -2,6 +2,8 @@
 
 mod awake;
 mod backup;
+#[cfg(test)]
+mod builds_tests;
 mod cells;
 mod condense;
 #[cfg(test)]
@@ -20,6 +22,7 @@ mod removal;
 mod rescue;
 mod samples;
 mod settings;
+mod shape;
 mod snapshot;
 mod take_in;
 #[cfg(test)]
@@ -167,7 +170,13 @@ impl Store {
         rescue::finish(path)?;
         let told = |error| tell_damaged(tell_full(error, || is_full(&folder)), path);
         create_if_missing(path, migrations).map_err(told)?;
-        let connection = connect(path, migrations).map_err(told)?;
+        let connection = match connect(path, migrations).map_err(told)? {
+            Some(connection) => connection,
+            None => {
+                rescue::put_other_tables_aside(path, clock_ms()).map_err(told)?;
+                connect(path, migrations).map_err(told)?.ok_or_else(|| StoreError::Other("the new file has other tables as well".to_owned()))?
+            }
+        };
         let reader = open_reader(path).map_err(told)?;
         Ok(Self {
             folder,
@@ -271,7 +280,8 @@ fn is_empty(path: &Path) -> Result<bool, StoreError> {
     Ok(file.is_file() && file.len() == 0)
 }
 
-fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, StoreError> {
+/// 멀쩡하지만 적힌 판과 표가 맞지 않는 파일이면 아무것도 쓰지 않고 None. 배포하기 전의 판들이 같은 번호로 다른 표를 만들었다.
+fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Option<Connection>, StoreError> {
     let mut connection = Connection::open(path)?;
     keep_wal(&connection, true)?;
     connection.busy_timeout(BUSY_WAIT)?;
@@ -283,6 +293,9 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
     }
     check(&connection)?;
     check_head(&connection, path)?;
+    if found > 0 && !shape::is_of_version(&connection, found, migrations)? {
+        return Ok(None);
+    }
     keep_wal(&connection, false)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     if found > 0 && found < known {
@@ -292,7 +305,7 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Connection, Store
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     migrations.to_latest(&mut connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
-    Ok(connection)
+    Ok(Some(connection))
 }
 
 /// 보통은 마지막 연결이 닫힐 때 WAL을 본 파일에 옮기고 지운다. 깨진 파일에는 아무것도 쓰면 안 되므로 그것을 끈다.
