@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 
 use super::StoreError;
-use super::convert::{MINUTE, from_json, from_name, iso, json_of, millis, name_of};
+use super::convert::{MINUTE, from_json, from_name, iso, json_of, name_of};
 use super::map::{FlowMap, Group, Memory, Moment, Named, Place, Reads, Seen, map_of, places_of, provider_of, roads};
 use super::snapshot::Snapshot;
 use super::take_in::{TakeInError, write_event};
@@ -83,7 +83,9 @@ fn write_group(connection: &Connection, service: &str, id: &str, group: &Group) 
 
 /// Takes in all messages of one batch about the map as one step, and notes which places showed up or went away with it.
 pub(super) fn write_topology(connection: &Connection, service: &str, messages: &[&TopologyUpdate]) -> Result<(), TakeInError> {
-    let Some(as_of) = messages.iter().filter_map(|message| millis(&message.as_of)).max() else { return Ok(()) };
+    if messages.is_empty() {
+        return Ok(());
+    }
     let before = read_memory(connection, service)?;
     let mut after = before.clone();
     for message in messages {
@@ -98,22 +100,30 @@ pub(super) fn write_topology(connection: &Connection, service: &str, messages: &
     for (id, group) in after.iter().filter(|(id, _)| touched.contains(id)) {
         write_group(connection, service, id, group)?;
     }
-    place_events(&before, &after, as_of)?.iter().try_for_each(|event| write_event(connection, service, event))
+    place_events(&before, &after)?.iter().try_for_each(|event| write_event(connection, service, event))
 }
 
 /// A place is new only if the app knew before that it was not there. While the app looks back for the first time it does not know yet,
 /// so everything it finds then was there all along and is not news.
-fn place_events(before: &Memory, after: &Memory, as_of: i64) -> Result<Vec<MonitorEvent>, StoreError> {
+fn place_events(before: &Memory, after: &Memory) -> Result<Vec<MonitorEvent>, StoreError> {
     let old: BTreeMap<String, Presence> = places_of(before, None)?.into_iter().map(|place| (place.id, place.presence)).collect();
     let mut events = Vec::new();
     for place in places_of(after, None)? {
         match (old.get(&place.id), place.presence) {
             (Some(Presence::Absent), Presence::Present) => events.extend(arrival(before, &place)?),
-            (Some(Presence::Present), Presence::Absent) => events.push(event(EventKind::PlaceGone, "event.place.gone", &place.id, as_of)?),
+            (Some(Presence::Present), Presence::Absent) => events.extend(departure(&place)?),
             _ => {}
         }
     }
     Ok(events)
+}
+
+/// Gone since the newest list that misses it, whatever order the lists came in and whatever else came with them.
+fn departure(place: &Place<'_>) -> Result<Option<MonitorEvent>, StoreError> {
+    let Some((_, group)) = place.group else { return Ok(None) };
+    let Some(entry) = roads()?.places.iter().find(|entry| entry.kind == place.kind) else { return Ok(None) };
+    let newest = entry.collectors.iter().filter_map(|collector| group.reads.get(collector)).map(|read| read.newest).max();
+    newest.map(|at| event(EventKind::PlaceGone, "event.place.gone", &place.id, at)).transpose()
 }
 
 fn arrival(before: &Memory, place: &Place<'_>) -> Result<Option<MonitorEvent>, StoreError> {

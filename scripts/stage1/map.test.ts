@@ -203,6 +203,8 @@ const eventsOf = (deliveries: IngestItem[][]) =>
 
 test("the timeline says that a place is gone, and the history stays", () => {
   assert.deepEqual(eventsOf([[...projects(T), deployment(T, true)], [deployment(T + 60, false)], [deployment(T + 120, false)]]), [["event.place.gone", FUNCTIONS, at(T + 120)]]);
+  assert.deepEqual(eventsOf([[...projects(T), deployment(T, true)], [deployment(T + 120, false)], [deployment(T + 60, false), usage(T + 600)]]), [["event.place.gone", FUNCTIONS, at(T + 120)]],
+    "the same time if the lists come in another order, or with news of another project");
   const world = worldOf({ from: -240, to: 60, functions: traffic(720), more: [deployment(T + 60, false), deployment(T + 120, false)] });
   assert.equal(presence(world.topology, FUNCTIONS), "absent");
   assert.ok(world.series.some((one) => one.target === FUNCTIONS) && world.memory[VERCEL]!.places["vercel.functions"]);
