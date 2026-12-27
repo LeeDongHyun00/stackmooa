@@ -1,0 +1,352 @@
+//! The whole way from "it is due" to the records, with answers made up here. No network, and a clock that is moved by hand.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::budget::Moment;
+use crate::contracts::common::{Capability, ItemId, Reading, StatusReason};
+use crate::contracts::ingest::Provider;
+use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
+use crate::contracts::rules::Aggregation;
+use crate::store::{Answer, CoverageNow, Labels, MetricQuery, NewProject, Span, StoredConnection};
+use crate::testing::TempDir;
+
+const START: i64 = 1_796_083_200_000;
+const SERVICE: &str = "shop";
+
+type Said = Result<Vec<Vec<u8>>, Missed>;
+type Answers = Box<dyn Fn(&Order, i64) -> Option<Said>>;
+
+/// The collector, when, and the span
+type Asked = (String, i64, Option<(i64, i64)>);
+
+struct World {
+    store: Arc<Store>,
+    watch: Watch,
+    now: Moment,
+    answers: Answers,
+    asked: Vec<Asked>,
+    dir: TempDir,
+}
+
+fn connection(id: &str, secret: &str) -> StoredConnection {
+    let status = ConnectionStatus::Ok;
+    let expires_ms = Some(START + 30 * 24 * HOUR_MS);
+    StoredConnection {
+        id: id.to_owned(),
+        provider: Provider::Supabase,
+        secret_ref: secret.to_owned(),
+        status,
+        expires_ms,
+        expiry_source: ExpirySource::User,
+        created_ms: START,
+    }
+}
+
+fn usual(id: &str) -> Value {
+    match id {
+        "supabase.projects" => json!([{"ref": "madeupref", "name": "Shop", "region": "eu-west-1", "status": "ACTIVE_HEALTHY"}]),
+        "supabase.project" => json!({"status": "ACTIVE_HEALTHY", "region": "eu-west-1"}),
+        "supabase.health" => {
+            json!([{"name": "auth", "healthy": true, "status": "ACTIVE_HEALTHY"}, {"name": "db", "healthy": true, "status": "ACTIVE_HEALTHY"}])
+        }
+        "supabase.organization" => json!({"plan": "free"}),
+        "supabase.disk" => json!({"timestamp": START, "metrics": {"fs_size_bytes": 8000, "fs_used_bytes": 2000}}),
+        "supabase.readonly" => json!({"enabled": false}),
+        "supabase.advisors" => json!({"lints": []}),
+        "supabase.functions" => json!([]),
+        "supabase.backups" => json!({"pitr_enabled": false, "backups": []}),
+        _ => json!({"result": []}),
+    }
+}
+
+fn say(body: &Value) -> Option<Said> {
+    Some(Ok(vec![body.to_string().into_bytes()]))
+}
+
+fn miss(reason: StatusReason, status: Option<u16>) -> Option<Said> {
+    Some(Err(Missed { reason, status, sent: 1 }))
+}
+
+impl World {
+    fn new(answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("a.db")).unwrap());
+        store.add_connection(&connection("key", "secret-1"), &[]).unwrap();
+        let project = NewProject {
+            id: "project".to_owned(),
+            connection_id: "key".to_owned(),
+            provider: Provider::Supabase,
+            provider_id: "madeupref".to_owned(),
+            name: "Shop".to_owned(),
+            region: None,
+            organization: Some("my-org".to_owned()),
+        };
+        assert!(store.create_service(&ServiceSummary { id: SERVICE.to_owned(), name: "Shop".to_owned() }, &[project], START).unwrap());
+        let now = Moment { wall_ms: START, mono_ms: 0 };
+        Self { watch: Watch::new(Arc::clone(&store)), store, now, answers: Box::new(answers), asked: Vec::new(), dir }
+    }
+
+    /// Answers at once whatever is due, every five seconds.
+    fn runs(&mut self, for_ms: i64) {
+        let end = self.now.mono_ms + for_ms;
+        while self.now.mono_ms < end {
+            let orders = self.watch.due(self.now, true);
+            self.answer(orders);
+            self.passes(5000);
+        }
+    }
+
+    fn answer(&mut self, orders: Vec<Order>) {
+        for order in orders {
+            let id = order.question.collector.id.clone();
+            self.asked.push((id.clone(), self.now.wall_ms, order.question.span.map(|span| (span.start_ms, span.end_ms))));
+            let page = b"node_memory_MemAvailable_bytes 5\nnode_memory_MemTotal_bytes 10\n".to_vec();
+            let usual = || {
+                if id == "supabase.metrics" { Ok(vec![page]) } else { Ok(order.question.each.iter().map(|_| usual(&id).to_string().into_bytes()).collect()) }
+            };
+            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual);
+            if let Some(refused) = self.watch.take(order, answer, self.now) {
+                self.store.refuse_connection(&refused.id, self.now.wall_ms).unwrap();
+            }
+        }
+    }
+
+    fn passes(&mut self, ms: i64) {
+        self.now = Moment { wall_ms: self.now.wall_ms + ms, mono_ms: self.now.mono_ms + ms };
+    }
+
+    /// The app is closed and opened again.
+    fn restart(&mut self) {
+        self.watch = Watch::new(Arc::clone(&self.store));
+        self.asked.clear();
+    }
+
+    fn count(&self, id: &str) -> usize {
+        self.asked.iter().filter(|(asked, _, _)| asked == id).count()
+    }
+
+    fn coverage(&self, item: ItemId) -> CoverageNow {
+        let all = self.store.read(|view| view.coverage(SERVICE, self.now.wall_ms)).unwrap();
+        all.into_iter().find(|one| one.item_id == item).unwrap()
+    }
+
+    fn state(&self, item: ItemId) -> (Option<Reading>, Option<StatusReason>) {
+        let now = self.coverage(item);
+        (now.reading, now.reason)
+    }
+
+    /// How many of the minutes between `ago` minutes and three minutes ago were read
+    fn known_minutes(&self, metric: &str, target: &str, ago: i64) -> i64 {
+        let query = MetricQuery { metric: metric.to_owned(), target: target.to_owned(), dims: Labels::new() };
+        let (from, to) = (self.now.wall_ms - ago * MINUTE_MS, self.now.wall_ms - 3 * MINUTE_MS);
+        self.store.read(|view| view.known_sum(SERVICE, &query, from, to)).unwrap().known_ms / MINUTE_MS
+    }
+
+    /// The sum of the last `window` milliseconds. None if not all of it is known.
+    fn sum(&self, metric: &str, target: &str, window: i64) -> Option<f64> {
+        let query = MetricQuery { metric: metric.to_owned(), target: target.to_owned(), dims: Labels::new() };
+        let span = Span { agg: Aggregation::Sum, window, offset: 3 * MINUTE_MS, now: self.now.wall_ms, min_known: 1.0, split: None };
+        match self.store.read(|view| view.metric(SERVICE, &query, &span)).unwrap() {
+            Answer::Known(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+fn is(order: &Order, id: &str) -> bool {
+    order.question.collector.id == id
+}
+
+const READ: (Option<Reading>, Option<StatusReason>) = (Some(Reading::Ok), None);
+
+#[test]
+fn everything_is_read_within_a_minute_and_says_so() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    for item in [ItemId::Db5, ItemId::Db6, ItemId::Db7, ItemId::Sb1, ItemId::Sb2, ItemId::Sb3, ItemId::Sb4, ItemId::Sb5] {
+        assert_eq!(world.state(item), READ, "{item:?}");
+    }
+    assert_eq!((world.coverage(ItemId::Sb6).capability, world.state(ItemId::Sb6).1), (Capability::NotApplicable, Some(StatusReason::NoEdgeFunctions)));
+    assert_eq!((world.coverage(ItemId::Op4).capability, world.state(ItemId::Op4).1), (Capability::NotApplicable, Some(StatusReason::PlanFree)));
+    assert_eq!((world.count("supabase.function_stats"), world.count("supabase.logs.functions")), (0, 0));
+}
+
+#[test]
+fn no_minute_of_the_log_is_left_out_and_the_day_before_is_fetched() {
+    let mut world = World::new(|_, _| None);
+    world.runs(20 * MINUTE_MS);
+    let day = 23 * 60;
+    assert_eq!(world.known_minutes("http.requests", "data_api@r1", day), day - 3, "a whole day is known");
+    // The PC sleeps for three hours.
+    world.passes(3 * HOUR_MS);
+    assert_eq!(world.sum("http.requests", "data_api@r1", 2 * HOUR_MS), None, "nobody knows yet");
+    assert_eq!(world.state(ItemId::Sb4), (Some(Reading::Unavailable), world.state(ItemId::Sb4).1), "an old reading doesn't count");
+    world.runs(10 * MINUTE_MS);
+    assert_eq!(world.known_minutes("http.requests", "data_api@r1", day), day - 3, "and again, without a hole at the seams");
+    assert_eq!(world.state(ItemId::Sb4), READ);
+}
+
+#[test]
+fn a_provider_that_is_down_is_never_silence() {
+    let mut world = World::new(|_, now| if now >= START + 10 * MINUTE_MS { miss(StatusReason::ProviderError, Some(503)) } else { None });
+    world.runs(10 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb4), READ);
+    world.runs(20 * MINUTE_MS);
+    for item in [ItemId::Db5, ItemId::Db7, ItemId::Sb1, ItemId::Sb4, ItemId::Sb5] {
+        assert_eq!(world.state(item), (Some(Reading::Unavailable), Some(StatusReason::ProviderError)), "{item:?}");
+    }
+    assert_eq!(world.sum("http.requests", "data_api@r1", 10 * MINUTE_MS), None, "no zeros for what was not read");
+    world.answers = Box::new(|_, _| None);
+    world.runs(10 * MINUTE_MS);
+    assert_eq!((world.state(ItemId::Sb4), world.sum("http.requests", "data_api@r1", 25 * MINUTE_MS)), (READ, Some(0.0)), "it is made up for afterwards");
+}
+
+#[test]
+fn a_refused_key_is_not_used_again_and_every_item_says_why() {
+    let mut world = World::new(|_, now| if now >= START + 5 * MINUTE_MS { miss(StatusReason::TokenInvalid, Some(401)) } else { None });
+    world.runs(5 * MINUTE_MS);
+    world.asked.clear();
+    world.runs(HOUR_MS);
+    let first = world.asked[0].1;
+    assert!(world.asked.iter().all(|(_, at, _)| *at == first), "nothing is asked after the no");
+    for item in [ItemId::Db5, ItemId::Db6, ItemId::Db7, ItemId::Sb1, ItemId::Sb3, ItemId::Sb4, ItemId::Sb5] {
+        assert_eq!(world.state(item).1, Some(StatusReason::TokenInvalid), "{item:?}");
+    }
+    assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
+}
+
+#[test]
+fn an_answer_to_an_old_key_says_nothing_about_the_new_one() {
+    let mut world = World::new(|_, _| None);
+    let old = world.watch.due(world.now, true).remove(0);
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], START).unwrap();
+    let fresh = world.watch.due(world.now, true);
+    assert!(!fresh.is_empty(), "the new key is tried at once");
+    let refused = miss(StatusReason::TokenInvalid, Some(401)).unwrap();
+    assert_eq!(world.watch.take(old, refused, world.now), None);
+    world.answer(fresh);
+    world.runs(MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb1), READ);
+}
+
+#[test]
+fn a_missing_permission_is_named_and_the_rest_goes_on() {
+    let mut world = World::new(|order, _| if is(order, "supabase.advisors") { miss(StatusReason::MissingPermission, Some(403)) } else { None });
+    world.runs(MINUTE_MS);
+    let advisors = world.coverage(ItemId::Sb3);
+    assert_eq!((advisors.capability, advisors.missing_permissions), (Capability::NeedsSetup, vec!["Advisors".to_owned()]));
+    assert_eq!(world.state(ItemId::Sb4), READ);
+    world.answers = Box::new(|_, _| None);
+    world.runs(11 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb3), READ, "a permission that was added is noticed by itself");
+}
+
+#[test]
+fn another_shape_is_no_zero() {
+    let mut world = World::new(|order, _| if is(order, "supabase.logs.edge") { say(&json!({"rows": []})) } else { None });
+    world.runs(5 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb4), (Some(Reading::Unavailable), Some(StatusReason::FormatChanged)));
+    assert_eq!(world.sum("http.server_errors", "data_api@r1", 2 * MINUTE_MS), None);
+}
+
+#[test]
+fn the_apps_own_looks_are_not_somebody_who_signs_in() {
+    let world = World::new(|order, _| {
+        let span = order.question.span.filter(|_| is(order, "supabase.logs.edge"))?;
+        let looks = (0..).map(|look| START + look * 5 * MINUTE_MS).take_while(|at| *at < span.end_ms).filter(|at| *at >= span.start_ms);
+        let row = |at| json!({"minute": at, "service": "auth", "caller": "unknown", "requests": 1, "server_errors": 0, "client_errors": 0, "rate_limited": 0, "p95_ms": 9});
+        say(&json!({"result": looks.map(row).collect::<Vec<_>>()}))
+    });
+    let mut world = world;
+    world.runs(30 * MINUTE_MS);
+    assert_eq!(world.sum("http.requests", "auth@r1", 20 * MINUTE_MS), Some(0.0));
+    assert_eq!(world.sum("http.own_checks", "auth@r1", 20 * MINUTE_MS), Some(4.0));
+}
+
+#[test]
+fn a_restart_goes_on_where_it_stopped() {
+    let mut world = World::new(|_, _| None);
+    world.runs(10 * MINUTE_MS);
+    let up_to = world.asked.iter().filter(|(id, _, _)| id == "supabase.logs.edge").filter_map(|(_, _, span)| span.map(|span| span.1)).max().unwrap();
+    world.restart();
+    world.passes(5 * MINUTE_MS);
+    world.runs(MINUTE_MS);
+    let first = world.asked.iter().find(|(id, _, _)| id == "supabase.logs.edge").unwrap().2.unwrap();
+    assert_eq!(first.0, up_to - 5 * MINUTE_MS);
+    assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (0, 0), "what is read a few times a day is still good");
+    assert_eq!(world.state(ItemId::Sb6).1, Some(StatusReason::NoEdgeFunctions));
+    assert!(world.dir.path().exists());
+}
+
+#[test]
+fn what_was_found_makes_others_look_sooner() {
+    let world = World::new(|order, now| {
+        let later = now >= START + 20 * MINUTE_MS;
+        let version = if later { 2 } else { 1 };
+        let row = json!({"timestamp": now.div_euclid(MINUTE_MS) * MINUTE_MS - 5 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 1, "avg_execution_time": 5});
+        let error = json!({"minute": now.div_euclid(MINUTE_MS) * MINUTE_MS - 2 * MINUTE_MS, "sqlstate": "25006", "constraint_name": null, "errors": 1});
+        match order.question.collector.id.as_str() {
+            "supabase.functions" => say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": version, "updated_at": START}])),
+            "supabase.function_stats" if later => say(&json!({"result": [row]})),
+            "supabase.logs.db_errors" if later => say(&json!({"result": [error]})),
+            _ => None,
+        }
+    });
+    let mut world = world;
+    world.runs(20 * MINUTE_MS);
+    assert_eq!((world.count("supabase.advisors"), world.count("supabase.logs.functions")), (1, 0));
+    let read_only = world.count("supabase.readonly");
+    world.runs(6 * MINUTE_MS);
+    assert_eq!(world.count("supabase.advisors"), 2, "a function was deployed");
+    assert!(world.count("supabase.logs.functions") >= 1, "a function failed");
+    assert!(world.count("supabase.readonly") > read_only, "the database refused to write");
+}
+
+#[test]
+fn an_answer_that_was_cut_off_is_asked_for_in_smaller_parts() {
+    let world = World::new(|order, _| {
+        let span = order.question.span.filter(|_| is(order, "supabase.logs.db_errors"))?;
+        let minutes = (span.end_ms - span.start_ms) / MINUTE_MS;
+        let row = json!({"minute": span.start_ms, "sqlstate": "23505", "constraint_name": null, "errors": 1});
+        say(&json!({ "result": vec![row; if minutes > 10 { 1000 } else { 1 }] }))
+    });
+    let mut world = world;
+    world.runs(10_000);
+    assert_eq!(world.sum("db.errors", "database@r1", 30 * MINUTE_MS), None, "what was cut off is not known");
+    world.runs(40 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Db5), READ);
+    assert!(world.sum("db.errors", "database@r1", 30 * MINUTE_MS).is_some(), "it is made up for");
+}
+
+#[test]
+fn the_old_recent_counts_stop_once_the_log_answers() {
+    let mut world = World::new(|_, _| None);
+    world.runs(10 * MINUTE_MS);
+    assert!(world.count("supabase.usage_recent") <= 1);
+    let mut without = World::new(|order, _| if is(order, "supabase.logs.edge") { miss(StatusReason::Timeout, None) } else { None });
+    without.runs(10 * MINUTE_MS);
+    assert!(without.count("supabase.usage_recent") >= 9);
+    assert_eq!(without.state(ItemId::Sb4), (Some(Reading::Unavailable), Some(StatusReason::Timeout)), "counts alone don't show a failure");
+}
+
+#[test]
+fn nothing_is_asked_without_a_service() {
+    let dir = TempDir::new();
+    let mut watch = Watch::new(Arc::new(Store::open(&dir.path().join("a.db")).unwrap()));
+    assert!(watch.due(Moment { wall_ms: START, mono_ms: 0 }, true).is_empty());
+}
+
+#[test]
+fn the_records_are_told_every_minute_that_the_app_is_on() {
+    let world = World::new(|_, _| None);
+    let mut house = House::default();
+    house.look_after(&world.store, START);
+    assert_eq!((house.alive_ms, house.tidy_ms), (Some(START), Some(START)));
+    house.look_after(&world.store, START + MINUTE_MS - 1);
+    assert_eq!(house.alive_ms, Some(START));
+    house.look_after(&world.store, START + MINUTE_MS);
+    assert_eq!((house.alive_ms, house.tidy_ms), (Some(START + MINUTE_MS), Some(START)));
+    house.look_after(&world.store, START - HOUR_MS);
+    assert_eq!(house.alive_ms, Some(START - HOUR_MS), "also after the clock was set back");
+}

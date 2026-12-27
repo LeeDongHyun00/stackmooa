@@ -10,6 +10,7 @@ mod house;
 mod keys;
 mod pair;
 mod projects;
+mod reading;
 mod services;
 mod settings;
 #[cfg(test)]
@@ -28,11 +29,13 @@ use crate::secrets::{Held, SecretError, Vault, random_id};
 use crate::store::{Store, Stored};
 
 #[cfg(test)]
-pub use calls::{collector, collectors};
-pub use coverage::{blind_spots, rows as coverage_rows};
+pub use calls::collector;
+pub use calls::collectors;
+pub use coverage::{blind_spots, place_of, rows as coverage_rows};
 pub use house::keep_house;
 pub use keys::list as connections;
 use projects::List;
+pub use reading::{Missed, Question};
 pub use settings::{get as get_settings, set as set_settings};
 
 /// What the limits have to remember over a restart

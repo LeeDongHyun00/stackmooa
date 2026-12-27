@@ -45,12 +45,15 @@ pub fn collector(id: &str) -> Result<&'static Collector, AppError> {
 
 /// `project` is our own id of the project the question is about.
 pub async fn ask(net: &Arc<Net>, key: &Key, collector: &Collector, values: &Values, project: Option<&str>) -> Result<Answer, Failure> {
+    send(net, key, &Call { collector, values, share: Share::Demand, span: None, next_run_ms: None }, project).await
+}
+
+pub async fn send(net: &Arc<Net>, key: &Key, call: &Call<'_>, project: Option<&str>) -> Result<Answer, Failure> {
     let token = match key.provider {
         Provider::Supabase => Token::Supabase(&key.secret),
         Provider::Vercel => Token::Vercel(&key.secret),
     };
-    let call = Call { collector, values, share: Share::Demand, span: None, next_run_ms: None };
-    net.provider.get(&call, Caller { connection: &key.connection_id, project }, token).await
+    net.provider.get(call, Caller { connection: &key.connection_id, project }, token).await
 }
 
 /// The place `name` has in the answer, by the file. None if it is missing or null.

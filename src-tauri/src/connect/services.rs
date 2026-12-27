@@ -94,7 +94,7 @@ impl Connections {
     }
 
     /// The key of `connection` no longer works. False if it was swapped meanwhile: that says nothing about the new one.
-    pub(super) async fn refuse(&self, store: &Store, connection: &StoredConnection, now_ms: i64) -> Result<bool, AppError> {
+    pub async fn refuse(&self, store: &Store, connection: &StoredConnection, now_ms: i64) -> Result<bool, AppError> {
         let _turn = self.changing.lock().await;
         let is_same = is_in_use(store, connection)?;
         if is_same {
