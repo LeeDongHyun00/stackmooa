@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::answer::{field, list, moment, text};
 use super::items;
@@ -16,19 +16,33 @@ const LOOK_BACK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const WELL: [&str; 2] = ["operational", "under_maintenance"];
 const TROUBLED: [&str; 3] = ["degraded_performance", "partial_outage", "major_outage"];
 
+/// Those that are open are remembered with their beginning. One that is no longer on the page, or no longer about this region,
+/// would otherwise stay open for ever.
 pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let region = asked.region.ok_or(Unread::Shape("region"))?;
-    let mut found = Vec::new();
+    let mut left = asked.memory.get("open").and_then(Value::as_object).cloned().unwrap_or_default();
+    let (mut found, mut open) = (Vec::new(), Map::new());
     for row in list(asked, answer, "rows")? {
         let source = fingerprint(text(asked, row, "id")?);
         let started = moment(field(asked, row, "startedAt")).ok_or(Unread::Shape("startedAt"))?;
         let ended = field(asked, row, "endedAt").map(|end| moment(Some(end)).ok_or(Unread::Shape("endedAt"))).transpose()?;
+        if !is_named(region, text(asked, row, "title")?, row) {
+            continue;
+        }
+        let was_open = left.remove(&source).is_some();
         let is_history = ended.is_some_and(|end| end < asked.as_of_ms - LOOK_BACK_MS);
-        if !is_history && is_named(region, text(asked, row, "title")?, row) {
+        if ended.is_none() {
+            open.insert(source.clone(), json!(started));
+        }
+        if was_open || !is_history {
             found.push(incident(asked, source, started, ended)?);
         }
     }
-    Ok(Found::of(found))
+    for (source, started) in left {
+        let started = started.as_i64().ok_or(Unread::Shape("memory"))?;
+        found.push(incident(asked, source, started, Some(asked.as_of_ms))?);
+    }
+    Ok(Found { items: found, memory: json!({ "open": open }), ..Found::default() })
 }
 
 /// The parts of the page that carry the name of the region. Which service each of them is, the page doesn't say, so all of them
