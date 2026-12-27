@@ -41,7 +41,7 @@ pub const PATHS: &[(Host, &str)] = &[
     (Host::VercelApi, "/v9/projects/{projectId}/domains"),
     (Host::SupabaseStatus, "/api/v2/components.json"),
     (Host::SupabaseStatus, "/api/v2/incidents.json"),
-    (Host::VercelStatus, "/api/v2/summary.json"),
+    (Host::VercelStatus, "/api/v2/incidents.json"),
 ];
 const LONGEST_VALUE: usize = 128;
 

@@ -6,6 +6,7 @@ mod lists;
 mod metrics;
 mod states;
 mod status;
+mod vercel;
 
 use serde_json::Value;
 
@@ -50,6 +51,7 @@ impl Try {
     fn asked(&self) -> Asked<'_> {
         Asked {
             collector: collector(self.id).unwrap(),
+            provider: if self.id.contains("vercel") { Provider::Vercel } else { Provider::Supabase },
             alias: "r2",
             provider_id: "madeupref",
             region: Some("eu-west-1"),
@@ -137,7 +139,9 @@ fn every_parser_only_says_what_its_file_promises() {
         let outputs = &collector(id).unwrap().outputs;
         [&outputs.metrics, &outputs.facts].into_iter().flatten().flatten().any(|one| one == name)
     };
-    for (id, found) in states::one_of_each().into_iter().chain(counted::one_of_each()).chain(lists::one_of_each()).chain(status::one_of_each()) {
+    for (id, found) in
+        states::one_of_each().into_iter().chain(counted::one_of_each()).chain(lists::one_of_each()).chain(status::one_of_each()).chain(vercel::one_of_each())
+    {
         for item in &found.items {
             match item {
                 IngestItem::Metric(one) => assert!(promised(id, &one.metric), "{id}: {}", one.metric),

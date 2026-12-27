@@ -34,10 +34,10 @@ pub fn collectors() -> &'static [Collector] {
     ALL.get_or_init(|| FILES.into_iter().flat_map(read_file).collect())
 }
 
-/// The public pages on which Supabase tells about its own troubles. They are asked without a key.
+/// The public pages on which the providers tell about their own troubles. They are asked without a key.
 pub fn status_pages() -> &'static [Collector] {
     static ALL: OnceLock<Vec<Collector>> = OnceLock::new();
-    ALL.get_or_init(|| read_file(OUTSIDE).into_iter().filter(|one| one.id.starts_with("status.supabase")).collect())
+    ALL.get_or_init(|| read_file(OUTSIDE).into_iter().filter(|one| one.id.starts_with("status.")).collect())
 }
 
 fn read_file(text: &str) -> Vec<Collector> {

@@ -76,7 +76,7 @@ fn a_higher_version_is_a_new_deployment() {
     let told = events(&next);
     assert_eq!((told.len(), told[0].kind, millis(&told[0].at)), (2, EventKind::FunctionDeployed, Some(T + MIN)));
     assert!(!serde_json::to_string(&next.items).unwrap().contains("secret-id"));
-    assert_eq!(next.functions, ["secret-id", "new"]);
+    assert_eq!(next.ids, ["secret-id", "new"]);
     assert!(!next.memory.to_string().contains("secret-id"), "an id of the provider is never stored");
     assert!(!has_no_functions(&next.memory) && !has_no_functions(&Value::Null));
 }

@@ -70,6 +70,13 @@ pub fn group(alias: &str) -> TargetId {
     TargetId(format!("supabase@{alias}"))
 }
 
+pub fn group_of(asked: &Asked<'_>) -> TargetId {
+    match asked.provider {
+        Provider::Supabase => group(asked.alias),
+        Provider::Vercel => TargetId(format!("vercel@{}", asked.alias)),
+    }
+}
+
 pub fn labels(pairs: &[(&str, &str)]) -> Labels {
     pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
 }
@@ -147,7 +154,7 @@ pub fn topology(asked: &Asked<'_>, is_complete: bool, seen: Sightings) -> Result
     Ok(IngestItem::Topology(TopologyUpdate {
         tag: TopologyTag,
         collector: asked.collector.id.clone(),
-        group: SeenGroup { id: GroupId(group(asked.alias).0), provider: Provider::Supabase, label: seen.label, region: seen.region },
+        group: SeenGroup { id: GroupId(group_of(asked).0), provider: asked.provider, label: seen.label, region: seen.region },
         as_of: time(asked.as_of_ms)?,
         complete: is_complete,
         places: seen.places,

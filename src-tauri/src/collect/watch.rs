@@ -32,6 +32,8 @@ const FUNCTION_STATS: &str = "supabase.function_stats";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
 const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
+const VERCEL_PROJECT: &str = "vercel.project";
+const DEPLOYMENT: &str = "vercel.deployment_detail";
 const ADVISORS: &str = "supabase.advisors";
 /// The newest cells of a count still grow. So much of the end is not taken for final.
 const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
@@ -79,8 +81,8 @@ struct Book {
     project: StoredProject,
     connection: StoredConnection,
     jobs: BTreeMap<&'static str, Job>,
-    /// The ids of the Edge Functions, only here and never in the records
-    functions: Vec<String>,
+    /// The ids of the Edge Functions or of the live deployment, only here and never in the records
+    ids: Vec<String>,
     /// How far the clock of this PC is ahead of the one of the provider, if that is too much. A minute that has not begun
     /// there would be read as one in which nothing happened.
     ahead_ms: i64,
@@ -115,7 +117,7 @@ impl Watch {
         };
         let connections = self.store.connections()?;
         let mut open = BTreeMap::new();
-        for project in self.store.projects(&service.id)?.into_iter().filter(|project| project.provider == Provider::Supabase) {
+        for project in self.store.projects(&service.id)? {
             let Some(connection) = connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref()) else { continue };
             if connection.status != ConnectionStatus::Ok {
                 // Somebody else heard the no. What was read before is no longer good either.
@@ -233,12 +235,14 @@ impl Job {
 
 impl Book {
     fn open(store: &Store, service_id: &str, project: StoredProject, connection: StoredConnection, now: Moment) -> Result<Self, StoreError> {
-        let target = format!("supabase@{}", project.alias);
-        let all = collectors().iter().filter(|one| one.id.starts_with("supabase.")).chain(status_pages());
+        let name = name_of(project.provider);
+        let target = format!("{name}@{}", project.alias);
+        let is_mine = |one: &&Collector| one.id.split('.').any(|part| part == name || part.strip_prefix(name).is_some_and(|rest| rest.starts_with('_')));
+        let all = collectors().iter().chain(status_pages()).filter(is_mine);
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, functions: Vec::new(), ahead_ms: 0, is_refused: false })
+        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), ahead_ms: 0, is_refused: false })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
@@ -259,18 +263,23 @@ impl Book {
     fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_log_read = self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.looks.reason.is_none() && job.kept.looks.success_ms.is_some());
         let provider_ms = self.provider_ms(now);
-        let has_region = region_of(self.memory(PROJECT)).is_some();
+        let is_placed = project_is_placed(self);
         let mut orders = Vec::new();
-        let (project, connection, functions) = (&self.project, &self.connection, &self.functions);
+        let (project, connection, ids) = (&self.project, &self.connection, &self.ids);
         for (id, job) in &mut self.jobs {
+            // It stays open, so it can't be asked again and again like the others.
+            if matches!(job.collector.request, CollectorRequest::Stream { .. }) {
+                continue;
+            }
             let each = match *id {
                 // The log knows more, so the plain counts only stand in for it.
                 RECENT_COUNTS if is_log_read => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
                 // Without the region nobody can tell whom an incident is about.
-                _ if job.collector.auth == CollectorAuth::None && !has_region => continue,
-                FUNCTION_STATS if functions.is_empty() || functions.len() > MOST_FUNCTIONS => continue,
-                FUNCTION_STATS => functions.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
+                _ if job.collector.auth == CollectorAuth::None && !is_placed => continue,
+                FUNCTION_STATS | DEPLOYMENT if ids.is_empty() || ids.len() > MOST_FUNCTIONS => continue,
+                FUNCTION_STATS => ids.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
+                DEPLOYMENT => ids.iter().map(|id| Values::from([("deploymentId".to_owned(), id.clone())])).collect(),
                 _ => vec![Values::new()],
             };
             let ask = |share, cells: Option<Cells>, is_past| Order {
@@ -314,6 +323,7 @@ impl Book {
             |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, provider_ms, collector.backfill.as_ref()) };
         let asked = Asked {
             collector,
+            provider: self.project.provider,
             alias: &self.project.alias,
             provider_id: &self.project.provider_id,
             region: region_of(self.memory(PROJECT)),
@@ -333,8 +343,12 @@ impl Book {
     fn went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Option<Cells>, now: Moment) {
         let reasons = sooner(&found);
         let provider_ms = self.provider_ms(now);
-        if collector.id == FUNCTIONS {
-            self.functions.clone_from(&found.functions);
+        let is_replaced = collector.id == VERCEL_PROJECT && self.ids != found.ids;
+        if collector.id == FUNCTIONS || collector.id == VERCEL_PROJECT {
+            self.ids.clone_from(&found.ids);
+        }
+        if is_replaced && let Some(job) = self.jobs.get_mut(DEPLOYMENT) {
+            job.timing = job.timing.at_once(now.mono_ms);
         }
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         let before = (job.kept.clone(), job.timing);
@@ -345,6 +359,9 @@ impl Book {
         }
         if let Some(cells) = cells {
             job.kept.reach = job.kept.reach.read_recent(cells, provider_ms, collector.backfill.as_ref());
+        }
+        if found.is_doubtful {
+            job.timing = job.timing.at_once(now.mono_ms + MINUTE_MS);
         }
         if cells.is_some() && job.kept.reach.is_behind(provider_ms) {
             job.timing = job.timing.at_once(now.mono_ms);
@@ -430,9 +447,10 @@ impl Book {
         }
         // The pages everybody can read need no key.
         let all: Vec<_> = self.jobs.values().map(|job| job.collector).filter(|one| one.auth != CollectorAuth::None).collect();
-        let items = all.iter().filter(|one| one.id != PROJECT).map(|one| self.coverage_after(one, now.wall_ms)).collect::<Result<Vec<_>, _>>();
+        let main = if self.project.provider == Provider::Vercel { VERCEL_PROJECT } else { PROJECT };
+        let items = all.iter().filter(|one| one.id != main).map(|one| self.coverage_after(one, now.wall_ms)).collect::<Result<Vec<_>, _>>();
         let items = items.map(|items| items.into_iter().flatten().collect()).map_err(TakeInError::from);
-        let stored = all.iter().find(|one| one.id == PROJECT).map_or(Ok(()), |one| items.and_then(|items| self.keep(store, one, items, now)));
+        let stored = all.iter().find(|one| one.id == main).map_or(Ok(()), |one| items.and_then(|items| self.keep(store, one, items, now)));
         if let Err(error) = stored {
             log::error!("that the key was refused could not be stored: {error}");
         }
@@ -454,7 +472,8 @@ impl Book {
         let has_none = read::has_no_functions(self.memory(FUNCTIONS));
         let plan = self.memory(ORGANIZATION).get("plan").and_then(Value::as_str);
         let on_plan = plan.map(|plan| if plan == "free" { (ItemId::Op4, StatusReason::PlanFree) } else { (ItemId::Sb2, StatusReason::PlanNotFree) });
-        has_none.then_some((ItemId::Sb6, StatusReason::NoEdgeFunctions)).into_iter().chain(on_plan).collect()
+        let is_static = read::has_no_vercel_functions(self.memory(DEPLOYMENT)).then_some((ItemId::Ap4, StatusReason::NoFunctions));
+        has_none.then_some((ItemId::Sb6, StatusReason::NoEdgeFunctions)).into_iter().chain(is_static).chain(on_plan).collect()
     }
 
     fn coverage_after(&self, collector: &Collector, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
@@ -484,6 +503,18 @@ impl Book {
     fn days_left(&self, now_ms: i64) -> Option<IngestItem> {
         read::days_left(&self.project.alias, self.connection.expires_ms?, now_ms).ok().flatten()
     }
+}
+
+fn name_of(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Supabase => "supabase",
+        Provider::Vercel => "vercel",
+    }
+}
+
+/// Whether it is known whom a note on the status page is about. Vercel's don't depend on it.
+fn project_is_placed(book: &Book) -> bool {
+    book.project.provider == Provider::Vercel || region_of(book.memory(PROJECT)).is_some()
 }
 
 fn region_of(memory: &Value) -> Option<&str> {

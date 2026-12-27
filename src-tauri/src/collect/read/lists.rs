@@ -140,7 +140,7 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         items::fact("supabase.has_edge_functions", items::group(asked.alias), Some(Scalar::Bool(!is_empty)), asked.as_of_ms)?,
     ];
     found.extend(events);
-    Ok(Found { items: found, memory: json!({ SEEN: versions }), functions: ids, absent: is_empty.then_some(StatusReason::NoEdgeFunctions) })
+    Ok(Found { items: found, memory: json!({ SEEN: versions }), ids, absent: is_empty.then_some(StatusReason::NoEdgeFunctions), ..Found::default() })
 }
 
 /// Ids of the provider are never stored in an event. The same id always gives the same text.

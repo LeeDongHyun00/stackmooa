@@ -12,6 +12,7 @@ use super::check::values_of;
 use crate::budget::Share;
 use crate::contracts::collectors::{Collector, CollectorAuth};
 use crate::contracts::common::StatusReason;
+use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{AppError, ConnectionStatus};
 use crate::net::{Call, Failure, Net, Online, Span, Values};
 use crate::store::{Store, StoredConnection, StoredProject};
@@ -77,7 +78,10 @@ impl Connections {
         let (mut bodies, mut ahead_ms) = (Vec::new(), None);
         for more in &question.each {
             let next_run_ms = question.pause_ms.map(|pause| way.gate.clock().now().mono_ms.saturating_add(pause));
-            let known = values_of(&question.project.provider_id, question.project.organization.as_deref());
+            let known = match question.project.provider {
+                Provider::Supabase => values_of(&question.project.provider_id, question.project.organization.as_deref()),
+                Provider::Vercel => Values::from([("projectId".to_owned(), question.project.provider_id.clone())]),
+            };
             let values = known.into_iter().chain(more.clone()).collect();
             let call = Call { collector: question.collector, values: &values, share: question.share, span: question.span, next_run_ms };
             let answer = send(&way.net, &key, &call, Some(&question.project.id)).await.map_err(|failure| missed(&failure))?;
@@ -121,7 +125,6 @@ fn missed(failure: &Failure) -> Missed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::ingest::Provider;
     use crate::contracts::ipc::ExpirySource;
     use crate::testing::TempDir;
 

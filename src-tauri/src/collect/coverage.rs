@@ -8,7 +8,7 @@ use super::timing::longest_pause;
 use crate::connect::place_of;
 use crate::contracts::collectors::{Collector, Phase};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason, TargetId};
-use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestItem, Provider};
+use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestItem};
 use crate::store::{StoreError, iso};
 
 const MINUTE_MS: i64 = 60_000;
@@ -17,7 +17,9 @@ const ENOUGH_FAILURES: u32 = 2;
 /// A reading is good for the longer of this and three pauses.
 const SHORTEST_READING_MS: i64 = 10 * MINUTE_MS;
 /// They add to an item another collector carries: counts without failures, and a hint nobody misses.
-const ONLY_HELP: [(&str, ItemId); 2] = [("supabase.usage_recent", ItemId::Sb4), ("supabase.logs.repeats", ItemId::Sb4)];
+/// Which domains there are doesn't say whether one of them opens. That takes a look from outside.
+const ONLY_HELP: [(&str, ItemId); 4] =
+    [("supabase.usage_recent", ItemId::Sb4), ("supabase.logs.repeats", ItemId::Sb4), ("vercel.domains", ItemId::In1), ("vercel.domains", ItemId::In3)];
 
 /// How the last looks of one collector went
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -60,8 +62,11 @@ pub type Read<'a> = (&'static Collector, &'a Looks);
 pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, StatusReason>, alias: &str, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
     let mut items = Vec::new();
     for item in &changed.items {
-        let Some((Provider::Supabase, place)) = place_of(*item) else { continue };
+        let Some((_, place)) = place_of(*item) else { continue };
         let parts: Vec<Read<'_>> = all.iter().copied().filter(|(collector, looks)| has_part(collector, looks, *item)).collect();
+        if parts.is_empty() {
+            continue;
+        }
         let update = update_of(*item, &parts, absent.get(item).copied(), now_ms)?;
         items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
     }

@@ -9,24 +9,51 @@ use super::items;
 use super::lists::fingerprint;
 use super::{Asked, Found, Unread};
 use crate::contracts::common::{Confidence, ItemId, MessageParam, NodeId, Severity};
-use crate::contracts::ingest::{EventKind, IngestItem};
+use crate::contracts::ingest::{EventKind, IngestItem, Provider};
 
 /// What was over before that is history. The rules look back as far.
 const LOOK_BACK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// Parts of Vercel only its customers use, not the people who visit their sites
+const ONLY_FOR_MAKERS: [&str; 19] = [
+    "API",
+    "Community",
+    "Container Registry",
+    "Dashboard",
+    "Domain Registration",
+    "Drains",
+    "Integration Webhooks",
+    "Logs",
+    "Marketplace",
+    "Observability",
+    "Remote Caching",
+    "SAML Single Sign-On",
+    "Sandbox",
+    "Speed Insights",
+    "Support Center",
+    "Support Chat",
+    "Web Analytics",
+    "npm Registry",
+    "v0",
+];
 const WELL: [&str; 2] = ["operational", "under_maintenance"];
 const TROUBLED: [&str; 3] = ["degraded_performance", "partial_outage", "major_outage"];
 
 /// Those that are open are remembered with their beginning. One that is no longer on the page, or no longer about this region,
 /// would otherwise stay open for ever.
 pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
-    let region = asked.region.ok_or(Unread::Shape("region"))?;
+    let region = match asked.provider {
+        Provider::Supabase => Some(asked.region.ok_or(Unread::Shape("region"))?),
+        Provider::Vercel => None,
+    };
     let mut left = asked.memory.get("open").and_then(Value::as_object).cloned().unwrap_or_default();
     let (mut found, mut open) = (Vec::new(), Map::new());
     for row in list(asked, answer, "rows")? {
         let source = fingerprint(text(asked, row, "id")?);
         let started = moment(field(asked, row, "startedAt")).ok_or(Unread::Shape("startedAt"))?;
         let ended = field(asked, row, "endedAt").map(|end| moment(Some(end)).ok_or(Unread::Shape("endedAt"))).transpose()?;
-        if !is_named(region, text(asked, row, "title")?, row) {
+        let title = text(asked, row, "title")?;
+        let is_mine = region.map_or_else(|| may_touch_a_site(asked, row), |region| Ok(is_named(region, title, row)))?;
+        if !is_mine {
             continue;
         }
         let was_open = left.remove(&source).is_some();
@@ -74,7 +101,7 @@ pub fn components(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
 }
 
 fn incident(asked: &Asked<'_>, source: String, started: i64, ended: Option<i64>) -> Result<IngestItem, Unread> {
-    let group = items::group(asked.alias);
+    let group = items::group_of(asked);
     let node = BTreeMap::from([("node".to_owned(), MessageParam::Node(NodeId(group.0.clone())))]);
     // The page has some that were over before they were written down.
     let started = ended.map_or(started, |end| started.min(end));
@@ -87,6 +114,15 @@ fn incident(asked: &Asked<'_>, source: String, started: i64, ended: Option<i64>)
         event.confidence = Confidence::Suspected;
     }
     Ok(item)
+}
+
+/// Vercel doesn't say where a site runs, so only what no visitor can notice is left out: trouble with nothing but `ONLY_FOR_MAKERS`,
+/// and notes that name no part and no harm.
+fn may_touch_a_site(asked: &Asked<'_>, row: &Value) -> Result<bool, Unread> {
+    let parts = list(asked, row, "components")?.iter().map(|part| part.get("name").and_then(Value::as_str).ok_or(Unread::Shape("components")));
+    let parts = parts.collect::<Result<Vec<_>, _>>()?;
+    let is_harmless = field(asked, row, "impact").and_then(Value::as_str) == Some("none");
+    Ok(if parts.is_empty() { !is_harmless } else { parts.iter().any(|name| !ONLY_FOR_MAKERS.contains(name)) })
 }
 
 fn is_named(region: &str, title: &str, row: &Value) -> bool {

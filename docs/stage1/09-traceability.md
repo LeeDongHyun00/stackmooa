@@ -29,7 +29,7 @@ P0 감시 항목 17개와 점검 5개가 설계 안에서 어떻게 이어지는
 | **SB-6** Edge Functions | `supabase.logs.functions`<br>`supabase.functions`<br>`supabase.function_stats` | `metric_point`<br>`fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`sb-6.boot-errors`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`sb-4.slow`<br>`sb-4.traffic-up` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **SB-7** Supabase 장애 소식 | `status.supabase`<br>`status.supabase_components` | `event` | `sb-7.provider-incident` | 홈의 문제 카드, 타임라인, 권한 점검 |
 | **SE-5** 밖에서 보이는 파일 | `probe.exposed_files` | `object_set`<br>`inventory_object` | `se-5.exposed-file` | 홈의 흐름도, 홈의 문제 카드, 권한 점검 |
-| **OP-1** 배포 기록 | `supabase.functions`<br>`vercel.projects`<br>`vercel.project`<br>`vercel.deployments` | `fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`op-1.deploy-failed` | 타임라인, 홈의 문제 카드, 권한 점검 |
+| **OP-1** 배포 기록 | `supabase.functions`<br>`vercel.project`<br>`vercel.deployments` | `fact`<br>`event`<br>`topology_seen`<br>`topology_read`<br>`node`<br>`edge` | `pc-7.deploy-regression`<br>`op-1.deploy-failed` | 타임라인, 홈의 문제 카드, 권한 점검 |
 | **OP-4** 백업 | `supabase.organization`<br>`supabase.backups` | `metric_point`<br>`fact` | `pc-14.backup-late`<br>`pc-14.backup-failed` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 <!-- items:end -->
 

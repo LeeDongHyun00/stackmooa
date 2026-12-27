@@ -16,21 +16,24 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod usage;
+mod vercel;
 
 use serde_json::Value;
 
 use crate::contracts::collectors::Collector;
 use crate::contracts::common::StatusReason;
-use crate::contracts::ingest::IngestItem;
+use crate::contracts::ingest::{IngestItem, Provider};
 
 pub use house::{days_left, sign_in_is_well};
 pub use items::Cells;
 pub use own::{CheckAnswer, OwnChecks};
 pub use stats::has_failures;
+pub use vercel::has_no_functions as has_no_vercel_functions;
 
 /// What a parser has to know besides the answer
 pub struct Asked<'a> {
     pub collector: &'a Collector,
+    pub provider: Provider,
     /// The short name the app gave the project: r2
     pub alias: &'a str,
     /// The provider's id of the project. It never gets into an item.
@@ -54,10 +57,13 @@ pub struct Found {
     pub items: Vec<IngestItem>,
     /// To be remembered until the next time
     pub memory: Value,
-    /// The ids of the Edge Functions a list named. They are ids of the provider, so they are never stored.
-    pub functions: Vec<String>,
+    /// What another collector needs for its path: the Edge Functions of a list, or the deployment that is live. These are ids
+    /// of the provider, so they are never stored.
+    pub ids: Vec<String>,
     /// There is nothing to watch here, and why.
     pub absent: Option<StatusReason>,
+    /// Something that was there is missing, and only a second look can tell whether it is gone.
+    pub is_doubtful: bool,
 }
 
 impl Found {
@@ -98,6 +104,10 @@ pub fn read(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         "logs_auth" => logs::sign_ins(asked, &answer::json(body)?),
         "logs_repeats" => logs::repeats(asked, &answer::json(body)?),
         "logs_functions" => logs::boot_errors(asked, &answer::json(body)?),
+        "vercel_project" => vercel::project(asked, &answer::json(body)?),
+        "vercel_domains" => vercel::domains(asked, &answer::json(body)?),
+        "vercel_deployments" => vercel::deployments(asked, &answer::json(body)?),
+        "vercel_deployment_detail" => vercel::functions(asked, &answer::json(body)?),
         "statuspage_incidents" => status::incidents(asked, &answer::json(body)?),
         "statuspage_components" => status::components(asked, &answer::json(body)?),
         _ => Err(Unread::Shape("parser")),

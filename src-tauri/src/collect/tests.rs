@@ -58,6 +58,13 @@ fn usual(id: &str) -> Value {
         "supabase.advisors" => json!({"lints": []}),
         "status.supabase" => json!({"incidents": []}),
         "status.supabase_components" => json!({"components": [{"name": "eu-west-1", "status": "operational"}]}),
+        "vercel.project" => {
+            json!({"id": "prj_made_up", "name": "Shop", "targets": {"production": {"id": "dpl_1", "aliasAssigned": START - HOUR_MS, "plan": "hobby"}}})
+        }
+        "vercel.deployments" => json!({"deployments": []}),
+        "vercel.deployment_detail" => json!({"lambdas": [{"id": "l", "output": []}]}),
+        "vercel.domains" => json!({"domains": [{"name": "shop.example", "verified": true}]}),
+        "status.vercel" => json!({"incidents": []}),
         "supabase.functions" => json!([]),
         "supabase.backups" => json!({"pitr_enabled": false, "backups": []}),
         _ => json!({"result": []}),
@@ -74,14 +81,18 @@ fn miss(reason: StatusReason, status: Option<u16>) -> Option<Said> {
 
 impl World {
     fn new(answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
+        Self::of(Provider::Supabase, answers)
+    }
+
+    fn of(provider: Provider, answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
         let dir = TempDir::new();
         let store = Arc::new(Store::open(&dir.path().join("a.db")).unwrap());
-        store.add_connection(&connection("key", "secret-1"), &[]).unwrap();
+        store.add_connection(&StoredConnection { provider, ..connection("key", "secret-1") }, &[]).unwrap();
         let project = NewProject {
             id: "project".to_owned(),
             connection_id: "key".to_owned(),
-            provider: Provider::Supabase,
-            provider_id: "madeupref".to_owned(),
+            provider,
+            provider_id: if provider == Provider::Vercel { "prj_made_up" } else { "madeupref" }.to_owned(),
             name: "Shop".to_owned(),
             region: None,
             organization: Some("my-org".to_owned()),
@@ -450,4 +461,47 @@ fn a_part_of_so_many_functions_is_not_shown_as_all_of_them() {
     let mut world = world;
     world.runs(5 * MINUTE_MS);
     assert_eq!((world.count("supabase.function_stats"), world.state(ItemId::Sb6)), (0, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
+}
+
+#[test]
+fn a_site_without_functions_is_read_and_looks_healthy() {
+    let mut world = World::of(Provider::Vercel, |_, _| None);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Op1), READ);
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::NotApplicable, Some(StatusReason::NoFunctions)));
+    let all = world.store.read(|view| view.coverage(SERVICE, world.now.wall_ms)).unwrap();
+    assert!(!all.iter().any(|one| one.item_id == ItemId::In1), "nobody has opened the site yet");
+    assert_eq!((world.count("vercel.deployment_detail"), world.count("vercel.runtime_logs"), world.count("vercel.projects")), (1, 0, 0));
+    assert!(!world.asked.iter().any(|(id, _, _)| id.contains("supabase")));
+}
+
+#[test]
+fn a_new_deployment_is_looked_at_and_its_functions_are_not_called_well() {
+    let world = World::of(Provider::Vercel, |order, now| {
+        let is_new = now >= START + 10 * MINUTE_MS;
+        let live =
+            json!({"id": "prj_made_up", "name": "Shop", "targets": {"production": {"id": "dpl_2", "aliasAssigned": START + 9 * MINUTE_MS, "plan": "hobby"}}});
+        let detail = json!({"lambdas": [{"id": "l", "output": [{"path": "api"}]}]});
+        match order.question.collector.id.as_str() {
+            "vercel.project" if is_new => say(&live),
+            "vercel.deployment_detail" if is_new => {
+                assert_eq!(order.question.each[0]["deploymentId"], "dpl_2");
+                say(&detail)
+            }
+            _ => None,
+        }
+    });
+    let mut world = world;
+    world.runs(12 * MINUTE_MS);
+    assert_eq!(world.count("vercel.deployment_detail"), 2);
+    let functions = world.coverage(ItemId::Ap4);
+    assert_eq!((functions.capability, functions.reading, functions.reason), (Capability::On, Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)));
+}
+
+#[test]
+fn a_refused_vercel_key_is_said_everywhere_and_not_used_again() {
+    let mut world = World::of(Provider::Vercel, |_, now| if now >= START + 5 * MINUTE_MS { miss(StatusReason::TokenInvalid, Some(403)) } else { None });
+    world.runs(10 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Op1).1, Some(StatusReason::TokenInvalid));
+    assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
 }
