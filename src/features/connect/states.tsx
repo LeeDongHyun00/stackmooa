@@ -35,7 +35,7 @@ const start = (connections: Connection[]) => (rest: Tools) => <StartPage connect
 const make = (provider: Provider) => (rest: Tools) => <MakePage provider={provider} onDone={nothing} onBack={nothing} onSkip={nothing} {...rest} />;
 const paste = (change: Partial<Parameters<typeof PastePage>[0]> = {}) => (rest: Tools) => <PastePage provider="supabase" refused={null} error={null} isBusy={false} onCheck={nothing} onBack={nothing} {...change} {...rest} />;
 const answer = (change: Partial<ConnectionCheck> = {}, error: AppError | null = null) => (rest: Tools) => <AnswerPage check={{ ...CHECK, ...change }} error={error} isBusy={false} onSave={nothing} onAgain={nothing} {...rest} />;
-const pick = (candidates: ServiceCandidates) => (rest: Tools) => <PickPage candidates={candidates} error={null} isBusy={false} renew={nothingToRenew} onPick={nothing} onAgain={nothing} onBack={nothing} {...rest} />;
+const pick = (candidates: ServiceCandidates) => (rest: Tools) => <PickPage candidates={candidates} connected={["vercel", "supabase"]} error={null} isBusy={false} renew={nothingToRenew} onPick={nothing} onAgain={nothing} onBack={nothing} {...rest} />;
 
 export const STATES: Record<string, (rest: Tools) => ReactNode> = {
   "start": start([]),

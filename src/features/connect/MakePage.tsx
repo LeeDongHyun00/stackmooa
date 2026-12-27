@@ -46,11 +46,11 @@ export function MakePage({ provider, tools, onDone, onBack, onSkip }: MakePagePr
       headline={t("connect.make.title", named(provider))} detail={t("connect.make.order")} aside={<TokenPage provider={provider} />} tools={tools}
       actions={<>{opening}{done}{onSkip && <Button onPress={onSkip}>{t("connect.make.skip", named(provider))}</Button>}<Button onPress={onBack}>{t("action.back")}</Button></>}
     >
-      <ol className="connect-steps">{STEPS[provider].map((step) => <li key={step}>{t(step)}</li>)}</ol>
-      <Notice tone="warning" title={t(WARNINGS[provider].title)}><p>{t(WARNINGS[provider].body)}</p></Notice>
       <div aria-live="polite">
         {error && <Notice tone="unknown" title={t("connect.make.unopened")}><p className="connect-url">{t("connect.make.unopened_body", { url: { type: "text", value: url } })}</p></Notice>}
       </div>
+      <ol className="connect-steps">{STEPS[provider].map((step) => <li key={step}>{t(step)}</li>)}</ol>
+      <Notice tone="warning" title={t(WARNINGS[provider].title)}><p>{t(WARNINGS[provider].body)}</p></Notice>
     </Page>
   );
 }

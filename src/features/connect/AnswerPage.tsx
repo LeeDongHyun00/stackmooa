@@ -15,7 +15,8 @@ function Gaps({ names }: { names: readonly string[] }) {
 }
 
 function projectsIn({ projects, allProjects }: ConnectionCheck, { t }: Speech): string {
-  const seen = projects.length ? t("connect.answer.projects", { n: { type: "count", value: projects.length } }) : t("connect.answer.no_projects");
+  if (!projects.length) return t(allProjects ? "connect.answer.no_projects" : "connect.answer.projects_unread");
+  const seen = t("connect.answer.projects", { n: { type: "count", value: projects.length } });
   return allProjects ? seen : `${seen} ${t("connect.answer.more_projects")}`;
 }
 

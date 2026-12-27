@@ -47,6 +47,8 @@ function Projects({ provider, projects, chosen, onChoose }: { provider: Provider
 
 interface PickPageProps {
   candidates: ServiceCandidates;
+  /** The providers with a token */
+  connected: readonly Provider[];
   error: AppError | null;
   isBusy: boolean;
   tools: ReactNode;
@@ -57,7 +59,7 @@ interface PickPageProps {
   onBack: () => void;
 }
 
-export function PickPage({ candidates, error, isBusy, tools, renew, onPick, onAgain, onBack }: PickPageProps) {
+export function PickPage({ candidates, connected, error, isBusy, tools, renew, onPick, onAgain, onBack }: PickPageProps) {
   const { t, say } = useSpeech();
   // What is said about the choice stays as it was when the page opened, whatever is chosen later.
   const [offer] = useState(() => firstChoice(candidates));
@@ -73,6 +75,9 @@ export function PickPage({ candidates, error, isBusy, tools, renew, onPick, onAg
     const isKnown = halves.length === 0;
     return <Page headline={t(isKnown ? "connect.pick.none" : "connect.pick.unread")} detail={t(isKnown ? "connect.pick.none_body" : "connect.home.failed_body")} tools={tools} actions={<>{again}{others}{back}</>}>{halves}</Page>;
   }
+  const unwatched = connected.filter((provider) => !candidates[provider].length).map((provider) => (
+    <p key={provider}>{!candidates.incomplete.includes(provider) && `${t("connect.pick.empty", named(provider))} `}{t("connect.pick.unwatched", named(provider))}</p>
+  ));
   const isReady = offered.every((provider) => offer[provider] !== null);
   const pick = (): void => {
     const without = offered.find((provider) => chosen[provider] === null) ?? null;
@@ -90,6 +95,7 @@ export function PickPage({ candidates, error, isBusy, tools, renew, onPick, onAg
     >
       {offered.length > 1 && <p>{t("connect.pick.pair")}</p>}
       {halves}
+      {unwatched}
       <div aria-live="polite">
         {missing && <p className="connect-missing">{t("connect.pick.missing", named(missing))}</p>}
         {error && <Notice tone="warning" title={say(error.message)} />}

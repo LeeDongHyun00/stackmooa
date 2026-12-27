@@ -143,3 +143,52 @@ describe("오다가 사라진 화면", () => {
     expect(result.current.update?.snapshot).toEqual(second);
   });
 });
+
+describe("the own service, where nobody says which picture is due", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  const watch = async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const feed = homeFeed();
+    const asked = answer(feed.answers);
+    const hook = renderHook(() => useHome("own"));
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await wait(0);
+    return { ...hook, feed, wait, times: () => asked.filter((one) => one.name === "home_subscribe").length };
+  };
+
+  test("a picture that got lost comes with the next question, and meanwhile the old one may not count as new", async () => {
+    const { feed, result, wait, times } = await watch();
+    await feed.send("own", first);
+    await wait(2600);
+    await feed.send("own", first, 1);
+    const before = times();
+    // The second picture is lost, and the channel holds back everything after it.
+    await wait(15_100);
+    expect([times(), result.current.isLate]).toEqual([before + 1, false]);
+    await wait(15_100);
+    expect(result.current).toMatchObject({ update: { picture: 1 }, isLate: true, error: null });
+    await feed.send("own", second, 4);
+    expect(result.current).toMatchObject({ update: { picture: 4, snapshot: second }, isLate: false });
+  });
+
+  test("why Rust says no stays the same while it is asked again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const error = refusal("error.not_found", { code: "not_found" });
+    answer({ home_subscribe: () => { throw error; } });
+    const codes = new Set<string | undefined>();
+    const { result } = renderHook(() => { const state = useHome("own"); codes.add(state.error?.code); return state; });
+    for (let turn = 0; turn < 8; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+    expect(result.current.error).toEqual(error);
+    expect([...codes]).toEqual([undefined, "not_found"]);
+  });
+
+  test("the first picture may take as long as it wants", async () => {
+    const { feed, result, wait } = await watch();
+    for (let turn = 0; turn < 4; turn += 1) await wait(2600);
+    expect(result.current).toMatchObject({ update: null, error: { code: "internal" } });
+    await wait(60_000);
+    await feed.send("own", first);
+    expect(result.current).toMatchObject({ update: { snapshot: first }, error: null });
+  });
+});

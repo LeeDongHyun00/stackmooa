@@ -85,6 +85,18 @@ test("missing and could not be checked are two things, each with what it means",
   ]);
 });
 
+test("a list that was not read to its end is not an empty one", () => {
+  const page = (allProjects: boolean): string => {
+    const { container, unmount } = render(<SpeechContext value={speechFor("ko")}><AnswerPage check={{ ...CHECK, projects: [], allProjects }} error={null} isBusy={false} tools={null} onSave={nothing} onAgain={nothing} /></SpeechContext>);
+    const text = container.textContent!;
+    unmount();
+    return text;
+  };
+  expect(page(true)).toContain("볼 수 있는 프로젝트가 없어요");
+  expect(page(false)).toMatch(/끝까지 읽지 못했어요.*아직 몰라요/);
+  expect(page(false)).not.toContain("볼 수 있는 프로젝트가 없어요");
+});
+
 describe("the day a token runs out", () => {
   const now = new Date("2026-12-27T10:00:00").getTime();
 
@@ -117,7 +129,7 @@ describe("the day a token runs out", () => {
 describe("choosing the project", () => {
   test("what fits is chosen already, but somebody says yes", async () => {
     const onPick = vi.fn<(picked: unknown) => void>();
-    render(<PickPage candidates={PAIR} error={null} isBusy={false} tools={null} renew={() => null} onPick={onPick} onAgain={nothing} onBack={nothing} />);
+    render(<PickPage candidates={PAIR} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={onPick} onAgain={nothing} onBack={nothing} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("이 프로젝트를 지켜볼까요?");
     expect(onPick).not.toHaveBeenCalled();
     await userEvent.setup().click(screen.getByRole("button", { name: "네, 지켜봐 주세요" }));
@@ -136,8 +148,20 @@ describe("choosing the project", () => {
   test("an empty list and an unread one are not the same", () => {
     expect(show("pick-none")).toContain("볼 수 있는 프로젝트가 없어요");
     document.body.innerHTML = "";
-    render(<PickPage candidates={{ vercel: [], supabase: [], incomplete: ["vercel"], suggestion: null }} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+    render(<PickPage candidates={{ vercel: [], supabase: [], incomplete: ["vercel"], suggestion: null }} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
     expect(document.body.textContent).not.toContain("볼 수 있는 프로젝트가 없어요");
     expect(document.body.textContent).toContain("Vercel 목록을 끝까지 읽지 못했어요");
+  });
+
+  test("a provider whose token sees no project is not left out in silence", () => {
+    const page = (incomplete: ("vercel" | "supabase")[]): string => {
+      const { container, unmount } = render(<PickPage candidates={{ ...PAIR, supabase: [], incomplete, suggestion: null }} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+      const text = container.textContent!;
+      unmount();
+      return text;
+    };
+    expect(page([])).toMatch(/Supabase 토큰으로 볼 수 있는 프로젝트가 없어요. 이대로 시작하면 Supabase 쪽은 지켜보지 않아요/);
+    expect(page(["supabase"])).toMatch(/Supabase 목록을 끝까지 읽지 못했어요.*Supabase 쪽은 지켜보지 않아요/);
+    expect(page(["supabase"])).not.toContain("볼 수 있는 프로젝트가 없어요");
   });
 });
