@@ -28,7 +28,7 @@ const SET_UP: &str = "
 /// The rest of the tables of 12-25.
 const RECORDED: &str = "
     INSERT INTO node VALUES ('s', 'site@r1', 'site', NULL, '{}', 'present', 1, 2, 3, 4, 5);
-    INSERT INTO edge VALUES ('s', 'client>site@r1', 'client', 'site@r1', 'observed', 0, 1, 2, 3);
+    INSERT INTO edge VALUES ('s', 'client>site@r1', 'client', 'site@r1', 'observed', 1, 1, 2, 3);
     INSERT INTO topology_seen VALUES ('s', 'vercel@r1', 'site', '', 1, 2);
     INSERT INTO topology_read VALUES ('s', 'vercel@r1', 'vercel.project', 1, NULL);
     INSERT INTO metric_series VALUES (1, 's', 'requests.count', 'site@r1', '{}', 'measured');
@@ -95,8 +95,12 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     drop(Store::open(&path).unwrap());
 
     let after = contents(&path);
-    let lost: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
+    // Of the map only what the user set stays. The rest is made anew from what was read.
+    let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
+    let lost: Vec<_> = before.iter().filter(|row| !is_map(row) && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");
+    let map: Vec<_> = after.iter().filter(is_map).collect();
+    assert_eq!(map, [r#"edge: [Text("s"), Text("client>site@r1"), Integer(1)]"#, r#"node: [Text("s"), Text("site@r1"), Real(1.0), Real(2.0)]"#]);
     assert!(aside(&path).is_empty());
 }
 
@@ -115,7 +119,7 @@ fn a_file_with_the_tables_of_an_earlier_build_goes_aside_and_what_the_user_set_u
         assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-1".into(), "secret-2".into()]), "{name}");
         let report = store.started_over().unwrap().unwrap();
         assert!(report.tables.iter().all(|table| table.is_complete), "{name}: {report:?}");
-        store.with(|connection| Ok(connection.execute_batch(RECORDED)?)).unwrap();
+        store.with(|connection| Ok(connection.execute("INSERT INTO fact VALUES ('s', 'supabase.plan', 'supabase@r2', '', '1', 0, 0)", [])?)).unwrap();
         drop(store);
 
         let old = aside(&path);
@@ -146,13 +150,13 @@ fn what_an_earlier_build_wrote_last_is_carried_over_too() {
 #[test]
 fn a_file_whose_version_is_lower_than_its_tables_goes_aside() {
     for added in ["CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;", "ALTER TABLE event ADD COLUMN added TEXT;", "CREATE INDEX added ON event (kind);"] {
-        let next = Migrations::new(vec![step(NOW), step(added)]);
+        let next = Migrations::new(vec![step(NOW), step(include_str!("../../migrations/0003_map.sql")), step(added)]);
         let dir = TempDir::new();
         let path = dir.path().join("stackmooa.db");
         Store::open_with(&path, &next).unwrap().save_setting("locale", &"en").unwrap();
         drop(Store::open_with(&path, &next).unwrap());
         assert!(aside(&path).is_empty(), "{added}: with the right number it stays");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 1).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 2).unwrap();
 
         let store = Store::open_with(&path, &next).unwrap();
 
@@ -208,5 +212,6 @@ fn an_earlier_file_that_is_in_use_stays_until_the_next_start() {
 fn a_new_file_has_the_tables_of_its_version() {
     let mut connection = Connection::open_in_memory().unwrap();
     migrations().to_latest(&mut connection).unwrap();
-    assert!(super::shape::is_of_version(&connection, 1, &migrations()).unwrap());
+    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+    assert!(super::shape::is_of_version(&connection, version, &migrations()).unwrap());
 }
