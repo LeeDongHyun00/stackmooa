@@ -9,8 +9,19 @@ use serde_json::{Map, json};
 use super::*;
 
 /// What a text is where a parser looks at its content. Any other text is `madeupref`, the id of the project in these tests.
-const TEXTS: [(&str, &str); 6] =
-    [("minute", "2026-12-01T00:00:00"), ("service", "auth"), ("caller", "browser"), ("status", "ACTIVE_HEALTHY"), ("region", "eu-west-1"), ("plan", "free")];
+const TEXTS: [(&str, &str); 9] = [
+    ("minute", "2026-12-01T00:00:00"),
+    ("service", "auth"),
+    ("caller", "browser"),
+    ("status", "ACTIVE_HEALTHY"),
+    ("region", "eu-west-1"),
+    ("plan", "free"),
+    ("readyState", "READY"),
+    ("readySubstate", "STAGED"),
+    ("target", "production"),
+];
+/// Numbers that are times
+const TIMES: [&str; 2] = ["createdAt", "aliasAssigned"];
 
 fn folder() -> Option<PathBuf> {
     std::env::var_os("STACKMOOA_SAMPLES").map(PathBuf::from)
@@ -26,6 +37,7 @@ fn built(name: &str, shape: &Value) -> Value {
     if let Some(types) = shape.as_str() {
         return match types.split('|').find(|one| *one != "null").unwrap_or("null") {
             "string" => json!(TEXTS.iter().find(|(known, _)| *known == name).map_or("madeupref", |(_, text)| *text)),
+            "number" if TIMES.contains(&name) => json!(T),
             "number" => json!(1),
             "boolean" => json!(true),
             "null" => Value::Null,
@@ -85,4 +97,17 @@ fn a_failure_or_a_cut_answer_with_status_200_is_no_empty_answer() {
     for file in ["rows-3000", "rows-3000-nolimit"] {
         assert_eq!(question.read(&answer(&folder, file)), Err(Unread::Cut), "{file}");
     }
+}
+
+#[test]
+fn what_vercel_sends_about_a_site_without_functions_looks_healthy() {
+    let Some(folder) = folder().map(|folder| folder.join("vercel")) else { return };
+    let read = |id, file| Try::of(id).read(&answer(&folder, file)).unwrap_or_else(|wrong| panic!("{file}: {wrong:?}"));
+    let project = read("vercel.project", "project-noteam");
+    assert_eq!((project.ids.len(), events(&project)[0].kind), (1, EventKind::DeploymentLive), "the project itself says which one is live");
+    let waiting = read("vercel.deployments", "deployments-noteam");
+    assert_eq!(events(&waiting).iter().map(|one| one.kind).collect::<Vec<_>>(), [EventKind::DeploymentPending], "20 that wait are one message");
+    let detail = read("vercel.deployment_detail", "detail-noteam");
+    assert_eq!(detail.absent, Some(crate::contracts::common::StatusReason::NoFunctions));
+    assert_eq!(read("vercel.domains", "domains-noteam").memory["isWhole"], json!(true));
 }
