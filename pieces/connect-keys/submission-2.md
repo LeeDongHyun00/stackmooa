@@ -1,9 +1,9 @@
 # connect-keys: submission 2
 
 - **Piece:** `connect-keys`. Builder: connect. Risk: high. It repairs the five points of verdict 1; the rest is as in submission 1.
-- **Branch:** `feat/connect-keys`, **commit** `08c74a4dc1716b4c83e248637c73cfd35c4e7f7e`
+- **Branch:** `feat/connect-keys`, **commit** `9c55e4649d561129dd17425f9862f360cf2b3099`
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/23
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52116349278
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52119209120 (the run before `main` was taken in, 52116349278 at `08c74a4`, is green)
 
 ## What is different
 
@@ -22,6 +22,8 @@ From "can wait", point 1: the ten minutes of a check now begin with its answer.
 **Promise 2 is worded anew:** a password of exactly 24 letters and digits in the field of Vercel can't be told from an older Vercel token and is sent to Vercel.
 
 **Correction of submission 1:** if the data file vanishes, the keys stay in the vault.
+
+**`main` with `old-data-file` was taken in** (the only thing after `08c74a4`). An older file doesn't say in `resource` whose a project is. When it is carried over, the provider is read from its connection (`store/copy.rs`). A project whose connection was lost is not guessed: it is left out, and the report says that something is missing. Tests in `store/builds_tests.rs`: `a_file_of_the_build_of_12_25_is_opened_with_everything_in_it`, `a_file_with_the_tables_of_an_earlier_build_goes_aside_and_what_the_user_set_up_is_carried_over`, `a_project_whose_connection_was_lost_is_reported`. Three tests of judge in that file name the second migration now.
 
 ## Not checked
 
