@@ -323,4 +323,4 @@ CREATE TABLE setting (
   value_json    TEXT NOT NULL CHECK (json_valid(value_json))
 ) STRICT;
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
