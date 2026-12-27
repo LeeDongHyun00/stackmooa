@@ -13,6 +13,7 @@ use crate::contracts::ipc::{AppError, ErrorCode};
 use crate::errors;
 use crate::net::{Answer, Call, Caller, Failed, Failure, Net, Online, Refusal, Token, Values};
 
+const OUTSIDE: &str = include_str!("../../../docs/stage1/collectors/external.json");
 const FILES: [&str; 3] = [
     include_str!("../../../docs/stage1/collectors/supabase.json"),
     include_str!("../../../docs/stage1/collectors/supabase-logs.json"),
@@ -30,14 +31,22 @@ pub struct Key {
 /// All that ask a provider with a key. A file this app was built with can always be read: a test looks.
 pub fn collectors() -> &'static [Collector] {
     static ALL: OnceLock<Vec<Collector>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let read = |text: &&str| serde_json::from_str::<CollectorFile>(text).map(|file| file.collectors);
-        FILES.iter().filter_map(|text| read(text).map_err(|error| log::error!("a collector file can't be read: {error}")).ok()).flatten().collect()
-    })
+    ALL.get_or_init(|| FILES.into_iter().flat_map(read_file).collect())
+}
+
+/// The public pages on which Supabase tells about its own troubles. They are asked without a key.
+pub fn status_pages() -> &'static [Collector] {
+    static ALL: OnceLock<Vec<Collector>> = OnceLock::new();
+    ALL.get_or_init(|| read_file(OUTSIDE).into_iter().filter(|one| one.id.starts_with("status.supabase")).collect())
+}
+
+fn read_file(text: &str) -> Vec<Collector> {
+    let read = serde_json::from_str::<CollectorFile>(text).map(|file| file.collectors);
+    read.map_err(|error| log::error!("a collector file can't be read: {error}")).unwrap_or_default()
 }
 
 pub fn collector(id: &str) -> Result<&'static Collector, AppError> {
-    collectors().iter().find(|one| one.id == id).ok_or_else(|| {
+    collectors().iter().chain(status_pages()).find(|one| one.id == id).ok_or_else(|| {
         log::error!("there is no collector {id}");
         errors::internal()
     })

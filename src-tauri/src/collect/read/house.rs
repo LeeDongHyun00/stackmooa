@@ -45,7 +45,7 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let words = items::message("event.project.status_changed", BTreeMap::from([("status".to_owned(), MessageParam::Term(status.clone()))]));
         found.push(items::event(EventKind::ProjectStatusChanged, source, group, asked.as_of_ms, words)?);
     }
-    Ok(Found { items: found, memory: json!({ "status": status }), absent: None })
+    Ok(Found { items: found, memory: json!({ "status": status, "region": field(asked, answer, "region") }), absent: None })
 }
 
 fn status(asked: &Asked<'_>, value: &Value) -> Result<String, Unread> {

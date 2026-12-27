@@ -30,7 +30,7 @@ use crate::store::{Store, Stored};
 
 #[cfg(test)]
 pub use calls::collector;
-pub use calls::collectors;
+pub use calls::{collectors, status_pages};
 pub use coverage::{blind_spots, place_of, rows as coverage_rows};
 pub use house::keep_house;
 pub use keys::list as connections;

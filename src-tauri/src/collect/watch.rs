@@ -11,9 +11,9 @@ use super::read::{self, Asked, Cells, CheckAnswer, Found, OwnChecks, Unread};
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
-use crate::connect::{Missed, Question, collectors};
+use crate::connect::{Missed, Question, collectors, status_pages};
 use crate::contracts::SchemaVersion;
-use crate::contracts::collectors::{Collector, CollectorRequest};
+use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest};
 use crate::contracts::common::{ItemId, StatusReason};
 use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
 use crate::contracts::ipc::ConnectionStatus;
@@ -31,6 +31,7 @@ const FUNCTIONS: &str = "supabase.functions";
 const FUNCTION_STATS: &str = "supabase.function_stats";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
 const ORGANIZATION: &str = "supabase.organization";
+const PROJECT: &str = "supabase.project";
 const ADVISORS: &str = "supabase.advisors";
 /// The newest cells of a count still grow. So much of the end is not taken for final.
 const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
@@ -198,7 +199,7 @@ impl Job {
 impl Book {
     fn open(store: &Store, service_id: &str, project: StoredProject, connection: StoredConnection, now: Moment) -> Result<Self, StoreError> {
         let target = format!("supabase@{}", project.alias);
-        let all = collectors().iter().filter(|one| one.id.starts_with("supabase."));
+        let all = collectors().iter().filter(|one| one.id.starts_with("supabase.")).chain(status_pages());
         let jobs = all.map(|one| Ok((one.id.as_str(), Job::open(store, service_id, one, &target, now)?))).collect::<Result<_, StoreError>>()?;
         Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, is_refused: false })
     }
@@ -216,6 +217,7 @@ impl Book {
     fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_log_read = self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.looks.reason.is_none() && job.kept.looks.success_ms.is_some());
         let functions = read::function_ids(self.memory(FUNCTIONS)).unwrap_or_default();
+        let has_region = region_of(self.memory(PROJECT)).is_some();
         let mut orders = Vec::new();
         let (project, connection) = (&self.project, &self.connection);
         for (id, job) in &mut self.jobs {
@@ -223,6 +225,8 @@ impl Book {
                 // The log knows more, so the plain counts only stand in for it.
                 RECENT_COUNTS if is_log_read => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
+                // Without the region nobody can tell whom an incident is about.
+                _ if job.collector.auth == CollectorAuth::None && !has_region => continue,
                 FUNCTION_STATS if functions.is_empty() => continue,
                 FUNCTION_STATS => functions.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
                 _ => vec![Values::new()],
@@ -266,6 +270,7 @@ impl Book {
             collector,
             alias: &self.project.alias,
             provider_id: &self.project.provider_id,
+            region: region_of(self.memory(PROJECT)),
             as_of_ms: now_ms,
             cells: cells.or_else(|| counted_cells(&collector.id, now_ms)),
             is_whole: cells.is_none() || kept.is_some_and(|kept| kept.reach.is_whole()),
@@ -424,6 +429,10 @@ impl Book {
     fn days_left(&self, now_ms: i64) -> Option<IngestItem> {
         read::days_left(&self.project.alias, self.connection.expires_ms?, now_ms).ok().flatten()
     }
+}
+
+fn region_of(memory: &Value) -> Option<&str> {
+    memory.get("region")?.as_str()
 }
 
 fn share_of(id: &str) -> Share {

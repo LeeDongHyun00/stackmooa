@@ -12,6 +12,7 @@ mod logs;
 mod metrics;
 mod own;
 mod stats;
+mod status;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -34,6 +35,8 @@ pub struct Asked<'a> {
     pub alias: &'a str,
     /// The provider's id of the project. It never gets into an item.
     pub provider_id: &'a str,
+    /// The region the project runs in, once it is known
+    pub region: Option<&'a str>,
     /// When the answer came, on the clock of this PC
     pub as_of_ms: i64,
     /// The cells a question about a stretch of time was about
@@ -93,6 +96,8 @@ pub fn read(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         "logs_auth" => logs::sign_ins(asked, &answer::json(body)?),
         "logs_repeats" => logs::repeats(asked, &answer::json(body)?),
         "logs_functions" => logs::boot_errors(asked, &answer::json(body)?),
+        "statuspage_incidents" => status::incidents(asked, &answer::json(body)?),
+        "statuspage_components" => status::components(asked, &answer::json(body)?),
         _ => Err(Unread::Shape("parser")),
     }
 }

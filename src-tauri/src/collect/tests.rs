@@ -54,6 +54,8 @@ fn usual(id: &str) -> Value {
         "supabase.disk" => json!({"timestamp": START, "metrics": {"fs_size_bytes": 8000, "fs_used_bytes": 2000}}),
         "supabase.readonly" => json!({"enabled": false}),
         "supabase.advisors" => json!({"lints": []}),
+        "status.supabase" => json!({"incidents": []}),
+        "status.supabase_components" => json!({"components": [{"name": "eu-west-1", "status": "operational"}]}),
         "supabase.functions" => json!([]),
         "supabase.backups" => json!({"pitr_enabled": false, "backups": []}),
         _ => json!({"result": []}),
@@ -164,7 +166,7 @@ const READ: (Option<Reading>, Option<StatusReason>) = (Some(Reading::Ok), None);
 fn everything_is_read_within_a_minute_and_says_so() {
     let mut world = World::new(|_, _| None);
     world.runs(MINUTE_MS);
-    for item in [ItemId::Db5, ItemId::Db6, ItemId::Db7, ItemId::Sb1, ItemId::Sb2, ItemId::Sb3, ItemId::Sb4, ItemId::Sb5] {
+    for item in [ItemId::Db5, ItemId::Db6, ItemId::Db7, ItemId::Sb1, ItemId::Sb2, ItemId::Sb3, ItemId::Sb4, ItemId::Sb5, ItemId::Sb7] {
         assert_eq!(world.state(item), READ, "{item:?}");
     }
     assert_eq!((world.coverage(ItemId::Sb6).capability, world.state(ItemId::Sb6).1), (Capability::NotApplicable, Some(StatusReason::NoEdgeFunctions)));

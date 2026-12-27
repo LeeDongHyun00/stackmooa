@@ -6,10 +6,10 @@ use super::Connections;
 use super::calls::send;
 use super::check::values_of;
 use crate::budget::Share;
-use crate::contracts::collectors::Collector;
+use crate::contracts::collectors::{Collector, CollectorAuth};
 use crate::contracts::common::StatusReason;
 use crate::contracts::ipc::AppError;
-use crate::net::{Call, Failure, Online, Span, Values};
+use crate::net::{Call, Failure, Net, Online, Span, Values};
 use crate::store::{Store, StoredConnection, StoredProject};
 
 /// One look of a collector. With more than one of `each` the same is asked for all of them, and only all answers are an answer.
@@ -44,6 +44,9 @@ impl Connections {
     /// Waits for the limits as long as it takes.
     pub async fn read(&self, store: &Arc<Store>, question: &Question) -> Result<Vec<Vec<u8>>, Missed> {
         let way = self.way_out(store).map_err(|_| Missed::NOT_ASKED)?;
+        if question.collector.auth == CollectorAuth::None {
+            return from_status_page(&way.net, question).await;
+        }
         let now_ms = way.gate.clock().now().wall_ms;
         let key = self.key_of(store, &question.connection, now_ms).await.map_err(|error| no_key(&error))?;
         let mut answers = Vec::new();
@@ -56,6 +59,12 @@ impl Connections {
         }
         Ok(answers)
     }
+}
+
+/// Everybody may read these pages, so no key is taken from the vault.
+async fn from_status_page(net: &Net, question: &Question) -> Result<Vec<Vec<u8>>, Missed> {
+    let call = Call { collector: question.collector, values: &Values::new(), share: question.share, span: None, next_run_ms: None };
+    net.status_pages.get(&call).await.map(|answer| vec![answer.body]).map_err(|failure| missed(&failure))
 }
 
 /// A key that is gone from the vault is as good as a refused one. A vault that doesn't open says nothing about the key.
