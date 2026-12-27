@@ -28,11 +28,13 @@ CREATE TABLE connection (                   -- 공급자 토큰 하나. 값은 �
 CREATE TABLE resource (                     -- 공급자의 프로젝트. alias(r1, r2)만 화면과 알림에 나간다
   id            TEXT PRIMARY KEY,
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
-  connection_id TEXT NOT NULL REFERENCES connection (id) ON DELETE CASCADE,
+  connection_id TEXT REFERENCES connection (id) ON DELETE SET NULL,  -- 연결을 지우면 비운다. 다시 연결하면 같은 별명으로 이어진다
+  provider      TEXT NOT NULL CHECK (provider IN ('supabase', 'vercel')),
   alias         TEXT NOT NULL,
   provider_id   TEXT NOT NULL,
   name          TEXT NOT NULL,
   region        TEXT,
+  organization  TEXT,                       -- Supabase 조직의 slug. 플랜을 물을 때 쓴다. Vercel은 비운다
   UNIQUE (service_id, alias)
 ) STRICT;
 
@@ -325,4 +327,4 @@ CREATE TABLE setting (
   value_json    TEXT NOT NULL CHECK (json_valid(value_json))
 ) STRICT;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
