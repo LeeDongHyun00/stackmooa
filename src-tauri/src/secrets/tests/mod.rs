@@ -117,6 +117,12 @@ impl Shelf for FakeShelf {
     }
 }
 
+impl Slow {
+    pub fn vault(self) -> Vault {
+        Vault::with_shelf(APP, Box::new(self)).unwrap()
+    }
+}
+
 impl Shelf for Slow {
     fn write(&self, name: &Name, value: &str) -> Result<()> {
         (self.1)();

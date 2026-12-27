@@ -9,12 +9,12 @@ mod held;
 mod name;
 mod shelf;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod value;
 mod vault;
 
 pub use error::SecretError;
 pub use held::{Held, Taken};
-pub use name::SecretKind;
+pub use name::{SecretKind, random_id};
 pub use value::{MAX_UNITS, Refused, Secret};
 pub use vault::{Cleanup, Vault};

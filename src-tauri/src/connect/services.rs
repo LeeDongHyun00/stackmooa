@@ -1,0 +1,107 @@
+//! Tying the chosen projects together to one service
+
+use std::sync::Arc;
+
+use tokio::time::timeout;
+
+use super::calls::{self, Key};
+use super::projects::{self, List, NoList, Project};
+use super::{Connections, coverage, locked, new_id, pair};
+use crate::contracts::common::StatusReason;
+use crate::contracts::ingest::Provider;
+use crate::contracts::ipc::{AppError, ErrorCode, ProjectChoice, ServiceCandidates, ServiceSummary};
+use crate::errors;
+use crate::store::{NewProject, Store, StoredConnection};
+
+const LONGEST_NAME: usize = 80;
+
+impl Connections {
+    pub async fn candidates(&self, store: &Arc<Store>) -> Result<ServiceCandidates, AppError> {
+        let mut lists = Vec::new();
+        for connection in store.connections()? {
+            lists.push(self.list_of(store, &connection).await?);
+        }
+        let of = |provider: Provider| lists.iter().filter(|list| list.provider == provider).collect::<Vec<_>>();
+        let choices = |provider: Provider| -> Vec<ProjectChoice> { of(provider).iter().flat_map(|list| list.projects.iter().map(Project::choice)).collect() };
+        Ok(ServiceCandidates {
+            vercel: choices(Provider::Vercel),
+            supabase: choices(Provider::Supabase),
+            incomplete: lists.iter().filter(|list| !list.is_complete).map(|list| list.provider).collect(),
+            suggestion: pair::suggest(&of(Provider::Vercel), &of(Provider::Supabase)),
+        })
+    }
+
+    /// The list from the check, or a new one after a restart. An empty one is always asked for again: the person may have made a project meanwhile.
+    async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection) -> Result<List, AppError> {
+        let known = locked(&self.lists).get(&connection.id).filter(|list| !list.projects.is_empty()).cloned();
+        if let Some(list) = known {
+            return Ok(list);
+        }
+        let key = self.key_of(connection).await?;
+        let net = self.way_out(store)?.net;
+        let listed = timeout(self.times.list, projects::list(&net, &key)).await;
+        let list = match listed.unwrap_or_else(|_| Err(calls::no_answer(Some(StatusReason::Timeout)).into())) {
+            Ok(list) => list,
+            Err(NoList::Unheard(error)) => return Err(error),
+            Err(NoList::Refused { reason, .. }) => {
+                return Err(AppError { reason: Some(reason), ..errors::say(ErrorCode::ProviderRefused, "error.provider_refused", false) });
+            }
+        };
+        locked(&self.lists).insert(connection.id.clone(), list.clone());
+        Ok(list)
+    }
+
+    pub(super) async fn key_of(&self, connection: &StoredConnection) -> Result<Key, AppError> {
+        let secret = self.within_time(self.vault()?.read(&connection.secret_ref)).await?;
+        Ok(Key { provider: connection.provider, secret, connection_id: connection.id.clone() })
+    }
+
+    pub async fn create(&self, store: &Store, name: &str, vercel: Option<&str>, supabase: Option<&str>, now_ms: i64) -> Result<ServiceSummary, AppError> {
+        let _turn = self.changing.lock().await;
+        let name = name.trim();
+        let is_name = !name.is_empty() && name.chars().count() <= LONGEST_NAME && !name.chars().any(char::is_control);
+        if !is_name || vercel.is_none() && supabase.is_none() {
+            return Err(errors::invalid_input());
+        }
+        // Vercel first, so that it gets the smaller number as in the demo.
+        let chosen = [(Provider::Vercel, vercel), (Provider::Supabase, supabase)].into_iter().filter_map(|(provider, id)| Some((provider, id?)));
+        let projects = chosen.map(|(provider, id)| self.chosen(provider, id)).collect::<Result<Vec<_>, _>>()?;
+        let service = ServiceSummary { id: new_id()?, name: name.to_owned() };
+        if !store.create_service(&service, &projects, now_ms)? {
+            return Err(errors::say(ErrorCode::InvalidInput, "connect.one_service", false));
+        }
+        for project in &projects {
+            self.note_permissions(store, &project.connection_id, project.provider, now_ms);
+        }
+        Ok(service)
+    }
+
+    pub async fn add(&self, store: &Store, service_id: &str, choice_id: &str, now_ms: i64) -> Result<ServiceSummary, AppError> {
+        let _turn = self.changing.lock().await;
+        let service = store.service()?.filter(|service| service.id == service_id).ok_or_else(errors::not_found)?;
+        let project = self.chosen(Provider::Vercel, choice_id).or_else(|_| self.chosen(Provider::Supabase, choice_id))?;
+        if !store.add_project(service_id, &project)? {
+            return Err(errors::say(ErrorCode::InvalidInput, "connect.already_connected", false));
+        }
+        self.note_permissions(store, &project.connection_id, project.provider, now_ms);
+        Ok(service)
+    }
+
+    fn chosen(&self, provider: Provider, choice_id: &str) -> Result<NewProject, AppError> {
+        let (connection_id, project) = self.choice(provider, choice_id).ok_or_else(errors::not_found)?;
+        let Project { choice_id, provider_id, name, region, organization, .. } = project;
+        Ok(NewProject { id: choice_id, connection_id, provider, provider_id, name, region, organization })
+    }
+
+    /// What the check said about the permissions stands at the items of the service from then on. Whatever was to be saved is saved either way.
+    pub(super) fn note_permissions(&self, store: &Store, connection_id: &str, provider: Provider, now_ms: i64) {
+        let Some(list) = locked(&self.lists).get(connection_id).cloned() else { return };
+        let noted = store.service().map_err(AppError::from).and_then(|service| {
+            let Some(service) = service else { return Ok(()) };
+            coverage::note(store, &service.id, provider, &list.missing, &list.given, now_ms)
+        });
+        if let Err(error) = noted {
+            log::warn!("the permissions could not be noted: {}", error.message.key);
+        }
+    }
+}

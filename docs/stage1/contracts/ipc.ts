@@ -61,6 +61,13 @@ export interface ServiceSettings {
   mainDomain: string | null;
 }
 
+/** 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다. */
+export interface ServiceSettingsChange {
+  siteKeyword?: string | null;
+  healthPath?: string | null;
+  mainDomain?: string | null;
+}
+
 export type Platform = "windows" | "macos";
 
 /** welcome: 연결이 없음, home: 마지막 상태를 바로 보여 줌 */
@@ -85,15 +92,30 @@ export interface ProjectChoice {
 }
 
 export interface ConnectionCheck {
-  /** 저장할 때 토큰 대신 쓰는 이름. 토큰은 화면에서 Rust로 한 번만 건너간다. 10분 뒤 지워진다. */
-  checkId: string;
+  /**
+   * 저장할 때 토큰 대신 쓰는 이름. 토큰은 화면에서 Rust로 한 번만 건너간다. 10분 뒤 지워진다.
+   * ok가 거짓이면 null이다. 쓸 수 없는 토큰은 들고 있지 않는다.
+   */
+  checkId: string | null;
   provider: Provider;
+  /** 프로젝트 목록을 읽었다. 거짓이면 공급자가 토큰을 받지 않은 것이고 까닭은 reason에 있다. */
   ok: boolean;
   reason: StatusReason | null;
+  /**
+   * 없다고 공급자가 답한 권한. 토큰을 만드는 화면에 적힌 이름이다.
+   * 조회 하나에 권한이 둘 필요하고 어느 쪽이 없는지 듣지 못하면 둘 다 적는다(Organizations, Organization settings).
+   */
   missingPermissions: string[];
-  /** Vercel 토큰은 쓰기도 할 수 있다. 화면은 이 사실을 숨기지 않는다. */
+  /** 있는지 없는지 알아내지 못한 권한. 없다는 뜻도, 있다는 뜻도 아니다. */
+  uncheckedPermissions: string[];
+  /**
+   * 이 토큰으로 무언가를 바꿀 수도 있다. Vercel 토큰은 모두 그렇고, Supabase는 범위를 정하지 않은 옛 토큰이 그렇다.
+   * 거짓은 모른다는 뜻이다. 범위를 정한 Supabase 토큰이 읽기만 하는지는 앱이 알 수 없다. 화면은 참을 숨기지 않는다.
+   */
   canWrite: boolean;
   projects: ProjectChoice[];
+  /** 거짓이면 목록을 끝까지 읽지 못했다. 여기 없는 프로젝트가 더 있을 수 있다. */
+  allProjects: boolean;
   /** 토큰의 만료 시각. 공급자가 알려 주지 않으면 null이고, 화면이 사용자에게 고르게 한다. */
   expiresAt: IsoTime | null;
 }
@@ -107,6 +129,7 @@ export interface Connection {
   id: string;
   provider: Provider;
   status: ConnectionStatus;
+  /** 이 연결로 지금 보고 있는 프로젝트의 수 */
   projectCount: number;
   createdAt: IsoTime;
   expiresAt: IsoTime | null;
@@ -120,7 +143,9 @@ export type ServiceSuggestion = { vercel: string | null; supabase: string | null
 export interface ServiceCandidates {
   vercel: ProjectChoice[];
   supabase: ProjectChoice[];
-  /** 짝이 하나뿐이거나 이름이 비슷하면 미리 골라 둔다. 사용자가 바꿀 수 있다. */
+  /** 목록을 끝까지 읽지 못한 공급자. 고를 것이 더 있을 수 있다. */
+  incomplete: Provider[];
+  /** 맞는 짝이 꼭 하나일 때만 미리 골라 둔다. 맞는지는 사용자가 정한다. 앱은 짝이 맞는지 확인하지 못한다. */
   suggestion: ServiceSuggestion | null;
 }
 
@@ -270,9 +295,18 @@ export interface Commands {
    * 거절: 받아 둔 것이 없으면(거둬들여 버린 뒤에 눌렀을 때) not_found, 이미 설치하는 중이면 invalid_input.
    */
   update_install: Command<None, null>;
-  /** 비밀 값(token, webhookUrl, key)을 받는 명령은 실패해도 그 값을 AppError에 되돌려 담지 않는다. */
+  /**
+   * 비밀 값(token, webhookUrl, key)을 받는 명령은 실패해도 그 값을 AppError에 되돌려 담지 않는다.
+   * 공급자가 토큰을 받지 않은 것은 실패가 아니라 ok가 거짓인 답이다. 공급자의 답을 듣지 못했으면 실패다:
+   * 인터넷이 끊겼으면 network_down, 한도에 걸렸으면 rate_limited, 그 밖에는 read_failed.
+   * 보내기 전에 거절: service_role·secret 키와 키가 아닌 글자는 invalid_input, 다른 공급자의 토큰은 wrong_provider.
+   */
   connection_check: Command<{ provider: Provider; token: string }, ConnectionCheck>;
-  /** expiresAt은 공급자가 알려 주지 않을 때 사용자가 고른 만료일이다. */
+  /**
+   * expiresAt은 공급자가 알려 주지 않을 때 사용자가 고른 만료일이다. 공급자가 알려 준 것이 있으면 쓰지 않는다.
+   * 아무 프로젝트도 보지 않는 같은 공급자의 연결은 새것으로 바뀐다. 보고 있으면 invalid_input이다. connection_replace를 쓴다.
+   * 연결을 지운 서비스의 프로젝트가 새 목록에 있으면 앞의 기록에 이어진다.
+   */
   connection_save: Command<{ checkId: string; expiresAt: IsoTime | null }, Connection>;
   /**
    * 기록, 설정, "의도했어요" 답을 그대로 두고 토큰만 바꾼다(2-3). 새 토큰을 저장한 뒤 옛 토큰을 지운다.
@@ -281,12 +315,24 @@ export interface Commands {
    */
   connection_replace: Command<{ connectionId: string; checkId: string; expiresAt: IsoTime | null }, Connection>;
   connection_list: Command<None, Connection[]>;
+  /** 토큰을 보안 저장소에서 먼저 지우고 행을 지운다. 서비스와 기록은 남는다. */
   connection_remove: Command<{ connectionId: string }, null>;
+  /** 저장한 연결들의 프로젝트. 앱을 다시 켠 뒤에는 공급자에게 다시 묻는다. */
   service_candidates: Command<None, ServiceCandidates>;
+  /** vercel과 supabase는 choiceId다. 적어도 하나는 있어야 한다. 서비스가 이미 있으면 invalid_input(connect.one_service)이다. */
   service_create: Command<{ name: string; vercel: string | null; supabase: string | null }, ServiceSummary>;
+  /** 이미 있는 서비스에 나머지 공급자의 프로젝트를 더한다. 그 공급자의 프로젝트를 이미 보고 있으면 invalid_input이다. */
+  service_add: Command<{ serviceId: string; choiceId: string }, ServiceSummary>;
+  /** 서비스의 연결(토큰부터)과 기록을 모두 지운다. 되돌릴 수 없다. 화면이 무엇이 없어지는지 묻고 난 뒤에만 부른다. */
+  service_remove: Command<{ serviceId: string }, null>;
   service_settings_get: Command<{ serviceId: string }, ServiceSettings>;
-  service_settings_set: Command<{ serviceId: string; change: Partial<ServiceSettings> }, ServiceSettings>;
+  service_settings_set: Command<{ serviceId: string; change: ServiceSettingsChange }, ServiceSettings>;
+  /**
+   * registry/items.json의 항목마다 한 줄. 아직 읽지 않은 항목은 reading이 unavailable, reason이 not_checked_yet이다.
+   * 연결하지 않은 공급자의 항목은 나오지 않는다.
+   */
   coverage_list: Command<{ serviceId: string }, CoverageRow[]>;
+  /** 이 항목들에 필요한 권한을 지금 다시 물어본다. 값은 읽지 않으므로 "켜짐"으로 바꾸지 않는다. */
   coverage_recheck: Command<{ serviceId: string; itemIds: ItemId[] }, CoverageRow[]>;
   /** 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지). */
   home_subscribe: Command<{ serviceId: string; updates: Channel<HomeUpdate> }, null>;

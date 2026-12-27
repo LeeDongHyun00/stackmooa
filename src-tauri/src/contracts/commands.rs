@@ -12,15 +12,13 @@ use super::common::{EdgeId, IsoTime, ItemId, NodeId, TargetId};
 use super::ingest::Provider;
 use super::ipc::{
     AiChunk, AiPreview, AiProvider, AiRequest, AiSetup, AlertChannel, AppEvent, AppStart, BlindSpot, Connection, ConnectionChanged, ConnectionCheck,
-    DemoAction, DemoState, DemoSummary, FindingRef, HomeUpdate, LogSample, RuleSwitch, ServiceCandidates, ServiceSettings, ServiceSummary, Settings,
-    SettingsChange, StillOpen, UpdateInfo, UpdateWithdrawn, WebhookKind,
+    DemoAction, DemoState, DemoSummary, FindingRef, HomeUpdate, LogSample, RuleSwitch, ServiceCandidates, ServiceSettings, ServiceSettingsChange,
+    ServiceSummary, Settings, SettingsChange, StillOpen, UpdateInfo, UpdateWithdrawn, WebhookKind,
 };
 use super::screen::{Answer, CoverageRow, Finding, TargetDetail, TimelineEntry, Trend};
 
 /// @tauri-apps/api의 Channel. 계속 오는 자료에 쓴다.
 pub struct Channel<T>(PhantomData<T>);
-/// 바꿀 칸만 적는 모양
-pub struct Partial<T>(PhantomData<T>);
 
 macro_rules! wrapper {
     ($name:ident) => {
@@ -37,7 +35,6 @@ macro_rules! wrapper {
     };
 }
 wrapper!(Channel);
-wrapper!(Partial);
 
 pub struct CommandDef {
     pub name: &'static str,
@@ -83,20 +80,35 @@ commands! {
     global: update_install {} -> ();
 
     /// 비밀 값(token, webhookUrl, key)을 받는 명령은 실패해도 그 값을 AppError에 되돌려 담지 않는다.
+    /// 공급자가 토큰을 받지 않은 것은 실패가 아니라 ok가 거짓인 답이다. 공급자의 답을 듣지 못했으면 실패다:
+    /// 인터넷이 끊겼으면 network_down, 한도에 걸렸으면 rate_limited, 그 밖에는 read_failed.
+    /// 보내기 전에 거절: service_role·secret 키와 키가 아닌 글자는 invalid_input, 다른 공급자의 토큰은 wrong_provider.
     global: connection_check { provider: Provider, token: String } -> ConnectionCheck;
-    /// expiresAt은 공급자가 알려 주지 않을 때 사용자가 고른 만료일이다.
+    /// expiresAt은 공급자가 알려 주지 않을 때 사용자가 고른 만료일이다. 공급자가 알려 준 것이 있으면 쓰지 않는다.
+    /// 아무 프로젝트도 보지 않는 같은 공급자의 연결은 새것으로 바뀐다. 보고 있으면 invalid_input이다. connection_replace를 쓴다.
+    /// 연결을 지운 서비스의 프로젝트가 새 목록에 있으면 앞의 기록에 이어진다.
     global: connection_save { checkId: String, expiresAt: Option<IsoTime> } -> Connection;
     /// 기록, 설정, "의도했어요" 답을 그대로 두고 토큰만 바꾼다(2-3). 새 토큰을 저장한 뒤 옛 토큰을 지운다.
     /// 거절: 공급자가 다르면 wrong_provider, 지금 보는 프로젝트가 새 토큰의 목록에 없으면 project_not_visible,
     /// 확인한 지 10분이 지났으면 expired, 토큰이 틀렸으면 provider_refused. 거절하면 옛 토큰을 그대로 쓴다.
     global: connection_replace { connectionId: String, checkId: String, expiresAt: Option<IsoTime> } -> Connection;
     global: connection_list {} -> Vec<Connection>;
+    /// 토큰을 보안 저장소에서 먼저 지우고 행을 지운다. 서비스와 기록은 남는다.
     global: connection_remove { connectionId: String } -> ();
+    /// 저장한 연결들의 프로젝트. 앱을 다시 켠 뒤에는 공급자에게 다시 묻는다.
     global: service_candidates {} -> ServiceCandidates;
+    /// vercel과 supabase는 choiceId다. 적어도 하나는 있어야 한다. 서비스가 이미 있으면 invalid_input(connect.one_service)이다.
     global: service_create { name: String, vercel: Option<String>, supabase: Option<String> } -> ServiceSummary;
+    /// 이미 있는 서비스에 나머지 공급자의 프로젝트를 더한다. 그 공급자의 프로젝트를 이미 보고 있으면 invalid_input이다.
+    : service_add { serviceId: String, choiceId: String } -> ServiceSummary;
+    /// 서비스의 연결(토큰부터)과 기록을 모두 지운다. 되돌릴 수 없다. 화면이 무엇이 없어지는지 묻고 난 뒤에만 부른다.
+    : service_remove { serviceId: String } -> ();
     : service_settings_get { serviceId: String } -> ServiceSettings;
-    : service_settings_set { serviceId: String, change: Partial<ServiceSettings> } -> ServiceSettings;
+    : service_settings_set { serviceId: String, change: ServiceSettingsChange } -> ServiceSettings;
+    /// registry/items.json의 항목마다 한 줄. 아직 읽지 않은 항목은 reading이 unavailable, reason이 not_checked_yet이다.
+    /// 연결하지 않은 공급자의 항목은 나오지 않는다.
     : coverage_list { serviceId: String } -> Vec<CoverageRow>;
+    /// 이 항목들에 필요한 권한을 지금 다시 물어본다. 값은 읽지 않으므로 "켜짐"으로 바꾸지 않는다.
     : coverage_recheck { serviceId: String, itemIds: Vec<ItemId> } -> Vec<CoverageRow>;
 
     /// 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지).

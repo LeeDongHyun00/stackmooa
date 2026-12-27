@@ -35,6 +35,7 @@ pub const PATHS: &[(Host, &str)] = &[
     (Host::SupabaseApi, "/v1/projects/{ref}/readonly"),
     (Host::VercelApi, "/v10/projects"),
     (Host::VercelApi, "/v13/deployments/{deploymentId}"),
+    (Host::VercelApi, "/v5/user/tokens/current"),
     (Host::VercelApi, "/v7/deployments"),
     (Host::VercelApi, "/v9/projects/{projectId}"),
     (Host::VercelApi, "/v9/projects/{projectId}/domains"),
