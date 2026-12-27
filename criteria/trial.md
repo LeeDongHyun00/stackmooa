@@ -67,4 +67,18 @@ What the trial does not show:
 
 ## The questions for a way that has nothing before it
 
-**Not tried yet.** `jury.md`, last part, says how. It needs screens to show, so it comes with `connect-screens`, before its jury.
+**Try 1. All four stumbled where the sentence was missing.** Needed: three. Two in Korean, two in English, 37 pictures of `connect-screens`, submission 1, with one important sentence taken out of three of them. Which one is said with the verdict, so that no builder learns from here what is counted.
+
+| Point | Understood by |
+|---|---|
+| the one whose sentence was missing | 0 of 4: "not said", followed by a guess that was right |
+| each of the other five | 4 of 4 |
+
+- The guesses were right because the four know the providers. So "right, but not from a picture, is not understood" is what makes this work.
+- Two of the four called the missing sentence a reason to stop the release, though nobody had pointed at it.
+
+What the try does not show: one sentence was taken out, not each of the six. One model plays all roles.
+
+**Changed after it, in the pictures and not in the questions.** Behind the settings the waiting map was to be seen, because the verifier had staged it so. All four took that for a fault of the app ("both keys are dead, and it says: waiting"). In the jury the settings lie over a map as it is after weeks. For the questions nothing was changed.
+
+**The test with the real page** (`jury.md`) is not tried. It has no version with a fault yet; the steps of submission 1, which are known to be wrong, would be one.
