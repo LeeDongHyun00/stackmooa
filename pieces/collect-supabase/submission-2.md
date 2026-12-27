@@ -1,11 +1,17 @@
 # collect-supabase: submission 2
 
 - **Piece:** `collect-supabase`, the second half: the loop. The parsers are `collect-read`. Builder: connect. Risk: high.
-- **Branch:** `feat/collect-supabase`, **commit** `32cb0b04bf9f9917a27a04d8a45249ffee3d8a9b`. It stands on `collect-read` (`4401640`).
+- **Branch:** `feat/collect-supabase`, **commit** `2046f9ac7fbe3978b7c70a58df07ded515f4dc2a`. It stands on `collect-read` (`4401640`).
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/28
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52125919116 and 52125919213 (breaks on purpose). Still running when this was written.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52127481713 and 52127481717 (breaks on purpose). Still running when this was written.
 
 ## What changed since submission 1
+
+This paper first named `32cb0b0`. `2046f9a` adds three repairs that a review on the pull request asked for:
+
+- A list of projects that was not read to its end is asked for again, so "try again" really tries. What is on the screen keeps its names (`connect/`, already in `main`). Tests: `a_list_that_was_not_read_to_its_end_is_asked_for_again`, `a_list_that_breaks_off_earlier_takes_no_project_away`.
+- The window hears at once when collecting finds that a key no longer works. Test: `the_window_hears_that_a_key_was_refused_but_not_about_a_swapped_one`.
+- A finding of the Advisors keeps its key when another one about the same table goes. Before, it looked solved and new again. Functions of one name now count as one finding. This fault is still in `collect-read` alone. Test: `a_finding_keeps_its_key_when_another_one_about_the_same_thing_goes`.
 
 `collect-read` was taken in: nothing is subtracted from the log any more. The loop only remembers when it looked at the health, for the counts of `usage.api-counts`. Test: `a_look_of_the_apps_own_never_hides_somebody_who_signs_in`.
 

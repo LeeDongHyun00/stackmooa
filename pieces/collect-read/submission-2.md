@@ -38,6 +38,7 @@ Tests are in `src-tauri/src/collect/read/tests/`.
 
 ## Known weaknesses
 
+- Found after this was sent: a finding of the Advisors changes its key when another one about the same table goes. It is repaired in `collect-supabase` (`2046f9a`), which stands on this piece.
 - The app on another PC also adds to the counts of `usage.api-counts`. Those can't be told apart.
 - The length of a cell in the statistics of Edge Functions is not documented. It is read from the distance of the rows.
 - An incident that names no region is not shown. About half of the last 25 named none.

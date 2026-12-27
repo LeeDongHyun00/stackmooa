@@ -1,11 +1,13 @@
 # collect-vercel: submission 2
 
 - **Piece:** `collect-vercel`. Builder: connect. Risk: middle.
-- **Branch:** `feat/collect-vercel`, **commit** `652ff1a975211368298f883052eaaa2b68028c3a`. It stands on `collect-supabase`.
+- **Branch:** `feat/collect-vercel`, **commit** `6e81e116ff7940f9771cfcf3be9c6a9a4503b77f`. It stands on `collect-supabase`.
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/29
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52126183828 and 52126183803 (breaks on purpose). Still running when this was written.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52128108257 and 52128108252 (breaks on purpose). Still running when this was written.
 
 ## What changed since submission 1
+
+This paper first named `652ff1a`. `6e81e11` only takes in the three repairs of `collect-supabase` (`2046f9a`).
 
 - The run of submission 1 was red: a 404 for the details of a deployment had another meaning than everywhere else. It has the usual one again.
 - `collect-supabase` was taken in: nothing is subtracted from the log.
