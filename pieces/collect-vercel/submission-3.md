@@ -3,7 +3,7 @@
 - **Piece:** `collect-vercel`. Builder: connect. Risk: middle.
 - **Branch:** `feat/collect-vercel`, **commit** `5827d6779cc34f0a10953271af232c345acb6c51`. It stands on `collect-supabase` (`a4f5d6b`, submission 3).
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/29
-- **GitHub:** . Still running when this was written; nothing more is pushed to this branch until they are through.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130908677 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130908667. Still running when this was written; nothing more is pushed to this branch until they are through.
 
 ## What changed since submission 2
 
