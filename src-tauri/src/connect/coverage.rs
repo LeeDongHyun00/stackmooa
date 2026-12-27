@@ -2,22 +2,25 @@
 
 use std::sync::{Arc, OnceLock};
 
-use super::calls::collectors;
+use super::calls::{collectors, no_answer, not_read, silence};
 use super::check::{PROBES, try_out, values_of};
-use super::services::refused;
+use super::services::{is_in_use, refused};
 use super::{Connections, broken};
 use crate::contracts::SchemaVersion;
 use crate::contracts::common::{Capability, ItemId, Message, Reading, StatusReason, TargetId, Verdict};
 use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestBatch, IngestItem, IngestSource, Provider, SourceKind};
-use crate::contracts::ipc::{AppError, BlindSpot};
+use crate::contracts::ipc::{AppError, BlindSpot, ErrorCode};
 use crate::contracts::registry::{ItemEntry, ItemRegistry};
 use crate::contracts::screen::CoverageRow;
 use crate::errors;
+use crate::net::{Failure, Net};
 use crate::store::{CoverageNow, Incoming, Store, StoredProject, iso};
 
 const REGISTRY: &str = include_str!("../../../docs/stage1/registry/items.json");
 /// The name these batches carry. No collector is called so.
 const SOURCE: &str = "connect.permissions";
+/// Every key of Vercel may ask this.
+const VERCEL_PROBE: &str = "vercel.projects";
 
 fn registry() -> Result<&'static ItemRegistry, AppError> {
     static READ: OnceLock<Option<ItemRegistry>> = OnceLock::new();
@@ -156,25 +159,66 @@ fn needed(item: ItemId) -> Vec<String> {
     names
 }
 
+/// What to ask a provider about these items. Where there is no permission to ask for, whether it still takes the key.
+fn probes_for(provider: Provider, items: &[ItemId], wanted: &[String]) -> Result<Vec<&'static str>, AppError> {
+    let mut is_asked = false;
+    for item in registry()?.items.iter().filter(|item| items.contains(&item.id)) {
+        is_asked |= place(item)?.0 == provider;
+    }
+    if !is_asked {
+        return Ok(Vec::new());
+    }
+    if provider == Provider::Vercel {
+        return Ok(vec![VERCEL_PROBE]);
+    }
+    let is_wanted = |id: &&str| collectors().iter().any(|one| one.id == *id && one.permissions.iter().any(|name| wanted.contains(name)));
+    let probes: Vec<&str> = PROBES.into_iter().filter(is_wanted).collect();
+    Ok(if probes.is_empty() { vec![PROBES[0]] } else { probes })
+}
+
+/// Why it is not known whether anything has changed
+async fn not_asked(net: &Net, heard: usize, failure: Option<Failure>) -> AppError {
+    let error = match failure {
+        Some(failure) => not_read(failure),
+        // Somebody did answer, so there is internet.
+        None if heard > 0 => no_answer(Some(StatusReason::Timeout)),
+        None => silence(net).await,
+    };
+    if matches!(error.code, ErrorCode::NetworkDown | ErrorCode::RateLimited) {
+        return error;
+    }
+    AppError { reason: error.reason, ..not_looked_again() }
+}
+
+pub(super) fn not_looked_again() -> AppError {
+    errors::say(ErrorCode::ReadFailed, "connect.not_looked_again", true)
+}
+
 impl Connections {
-    /// Asks again for the permissions these items need. Nothing is read, so nothing turns "on" by it.
+    /// Asks again for the permissions these items need. Nothing is read, so nothing turns "on" by it. If nobody
+    /// answered, or not about one that was missing, that is the answer: what stands at the items is from before.
     pub async fn recheck(&self, store: &Arc<Store>, service_id: &str, items: &[ItemId], now_ms: i64) -> Result<Vec<CoverageRow>, AppError> {
-        let wanted: Vec<String> = items.iter().flat_map(|item| needed(*item)).collect();
-        let probes: Vec<&str> = collectors()
-            .iter()
-            .filter(|one| PROBES.contains(&one.id.as_str()) && one.permissions.iter().any(|name| wanted.contains(name)))
-            .map(|one| one.id.as_str())
-            .collect();
-        for project in connected(store, service_id)?.into_iter().filter(|project| project.provider == Provider::Supabase && !probes.is_empty()) {
+        let here = |all: Vec<CoverageRow>| all.into_iter().filter(|row| items.contains(&row.item_id)).collect::<Vec<_>>();
+        let missing: Vec<String> = here(rows(store, service_id, now_ms)?).into_iter().flat_map(|row| row.missing_permissions).collect();
+        // Whoever has just added a permission waits for the answer about that one, not for all the others.
+        let wanted = if missing.is_empty() { items.iter().flat_map(|item| needed(*item)).collect() } else { missing.clone() };
+        let mut unheard = None;
+        for project in connected(store, service_id)? {
+            let probes = probes_for(project.provider, items, &wanted)?;
+            if probes.is_empty() {
+                continue;
+            }
             let connections = store.connections()?;
             let Some(connection) = connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref()) else { continue };
-            let key = self.key_of(connection).await?;
+            let key = self.key_of(store, connection, now_ms).await?;
             let net = self.way_out(store)?.net;
             let asked = (project.id.as_str(), values_of(&project.provider_id, project.organization.as_deref()));
-            let answer = try_out(&net, &key, probes.clone(), Some(asked), self.times.permissions).await?;
+            let answer = try_out(&net, &key, probes, Some(asked), self.times.permissions).await?;
+            let is_open = answer.heard == 0 || answer.unknown.iter().any(|name| missing.contains(name));
+            let why = if is_open && !answer.is_refused { Some(not_asked(&net, answer.heard, answer.failure).await) } else { None };
             // An answer about a key that was swapped or removed meanwhile says nothing about the one that is there now.
             let _turn = self.changing.lock().await;
-            if !store.connections()?.contains(connection) {
+            if !is_in_use(store, connection)? {
                 continue;
             }
             if answer.is_refused {
@@ -183,7 +227,11 @@ impl Connections {
             }
             let found = Found { missing: answer.missing, given: answer.given, is_new_key: false };
             note(store, service_id, project.provider, &found, now_ms)?;
+            unheard = unheard.or(why);
         }
-        Ok(rows(store, service_id, now_ms)?.into_iter().filter(|row| items.contains(&row.item_id)).collect())
+        if let Some(error) = unheard {
+            return Err(error);
+        }
+        Ok(here(rows(store, service_id, now_ms)?))
     }
 }

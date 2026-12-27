@@ -31,14 +31,23 @@ pub const PROBES: [&str; 9] = [
     "supabase.functions",
     "supabase.backups",
 ];
-/// How the keys of a provider begin. The other one never gets to see them. A key without such a beginning is asked with.
+/// How the keys of a provider begin. The other one never gets to see them.
 const SUPABASE_KEYS: [&str; 1] = ["sbp_"];
 const VERCEL_KEYS: [&str; 5] = ["vcp_", "vci_", "vca_", "vcr_", "vck_"];
-/// Supabase keys whose owner chose what they may do. All others may do everything.
+/// The ones that open the API. The others are for renewing a sign-in and for the AI gateway.
+const VERCEL_TOKENS: [&str; 3] = ["vcp_", "vci_", "vca_"];
+/// Older tokens of Vercel have no beginning, only this many letters and digits.
+const VERCEL_PLAIN: usize = 24;
+/// After the beginning. No token is known to have fewer, and a short word with the right beginning is none.
+const FEWEST_LETTERS: usize = 20;
+/// Supabase keys whose owner chose what they may do begin so. The older ones may do everything.
 const SCOPED: &str = "sbp_fc";
+/// What Supabase's own tool puts between the beginning and the rest of an older key
+const OLDER_KINDS: [&str; 2] = ["oauth_", "v0_"];
+const OLDER_DIGITS: usize = 40;
 
 /// What a key may read, by the names on the page where it was made
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Permissions {
     pub missing: Vec<String>,
     pub given: Vec<String>,
@@ -46,16 +55,25 @@ pub struct Permissions {
     pub unknown: Vec<String>,
     /// The provider no longer takes this key at all.
     pub is_refused: bool,
+    /// How many questions got an answer that says something about the key
+    pub heard: usize,
+    /// Why one of the others got none. Without a failure the time was over.
+    pub failure: Option<Failure>,
 }
 
 impl Connections {
     pub async fn check(&self, store: &Arc<Store>, provider: Provider, pasted: SecretString, now_ms: i64) -> Result<ConnectionCheck, AppError> {
+        let began = Instant::now();
         let secret = Secret::accept(&pasted).map_err(not_taken)?;
         drop(pasted);
         if belongs_to_other(provider, secret.value().expose_secret()) {
             return Err(errors::say(ErrorCode::WrongProvider, "error.wrong_provider", false));
         }
-        let can_write = provider == Provider::Vercel || !secret.value().expose_secret().starts_with(SCOPED);
+        if !has_shape_of(provider, secret.value().expose_secret()) {
+            let key = if provider == Provider::Supabase { "error.key_not_supabase" } else { "error.key_not_vercel" };
+            return Err(errors::say(ErrorCode::InvalidInput, key, false));
+        }
+        let can_write = provider == Provider::Vercel || may_do_everything(secret.value().expose_secret());
         let net = self.way_out(store)?.net;
         let key = Key { provider, secret: secret.value().clone(), connection_id: new_id()? };
         let blank = ConnectionCheck {
@@ -80,7 +98,9 @@ impl Connections {
         list.missing.clone_from(&permissions.missing);
         list.given = permissions.given;
         list.tried_in = chosen_for_trying(&list).and_then(|project| project.organization.clone());
-        let check_id = self.held.hold(provider, secret, now_ms)?;
+        // The ten minutes begin when the answer is there, however long it took.
+        let took_ms = i64::try_from(began.elapsed().as_millis()).unwrap_or(0);
+        let check_id = self.held.hold(provider, secret, now_ms.saturating_add(took_ms))?;
         let answer = ConnectionCheck {
             check_id: Some(check_id.clone()),
             ok: true,
@@ -111,6 +131,25 @@ fn belongs_to_other(provider: Provider, key: &str) -> bool {
     let foreign: &[&str] = if provider == Provider::Supabase { &VERCEL_KEYS } else { &SUPABASE_KEYS };
     // Not only at the start: `VERCEL_TOKEN=vcp_…` copied from a settings file is the same key.
     foreign.iter().any(|start| key.contains(start))
+}
+
+/// Whether this can be a token of the provider at all. A password or the address of a database never leaves the PC.
+/// Only a password of exactly 24 letters and digits can't be told from an older token of Vercel.
+fn has_shape_of(provider: Provider, key: &str) -> bool {
+    let is_letters = |rest: &str| rest.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    let begins = |starts: &[&str]| starts.iter().filter_map(|start| key.strip_prefix(start)).any(|rest| rest.len() >= FEWEST_LETTERS && is_letters(rest));
+    match provider {
+        Provider::Supabase => begins(&SUPABASE_KEYS),
+        Provider::Vercel => begins(&VERCEL_TOKENS) || key.len() == VERCEL_PLAIN && key.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+    }
+}
+
+/// An older Supabase key can begin like a scoped one by chance. Whatever can be an older one counts as one.
+fn may_do_everything(key: &str) -> bool {
+    let rest = key.strip_prefix(SUPABASE_KEYS[0]).unwrap_or(key);
+    let digits = OLDER_KINDS.iter().find_map(|kind| rest.strip_prefix(kind)).unwrap_or(rest);
+    let is_older = digits.len() == OLDER_DIGITS && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
+    is_older || !key.starts_with(SCOPED)
 }
 
 /// A project that sleeps answers differently, so one that is awake goes first.
@@ -145,17 +184,24 @@ pub async fn try_out(net: &Arc<Net>, key: &Key, probes: Vec<&str>, project: Opti
         answers.spawn(async move { (collector, ask(&net, &key, collector, &values, Some(&project)).await) });
     }
     let end = Instant::now() + time;
-    let (mut given, mut missing, mut is_refused) = (Vec::new(), Vec::new(), false);
+    let (mut given, mut missing, mut is_refused, mut heard, mut failure) = (Vec::new(), Vec::new(), false, 0, None);
     while let Ok(Some(answer)) = timeout_at(end, answers.join_next()).await {
         match answer {
-            Ok((collector, Ok(_))) => given.extend(&collector.permissions),
-            Ok((collector, Err(Failure::Failed(failed)))) if calls::is_missing_permission(&failed) => missing.extend(&collector.permissions),
-            Ok((_, Err(Failure::Failed(failed)))) => is_refused |= failed.reason == StatusReason::TokenInvalid,
-            _ => {}
+            Ok((collector, Ok(_))) => {
+                heard += 1;
+                given.extend(&collector.permissions);
+            }
+            Ok((collector, Err(Failure::Failed(failed)))) if calls::is_missing_permission(&failed) => {
+                heard += 1;
+                missing.extend(&collector.permissions);
+            }
+            Ok((_, Err(Failure::Failed(failed)))) if failed.reason == StatusReason::TokenInvalid => is_refused = true,
+            Ok((_, Err(other))) => failure = failure.or(Some(other)),
+            Err(error) => log::error!("a question ended early: {error}"),
         }
     }
     // A key that opened anything is a good key.
-    let is_refused = is_refused && given.is_empty() && missing.is_empty();
+    let is_refused = is_refused && heard == 0;
     let names = |of: &dyn Fn(&&&String) -> bool| wanted.iter().filter(of).map(|name| (*name).clone()).collect();
     // A permission two questions need is only given if none of them said otherwise.
     Ok(Permissions {
@@ -163,6 +209,8 @@ pub async fn try_out(net: &Arc<Net>, key: &Key, probes: Vec<&str>, project: Opti
         given: names(&|name| given.contains(name) && !missing.contains(name)),
         unknown: names(&|name| !missing.contains(name) && !given.contains(name)),
         is_refused,
+        heard,
+        failure,
     })
 }
 

@@ -132,6 +132,14 @@ impl Runner {
         }
     }
 
+    pub async fn is_online(&self) -> Online {
+        match self.internet.works(self.internet.answers()).await {
+            Some(true) => Online::Yes,
+            Some(false) => Online::No,
+            None => Online::Unknown,
+        }
+    }
+
     /// `answers`: how many there were, from any host, when the last try was over
     async fn online(&self, miss: &Miss, answers: u64, after_wait: bool) -> Online {
         if miss.status.is_some() {

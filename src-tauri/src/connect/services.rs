@@ -11,15 +11,16 @@ use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{AppError, ErrorCode, ProjectChoice, ServiceCandidates, ServiceSummary};
 use crate::errors;
 use crate::redact::clean;
+use crate::secrets::SecretError;
 use crate::store::{NewProject, Store, StoredConnection};
 
 const LONGEST_NAME: usize = 80;
 
 impl Connections {
-    pub async fn candidates(&self, store: &Arc<Store>) -> Result<ServiceCandidates, AppError> {
+    pub async fn candidates(&self, store: &Arc<Store>, now_ms: i64) -> Result<ServiceCandidates, AppError> {
         let (mut lists, mut unread, mut first_error) = (Vec::new(), Vec::new(), None);
         for connection in store.connections()? {
-            match self.list_of(store, &connection).await {
+            match self.list_of(store, &connection, now_ms).await {
                 Ok(list) => lists.extend(list),
                 Err(error) => {
                     unread.push(connection.provider);
@@ -31,29 +32,36 @@ impl Connections {
         if let (true, Some(error)) = (lists.is_empty(), first_error) {
             return Err(error);
         }
+        // What was not read may hold another project, or the other half.
+        let is_all_read = unread.is_empty();
         let of = |provider: Provider| lists.iter().filter(|list| list.provider == provider).collect::<Vec<_>>();
         let choices = |provider: Provider| -> Vec<ProjectChoice> { of(provider).iter().flat_map(|list| list.projects.iter().map(Project::choice)).collect() };
         Ok(ServiceCandidates {
             vercel: choices(Provider::Vercel),
             supabase: choices(Provider::Supabase),
             incomplete: lists.iter().filter(|list| !list.is_complete).map(|list| list.provider).chain(unread).collect(),
-            suggestion: pair::suggest(&of(Provider::Vercel), &of(Provider::Supabase)),
+            suggestion: pair::suggest(&of(Provider::Vercel), &of(Provider::Supabase)).filter(|_| is_all_read),
         })
     }
 
     /// The list from the check, or a new one after a restart. An empty one is always asked for again: the person may have made a project meanwhile.
     /// None if the connection is gone by now.
-    async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection) -> Result<Option<List>, AppError> {
+    async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection, now_ms: i64) -> Result<Option<List>, AppError> {
         let known = || locked(&self.lists).get(&connection.id).filter(|list| !list.projects.is_empty()).cloned();
         if let Some(list) = known() {
             return Ok(Some(list));
         }
-        let key = self.key_of(connection).await?;
+        let key = self.key_of(store, connection, now_ms).await?;
         let net = self.way_out(store)?.net;
         let list = match projects::list(&net, &key, self.times.list).await {
             Ok(list) => list,
             Err(NoList::Unheard(error)) => return Err(error),
-            Err(NoList::Refused { reason, .. }) => return Err(refused(reason)),
+            Err(NoList::Refused { reason, .. }) => {
+                if reason == StatusReason::TokenInvalid && !self.refuse(store, connection, now_ms).await? {
+                    return Ok(known());
+                }
+                return Err(refused(reason));
+            }
         };
         // Meanwhile the connection may have been removed or got another key, or somebody else asked too. A list that stands
         // there counts: the window may have its names already.
@@ -61,16 +69,38 @@ impl Connections {
         if let Some(newer) = known() {
             return Ok(Some(newer));
         }
-        if !store.connections()?.contains(connection) {
+        if !is_in_use(store, connection)? {
             return Ok(None);
         }
         locked(&self.lists).insert(connection.id.clone(), list.clone());
         Ok(Some(list))
     }
 
-    pub(super) async fn key_of(&self, connection: &StoredConnection) -> Result<Key, AppError> {
-        let secret = self.within_time(self.vault()?.read(&connection.secret_ref)).await?;
+    /// A key that is gone from the vault can't come back, so its connection no longer counts as working. A vault that doesn't
+    /// open says nothing about the key.
+    pub(super) async fn key_of(&self, store: &Store, connection: &StoredConnection, now_ms: i64) -> Result<Key, AppError> {
+        let secret = match self.within_time(self.vault()?.read(&connection.secret_ref)).await {
+            Ok(secret) => secret,
+            Err(SecretError::NotFound) => {
+                if !self.refuse(store, connection, now_ms).await? {
+                    return Err(coverage::not_looked_again());
+                }
+                let gone = errors::say(ErrorCode::SecretStoreUnavailable, "connect.key_gone", false);
+                return Err(AppError { reason: Some(StatusReason::TokenInvalid), ..gone });
+            }
+            Err(other) => return Err(other.into()),
+        };
         Ok(Key { provider: connection.provider, secret, connection_id: connection.id.clone() })
+    }
+
+    /// The key of `connection` no longer works. False if it was swapped meanwhile: that says nothing about the new one.
+    pub(super) async fn refuse(&self, store: &Store, connection: &StoredConnection, now_ms: i64) -> Result<bool, AppError> {
+        let _turn = self.changing.lock().await;
+        let is_same = is_in_use(store, connection)?;
+        if is_same {
+            store.refuse_connection(&connection.id, now_ms)?;
+        }
+        Ok(is_same)
     }
 
     pub async fn create(&self, store: &Store, name: &str, vercel: Option<&str>, supabase: Option<&str>, now_ms: i64) -> Result<ServiceSummary, AppError> {
@@ -125,6 +155,11 @@ impl Connections {
             log::warn!("the permissions could not be noted: {}", error.message.key);
         }
     }
+}
+
+/// Whether this connection still has this key. Its state may have changed.
+pub(super) fn is_in_use(store: &Store, connection: &StoredConnection) -> Result<bool, AppError> {
+    Ok(store.connections()?.iter().any(|one| one.id == connection.id && one.secret_ref == connection.secret_ref))
 }
 
 pub(super) fn refused(reason: StatusReason) -> AppError {

@@ -76,7 +76,8 @@ pub async fn list(net: &Arc<Net>, key: &Key, time: Duration) -> Result<List, NoL
         Provider::Vercel => "vercel.projects",
     })?;
     let asked = timeout_at(end, ask(net, key, first, &Values::new(), None)).await;
-    let answer = asked.map_err(|_| calls::no_answer(Some(StatusReason::Timeout)))?.map_err(|failure| no_list(first, failure))?;
+    let Ok(asked) = asked else { return Err(calls::silence(net).await.into()) };
+    let answer = asked.map_err(|failure| no_list(first, failure))?;
     let page = page(first, key.provider, &answer).ok_or_else(|| calls::no_answer(Some(StatusReason::FormatChanged)))?;
     let (missing, given) = (Vec::new(), Vec::new());
     let mut list = List { provider: key.provider, projects: Vec::new(), is_complete: page.is_whole, missing, given, tried_in: None };
