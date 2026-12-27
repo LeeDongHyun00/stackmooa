@@ -3,6 +3,7 @@ mod app;
 mod autostart;
 pub mod budget;
 mod commands;
+mod connect;
 pub mod contracts;
 mod demo;
 mod dialog;

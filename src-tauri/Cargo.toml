@@ -44,7 +44,7 @@ tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
 # local-offset: 데모의 "AI용으로 복사" 글에 이 컴퓨터의 시각을 적는다.
 time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
-tokio = { version = "1.55.0", features = ["sync", "time"] }
+tokio = { version = "1.55.0", features = ["rt", "sync", "time"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 
 [target.'cfg(windows)'.dependencies]

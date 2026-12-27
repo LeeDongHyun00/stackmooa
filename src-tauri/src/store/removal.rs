@@ -85,10 +85,9 @@ impl Store {
         self.with(|connection| Ok(connection.query_row("SELECT secret_ref FROM connection WHERE id = ?1", [id], |row| row.get(0)).optional()?))
     }
 
-    /// Removes a connection and its projects. Delete its secret first (`connection_secret`), so that none is left without an owner.
+    /// Removes a connection. Delete its secret first (`connection_secret`), so that none is left without an owner.
     ///
-    /// What was recorded stays with the service: a project that is connected again goes on from there. So the alias of a project must
-    /// not be given to another one of the same service.
+    /// Its projects and what was recorded stay with the service: a project that is connected again goes on under the same alias.
     pub fn remove_connection(&self, id: &str) -> Result<bool, StoreError> {
         self.with(|connection| Ok(connection.execute("DELETE FROM connection WHERE id = ?1", [id])? > 0))
     }

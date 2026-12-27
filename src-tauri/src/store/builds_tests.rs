@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::row_counts;
-use super::{STEPS, SecretRefs, Store, migrations, rescue, step};
+use super::{STEPS, SecretRefs, Store, latest_version, migrations, rescue, step};
 use crate::testing::TempDir;
 
 const NOW: &str = include_str!("../../migrations/0001_init.sql");
@@ -78,6 +78,12 @@ fn contents(path: &Path) -> Vec<String> {
     tables.keys().flat_map(rows).collect()
 }
 
+/// What the project of `SET_UP` is now. The provider comes from its connection.
+fn has_its_project(path: &Path) -> bool {
+    let of = "SELECT count(*) FROM resource WHERE (id, service_id, connection_id, provider, alias, provider_id, name) = ('r', 's', 'c', 'vercel', 'r1', 'p', 'Shop')";
+    Connection::open(path).unwrap().query_row(of, [], |row| row.get::<_, i64>(0)).unwrap() == 1
+}
+
 /// People have files with exactly these tables. A change is a new migration.
 #[test]
 fn the_first_migration_is_never_changed_again() {
@@ -97,11 +103,11 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     let after = contents(&path);
     // Of the map only what the user set stays. The rest is made anew from what was read, and so are the states of the rules.
     let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
-    let is_made_anew = |row: &&String| is_map(row) || row.starts_with("rule_state: ");
-    let lost: Vec<_> = before.iter().filter(|row| !is_made_anew(row) && !after.contains(row)).collect();
+    let lost: Vec<_> = before.iter().filter(|row| !is_map(row) && !row.starts_with("resource:") && !row.starts_with("rule_state:") && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");
     let map: Vec<_> = after.iter().filter(is_map).collect();
     assert_eq!(map, [r#"edge: [Text("s"), Text("client>site@r1"), Integer(1)]"#, r#"node: [Text("s"), Text("site@r1"), Real(1.0), Real(2.0)]"#]);
+    assert!(has_its_project(&path), "{after:?}");
     assert!(aside(&path).is_empty());
 }
 
@@ -120,6 +126,7 @@ fn a_file_with_the_tables_of_an_earlier_build_goes_aside_and_what_the_user_set_u
         assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-1".into(), "secret-2".into()]), "{name}");
         let report = store.started_over().unwrap().unwrap();
         assert!(report.tables.iter().all(|table| table.is_complete), "{name}: {report:?}");
+        assert!(has_its_project(&path), "{name}");
         store.with(|connection| Ok(connection.execute("INSERT INTO fact VALUES ('s', 'supabase.plan', 'supabase@r2', '', '1', 0, 0)", [])?)).unwrap();
         drop(store);
 
@@ -213,6 +220,16 @@ fn an_earlier_file_that_is_in_use_stays_until_the_next_start() {
 fn a_new_file_has_the_tables_of_its_version() {
     let mut connection = Connection::open_in_memory().unwrap();
     migrations().to_latest(&mut connection).unwrap();
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    assert!(super::shape::is_of_version(&connection, version.try_into().unwrap(), &migrations()).unwrap());
+    assert!(super::shape::is_of_version(&connection, latest_version(&migrations()).unwrap(), &migrations()).unwrap());
+}
+
+/// Whose it is can't be told without its connection. It is not guessed, and the report says that something is missing.
+#[test]
+fn a_project_whose_connection_was_lost_is_reported() {
+    let dir = TempDir::new();
+    let lost = "PRAGMA foreign_keys = OFF; DELETE FROM connection;";
+    let store = Store::open(&file_of(&dir, OTHER_BUILDS[1].1, &[SET_UP, lost])).unwrap();
+    let report = store.started_over().unwrap().unwrap();
+    let kept = report.tables.iter().find(|table| table.table == "resource").unwrap();
+    assert_eq!((kept.rows, kept.is_complete), (0, false));
 }

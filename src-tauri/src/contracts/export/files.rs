@@ -110,8 +110,8 @@ fn ipc_module(cfg: &Config) -> Module {
         file: "ipc",
         about: "화면과 Rust 사이의 명령과 이벤트. 화면은 여기 있는 명령만 부를 수 있다(05-security.md 5장).",
         types: types!(cfg, no_schema ipc:
-            ErrorCode = "ERROR_CODES", AppError, Locale, Theme, Motion, Settings, SettingsChange, ServiceSettings, Platform, OpenScreen, AppStart,
-            ProjectChoice, ConnectionCheck, ConnectionStatus, ExpirySource, Connection, SuggestionWhy, ServiceSuggestion, ServiceCandidates,
+            ErrorCode = "ERROR_CODES", AppError, Locale, Theme, Motion, Settings, SettingsChange, ServiceSettings, ServiceSettingsChange, Platform, OpenScreen,
+            AppStart,            ProjectChoice, ConnectionCheck, ConnectionStatus, ExpirySource, Connection, SuggestionWhy, ServiceSuggestion, ServiceCandidates,
             ServiceSummary, RuleSwitch, BlindSpot, FindingRef, WebhookKind, AlertChannel, AiProvider = "AI_PROVIDERS", AiSetup, MaskKind, MaskCount,
             AiPreview, AiChunk, AiRequest, LogSample, UpdateInfo, UpdateWithdrawn, StillOpen, HomeUpdate, DemoSummary, DemoState, DemoAction, ConnectionChanged),
     }

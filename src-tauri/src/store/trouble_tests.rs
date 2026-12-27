@@ -692,7 +692,7 @@ fn while_the_disk_is_full_bad_batches_are_refused_and_services_can_change() {
 
 const FILLED: &str = "
     INSERT INTO connection (id, provider, auth_kind, secret_ref, status, created_ms) VALUES ('c1', 'vercel', 'token', 'secret-1', 'ok', 0);
-    INSERT INTO resource (id, service_id, connection_id, alias, provider_id, name) VALUES ('r', 'service-1', 'c1', 'r1', 'p', 'Shop');
+    INSERT INTO resource (id, service_id, connection_id, provider, alias, provider_id, name) VALUES ('r', 'service-1', 'c1', 'vercel', 'r1', 'p', 'Shop');
     INSERT INTO channel (id, kind, secret_ref) VALUES ('d', 'discord', 'secret-2'), ('o', 'os', NULL);
     INSERT INTO setting VALUES ('locale', '\"en\"'), ('records.other', '1');
     INSERT INTO intent_answer VALUES ('service-1', 'advisors.security', 'k', 'intended', 'WARN', 0);
@@ -1298,11 +1298,11 @@ fn removing_takes_everything_that_belongs_to_it() {
     assert!(store.remove_connection("c1").unwrap());
     assert!(!store.remove_connection("c1").unwrap());
     assert_eq!(store.connection_secret("c1").unwrap(), None);
-    assert_eq!(count(&store, "resource"), 0);
+    assert_eq!(count(&store, "resource"), 1, "the project keeps its alias until the service goes");
     assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-2".into(), "secret-3".into()]));
     assert!(store.remove_service(SERVICE).unwrap());
     assert!(!store.remove_service(SERVICE).unwrap());
-    for table in ["metric_series", "metric_point", "intent_answer", "rule_off", "finding_ack"] {
+    for table in ["resource", "metric_series", "metric_point", "intent_answer", "rule_off", "finding_ack"] {
         assert_eq!(count(&store, table), 0, "{table}");
     }
     assert_eq!(count(&store, "channel"), 2);

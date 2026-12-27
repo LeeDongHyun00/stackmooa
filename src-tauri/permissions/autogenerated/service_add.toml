@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-service-add"
+description = "Enables the service_add command without any pre-configured scope."
+commands.allow = ["service_add"]
+
+[[permission]]
+identifier = "deny-service-add"
+description = "Denies the service_add command without any pre-configured scope."
+commands.deny = ["service_add"]

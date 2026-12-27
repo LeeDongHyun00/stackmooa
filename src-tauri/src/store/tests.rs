@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rusqlite::Connection;
-use rusqlite_migration::{M, Migrations};
+use rusqlite_migration::Migrations;
 
 use super::backup::{backup_path, row_counts};
 use super::{STEPS, Store, StoreError, Waiting, is_damage, is_full, migrations, step, tell_damaged, tell_full};
@@ -10,13 +10,13 @@ use crate::testing::{TempDir, logged};
 
 const DESIGN: &str = include_str!("../../../docs/stage1/contracts/schema.sql");
 
-fn database(dir: &TempDir) -> PathBuf {
-    dir.path().join("data").join("stackmooa.db")
+/// Every version of today, and then these.
+fn after(more: &[&'static str]) -> Migrations<'static> {
+    Migrations::new(STEPS.iter().chain(more).copied().map(step).collect())
 }
 
-/// 지금까지의 단계 뒤에 더한다.
-fn followed_by(more: Vec<M<'static>>) -> Migrations<'static> {
-    Migrations::new(STEPS.iter().map(|sql| step(sql)).chain(more).collect())
+fn database(dir: &TempDir) -> PathBuf {
+    dir.path().join("data").join("stackmooa.db")
 }
 
 fn definitions(connection: &Connection) -> Vec<(String, String)> {
@@ -64,7 +64,7 @@ fn backs_up_and_keeps_data_when_moving_to_a_newer_version() {
     let dir = TempDir::new();
     let path = database(&dir);
     Store::open(&path).unwrap().save_setting("locale", &"en").unwrap();
-    let next = followed_by(vec![step("CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;")]);
+    let next = after(&["CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;"]);
 
     let store = Store::open_with(&path, &next).unwrap();
 
@@ -85,7 +85,7 @@ fn a_failed_step_leaves_the_old_data_as_it_was() {
     let dir = TempDir::new();
     let path = database(&dir);
     Store::open(&path).unwrap().save_setting("locale", &"en").unwrap();
-    let broken = followed_by(vec![step(FAILS_WITH_DATA)]);
+    let broken = after(&[FAILS_WITH_DATA]);
     assert!(Store::open_with(&path, &broken).is_err());
     assert_eq!(Store::open(&path).unwrap().setting::<String>("locale").unwrap().as_deref(), Some("en"));
 }
@@ -96,7 +96,25 @@ fn refuses_a_file_written_by_a_newer_app_without_touching_it() {
     let path = database(&dir);
     drop(Store::open(&path).unwrap());
     Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
-    assert!(matches!(Store::open(&path), Err(StoreError::Newer { found: 99, known: 3 })));
+    assert!(matches!(Store::open(&path), Err(StoreError::Newer { found: 99, known: 4 })));
+}
+
+#[test]
+fn a_file_of_the_first_version_keeps_its_projects_and_who_they_belong_to() {
+    let dir = TempDir::new();
+    let path = database(&dir);
+    let first = Store::open_with(&path, &Migrations::new(vec![step(STEPS[0])])).unwrap();
+    let rows = "INSERT INTO service (id, name, created_ms) VALUES ('s', 'Shop', 0);
+        INSERT INTO connection (id, provider, auth_kind, secret_ref, status, created_ms) VALUES ('c', 'vercel', 'token', 'x', 'ok', 0);
+        INSERT INTO resource (id, service_id, connection_id, alias, provider_id, name, region) VALUES ('r', 's', 'c', 'r1', 'p', 'Shop', 'fra1');";
+    first.with(|connection| Ok(connection.execute_batch(rows)?)).unwrap();
+    drop(first);
+    let store = Store::open(&path).unwrap();
+    let kept = |sql: &str| store.with(|connection| Ok(connection.query_row(sql, [], |row| row.get::<_, String>(0))?)).unwrap();
+    let all = "SELECT id || service_id || coalesce(connection_id, '-') || provider || alias || provider_id || name || region FROM resource";
+    assert_eq!(kept(all), "rscvercelr1pShopfra1");
+    store.with(|connection| Ok(connection.execute_batch("DELETE FROM connection")?)).unwrap();
+    assert_eq!(kept(all), "rs-vercelr1pShopfra1");
 }
 
 #[test]
@@ -124,9 +142,9 @@ fn rebuilding_a_parent_table_keeps_the_rows_that_belong_to_it() {
     let path = database(&dir);
     let rebuild = "CREATE TABLE new_parent (id INTEGER PRIMARY KEY, name TEXT) STRICT;
         INSERT INTO new_parent (id) SELECT id FROM parent; DROP TABLE parent; ALTER TABLE new_parent RENAME TO parent;";
-    drop(Store::open_with(&path, &followed_by(vec![step(FAMILY)])).unwrap());
+    drop(Store::open_with(&path, &after(&[FAMILY])).unwrap());
 
-    let store = Store::open_with(&path, &followed_by(vec![step(FAMILY), step(rebuild)])).unwrap();
+    let store = Store::open_with(&path, &after(&[FAMILY, rebuild])).unwrap();
 
     assert_eq!(count(&path, "child"), 2);
     store.with(|connection| Ok(connection.execute("DELETE FROM parent WHERE id = 1", [])?)).unwrap();
@@ -137,8 +155,8 @@ fn rebuilding_a_parent_table_keeps_the_rows_that_belong_to_it() {
 fn a_step_that_leaves_orphans_is_not_committed() {
     let dir = TempDir::new();
     let path = database(&dir);
-    drop(Store::open_with(&path, &followed_by(vec![step(FAMILY)])).unwrap());
-    let careless = followed_by(vec![step(FAMILY), step("DELETE FROM parent WHERE id = (SELECT max(id) FROM parent);")]);
+    drop(Store::open_with(&path, &after(&[FAMILY])).unwrap());
+    let careless = after(&[FAMILY, "DELETE FROM parent WHERE id = (SELECT max(id) FROM parent);"]);
     assert!(Store::open_with(&path, &careless).is_err());
     assert_eq!((count(&path, "parent"), count(&path, "child")), (2, 2));
 }
@@ -220,7 +238,7 @@ fn dying_while_the_first_file_is_made_leaves_no_half_one() {
         names.sort();
         names
     };
-    let stops_halfway = followed_by(vec![step("CREATE TABLE half (id INTEGER) STRICT; INSERT INTO nowhere VALUES (1);")]);
+    let stops_halfway = after(&["CREATE TABLE half (id INTEGER) STRICT; INSERT INTO nowhere VALUES (1);"]);
     assert!(Store::open_with(&path, &stops_halfway).is_err());
     assert!(!path.exists(), "{:?}", names());
     // What a dead process left of its try, at any moment of it.

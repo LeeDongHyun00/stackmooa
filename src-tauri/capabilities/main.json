@@ -26,6 +26,20 @@
     "allow-finding-fold",
     "allow-intent-answer",
     "allow-ai-preview",
-    "allow-link-open"
+    "allow-link-open",
+    "allow-connection-check",
+    "allow-connection-save",
+    "allow-connection-replace",
+    "allow-connection-list",
+    "allow-connection-remove",
+    "allow-service-candidates",
+    "allow-service-create",
+    "allow-service-add",
+    "allow-service-remove",
+    "allow-service-settings-get",
+    "allow-service-settings-set",
+    "allow-coverage-list",
+    "allow-coverage-recheck",
+    "allow-blind-spot-list"
   ]
 }

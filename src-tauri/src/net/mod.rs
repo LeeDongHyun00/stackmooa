@@ -12,7 +12,7 @@ mod run;
 mod status_pages;
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod only_get;
 #[cfg(test)]
@@ -52,6 +52,12 @@ impl Net {
     #[cfg(test)]
     fn for_tests(gate: Arc<Gate>, chance: Chance, bases: Bases) -> Self {
         Self::build(gate, chance, bases, [Http::for_tests(), Http::for_tests(), Http::for_tests()])
+    }
+
+    /// Both providers at one address, and the status pages at another
+    #[cfg(test)]
+    pub fn on_this_pc(gate: Arc<Gate>, provider: &str, pages: &str) -> Self {
+        Self::for_tests(gate, Arc::new(|| 0.5), Bases::for_tests([provider, provider, pages, pages]))
     }
 
     /// The clients get a connection pool each, so nothing of a request with a token is shared with one without.

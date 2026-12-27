@@ -22,6 +22,9 @@ mod removal;
 mod rescue;
 mod samples;
 mod settings;
+mod setup;
+#[cfg(test)]
+mod setup_tests;
 mod shape;
 mod snapshot;
 pub mod states;
@@ -49,6 +52,7 @@ pub use removal::SecretRefs;
 pub use rescue::{StartOverError, StartedOver, TableKept, Waited, Waiting};
 pub use samples::LogSample;
 pub use settings::Stored;
+pub use setup::{NewProject, StoredConnection, StoredProject};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, id_of, parts_of, time};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
@@ -68,12 +72,16 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
 const STATEMENTS: usize = 64;
 
-const STEPS: [&str; 3] =
-    [include_str!("../../migrations/0001_init.sql"), include_str!("../../migrations/0003_map.sql"), include_str!("../../migrations/0004_judging.sql")];
+const STEPS: [&str; 4] = [
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_disconnected_projects.sql"),
+    include_str!("../../migrations/0003_map.sql"),
+    include_str!("../../migrations/0004_judging.sql"),
+];
 
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.
 fn migrations() -> Migrations<'static> {
-    Migrations::new(STEPS.iter().map(|sql| step(sql)).collect())
+    Migrations::new(STEPS.iter().copied().map(step).collect())
 }
 
 /// 이전하는 동안에는 외래 키가 꺼져 있다. 그래서 단계마다 커밋하기 전에 어긋난 줄이 없는지 본다.
