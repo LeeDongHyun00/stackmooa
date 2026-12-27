@@ -527,3 +527,14 @@ fn a_new_deployment_nobody_could_look_at_is_not_one_without_functions() {
         (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::ProviderError)))
     );
 }
+
+#[test]
+fn the_window_hears_that_a_key_was_refused_but_not_about_a_swapped_one() {
+    let world = World::new(|_, _| None);
+    let connections = Connections::new("io.example.app");
+    let hear = |one: &StoredConnection| tauri::async_runtime::block_on(refused(&connections, &world.store, one, START));
+    let stored = world.store.connections().unwrap().remove(0);
+    let old = StoredConnection { secret_ref: "an older one".to_owned(), ..stored.clone() };
+    assert_eq!(hear(&old), None);
+    assert_eq!(hear(&stored), Some(ConnectionChanged { provider: Provider::Supabase, status: ConnectionStatus::Invalid }));
+}
