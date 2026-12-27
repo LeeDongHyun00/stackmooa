@@ -112,12 +112,23 @@ impl Setup {
     fn service(&self) -> ServiceSummary {
         self.connected(Provider::Supabase);
         self.connected(Provider::Vercel);
-        let found = block_on(self.connections.candidates(&self.store)).unwrap().suggestion.unwrap();
+        let found = block_on(self.connections.candidates(&self.store, NOW)).unwrap().suggestion.unwrap();
         self.create(found.vercel.as_deref(), found.supabase.as_deref()).unwrap()
     }
 
     fn create(&self, vercel: Option<&str>, supabase: Option<&str>) -> Result<ServiceSummary, AppError> {
         block_on(self.connections.create(&self.store, "Shop", vercel, supabase, NOW))
+    }
+
+    fn status(&self, provider: Provider) -> ConnectionStatus {
+        connections(&self.store, NOW).unwrap().into_iter().find(|one| one.provider == provider).unwrap().status
+    }
+
+    /// Both keys are saved, and what their projects were called is forgotten.
+    fn both_after_a_restart(&self) {
+        self.connected(Provider::Supabase);
+        self.connected(Provider::Vercel);
+        self.connections.lists.lock().unwrap().clear();
     }
 
     fn vault_values(&self) -> Vec<String> {
@@ -159,6 +170,33 @@ fn keys_that_open_everything_are_refused_before_anything_is_sent() {
         assert_eq!(setup.check(provider, &key).unwrap_err().code, ErrorCode::WrongProvider, "the other provider never sees it");
     }
     assert_eq!(setup.server.count(), 0);
+}
+
+#[test]
+fn a_password_or_the_key_of_something_else_never_leaves_the_pc() {
+    let setup = Setup::new();
+    let long = "0a1b2c3d4e".repeat(4);
+    let anon = jwt(r#"{"role":"anon"}"#);
+    let others = [
+        "MyDogRex2019!".to_owned(),
+        "postgresql://postgres:MyDogRex2019@db.example.com:5432/postgres".to_owned(),
+        format!("ghp_{long}"),
+        format!("sb_publishable_{long}"),
+        anon,
+        format!("KEY={long}"),
+        "0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d".to_owned(),
+    ];
+    for (provider, own, words) in [
+        (Provider::Supabase, ["sbp_MyDogRex".to_owned(), "a1".repeat(12), format!("TOKEN={}", made_up_token())], "error.key_not_supabase"),
+        (Provider::Vercel, [format!("vck_{long}"), format!("vcr_{long}"), "a".repeat(23)], "error.key_not_vercel"),
+    ] {
+        for key in others.iter().chain(&own) {
+            let error = setup.check(provider, key).unwrap_err();
+            assert_eq!(key_of(&error), (ErrorCode::InvalidInput, words), "{provider:?} {key}");
+        }
+    }
+    assert_eq!(setup.server.count(), 0);
+    assert!(setup.check(Provider::Vercel, &"a1B2".repeat(6)).unwrap().ok, "an older token of Vercel has no beginning");
 }
 
 #[test]
@@ -275,8 +313,23 @@ fn a_provider_that_hangs_up_ends_within_the_time_limit() {
     let silent = mute();
     *setup.connections.way_out.lock().unwrap() = Some(way_to(&silent.url, &silent.url));
     let connections = Connections { times: Times { list: Duration::from_millis(500), ..TIMES }, ..setup.connections };
+    let check = || block_on(connections.check(&setup.store, Provider::Supabase, made_up_token().into(), NOW)).unwrap_err();
+    let error = check();
+    assert_eq!((key_of(&error), error.reason), ((ErrorCode::NetworkDown, "error.network_down"), Some(StatusReason::Timeout)), "nobody at all answers");
+    *connections.way_out.lock().unwrap() = Some(way_to(&silent.url, &Server::answering(200, "{}").url));
+    let error = check();
+    assert_eq!((key_of(&error), error.reason), ((ErrorCode::ReadFailed, "connect.no_answer"), Some(StatusReason::Timeout)), "only the provider is silent");
+}
+
+/// A Wi-Fi without internet behind it: the packets are lost, and nobody says so.
+#[test]
+fn a_line_that_swallows_everything_is_no_internet() {
+    let setup = Setup::new();
+    let silent = Server::start(|_, _| Reply::Stalls(Vec::new()));
+    *setup.connections.way_out.lock().unwrap() = Some(way_to(&silent.url, &silent.url));
+    let connections = Connections { times: Times { list: Duration::from_secs(1), ..TIMES }, ..setup.connections };
     let error = block_on(connections.check(&setup.store, Provider::Supabase, made_up_token().into(), NOW)).unwrap_err();
-    assert_eq!((error.code, error.reason), (ErrorCode::ReadFailed, Some(StatusReason::Timeout)));
+    assert_eq!(key_of(&error), (ErrorCode::NetworkDown, "error.network_down"));
 }
 
 #[test]
@@ -320,6 +373,8 @@ fn says_which_keys_can_change_things() {
     assert!(writes(Provider::Vercel, &vercel_key()));
     assert!(writes(Provider::Supabase, &made_up_token()), "an old key without a scope may do everything");
     assert!(!writes(Provider::Supabase, "sbp_fc_made_up_for_tests"));
+    let by_chance = format!("sbp_fc{}", "0a".repeat(19));
+    assert!(writes(Provider::Supabase, &by_chance), "an old key can begin like a scoped one");
 }
 
 // ── Keeping ─────────────────────────────────────────────────
@@ -352,7 +407,8 @@ fn a_check_can_be_saved_once_and_for_ten_minutes() {
     let late = setup.checked(Provider::Vercel);
     setup.connections.tick(NOW + 9 * MINUTE);
     assert_eq!(setup.connections.checked.lock().unwrap().len(), 1);
-    setup.connections.tick(NOW + 10 * MINUTE);
+    // They begin when the answer is there, a moment after the question.
+    setup.connections.tick(NOW + 11 * MINUTE);
     assert!(setup.connections.checked.lock().unwrap().is_empty(), "nobody has to ask for it to go");
     assert_eq!(setup.save(&late).unwrap_err().code, ErrorCode::Expired);
     assert_eq!(setup.vault_values().len(), 1);
@@ -397,7 +453,7 @@ fn starting_anew_takes_the_place_of_a_key_nobody_uses_but_never_of_one_in_use() 
     assert_ne!(first.id, second.id);
     assert_eq!((setup.store.connections().unwrap().len(), setup.shelf.entries().len()), (1, 1));
 
-    let supabase = block_on(setup.connections.candidates(&setup.store)).unwrap().supabase.remove(0);
+    let supabase = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap().supabase.remove(0);
     setup.create(None, Some(&supabase.choice_id)).unwrap();
     let error = setup.save(&setup.checked(Provider::Supabase)).unwrap_err();
     assert_eq!(key_of(&error).1, "connect.already_connected");
@@ -500,7 +556,7 @@ fn the_pair_is_suggested_and_there_is_one_service() {
     let projects = setup.store.projects(&service.id).unwrap();
     let kept: Vec<_> = projects.iter().map(|one| (one.alias.as_str(), one.provider_id.as_str(), one.organization.as_deref())).collect();
     assert_eq!(kept, [("r1", "prj_my-shop-web", None), ("r2", SHOP, Some("my-org"))]);
-    let found = block_on(setup.connections.candidates(&setup.store)).unwrap();
+    let found = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
     let error = setup.create(None, Some(&found.supabase[0].choice_id)).unwrap_err();
     assert_eq!(key_of(&error), (ErrorCode::InvalidInput, "connect.one_service"));
 }
@@ -509,7 +565,7 @@ fn the_pair_is_suggested_and_there_is_one_service() {
 fn a_choice_must_come_from_the_right_list() {
     let setup = Setup::new();
     setup.connected(Provider::Supabase);
-    let choice = block_on(setup.connections.candidates(&setup.store)).unwrap().supabase.remove(0).choice_id;
+    let choice = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap().supabase.remove(0).choice_id;
     assert_eq!(setup.create(Some(&choice), None).unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(setup.create(None, None).unwrap_err().code, ErrorCode::InvalidInput);
     for name in ["", "  ", "\u{202e}", &"a".repeat(81)] {
@@ -523,10 +579,10 @@ fn a_choice_must_come_from_the_right_list() {
 fn the_other_provider_can_be_added_later() {
     let setup = Setup::new();
     setup.connected(Provider::Supabase);
-    let found = block_on(setup.connections.candidates(&setup.store)).unwrap();
+    let found = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
     let service = setup.create(None, Some(&found.supabase[0].choice_id)).unwrap();
     setup.connected(Provider::Vercel);
-    let site = block_on(setup.connections.candidates(&setup.store)).unwrap().vercel.remove(0).choice_id;
+    let site = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap().vercel.remove(0).choice_id;
     let add = |choice: &str| block_on(setup.connections.add(&setup.store, &service.id, choice, NOW));
     add(&site).unwrap();
     assert_eq!(setup.store.projects(&service.id).unwrap().len(), 2);
@@ -540,14 +596,14 @@ fn after_a_restart_the_projects_are_asked_for_with_the_key_from_the_vault() {
     setup.connected(Provider::Supabase);
     setup.connections.lists.lock().unwrap().clear();
     let before = setup.server.count();
-    assert_eq!(block_on(setup.connections.candidates(&setup.store)).unwrap().supabase.len(), 2);
+    assert_eq!(block_on(setup.connections.candidates(&setup.store, NOW)).unwrap().supabase.len(), 2);
     let asked = setup.server.seen().split_off(before);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].headers["authorization"], format!("Bearer {}", made_up_token()));
 
     setup.connections.lists.lock().unwrap().clear();
     setup.answers(|_| Some((401, "{}".to_owned())));
-    let error = block_on(setup.connections.candidates(&setup.store)).unwrap_err();
+    let error = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap_err();
     assert_eq!((error.code, error.reason), (ErrorCode::ProviderRefused, Some(StatusReason::TokenInvalid)));
 }
 
@@ -581,13 +637,53 @@ fn a_missing_permission_stands_at_its_items_until_a_new_look_finds_it() {
     let not_yet = (Capability::On, Some(StatusReason::NotCheckedYet), 0, Verdict::Unavailable);
     assert_eq!([ItemId::Sb2, ItemId::Op4, ItemId::Sb4].map(state), [missing, missing, not_yet]);
 
-    let recheck = |items: &[ItemId]| block_on(setup.connections.recheck(&setup.store, &service.id, items, NOW + MINUTE)).unwrap();
+    let look = |items: &[ItemId]| block_on(setup.connections.recheck(&setup.store, &service.id, items, NOW + MINUTE));
+    let recheck = |items: &[ItemId]| look(items).unwrap();
     setup.answers(|target| (target == "/v1/organizations/my-org").then(|| (400, "{}".to_owned())));
-    assert_eq!(recheck(&[ItemId::Sb2]).len(), 1);
+    let unheard = || key_of(&look(&[ItemId::Sb2]).unwrap_err()).1.to_owned();
+    assert_eq!(unheard(), "connect.not_looked_again", "it is not said again that the permission is missing");
     assert_eq!(state(ItemId::Sb2), missing, "an answer that says nothing changes nothing");
     setup.answers(|_| None);
     recheck(&[ItemId::Sb2, ItemId::Op4]);
     assert_eq!([ItemId::Sb2, ItemId::Op4].map(state), [not_yet, not_yet], "given is not read");
+}
+
+#[test]
+fn a_provider_that_is_down_is_not_a_permission_that_is_still_missing() {
+    let mut setup = Setup::new();
+    setup.answers(|target| (target.ends_with("/advisors/security")).then(forbidden).flatten());
+    let service = setup.service();
+    setup.connections.times.permissions = Duration::from_secs(1);
+    setup.answers(|_| Some((503, "{}".to_owned())));
+    let error = block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb3], NOW)).unwrap_err();
+    assert_eq!((key_of(&error), error.retryable), ((ErrorCode::ReadFailed, "connect.not_looked_again"), true));
+}
+
+#[test]
+fn whoever_asks_at_the_same_time_hears_of_the_refusal_too() {
+    let setup = Setup::new();
+    let service = setup.service();
+    setup.answers(|_| {
+        sleep(Duration::from_millis(300));
+        Some((401, "{}".to_owned()))
+    });
+    let look = &|item| block_on(setup.connections.recheck(&setup.store, &service.id, &[item], NOW)).unwrap_err().reason;
+    std::thread::scope(|scope| {
+        let both = [ItemId::Sb3, ItemId::Op4].map(|item| scope.spawn(move || look(item)));
+        assert!(both.into_iter().all(|one| one.join().unwrap() == Some(StatusReason::TokenInvalid)));
+    });
+}
+
+#[test]
+fn a_project_without_its_organization_can_be_checked_again() {
+    let setup = Setup::new();
+    setup.answers(|target| (target == "/v1/projects").then(|| (200, format!(r#"[{{"ref":"{SHOP}","name":"Shop","status":"ACTIVE_HEALTHY"}}]"#))));
+    let check = setup.check(Provider::Supabase, &made_up_token()).unwrap();
+    setup.save(&check.check_id.unwrap()).unwrap();
+    let service = setup.create(None, Some(&check.projects[0].choice_id)).unwrap();
+    setup.answers(|target| target.ends_with("/database/backups").then(|| (400, "{}".to_owned())));
+    let look = block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Op4], NOW));
+    assert_eq!(key_of(&look.unwrap_err()).1, "connect.not_looked_again");
 }
 
 #[test]
@@ -651,8 +747,24 @@ fn a_key_that_was_revoked_is_not_passed_over_in_silence() {
     setup.answers(|_| Some((401, "{}".to_owned())));
     let error = block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW)).unwrap_err();
     assert_eq!((error.code, error.reason), (ErrorCode::ProviderRefused, Some(StatusReason::TokenInvalid)));
-    let status = |provider| connections(&setup.store, NOW).unwrap().into_iter().find(|one| one.provider == provider).unwrap().status;
+    let status = |provider| setup.status(provider);
     assert_eq!((status(Provider::Supabase), status(Provider::Vercel)), (ConnectionStatus::Invalid, ConnectionStatus::Ok));
+}
+
+#[test]
+fn checking_again_what_only_vercel_has_asks_vercel() {
+    let setup = Setup::new();
+    let service = setup.service();
+    let item = coverage_rows(&setup.store, &service.id, NOW).unwrap().into_iter().find(|row| row.target.0.ends_with("@r1")).unwrap().item_id;
+    let look = || block_on(setup.connections.recheck(&setup.store, &service.id, &[item], NOW));
+    let before = setup.server.count();
+    assert_eq!(look().unwrap()[0].reason, Some(StatusReason::NotCheckedYet), "asked, but nothing was read");
+    assert!(setup.server.seen()[before..].iter().any(|seen| seen.target.starts_with("/v10/projects")));
+    setup.answers(|_| Some((400, "{}".to_owned())));
+    assert_eq!(key_of(&look().unwrap_err()).1, "connect.not_looked_again");
+    setup.answers(|_| Some((403, r#"{"error":{"invalidToken":true}}"#.to_owned())));
+    assert_eq!(look().unwrap_err().reason, Some(StatusReason::TokenInvalid));
+    assert_eq!(setup.status(Provider::Vercel), ConnectionStatus::Invalid);
 }
 
 #[test]
@@ -670,7 +782,7 @@ fn an_answer_that_comes_too_late_changes_nothing() {
     let list = List { provider: Provider::Supabase, projects: vec![project_of(SHOP)], is_complete: true, missing: vec![], given: vec![], tried_in: None };
     setup.connections.checked.lock().unwrap().insert(new.clone(), Checked { connection_id: "x".to_owned(), list, expires_ms: None });
     std::thread::scope(|scope| {
-        let candidates = scope.spawn(|| block_on(setup.connections.candidates(&setup.store)));
+        let candidates = scope.spawn(|| block_on(setup.connections.candidates(&setup.store, NOW)));
         let look = scope.spawn(|| block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW)));
         sleep(Duration::from_millis(200));
         setup.replace(&id, &new).unwrap();
@@ -688,12 +800,37 @@ fn project_of(id: &str) -> projects::Project {
 #[test]
 fn one_provider_that_does_not_answer_leaves_the_other_one_to_choose_from() {
     let setup = Setup::new();
-    setup.connected(Provider::Supabase);
-    setup.connected(Provider::Vercel);
-    setup.connections.lists.lock().unwrap().clear();
-    setup.answers(|target| (target == "/v1/projects").then(|| (401, "{}".to_owned())));
-    let found = block_on(setup.connections.candidates(&setup.store)).unwrap();
+    setup.both_after_a_restart();
+    setup.answers(|target| (target == "/v1/projects").then(|| (400, "{}".to_owned())));
+    let found = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
     assert_eq!((found.vercel.len(), found.supabase.len(), found.incomplete), (1, 0, vec![Provider::Supabase]));
+    assert_eq!(found.suggestion, None, "nobody knows whether it is the only one");
+    assert_eq!(setup.status(Provider::Supabase), ConnectionStatus::Ok, "no answer says nothing about the key");
+}
+
+#[test]
+fn a_key_that_no_longer_works_is_not_called_fine_after_a_restart() {
+    let setup = Setup::new();
+    setup.both_after_a_restart();
+    setup.answers(|target| (target == "/v1/projects").then(|| (401, "{}".to_owned())));
+    let found = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
+    assert_eq!((found.incomplete, found.suggestion), (vec![Provider::Supabase], None));
+    assert_eq!((setup.status(Provider::Supabase), setup.status(Provider::Vercel)), (ConnectionStatus::Invalid, ConnectionStatus::Ok));
+}
+
+#[test]
+fn a_key_that_is_gone_from_the_vault_is_not_called_fine() {
+    let setup = Setup::new();
+    setup.connected(Provider::Supabase);
+    let service = setup.create(None, Some(&block_on(setup.connections.candidates(&setup.store, NOW)).unwrap().supabase[0].choice_id)).unwrap();
+    setup.connections.lists.lock().unwrap().clear();
+    let name = setup.store.connections().unwrap()[0].secret_ref.clone();
+    block_on(setup.connections.vault().unwrap().remove(&name)).unwrap();
+    let error = block_on(setup.connections.candidates(&setup.store, NOW)).unwrap_err();
+    assert_eq!((key_of(&error).1, error.reason), ("connect.key_gone", Some(StatusReason::TokenInvalid)));
+    assert_eq!(setup.status(Provider::Supabase), ConnectionStatus::Invalid);
+    let error = block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW)).unwrap_err();
+    assert_eq!(key_of(&error).1, "connect.key_gone");
 }
 
 #[test]

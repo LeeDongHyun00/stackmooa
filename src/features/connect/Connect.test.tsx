@@ -241,7 +241,7 @@ describe("a service that is watched", () => {
     all = [saved("vercel", { status: "expired" }), saved("supabase", { status: "invalid" })];
     await tell("connection-changed", { provider: "vercel", status: "expired" });
     expect(await screen.findByText(/기간이 끝났어요. 지금은 지켜보지 못해요/)).toBeTruthy();
-    expect(screen.getByText(/더는 받지 않는 토큰이에요/)).toBeTruthy();
+    expect(screen.getByText(/토큰을 더는 쓸 수 없어요/)).toBeTruthy();
   });
 
   test("a swapped token leads back to the map", async () => {

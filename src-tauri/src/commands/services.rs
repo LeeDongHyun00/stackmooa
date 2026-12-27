@@ -9,7 +9,7 @@ use crate::state::{AppState, now_ms};
 
 #[tauri::command]
 pub async fn service_candidates(state: State<'_, AppState>, connections: State<'_, Connections>) -> Result<ServiceCandidates, AppError> {
-    connections.candidates(&state.store()?).await
+    connections.candidates(&state.store()?, now_ms()).await
 }
 
 #[tauri::command]

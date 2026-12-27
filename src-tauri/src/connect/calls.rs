@@ -77,12 +77,25 @@ pub fn not_read(failure: Failure) -> AppError {
     };
     let reason = Some(failed.reason);
     match (failed.reason, failed.online) {
-        (_, Online::No) => AppError { reason, ..errors::say(ErrorCode::NetworkDown, "error.network_down", true) },
+        (_, Online::No) => AppError { reason, ..network_down() },
         (StatusReason::RateLimited, _) => AppError { reason, ..errors::say(ErrorCode::RateLimited, "error.rate_limited", true) },
         // Nobody knows on which side it lies.
         (_, Online::Unknown) => no_answer(None),
         _ => no_answer(reason),
     }
+}
+
+/// Our own time was over before anybody answered. The tries were cut off, so nobody has looked yet whether there is internet.
+pub async fn silence(net: &Net) -> AppError {
+    match net.provider.is_online().await {
+        Online::No => AppError { reason: Some(StatusReason::Timeout), ..network_down() },
+        Online::Yes => no_answer(Some(StatusReason::Timeout)),
+        Online::Unknown => no_answer(None),
+    }
+}
+
+fn network_down() -> AppError {
+    errors::say(ErrorCode::NetworkDown, "error.network_down", true)
 }
 
 pub fn no_answer(reason: Option<StatusReason>) -> AppError {
