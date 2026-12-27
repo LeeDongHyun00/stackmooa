@@ -36,32 +36,28 @@ CREATE TABLE resource (                     -- 공급자의 프로젝트. alias(
   UNIQUE (service_id, alias)
 ) STRICT;
 
-CREATE TABLE node (
+CREATE TABLE node (                         -- 사용자가 끌어 옮긴 위치(H-2a). 줄이 없으면 자동 배치
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
   id            TEXT NOT NULL,              -- 예: data_api@r2
-  kind          TEXT NOT NULL,
-  group_id      TEXT,
-  label_json    TEXT NOT NULL CHECK (json_valid(label_json)),
-  presence      TEXT NOT NULL CHECK (presence IN ('present', 'absent', 'unknown')),
-  moved_x       REAL,                       -- 사용자가 끌어 옮긴 위치(H-2a). 없으면 자동 배치
-  moved_y       REAL,
-  first_seen_ms INTEGER,                    -- 처음 본 때. 한 번도 못 봤으면 비운다
-  last_seen_ms  INTEGER,
-  updated_ms    INTEGER NOT NULL,
+  moved_x       REAL NOT NULL,
+  moved_y       REAL NOT NULL,
   PRIMARY KEY (service_id, id)
 ) STRICT;
 
-CREATE TABLE edge (                         -- node와 edge는 topology_seen과 topology_read에서 만든 지금의 지도다. 옮긴 위치와 숨김만 사용자의 것이다
+CREATE TABLE edge (                         -- 사용자가 숨긴 길
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
   id            TEXT NOT NULL,              -- 예: client>data_api@r2
-  from_node     TEXT NOT NULL,
-  to_node       TEXT NOT NULL,
-  evidence      TEXT NOT NULL CHECK (evidence IN ('observed', 'assumed')),
   hidden        INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
-  first_seen_ms INTEGER,                    -- 로그에서 본 길만 채운다
-  last_seen_ms  INTEGER,
-  updated_ms    INTEGER NOT NULL,
   PRIMARY KEY (service_id, id)
+) STRICT;
+
+CREATE TABLE topology_group (               -- 프로젝트의 이름과 지역. 가장 늦게 읽은 것 하나
+  service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
+  group_id      TEXT NOT NULL,              -- 예: supabase@r2
+  named_ms      INTEGER NOT NULL,           -- 이름을 읽은 때
+  label_json    TEXT NOT NULL CHECK (json_valid(label_json)),
+  region        TEXT,
+  PRIMARY KEY (service_id, group_id)
 ) STRICT;
 
 CREATE TABLE topology_seen (                -- 한 번이라도 본 곳과 부른 쪽. 지우지 않는다. 사라졌다 다시 생겨도 처음 본 때를 안다
@@ -325,4 +321,4 @@ CREATE TABLE setting (
   value_json    TEXT NOT NULL CHECK (json_valid(value_json))
 ) STRICT;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

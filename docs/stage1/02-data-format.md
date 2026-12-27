@@ -26,7 +26,7 @@
 
 | 종류 | 예 | 저장 |
 |---|---|---|
-| `topology` | 이번 답에서 본 곳, 부른 쪽, 프로젝트 이름. 완성된 지도가 아니다(6장) | `topology_seen`, `topology_read`. 여기서 만든 지도는 `node`, `edge` |
+| `topology` | 이번 답에서 본 곳, 부른 쪽, 프로젝트 이름. 완성된 지도가 아니다(6장) | `topology_group`, `topology_seen`, `topology_read`. 지도는 읽을 때마다 여기서 만든다. `node`와 `edge`에는 사용자가 옮긴 위치와 숨긴 길만 있다 |
 | `metric` | 분당 요청 수, CPU | `metric_point` |
 | `event` | 배포, 공급자 장애, 감시 공백 | `event` |
 | `fact` | 플랜, 읽기 전용 여부 | `fact` |
