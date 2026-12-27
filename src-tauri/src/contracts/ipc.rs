@@ -114,6 +114,26 @@ pub struct ServiceSettings {
     pub main_domain: Option<String>,
 }
 
+/// 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceSettingsChange {
+    #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub site_keyword: Option<Option<String>>,
+    #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub health_path: Option<Option<String>>,
+    #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub main_domain: Option<Option<String>>,
+}
+
+/// 칸이 없는 것(그대로 둔다)과 null(지운다)을 가른다.
+fn written<'de, D: serde::Deserializer<'de>>(field: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(field).map(Some)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
@@ -157,14 +177,23 @@ pub struct ProjectChoice {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionCheck {
     /// 저장할 때 토큰 대신 쓰는 이름. 토큰은 화면에서 Rust로 한 번만 건너간다. 10분 뒤 지워진다.
-    pub check_id: String,
+    /// ok가 거짓이면 null이다. 쓸 수 없는 토큰은 들고 있지 않는다.
+    pub check_id: Option<String>,
     pub provider: Provider,
+    /// 프로젝트 목록을 읽었다. 거짓이면 공급자가 토큰을 받지 않은 것이고 까닭은 reason에 있다.
     pub ok: bool,
     pub reason: Option<StatusReason>,
+    /// 없다고 공급자가 답한 권한. 토큰을 만드는 화면에 적힌 이름이다.
+    /// 조회 하나에 권한이 둘 필요하고 어느 쪽이 없는지 듣지 못하면 둘 다 적는다(Organizations, Organization settings).
     pub missing_permissions: Vec<String>,
-    /// Vercel 토큰은 쓰기도 할 수 있다. 화면은 이 사실을 숨기지 않는다.
+    /// 있는지 없는지 알아내지 못한 권한. 없다는 뜻도, 있다는 뜻도 아니다.
+    pub unchecked_permissions: Vec<String>,
+    /// 이 토큰으로 무언가를 바꿀 수도 있다. Vercel 토큰은 모두 그렇고, Supabase는 범위를 정하지 않은 옛 토큰이 그렇다.
+    /// 거짓은 모른다는 뜻이다. 범위를 정한 Supabase 토큰이 읽기만 하는지는 앱이 알 수 없다. 화면은 참을 숨기지 않는다.
     pub can_write: bool,
     pub projects: Vec<ProjectChoice>,
+    /// 거짓이면 목록을 끝까지 읽지 못했다. 여기 없는 프로젝트가 더 있을 수 있다.
+    pub all_projects: bool,
     /// 토큰의 만료 시각. 공급자가 알려 주지 않으면 null이고, 화면이 사용자에게 고르게 한다.
     pub expires_at: Option<IsoTime>,
 }
@@ -192,6 +221,7 @@ pub struct Connection {
     pub id: String,
     pub provider: Provider,
     pub status: ConnectionStatus,
+    /// 이 연결로 지금 보고 있는 프로젝트의 수
     pub project_count: u32,
     pub created_at: IsoTime,
     pub expires_at: Option<IsoTime>,
@@ -216,7 +246,9 @@ pub struct ServiceSuggestion {
 pub struct ServiceCandidates {
     pub vercel: Vec<ProjectChoice>,
     pub supabase: Vec<ProjectChoice>,
-    /// 짝이 하나뿐이거나 이름이 비슷하면 미리 골라 둔다. 사용자가 바꿀 수 있다.
+    /// 목록을 끝까지 읽지 못한 공급자. 고를 것이 더 있을 수 있다.
+    pub incomplete: Vec<Provider>,
+    /// 맞는 짝이 꼭 하나일 때만 미리 골라 둔다. 맞는지는 사용자가 정한다. 앱은 짝이 맞는지 확인하지 못한다.
     pub suggestion: Option<ServiceSuggestion>,
 }
 

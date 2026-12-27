@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-replace"
+description = "Enables the connection_replace command without any pre-configured scope."
+commands.allow = ["connection_replace"]
+
+[[permission]]
+identifier = "deny-connection-replace"
+description = "Denies the connection_replace command without any pre-configured scope."
+commands.deny = ["connection_replace"]

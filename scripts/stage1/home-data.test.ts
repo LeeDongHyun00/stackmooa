@@ -307,7 +307,7 @@ test("a time of which nothing was read is unknown, also beside a deploy", () => 
 
 test("a failed read, every key the app refuses and a refusal on the way have a text that blames nobody", () => {
   for (const texts of [design.texts.ko, design.texts.en]) {
-    for (const key of ["read_failed", "key_empty", "key_too_long", "key_not_a_key", "key_service_role", "key_secret"]) assert.equal(typeof texts[`error.${key}`], "string", key);
+    for (const key of ["read_failed", "key_empty", "key_too_long", "key_not_a_key", "key_service_role", "key_secret", "key_not_supabase", "key_not_vercel"]) assert.equal(typeof texts[`error.${key}`], "string", key);
     assert.doesNotMatch(String(texts["reason.blocked_on_the_way"]), /토큰|Supabase|Vercel|서비스|token|service/i);
   }
 });

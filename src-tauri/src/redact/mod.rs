@@ -15,6 +15,8 @@ mod random;
 mod tests;
 mod tokens;
 
+pub use clean::clean;
+
 use std::fmt;
 
 use regex::Regex;

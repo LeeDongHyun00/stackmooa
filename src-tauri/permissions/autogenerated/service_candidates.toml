@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-service-candidates"
+description = "Enables the service_candidates command without any pre-configured scope."
+commands.allow = ["service_candidates"]
+
+[[permission]]
+identifier = "deny-service-candidates"
+description = "Denies the service_candidates command without any pre-configured scope."
+commands.deny = ["service_candidates"]
