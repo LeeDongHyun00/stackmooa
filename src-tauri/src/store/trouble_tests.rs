@@ -700,11 +700,10 @@ const FILLED: &str = "
     INSERT INTO finding_ack VALUES ('service-1', 'f', 'warning', NULL, 0);
     INSERT INTO ai_setup (id, provider, model, secret_ref, updated_ms) VALUES (1, 'openai', 'm', 'secret-3', 0);";
 
-/// A closed store with something in every table that is carried over, and an older shape of one of them.
+/// A closed store with something in every table that is carried over.
 fn filled(dir: &TempDir) -> PathBuf {
     let store = new_store(dir);
     store.with(|connection| Ok(connection.execute_batch(FILLED)?)).unwrap();
-    store.with(|connection| Ok(connection.execute_batch("ALTER TABLE resource DROP COLUMN region")?)).unwrap();
     store.take_in(many(NOON, 1.0), NOON).unwrap();
     dir.path().join("stackmooa.db")
 }
@@ -973,6 +972,7 @@ fn an_error_never_tells_a_path_of_this_pc() {
 fn starting_over_keeps_what_the_user_set_up_and_puts_the_broken_file_aside() {
     let dir = TempDir::new();
     let path = filled(&dir);
+    Connection::open(&path).unwrap().execute_batch("ALTER TABLE resource DROP COLUMN region").unwrap();
     damage(&path, "metric_point");
     let broken = bytes(&path);
 

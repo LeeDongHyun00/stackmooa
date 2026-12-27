@@ -10,7 +10,7 @@ import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./e
 import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { isFine, unreadPlaces, watchedPlaces } from "./glance.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
-import { lastHour, partlyUnread } from "./unread.ts";
+import { lastHour, missesFailures, partlyUnread } from "./unread.ts";
 import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
 import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
@@ -87,6 +87,7 @@ function requestSummary(input: HomeInput, { id: target, kind }: FlowNode, judged
   if (trouble) return ofLastHour(input, target, troubleSummary(trouble, hour));
   // 실패가 한두 건이라도 있으면 판단이 어떻든 그 수를 적는다. "문제 없어요"나 요청 수만 적으면 실패를 숨기는 말이 된다.
   if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
+  if (missesFailures(input, target)) return UNREAD;
   // Only now: failures that can be seen already are told while the rest is still being collected.
   if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
   const first = judged.verdict === "clear" && isJudgedByRequests(input, kind) ? null : firstRequest(input, target);

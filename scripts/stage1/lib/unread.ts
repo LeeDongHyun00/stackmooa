@@ -5,7 +5,7 @@ import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { MetricSeries } from "../../../docs/stage1/contracts/ingest.ts";
 import type { TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { unreadable, type VerdictInput } from "./verdict.ts";
-import { readUntil, seconds, type World } from "./world.ts";
+import { readKnown, readUntil, seconds, whyNoMetric, type World } from "./world.ts";
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -41,26 +41,44 @@ function runsOf({ start, stepSec, values }: MetricSeries, isCount: boolean): Spa
 /** The same series are asked for every minute. A change of data makes a new array, which starts afresh. */
 const remembered = new WeakMap<MetricSeries[], Map<string, Span[]>>();
 
-function readSpans({ world, vocabulary }: ReadInput, metric: string, target: string): Span[] {
+function readSpans({ world, vocabulary }: ReadInput, metric: string, target: string, longest = Infinity): Span[] {
   const mine = remembered.get(world.series) ?? new Map<string, Span[]>();
   remembered.set(world.series, mine);
-  const key = `${metric}|${target}`;
+  const key = `${metric}|${target}|${longest}`;
   const found = mine.get(key);
   if (found) return found;
   const { kind, splits = [] } = vocabulary.metrics.find((one) => one.name === metric)!;
   const speaksForAll = ({ dims = {} }: MetricSeries): boolean => (kind === "count" ? !Object.keys(dims).length : splits.every((name) => dims[name] === undefined));
-  const spans = merged(world.series.filter((one) => one.metric === metric && one.target === target && speaksForAll(one)).flatMap((one) => runsOf(one, kind === "count")));
+  const spans = merged(world.series.filter((one) => one.metric === metric && one.target === target && one.stepSec <= longest && speaksForAll(one)).flatMap((one) => runsOf(one, kind === "count")));
   mine.set(key, spans);
   return spans;
 }
 
 const lengthIn = (spans: Span[], { from, to }: Span): number => spans.reduce((total, one) => total + Math.max(0, Math.min(one.to, to) - Math.max(one.from, from)), 0);
 
+/** At the edge of the hour a cell up to this long may be cut: a few minutes of a sum are not worth telling about. */
+const CUT_SEC = 300;
+
+/** The time a sum over a span was made of. A longer cell that sticks out is not in the sum, so it was not read either. */
+const readIn = (input: ReadInput, metric: string, target: string, span: Span): number => Math.max(
+  readKnown(input.world, input.vocabulary, { metric, target }, span.from, span.to).knownSec,
+  lengthIn(readSpans(input, metric, target, CUT_SEC), span),
+);
+
 /** How much of the last hour was read, counted back from the newest value. isPart: too little to say "in the last hour". */
 export function lastHour(input: ReadInput, metric: string, target: string): { readSec: number; isPart: boolean } {
   const to = readUntil(input.world, input.vocabulary, { metric, target }, input.now);
-  const readSec = lengthIn(readSpans(input, metric, target), { from: to - HOUR, to });
+  const readSec = readIn(input, metric, target, { from: to - HOUR, to });
   return { readSec: Math.round(readSec / 60) * 60, isPart: HOUR - readSec >= MIN_UNREAD_SEC };
+}
+
+/** The requests of the last hour were read but not their failures, for example because those come as one value an hour. No failure to be seen then means nothing. */
+export function missesFailures(input: ReadInput, target: string): boolean {
+  const { world, vocabulary, now } = input;
+  if (whyNoMetric(world, vocabulary, { metric: "http.server_errors", target }, now) === "not_checked_yet") return false;
+  const to = readUntil(world, vocabulary, { metric: "http.requests", target }, now);
+  const span = { from: to - HOUR, to };
+  return readIn(input, "http.requests", target, span) - readIn(input, "http.server_errors", target, span) >= MIN_UNREAD_SEC;
 }
 
 // ── Times a place could not be read ─────────────────────────────────
