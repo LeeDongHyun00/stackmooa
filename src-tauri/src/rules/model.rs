@@ -147,10 +147,11 @@ fn ask_the_model(source: &str) -> (Vec<Rule>, Vec<Case>) {
     let file = dir.path().join("answers.jsonl");
     let kept = std::env::var("TEMP_ANSWERS").ok().map(|kept| Path::new(&kept).join(format!("{source}.jsonl"))); // TEMPORARY
     let file = kept.clone().unwrap_or(file); // TEMPORARY
-    if kept.is_none() { // TEMPORARY
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/stage1/judge-answers.ts");
-    let output = Command::new("node").arg(script).arg(source).arg(&file).output().expect("node has to be installed");
-    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if kept.is_none() {
+        // TEMPORARY
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/stage1/judge-answers.ts");
+        let output = Command::new("node").arg(script).arg(source).arg(&file).output().expect("node has to be installed");
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     } // TEMPORARY
     let (mut rules, mut cases) = (Vec::new(), Vec::<Case>::new());
     for line in std::fs::read_to_string(&file).unwrap().lines() {
@@ -345,4 +346,10 @@ fn random_situations_are_judged_like_in_the_model() {
 #[test]
 fn long_runs_are_judged_like_in_the_model() {
     compare("timing", 12_000);
+}
+
+/// Judged at uneven times, most of them right at a limit. The seeds change every day here too.
+#[test]
+fn moments_at_the_edge_of_a_time_are_judged_like_in_the_model() {
+    compare("edges", 6_000);
 }

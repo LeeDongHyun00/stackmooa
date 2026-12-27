@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::row_counts;
-use super::{SecretRefs, Store, migrations, rescue, step};
+use super::{STEPS, SecretRefs, Store, migrations, rescue, step};
 use crate::testing::TempDir;
 
 const NOW: &str = include_str!("../../migrations/0001_init.sql");
@@ -95,9 +95,10 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     drop(Store::open(&path).unwrap());
 
     let after = contents(&path);
-    // Of the map only what the user set stays. The rest is made anew from what was read.
+    // Of the map only what the user set stays. The rest is made anew from what was read, and so are the states of the rules.
     let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
-    let lost: Vec<_> = before.iter().filter(|row| !is_map(row) && !after.contains(row)).collect();
+    let is_made_anew = |row: &&String| is_map(row) || row.starts_with("rule_state: ");
+    let lost: Vec<_> = before.iter().filter(|row| !is_made_anew(row) && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");
     let map: Vec<_> = after.iter().filter(is_map).collect();
     assert_eq!(map, [r#"edge: [Text("s"), Text("client>site@r1"), Integer(1)]"#, r#"node: [Text("s"), Text("site@r1"), Real(1.0), Real(2.0)]"#]);
@@ -150,13 +151,13 @@ fn what_an_earlier_build_wrote_last_is_carried_over_too() {
 #[test]
 fn a_file_whose_version_is_lower_than_its_tables_goes_aside() {
     for added in ["CREATE TABLE added (id INTEGER PRIMARY KEY) STRICT;", "ALTER TABLE event ADD COLUMN added TEXT;", "CREATE INDEX added ON event (kind);"] {
-        let next = Migrations::new(vec![step(NOW), step(include_str!("../../migrations/0003_map.sql")), step(added)]);
+        let next = Migrations::new(STEPS.iter().copied().chain([added]).map(step).collect());
         let dir = TempDir::new();
         let path = dir.path().join("stackmooa.db");
         Store::open_with(&path, &next).unwrap().save_setting("locale", &"en").unwrap();
         drop(Store::open_with(&path, &next).unwrap());
         assert!(aside(&path).is_empty(), "{added}: with the right number it stays");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 2).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", i64::try_from(STEPS.len()).unwrap()).unwrap();
 
         let store = Store::open_with(&path, &next).unwrap();
 

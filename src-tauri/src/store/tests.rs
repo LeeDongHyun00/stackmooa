@@ -96,7 +96,7 @@ fn refuses_a_file_written_by_a_newer_app_without_touching_it() {
     let path = database(&dir);
     drop(Store::open(&path).unwrap());
     Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
-    assert!(matches!(Store::open(&path), Err(StoreError::Newer { found: 99, known: 2 })));
+    assert!(matches!(Store::open(&path), Err(StoreError::Newer { found: 99, known: 3 })));
 }
 
 #[test]

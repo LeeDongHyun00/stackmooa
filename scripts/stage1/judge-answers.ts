@@ -10,6 +10,7 @@ import { keepAcks, visibleFindings, watching, type EngineInput, type EngineState
 import { loadDemos, loadDesign } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type GroupMemory, type MapMemory } from "./lib/map.ts";
 import { checkScene } from "./lib/random-check.ts";
+import { playEdges } from "./lib/random-edges.ts";
 import { replay } from "./lib/replay.ts";
 import { burstNotices, falseNotices, inTime, STARTS } from "./lib/timing.ts";
 import { expireCoverage, seconds, type CoverageState, type World } from "./lib/world.ts";
@@ -276,6 +277,14 @@ function playRandom(): void {
   }
 }
 
+const EDGES = 60;
+function playAllEdges(): void {
+  for (let seed = FIRST_SEED; seed < FIRST_SEED + EDGES; seed += 1) {
+    label = `edges, seed ${seed}`;
+    playEdges(seed);
+  }
+}
+
 /** A part of what the timing tests play: all of it would take an hour. */
 function playTiming(): void {
   label = `a quiet day with few requests, seed ${FIRST_SEED}`;
@@ -290,6 +299,7 @@ function playTiming(): void {
 
 if (source === "demos") loadDemos().forEach((demo) => replay(demo.steps, design));
 else if (source === "random") playRandom();
+else if (source === "edges") playAllEdges();
 else if (source === "timing") playTiming();
 else await import(`./${source}.ts`);
 

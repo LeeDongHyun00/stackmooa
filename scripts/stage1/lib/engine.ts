@@ -495,7 +495,7 @@ function withLeads(input: EngineInput, before: EngineState, state: EngineState):
 }
 
 /** 접어 둘 수 있는가(A-15): 미리 챙길 일이고, 위험이 아니고, 의도를 묻는 문제(A-14의 답을 쓴다)가 아니다. */
-function canFold({ status, nature, severity, question }: Finding): boolean {
+export function canFold({ status, nature, severity, question }: Finding): boolean {
   return status === "open" && nature === "preventive" && severity !== "critical" && question === null;
 }
 
