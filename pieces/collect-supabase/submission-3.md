@@ -33,11 +33,12 @@ The table of submission 2 still holds, with the tests above for 1, 2, 4 and 6.
 
 ## Not checked
 
-- No question of this loop has gone to a real Supabase, and nobody has let it run for a day.
+- An earlier build of this loop (`6e81e11`, before these repairs) ran for a few minutes against a real service: every answer was understood, and all counts but the one named below were right. The repaired one has not, and nobody has let it run for a day.
 - The wrong clocks were tried with a clock moved by hand, not with the one of a PC.
 
 ## Known weaknesses
 
+- Found by measuring after this was sent: the provider's statistics of Edge Functions also count the browser's preflights (OPTIONS), and the log query leaves them out. So the total of requests is larger than what the callers add up to, and the share of failures comes out too low. Repair, in the follow-up piece: take the counts from the log and only the duration from the statistics.
 - Whoever asks the records about now has to use `Watch::time`. Nobody does yet; the call of the rules comes with judge's function.
 - Without an answer that carries a date, the clock of the PC has to do. After a start, tidying and the status page wait up to a minute for one.
 - Where plain counts were written by an earlier build, the log doesn't know that stretch. No such build was ever given to anybody.

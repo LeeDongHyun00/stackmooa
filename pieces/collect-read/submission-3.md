@@ -32,6 +32,7 @@ As in submission 2: no parser has read the values of a real answer here, only th
 
 ## Known weaknesses
 
+- Found by measuring after this was sent: the provider's statistics of Edge Functions also count the browser's preflights (OPTIONS), and the log query leaves them out. So the total of requests is larger than what the callers add up to, and the share of failures comes out too low. Repair, in the follow-up piece: take the counts from the log and only the duration from the statistics.
 - Somebody who calls exactly every five minutes looks like cells of five minutes. Then the plain counts say no number. The log, which carries the item, is not touched by this.
 - If the length of a cell is not known, its count is put into its first minute and the rest stays unknown.
 - The rest of "can wait" is open.
