@@ -140,47 +140,54 @@ function rawCells(series: MetricSeries[], isCount: boolean): Cell[] {
 }
 
 /** Every cell with a value, in order of its end. If the same cell comes again the later one counts. */
-interface Cells { all: Cell[]; isMixed: boolean }
+interface Cells { all: Cell[]; isMixed: boolean; isCount: boolean }
 
 function cells(series: MetricSeries[], isCount: boolean): Cells {
   const all = newestBy(rawCells(series, isCount), (cell) => `${cell.dims}|${cell.step}|${cell.from}`).sort((a, b) => a.to - b.to);
-  return { all, isMixed: new Set(all.map((cell) => cell.step)).size > 1 };
+  return { all, isMixed: new Set(all.map((cell) => cell.step)).size > 1, isCount };
 }
 
 const slotOf = (cell: Cell, step: number): string => `${cell.dims}|${Math.floor(cell.from / step)}`;
 
-/** The longer cells that know clearly more than the finer ones inside them, and the finer ones they don't replace. */
-function replaced(finer: Cell[], longer: Cell[], step: number): Cell[] {
-  const known = new Map<string, number>();
-  for (const cell of finer) known.set(slotOf(cell, step), (known.get(slotOf(cell, step)) ?? 0) + cell.step);
-  const winners = longer.filter((cell) => (known.get(slotOf(cell, step)) ?? 0) < step * MIN_KNOWN_RATIO);
+/** The longer cells that know more than the finer ones inside them, and the finer ones they don't replace. */
+function replaced(finer: Cell[], longer: Cell[], step: number, isCount: boolean): Cell[] {
+  const inside = new Map<string, { known: number; sum: number }>();
+  for (const cell of finer) {
+    const { known, sum } = inside.get(slotOf(cell, step)) ?? { known: 0, sum: 0 };
+    inside.set(slotOf(cell, step), { known: known + cell.step, sum: sum + cell.value! });
+  }
+  const winners = longer.filter((cell) => {
+    const { known, sum } = inside.get(slotOf(cell, step)) ?? { known: 0, sum: 0 };
+    return known < step * MIN_KNOWN_RATIO || (isCount && known < step && cell.value! > sum);
+  });
   const taken = new Set(winners.map((cell) => slotOf(cell, step)));
   return [...finer.filter((cell) => !taken.has(slotOf(cell, step))), ...winners];
 }
 
 /**
  * Of cells that lie over each other only one kind may count, or a request is counted twice. The finer ones count if they cover at least
- * 80 % of the longer one. A few minutes that were seen live must not hide the hour they are part of.
+ * 80 % of the longer one. A few minutes that were seen live must not hide the hour they are part of. A longer count that knows of more
+ * wins as long as anything is missing in the finer ones: what they don't have may be the failures.
  * Half hours are a copy for the usual value: they give way to an hour, whatever they know.
  */
-function withoutOverlap(all: Cell[]): Cell[] {
+function withoutOverlap(all: Cell[], isCount: boolean): Cell[] {
   const steps = [...new Set(all.map((cell) => cell.step))].sort((a, b) => a - b);
   if (steps.length < 2) return all;
   const of = (step: number) => all.filter((cell) => cell.step === step);
-  const climb = (found: Cell[], step: number) => replaced(found, of(step), step);
+  const climb = (found: Cell[], step: number) => replaced(found, of(step), step, isCount);
   const upToHour = steps.filter((step) => step <= HOUR && step !== USUAL_STEP_SEC).reduce<Cell[]>(climb, []);
   const hours = new Set(upToHour.filter((cell) => cell.step === HOUR).map((cell) => slotOf(cell, HOUR)));
   const halves = of(USUAL_STEP_SEC).filter((cell) => !hours.has(slotOf(cell, HOUR)));
-  return steps.filter((step) => step > HOUR).reduce<Cell[]>(climb, replaced(upToHour, halves, USUAL_STEP_SEC)).sort((a, b) => a.to - b.to);
+  return steps.filter((step) => step > HOUR).reduce<Cell[]>(climb, replaced(upToHour, halves, USUAL_STEP_SEC, isCount)).sort((a, b) => a.to - b.to);
 }
 
 /**
  * The cells that answer a question about [from, to]: only those that lie wholly inside. A longer one that sticks out can't be cut,
  * so it doesn't push out the finer ones inside either.
  */
-function between({ all, isMixed }: Cells, from: number, to: number): Cell[] {
+function between({ all, isMixed, isCount }: Cells, from: number, to: number): Cell[] {
   const inside = all.slice(countUntil(all, from), countUntil(all, to)).filter((cell) => cell.from >= from);
-  return isMixed ? withoutOverlap(inside) : inside;
+  return isMixed ? withoutOverlap(inside, isCount) : inside;
 }
 
 /** The newest cell that is over. Of several that end together the finest. It says up to when and how finely was read. */

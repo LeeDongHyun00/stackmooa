@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::StoreError;
-use super::condense::Folded;
+use super::condense::{Finer, Folded};
 use super::convert::{DAY, HOUR, MINUTE, from_json};
 use super::snapshot::Snapshot;
 use super::vocabulary::Kind;
@@ -123,7 +123,7 @@ impl Snapshot<'_> {
             let rows = self.rows(&Asked { series: vec![series], is_count: asked.is_count }, &STEPS, from, to)?;
             // Cells of one length are the usual case.
             let is_mixed = rows.windows(2).any(|pair| matches!(pair, [one, next] if one.step != next.step));
-            result.extend(if is_mixed { survivors(rows, &self.folded(series)?) } else { rows });
+            result.extend(if is_mixed { survivors(rows, &self.folded(series)?, asked.is_count) } else { rows });
         }
         result.sort_by_key(|cell| cell.to);
         Ok(result)
@@ -157,14 +157,15 @@ impl Snapshot<'_> {
 }
 
 /// Of cells that overlap those that count: the finer ones, unless the longer one knows clearly more (`Folded::outknows`).
-pub fn survivors(cells: Vec<Cell>, folded: &Folded) -> Vec<Cell> {
+pub fn survivors(cells: Vec<Cell>, folded: &Folded, is_count: bool) -> Vec<Cell> {
     let of = |step: i64| cells.iter().filter(move |cell| cell.step == step).copied().collect::<Vec<_>>();
     let climb = |finer: Vec<Cell>, longer: Vec<Cell>, step: i64| -> Vec<Cell> {
-        let mut known: BTreeMap<i64, i64> = BTreeMap::new();
+        let mut inside: BTreeMap<i64, Finer> = BTreeMap::new();
         for cell in &finer {
-            *known.entry(slot(cell.from, step)).or_default() += cell.known;
+            let all = inside.entry(slot(cell.from, step)).or_default();
+            *all = Finer { known: (all.known + cell.known).min(step), sum: all.sum + cell.value };
         }
-        let counts = |long: &Cell| known.get(&slot(long.from, step)).is_none_or(|known| folded.outknows(long, (*known).min(step)));
+        let counts = |long: &Cell| inside.get(&slot(long.from, step)).is_none_or(|finer| folded.outknows(long, finer, is_count));
         let longer: Vec<Cell> = longer.into_iter().filter(counts).collect();
         let taken: BTreeSet<i64> = longer.iter().map(|long| slot(long.from, step)).collect();
         finer.into_iter().filter(|cell| !taken.contains(&slot(cell.from, step))).chain(longer).collect()
