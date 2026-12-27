@@ -1,9 +1,11 @@
 //! Requests per place, without anybody saying who asked
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use super::answer::{field, list, moment, number};
-use super::items::{self, Cells, Sightings, when_seen};
+use super::items::{self, Cells, MINUTE_MS, Sightings, when_seen};
 use super::{Asked, Found, Unread};
 use crate::contracts::ingest::NodeKind;
 use crate::store::Labels;
@@ -15,17 +17,20 @@ const PLACES: [(&str, NodeKind); 4] = [
     ("realtime", NodeKind::SupabaseRealtime),
 ];
 const DAY_SEC: u32 = 86_400;
+/// The next longer cell the provider knows
+const LONGER_MS: i64 = 5 * MINUTE_MS;
 
 /// One number for each place and cell. Cells without a request have no row.
 pub fn counts(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let cells = asked.cells.ok_or(Unread::Shape("cells"))?;
     let rows = list(asked, answer, "rows")?;
-    // Also the rows outside the cells: the newest ones still grow, but somebody was there.
-    for row in rows {
-        let at = moment(field(asked, row, "time")).ok_or(Unread::Shape("time"))?;
-        if at.rem_euclid(cells.step_ms()) != 0 {
-            return Err(Unread::Shape("step"));
-        }
+    let times = rows.iter().map(|row| moment(field(asked, row, "time")).ok_or(Unread::Shape("time"))).collect::<Result<BTreeSet<_>, _>>()?;
+    if times.iter().any(|at| at.rem_euclid(cells.step_ms()) != 0) {
+        return Err(Unread::Shape("step"));
+    }
+    // The hour that was asked for begins up to a seam of the log before the cells do.
+    if !times.is_empty() && !cells.are_touched_by(times.iter().copied(), cells.step_ms() + LONGER_MS, asked.as_of_ms) {
+        return Err(Unread::Elsewhere);
     }
     let read = PLACES.into_iter().map(|(name, kind)| Ok((kind, of_place(asked, rows, name, cells)?))).collect::<Result<Vec<_>, _>>()?;
     if cells.step_sec == DAY_SEC { of_days(asked, cells, &read) } else { of_minutes(asked, cells, &read) }
@@ -46,13 +51,21 @@ fn of_place(asked: &Asked<'_>, rows: &[Value], name: &'static str, cells: Cells)
 fn of_minutes(asked: &Asked<'_>, cells: Cells, read: &[(NodeKind, Vec<f64>)]) -> Result<Found, Unread> {
     let mut seen = Sightings::default();
     let mut found = Vec::new();
-    for (kind, counts) in read {
+    let split = |(kind, counts): &(NodeKind, Vec<f64>)| {
         let own = asked.own.among(&asked.collector.id, *kind, counts, cells);
         let real: Vec<f64> = counts.iter().zip(&own).map(|(count, own)| count - own).collect();
+        (*kind, own, real)
+    };
+    let all: Vec<_> = read.iter().map(split).collect();
+    let may_be_longer = may_be_longer(cells, all.iter().map(|(_, _, real)| real.as_slice()));
+    for (kind, own, real) in all {
         if let Some(times) = when_seen(&real, cells) {
-            seen.places.push(items::place(*kind, times)?);
+            seen.places.push(items::place(kind, times)?);
         }
-        let target = items::target(*kind, asked.alias);
+        if may_be_longer {
+            continue;
+        }
+        let target = items::target(kind, asked.alias);
         found.extend(items::counts("http.requests", target.clone(), Labels::new(), cells, &real)?);
         if own.iter().any(|count| *count > 0.0) {
             found.extend(items::counts("http.own_checks", target, Labels::new(), cells, &own)?);
@@ -60,6 +73,13 @@ fn of_minutes(asked: &Asked<'_>, cells: Cells, read: &[(NodeKind, Vec<f64>)]) ->
     }
     found.insert(0, items::topology(asked, false, seen)?);
     Ok(Found::of(found))
+}
+
+/// Cells of five minutes would look like one busy minute and four empty ones. Somebody who calls every five minutes looks the
+/// same, so then it is only told who was used, and no number.
+fn may_be_longer<'a>(cells: Cells, counts: impl Iterator<Item = &'a [f64]>) -> bool {
+    let mut busy = counts.flat_map(|counts| (0..cells.count).filter(|cell| counts[*cell] > 0.0)).peekable();
+    busy.peek().is_some() && busy.all(|cell| cells.start(cell).rem_euclid(LONGER_MS) == 0)
 }
 
 /// A daily sum doesn't say when on that day, so the places get the time of asking.

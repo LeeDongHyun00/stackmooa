@@ -45,7 +45,7 @@ fn a_finding_is_known_by_what_it_is_about() {
     assert_eq!(
         keys,
         [
-            "rls_disabled_in_public:public.orders",
+            "rls_disabled_in_public:public.orders:k1",
             "function_search_path_mutable:public.total(a integer)",
             "permissive_policy:public.orders:k2",
             "permissive_policy:public.orders:k3",
@@ -56,6 +56,20 @@ fn a_finding_is_known_by_what_it_is_about() {
     assert_eq!(security.objects[4].label, "A title");
     assert_eq!(set(&found, "advisor.health").objects.len(), 1);
     assert!(security.complete);
+}
+
+#[test]
+fn a_finding_keeps_its_key_when_another_one_about_the_same_thing_goes() {
+    let table = json!({"schema": "public", "name": "orders", "type": "table"});
+    let function = json!({"schema": "public", "name": "total", "type": "function"});
+    let keys = |rows: Vec<Value>| -> Vec<String> {
+        let found = Try::of("supabase.advisors").read(&json!({"lints": rows})).unwrap();
+        set(&found, "advisor.security").objects.iter().map(|one| one.key.clone()).collect()
+    };
+    let rule = |key| lint("permissive_policy", "SECURITY", key, &table);
+    assert_eq!(keys(vec![rule("k3"), rule("k2")])[1..], keys(vec![rule("k2")]));
+    let body = |key| lint("function_search_path_mutable", "SECURITY", key, &function);
+    assert_eq!(keys(vec![body("md5_a"), body("md5_b")]), keys(vec![body("md5_c")]), "an edited body, and a second one of the same name");
 }
 
 #[test]
@@ -105,4 +119,27 @@ fn the_age_of_a_backup_is_that_of_the_last_good_one() {
     let pitr = ask(json!({"pitr_enabled": true, "backups": [], "physical_backup_data": {"latest_physical_backup_date_unix": (T - 2 * HOUR) / 1000}}));
     assert_eq!(values(&pitr, "backup.age_hours", GROUP, &[]), some(&[2.0]));
     assert_eq!((fact(&pitr, "backup.mode").value.clone(), fact(&pitr, "backup.last_status").value.clone()), (word("pitr"), word("ok")));
+}
+
+#[test]
+fn a_finding_of_a_kind_nobody_knows_is_not_left_out_in_silence() {
+    let ask = |categories: Value| {
+        let mut row = lint("new_check", "SECURITY", "k", &json!(null));
+        row["categories"] = categories;
+        Try::of("supabase.advisors").read(&json!({ "lints": [row] }))
+    };
+    for unknown in [json!(["SECURITY_V2"]), json!(["security"]), json!([]), json!([7]), json!(["PERFORMANCE", "NEW"])] {
+        assert_eq!(ask(unknown.clone()), Err(Unread::Shape("categories")), "{unknown}");
+    }
+    assert!(set(&ask(json!(["PERFORMANCE"])).unwrap(), "advisor.security").complete);
+    assert_eq!(set(&ask(json!(["NEW", "SECURITY"])).unwrap(), "advisor.security").objects.len(), 1);
+}
+
+#[test]
+fn behind_a_backup_in_a_state_nobody_knows_an_older_one_is_not_the_last() {
+    let last = |body: Value| fact(&Try::of("supabase.backups").at(T).read(&body).unwrap(), "backup.last_status").value.clone();
+    let rows = |newest: &str| json!({"pitr_enabled": false, "backups": [backup(3, "COMPLETED"), backup(1, newest)]});
+    assert_eq!((last(rows("BROKEN")), last(rows("CANCELLED")), last(rows("FAILED"))), (None, word("ok"), word("failed")));
+    let unread = json!({"pitr_enabled": false, "backups": [], "physical_backup_data": {"latest_physical_backup_date_unix": "soon"}});
+    assert_eq!(Try::of("supabase.backups").read(&unread), Err(Unread::Shape("physicalLatest")), "that is not the same as no backup");
 }

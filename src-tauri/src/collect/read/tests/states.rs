@@ -70,6 +70,19 @@ fn a_place_is_well_only_if_all_its_parts_are() {
 }
 
 #[test]
+fn a_state_nobody_knows_is_not_well() {
+    let ask = |rows: Value| Try::of("supabase.health").read(&rows);
+    let part = |name: &str, status: &str, healthy: bool| json!({"name": name, "healthy": healthy, "status": status});
+    assert_eq!(ask(json!([part("auth", "DEGRADED", true)])), Err(Unread::Shape("status")));
+    let found = ask(json!([part("auth", "DEGRADED", true), part("rest", "DEGRADED", false), part("storage", "ACTIVE_HEALTHY", true)])).unwrap();
+    let of = |target| values(&found, "service.healthy", target, &[]);
+    assert_eq!((of("auth@r2"), of("data_api@r2"), of("storage@r2")), (vec![], some(&[0.0]), some(&[1.0])));
+    let half = ask(json!([part("auth", "DEGRADED", true), part("storage", "ACTIVE_HEALTHY", true)]));
+    assert_eq!(half, Err(Unread::Shape("status")), "the rest would look like all of it");
+    assert_eq!(ask(json!([part("news", "ACTIVE_HEALTHY", true)])), Err(Unread::Shape("list")), "nothing that anybody asked about");
+}
+
+#[test]
 fn a_disk_is_as_old_as_its_measurement() {
     let found = Try::of("supabase.disk").at(T + 5 * HOUR).read(&disk()).unwrap();
     assert_eq!(values(&found, "disk.used_ratio", "database@r2", &[]), some(&[0.25]));

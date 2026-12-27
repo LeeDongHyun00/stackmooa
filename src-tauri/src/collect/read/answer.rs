@@ -13,7 +13,9 @@ const LAST_SECOND: f64 = 1e10;
 
 pub fn json(body: &[u8]) -> Result<Value, Unread> {
     let value: Value = serde_json::from_slice(body).map_err(|_| Unread::Shape("json"))?;
-    let has_error = value.get("error").is_some_and(|error| !error.is_null());
+    let has = |name: &str| value.get(name).is_some_and(|part| !part.is_null());
+    // A log answer has rows and, if something went wrong, a word about it. What else it is called there is not documented.
+    let has_error = has("error") || value.get("result").is_some() && (has("errors") || has("message"));
     if has_error { Err(Unread::Error) } else { Ok(value) }
 }
 
@@ -114,6 +116,9 @@ mod tests {
     #[test]
     fn an_error_inside_a_success_is_no_empty_list() {
         assert_eq!(json(br#"{"result":[],"error":{"message":"x"}}"#), Err(Unread::Error));
+        for other in ["errors", "message"] {
+            assert_eq!(json(format!(r#"{{"result":[],"{other}":"x"}}"#).as_bytes()), Err(Unread::Error));
+        }
         assert_eq!(json(b""), Err(Unread::Shape("json")));
         assert_eq!(log_rows(&json!({})), Err(Unread::Shape("result")));
         assert!(json(br#"{"result":[],"error":null}"#).is_ok_and(|value| log_rows(&value).is_ok_and(<[Value]>::is_empty)));

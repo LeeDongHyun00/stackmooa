@@ -16,8 +16,8 @@ const LOOK_BACK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const WELL: [&str; 2] = ["operational", "under_maintenance"];
 const TROUBLED: [&str; 3] = ["degraded_performance", "partial_outage", "major_outage"];
 
-/// Those that are open are remembered with their beginning. One that is no longer on the page, or no longer about this region,
-/// would otherwise stay open for ever.
+/// Those that are open are remembered with their beginning. As long as the page lists one without an end it is open, also if it
+/// no longer names the region. One that has left the page ends with this look, or it would stay open for ever.
 pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let region = asked.region.ok_or(Unread::Shape("region"))?;
     let mut left = asked.memory.get("open").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -26,10 +26,10 @@ pub fn incidents(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let source = fingerprint(text(asked, row, "id")?);
         let started = moment(field(asked, row, "startedAt")).ok_or(Unread::Shape("startedAt"))?;
         let ended = field(asked, row, "endedAt").map(|end| moment(Some(end)).ok_or(Unread::Shape("endedAt"))).transpose()?;
-        if !is_named(region, text(asked, row, "title")?, row) {
+        let was_open = left.remove(&source).is_some();
+        if !was_open && !is_named(region, text(asked, row, "title")?, row) {
             continue;
         }
-        let was_open = left.remove(&source).is_some();
         let is_history = ended.is_some_and(|end| end < asked.as_of_ms - LOOK_BACK_MS);
         if ended.is_none() {
             open.insert(source.clone(), json!(started));

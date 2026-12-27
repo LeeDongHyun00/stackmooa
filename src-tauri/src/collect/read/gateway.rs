@@ -46,7 +46,11 @@ struct Row<'a> {
 
 pub fn requests(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let cells = asked.cells.ok_or(Unread::Shape("cells"))?;
-    let rows = log_rows(answer)?.iter().filter_map(|row| row_of(row, cells).transpose()).collect::<Result<Vec<_>, _>>()?;
+    let all = log_rows(answer)?;
+    let rows = all.iter().filter_map(|row| row_of(row, cells).transpose()).collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() && !all.is_empty() {
+        return Err(Unread::Elsewhere);
+    }
     let mut seen = Sightings::default();
     let mut found = Vec::new();
     for (name, kind) in PLACES {
