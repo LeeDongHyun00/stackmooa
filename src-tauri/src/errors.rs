@@ -9,6 +9,11 @@ pub fn reason(error: &dyn std::error::Error) -> String {
     std::iter::successors(Some(error), |error| error.source()).map(ToString::to_string).collect::<Vec<_>>().join(": ")
 }
 
+/// An error with words of its own, for a place that knows more than the code
+pub fn say(code: ErrorCode, key: &str, retryable: bool) -> AppError {
+    app_error(code, key, retryable)
+}
+
 fn app_error(code: ErrorCode, key: &str, retryable: bool) -> AppError {
     AppError { code, message: Message::new(key), retryable, reason: None }
 }

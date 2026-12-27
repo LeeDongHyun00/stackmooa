@@ -7,7 +7,7 @@ use crate::contracts::collectors::CollectorAuth;
 
 use super::address::{Host, Refusal, is_about_project};
 use super::http::Bearer;
-use super::run::{Answer, Call, Failure, Runner};
+use super::run::{Answer, Call, Failure, Online, Runner};
 
 /// A token and the provider it belongs to
 #[derive(Clone, Copy)]
@@ -55,5 +55,10 @@ impl ProviderClient {
         };
         let place = Place { budget: call.collector.budget.clone(), owner };
         self.0.run(call, host, &place, Some(&bearer)).await
+    }
+
+    /// Whether anybody answers right now. For whoever gave up waiting before the last try was over.
+    pub async fn is_online(&self) -> Online {
+        self.0.is_online().await
     }
 }

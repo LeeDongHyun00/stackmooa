@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-coverage-recheck"
+description = "Enables the coverage_recheck command without any pre-configured scope."
+commands.allow = ["coverage_recheck"]
+
+[[permission]]
+identifier = "deny-coverage-recheck"
+description = "Denies the coverage_recheck command without any pre-configured scope."
+commands.deny = ["coverage_recheck"]

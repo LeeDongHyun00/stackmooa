@@ -64,6 +64,11 @@ impl Held {
         Ok(Taken { held: self, check_id: check_id.to_owned(), waiting, is_saved: false })
     }
 
+    /// Whether this check can still be saved, or is being saved
+    pub fn is_waiting(&self, check_id: &str) -> bool {
+        matches!(self.slots().get(check_id), Some(Slot::Waiting(_) | Slot::Taken))
+    }
+
     pub fn drop_expired(&self, now_ms: i64) {
         for slot in self.slots().values_mut() {
             if matches!(slot, Slot::Waiting(waiting) if waiting.is_over(now_ms)) {

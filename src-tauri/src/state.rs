@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::budget::{Clock, SystemClock};
 use crate::contracts::ipc::Settings;
 use crate::settings;
 use crate::store::{Store, StoreError};
@@ -46,6 +47,11 @@ impl AppState {
     pub fn settings_or_default(&self) -> Settings {
         self.settings().unwrap_or_else(|_| settings::defaults(system_locale().as_deref()))
     }
+}
+
+/// The clock of this PC in UTC milliseconds
+pub fn now_ms() -> i64 {
+    SystemClock::new().now().wall_ms
 }
 
 pub fn system_locale() -> Option<String> {

@@ -1,10 +1,13 @@
 //! 창이 부르는 명령. 계약은 contracts/commands.rs의 표에 있다. 명령은 기능마다 파일 하나에 두고, 타입은 `crate::`로만 들여온다(contract.rs가 읽는다).
 
 pub mod ai;
+pub mod connections;
+pub mod coverage;
 pub mod demo;
 pub mod findings;
 pub mod home;
 pub mod links;
+pub mod services;
 pub mod settings;
 pub mod start;
 pub mod updates;

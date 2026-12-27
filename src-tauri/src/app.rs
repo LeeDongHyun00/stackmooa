@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 
+use crate::connect::{Connections, keep_house};
 use crate::demo::Demo;
 use crate::home::Feed;
 use crate::state::{AppState, system_locale};
@@ -62,7 +63,21 @@ fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::findings::finding_fold,
             commands::findings::intent_answer,
             commands::ai::ai_preview,
-            commands::links::link_open
+            commands::links::link_open,
+            commands::connections::connection_check,
+            commands::connections::connection_save,
+            commands::connections::connection_replace,
+            commands::connections::connection_list,
+            commands::connections::connection_remove,
+            commands::services::service_candidates,
+            commands::services::service_create,
+            commands::services::service_add,
+            commands::services::service_remove,
+            commands::services::service_settings_get,
+            commands::services::service_settings_set,
+            commands::coverage::coverage_list,
+            commands::coverage::coverage_recheck,
+            commands::coverage::blind_spot_list
         ])
         .on_window_event(window::on_event)
 }
@@ -93,6 +108,7 @@ fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
     let (locale, wants_autostart) = (state.settings_or_default().locale, state.wants_autostart());
     app.manage(state);
+    app.manage(Connections::new(&app.config().identifier));
     menu::set_locale(app, locale)?;
     tray::create(app, locale)?;
     // 개발판은 등록하지 않는다.
@@ -109,6 +125,7 @@ fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         window::show(app);
     }
     tauri::async_runtime::spawn(updates::watch(app.clone(), starts_hidden));
+    tauri::async_runtime::spawn(keep_house(app.clone()));
     Ok(())
 }
 
@@ -144,6 +161,7 @@ mod tests {
     use tauri::Manager;
 
     use super::{context, set_up};
+    use crate::connect::Connections;
     use crate::demo::tests::{first_screen, scenes};
     use crate::shape::{Remembered, Screen};
     use crate::state::AppState;
@@ -379,6 +397,29 @@ mod tests {
         let code = include_str!("app.rs").split("#[cfg(test)]\nmod tests").next().unwrap().replace('\r', "");
         let set_up = code.split_once("fn set_up").unwrap().1.split_once("\n}").unwrap().0;
         assert!(set_up.contains("\n        .on_window_event(window::on_event)"));
+    }
+
+    #[test]
+    fn a_key_goes_in_once_and_an_answer_never_holds_it() {
+        let dir = TempDir::new();
+        let (app, window) = opened();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        app.manage(Connections::new("io.example.app"));
+        let refused = call(&window, "connection_check", json!({ "provider": "supabase", "token": "sb_secret_made_up" }));
+        assert_eq!(code(&refused), "invalid_input");
+        assert!(!refused.unwrap_err().to_string().contains("made_up"));
+        assert_eq!(call(&window, "connection_list", json!({})), Ok(json!([])));
+        assert_eq!(code(&call(&window, "connection_save", json!({ "checkId": "a", "expiresAt": null }))), "not_found");
+        assert_eq!(code(&call(&window, "coverage_list", json!({ "serviceId": "a" }))), "not_found");
+        assert_eq!(code(&call(&window, "service_settings_set", json!({ "serviceId": "a", "change": { "mainDomain": null } }))), "not_found");
+        assert!(call(&window, "blind_spot_list", json!({})).unwrap().as_array().is_some_and(|list| !list.is_empty()));
+
+        assert_eq!(call(&window, "app_start", json!({})).unwrap()["open"], "welcome");
+        let shop = crate::contracts::ipc::ServiceSummary { id: "s".to_owned(), name: "Shop".to_owned() };
+        app.state::<AppState>().store().unwrap().create_service(&shop, &[], 1).unwrap();
+        let start = call(&window, "app_start", json!({})).unwrap();
+        assert_eq!((&start["open"], &start["service"]["name"]), (&json!("home"), &json!("Shop")));
+        app.state::<AppState>().close();
     }
 
     #[test]
