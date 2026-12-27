@@ -50,6 +50,7 @@
       "parser": "vercel_token",
       "fields": { "expiresAt": "token.expiresAt" },
       "outputs": {},
+      "onBody": [{ "status": "403", "field": "error.invalidToken", "reason": "token_invalid" }],
       "onStatus": { "401": "token_invalid", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "documented", "note": "토큰이 끝나는 때를 연결할 때 한 번 묻는다. 프로젝트 하나만 보는 토큰은 계정의 정보를 읽지 못해 답을 받지 못할 수 있다. 그때는 사용자가 날짜를 고른다. 이 조회의 실패는 토큰이 틀렸다는 뜻으로 쓰지 않는다" }
