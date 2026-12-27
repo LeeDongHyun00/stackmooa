@@ -47,6 +47,22 @@ pub struct Project {
     pub is_paused: bool,
 }
 
+impl List {
+    /// This list instead of an older one of the same key. The window may still show the older one, so its projects keep their
+    /// names. What the check found out about the key was not asked again, and a list that broke off takes no project away.
+    pub fn instead_of(self, old: &Self) -> Self {
+        let known = |project: &Project| old.projects.iter().find(|one| one.provider_id == project.provider_id);
+        let named = |project: Project| Project { choice_id: known(&project).map_or_else(|| project.choice_id.clone(), |one| one.choice_id.clone()), ..project };
+        let mut projects: Vec<Project> = self.projects.into_iter().map(named).collect();
+        if !self.is_complete {
+            let is_missing = |one: &&Project| projects.iter().all(|new| new.provider_id != one.provider_id);
+            let missing: Vec<Project> = old.projects.iter().filter(is_missing).cloned().collect();
+            projects.extend(missing);
+        }
+        Self { projects, is_complete: self.is_complete, ..old.clone() }
+    }
+}
+
 impl Project {
     pub fn choice(&self) -> ProjectChoice {
         ProjectChoice { choice_id: self.choice_id.clone(), name: self.name.clone(), region: self.region.clone(), paused: self.is_paused }

@@ -44,18 +44,20 @@ impl Connections {
         })
     }
 
-    /// The list from the check, or a new one after a restart. An empty one is always asked for again: the person may have made a project meanwhile.
+    /// The list from the check, or a new one after a restart. An empty one is always asked for again: the person may have made a
+    /// project meanwhile. So is one that was not read to its end; if nobody answers, it is still better than nothing.
     /// None if the connection is gone by now.
     async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection, now_ms: i64) -> Result<Option<List>, AppError> {
         let known = || locked(&self.lists).get(&connection.id).filter(|list| !list.projects.is_empty()).cloned();
-        if let Some(list) = known() {
-            return Ok(Some(list));
+        let before = known();
+        if before.as_ref().is_some_and(|list| list.is_complete) {
+            return Ok(before);
         }
         let key = self.key_of(store, connection, now_ms).await?;
         let net = self.way_out(store)?.net;
         let list = match projects::list(&net, &key, self.times.list).await {
             Ok(list) => list,
-            Err(NoList::Unheard(error)) => return Err(error),
+            Err(NoList::Unheard(error)) => return if before.is_some() { Ok(known()) } else { Err(error) },
             Err(NoList::Refused { reason, .. }) => {
                 if reason == StatusReason::TokenInvalid && !self.refuse(store, connection, now_ms).await? {
                     return Ok(known());
@@ -66,12 +68,17 @@ impl Connections {
         // Meanwhile the connection may have been removed or got another key, or somebody else asked too. A list that stands
         // there counts: the window may have its names already.
         let _turn = self.changing.lock().await;
-        if let Some(newer) = known() {
-            return Ok(Some(newer));
+        let newest = known();
+        if newest != before {
+            return Ok(newest);
         }
         if !is_in_use(store, connection)? {
             return Ok(None);
         }
+        let list = match &before {
+            Some(old) => list.instead_of(old),
+            None => list,
+        };
         locked(&self.lists).insert(connection.id.clone(), list.clone());
         Ok(Some(list))
     }

@@ -45,7 +45,7 @@ fn a_finding_is_known_by_what_it_is_about() {
     assert_eq!(
         keys,
         [
-            "rls_disabled_in_public:public.orders",
+            "rls_disabled_in_public:public.orders:k1",
             "function_search_path_mutable:public.total(a integer)",
             "permissive_policy:public.orders:k2",
             "permissive_policy:public.orders:k3",
@@ -56,6 +56,20 @@ fn a_finding_is_known_by_what_it_is_about() {
     assert_eq!(security.objects[4].label, "A title");
     assert_eq!(set(&found, "advisor.health").objects.len(), 1);
     assert!(security.complete);
+}
+
+#[test]
+fn a_finding_keeps_its_key_when_another_one_about_the_same_thing_goes() {
+    let table = json!({"schema": "public", "name": "orders", "type": "table"});
+    let function = json!({"schema": "public", "name": "total", "type": "function"});
+    let keys = |rows: Vec<Value>| -> Vec<String> {
+        let found = Try::of("supabase.advisors").read(&json!({"lints": rows})).unwrap();
+        set(&found, "advisor.security").objects.iter().map(|one| one.key.clone()).collect()
+    };
+    let rule = |key| lint("permissive_policy", "SECURITY", key, &table);
+    assert_eq!(keys(vec![rule("k3"), rule("k2")])[1..], keys(vec![rule("k2")]));
+    let body = |key| lint("function_search_path_mutable", "SECURITY", key, &function);
+    assert_eq!(keys(vec![body("md5_a"), body("md5_b")]), keys(vec![body("md5_c")]), "an edited body, and a second one of the same name");
 }
 
 #[test]

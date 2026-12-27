@@ -809,6 +809,51 @@ fn one_provider_that_does_not_answer_leaves_the_other_one_to_choose_from() {
 }
 
 #[test]
+fn a_list_that_was_not_read_to_its_end_is_asked_for_again() {
+    let setup = Setup::new();
+    let pages = |second: Option<(u16, String)>| {
+        move |target: &str| match target {
+            "/v10/projects?limit=20" => Some((200, vercel_page(&["a"], r#""ABC2""#))),
+            target if target.starts_with("/v10/projects?from=") => second.clone(),
+            _ => None,
+        }
+    };
+    let look = || block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
+    setup.answers(pages(Some((400, "{}".to_owned()))));
+    setup.connected(Provider::Vercel);
+    let half = look();
+    assert_eq!((half.vercel.len(), half.incomplete), (1, vec![Provider::Vercel]));
+
+    setup.answers(|_| Some((400, "{}".to_owned())));
+    assert_eq!(look().vercel, half.vercel, "nobody answers, so what was read stays");
+
+    setup.answers(pages(Some((200, vercel_page(&["b"], "null")))));
+    let whole = look();
+    assert_eq!((whole.vercel.len(), whole.incomplete), (2, vec![]));
+    assert_eq!(whole.vercel[0], half.vercel[0], "the window may still show the first list");
+    let asked = setup.server.seen().len();
+    look();
+    assert_eq!(setup.server.seen().len(), asked, "a whole list is not asked for again");
+}
+
+#[test]
+fn a_list_that_breaks_off_earlier_takes_no_project_away() {
+    let of = |ids: &[&str], is_complete| List {
+        provider: Provider::Vercel,
+        projects: ids.iter().map(|id| project_of(id)).collect(),
+        is_complete,
+        missing: vec!["Logs".to_owned()],
+        given: vec![],
+        tried_in: None,
+    };
+    let ids = |list: List| list.projects.into_iter().map(|one| one.provider_id).collect::<Vec<_>>();
+    let new = List { missing: vec![], ..of(&["a"], false) }.instead_of(&of(&["a", "b"], false));
+    assert_eq!(new.missing, ["Logs"], "what the check found out stays");
+    assert_eq!(ids(new), ["a", "b"]);
+    assert_eq!(ids(of(&["a"], true).instead_of(&of(&["a", "b"], false))), ["a"], "a whole list says that b is gone");
+}
+
+#[test]
 fn a_key_that_no_longer_works_is_not_called_fine_after_a_restart() {
     let setup = Setup::new();
     setup.both_after_a_restart();

@@ -20,8 +20,10 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::budget::{Clock, SystemClock};
 use crate::connect::{Connections, Missed, Reply};
+use crate::contracts::ipc::{ConnectionChanged, ConnectionStatus};
+use crate::events;
 use crate::state::AppState;
-use crate::store::Store;
+use crate::store::{Store, StoredConnection};
 use crate::window;
 use watch::{Order, Watch};
 
@@ -52,12 +54,23 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
             let Ok((order, answer)) = done else { continue };
             let now = clock.now();
             if let Some(connection) = watch.take(order, answer, now)
-                && let Err(error) = app.state::<Connections>().refuse(&store, &connection, now.wall_ms).await
+                && let Some(changed) = refused(&app.state::<Connections>(), &store, &connection, now.wall_ms).await
             {
-                log::warn!("a refused key could not be noted: {:?}", error.code);
+                events::send(&app, &changed);
             }
         }
         sleep_until(end).await;
+    }
+}
+
+/// What the window has to hear. None if the key was swapped meanwhile, for that says nothing about the new one.
+async fn refused(connections: &Connections, store: &Store, connection: &StoredConnection, now_ms: i64) -> Option<ConnectionChanged> {
+    match connections.refuse(store, connection, now_ms).await {
+        Ok(is_same) => is_same.then_some(ConnectionChanged { provider: connection.provider, status: ConnectionStatus::Invalid }),
+        Err(error) => {
+            log::warn!("a refused key could not be noted: {:?}", error.code);
+            None
+        }
     }
 }
 

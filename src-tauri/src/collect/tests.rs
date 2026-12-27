@@ -450,3 +450,14 @@ fn a_part_of_so_many_functions_is_not_shown_as_all_of_them() {
     world.runs(5 * MINUTE_MS);
     assert_eq!((world.count("supabase.function_stats"), world.state(ItemId::Sb6)), (0, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
 }
+
+#[test]
+fn the_window_hears_that_a_key_was_refused_but_not_about_a_swapped_one() {
+    let world = World::new(|_, _| None);
+    let connections = Connections::new("io.example.app");
+    let hear = |one: &StoredConnection| tauri::async_runtime::block_on(refused(&connections, &world.store, one, START));
+    let stored = world.store.connections().unwrap().remove(0);
+    let old = StoredConnection { secret_ref: "an older one".to_owned(), ..stored.clone() };
+    assert_eq!(hear(&old), None);
+    assert_eq!(hear(&stored), Some(ConnectionChanged { provider: Provider::Supabase, status: ConnectionStatus::Invalid }));
+}
