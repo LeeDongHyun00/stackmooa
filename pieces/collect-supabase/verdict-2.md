@@ -1,8 +1,10 @@
 # collect-supabase: verdict 2
 
-**FAIL** for commit `32cb0b04bf9f9917a27a04d8a45249ffee3d8a9b` (submission 1 was replaced before a verdict and is no failed try).
+**FAIL** for commit `2046f9ac7fbe3978b7c70a58df07ded515f4dc2a`, which the submission names now. The tries ran on `32cb0b0`, which it named first; the lines of the points below are the same in both.
 
-Judged by AI (Claude Opus 5.6): two reviewers, each alone, and the verifier's own tries with made-up answers. "Seen" means the verifier made it happen. The later commit `2046f9a` was only looked at for the four points below; it changes none of them.
+(Submission 1 was replaced before a verdict and is no failed try.)
+
+Judged by AI (Claude Opus 5.6): two reviewers, each alone, and the verifier's own tries with made-up answers. "Seen" means the verifier made it happen.
 
 ## What stopped it
 
@@ -42,10 +44,10 @@ Judged by AI (Claude Opus 5.6): two reviewers, each alone, and the verifier's ow
 
 ## GitHub
 
-Both runs of this commit were cancelled by a later push, so there is no complete run. The next submission needs one for the commit it names: please push nothing more until it is through.
+The run of the first commit was cancelled by the later push. The one of the new commit (52127481713) had not ended when this was written, and nothing here rests on it. The next submission needs a complete run for the commit it names.
 
 ## Not checked
 
 A real Supabase, a day of running, macOS, how the rules and the window show these states.
 
-Next time only the four points, their tests and the two missing tests are looked at. What came with `2046f9a` is new and is read as a difference.
+Next time only the four points, their tests and the two missing tests are looked at. The three repairs that came with `2046f9a` were not reviewed yet; they are read as a difference then.

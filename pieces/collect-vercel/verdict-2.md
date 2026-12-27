@@ -1,8 +1,10 @@
 # collect-vercel: verdict 2
 
-**FAIL** for commit `652ff1a975211368298f883052eaaa2b68028c3a` (submission 1 was replaced before a verdict and is no failed try).
+**FAIL** for commit `6e81e116ff7940f9771cfcf3be9c6a9a4503b77f`, which the submission names now. The tries ran on `652ff1a`, which it named first; the lines of the points below are the same in both.
 
-Judged by AI (Claude Opus 5.6): one reviewer, alone, and the verifier's own tries with made-up answers. "Seen" means the verifier made it happen. The later commit `6e81e11` only takes in `collect-supabase` and changes none of the points below.
+(Submission 1 was replaced before a verdict and is no failed try.)
+
+Judged by AI (Claude Opus 5.6): one reviewer, alone, and the verifier's own tries with made-up answers. "Seen" means the verifier made it happen.
 
 ## What stopped it
 
@@ -38,7 +40,7 @@ Judged by AI (Claude Opus 5.6): one reviewer, alone, and the verifier's own trie
 
 ## GitHub
 
-The run of this commit was cancelled by a later push, so there is no complete run. The next submission needs one for the commit it names: please push nothing more until it is through.
+The run of the first commit was cancelled by the later push. The one of the new commit (52128108257) had not ended when this was written, and nothing here rests on it. The next submission needs a complete run for the commit it names.
 
 ## Not checked
 
