@@ -51,6 +51,18 @@ fn an_incident_is_open_until_the_page_says_when_it_ended() {
 }
 
 #[test]
+fn an_incident_that_was_open_never_stays_open_for_ever() {
+    let open = Try::of(INCIDENTS).read(&json!({"incidents": [incident("i1", "eu-west-1", "", None)]})).unwrap();
+    let later = |rows: Value| Try::of(INCIDENTS).at(T + 9 * DAY).memory(open.memory.clone()).read(&json!({ "incidents": rows })).unwrap();
+    let ended = later(json!([incident("i1", "eu-west-1", "", Some(T + HOUR))]));
+    assert_eq!(ends(&ended), vec![Some(T + HOUR)], "it ended long ago, while the app was off");
+    for gone in [later(json!([])), later(json!([incident("i1", "eu-west-2", "", None)]))] {
+        assert_eq!((ends(&gone), &events(&gone)[0].id), (vec![Some(T + 9 * DAY)], &events(&open)[0].id));
+        assert_eq!(gone.memory, json!({"open": {}}));
+    }
+}
+
+#[test]
 fn trouble_in_the_region_lasts_from_the_first_look_to_the_last() {
     let look = |status: &str, at, memory| Try::of(PARTS).at(at).memory(memory).read(&parts(status)).unwrap();
     assert!(look("operational", T, Value::Null).items.is_empty() && look("under_maintenance", T, Value::Null).items.is_empty());
