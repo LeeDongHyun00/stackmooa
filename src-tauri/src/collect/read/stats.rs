@@ -43,7 +43,7 @@ pub fn functions(asked: &Asked<'_>, answers: &[Value]) -> Result<Found, Unread> 
     let mut found = vec![Some(map)];
     // Rows that don't show how long they last still tell what happened. What lies next to them stays unknown.
     found.extend(series_of(asked, &rows, cells, step.is_some() || rows.is_empty())?);
-    Ok(Found { items: found.into_iter().flatten().collect(), memory, absent: None })
+    Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() })
 }
 
 fn row_of(asked: &Asked<'_>, row: &Value) -> Result<Row, Unread> {

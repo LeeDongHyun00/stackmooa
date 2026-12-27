@@ -43,8 +43,6 @@ pub const PATHS: &[(Host, &str)] = &[
     (Host::SupabaseStatus, "/api/v2/incidents.json"),
     (Host::VercelStatus, "/api/v2/summary.json"),
 ];
-/// The length of a cell when the collector file doesn't say
-const USUAL_STEP_SEC: u32 = 60;
 const LONGEST_VALUE: usize = 128;
 
 /// Values for the places in curly brackets, by name: `ref`, `projectId`, …
@@ -55,6 +53,8 @@ pub type Values = BTreeMap<String, String>;
 pub struct Span {
     pub start_ms: i64,
     pub end_ms: i64,
+    /// The length of the cells the answer is counted in
+    pub step_sec: u32,
 }
 
 /// Nothing was sent. These are mistakes in the app or in a collector file, never answers of a provider.
@@ -180,10 +180,9 @@ impl Address {
                 on(bases, host, path, values, &filled)
             }
             CollectorRequest::Logs { sql, max_span_sec, .. } => {
-                let step_sec = backfill.map_or(collector.step_sec.unwrap_or(USUAL_STEP_SEC), |backfill| backfill.step_sec);
                 let span = span.filter(|span| is_allowed(*span, *max_span_sec)).ok_or(Refusal::BadSpan)?;
                 let question = [
-                    ("sql".to_owned(), sql.replace("{step}", &step_sec.to_string())),
+                    ("sql".to_owned(), sql.replace("{step}", &span.step_sec.to_string())),
                     ("iso_timestamp_start".to_owned(), iso(span.start_ms)?),
                     ("iso_timestamp_end".to_owned(), iso(span.end_ms)?),
                 ];
@@ -195,7 +194,7 @@ impl Address {
 }
 
 fn is_allowed(span: Span, max_sec: u32) -> bool {
-    span.end_ms.checked_sub(span.start_ms).is_some_and(|length_ms| length_ms > 0 && length_ms <= i64::from(max_sec) * 1000)
+    span.step_sec > 0 && span.end_ms.checked_sub(span.start_ms).is_some_and(|length_ms| length_ms > 0 && length_ms <= i64::from(max_sec) * 1000)
 }
 
 fn iso(ms: i64) -> Result<String, Refusal> {

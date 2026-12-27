@@ -132,3 +132,18 @@ fn checks_are_forgotten_when_no_question_reaches_back_to_them() {
     let kept: OwnChecks = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
     assert_eq!(kept, old);
 }
+
+#[test]
+fn what_a_visitor_typed_is_never_the_name_of_a_constraint() {
+    let row = |state: &str, name: &str| json!({"minute": T, "sqlstate": state, "constraint_name": name, "errors": 1});
+    let rows = [row("22P02", "orders_key"), row("23505", "alice@example.com"), row("23505", "a b"), row("23505", "orders_key")];
+    let ask = Try::of("supabase.logs.db_errors").cells(T, 60, 1);
+    let found = ask.read(&json!({ "result": rows })).unwrap();
+    let of = |dims: &[(&str, &str)]| values(&found, "db.errors", "database@r2", dims);
+    assert_eq!(of(&[("sqlstate", "22P02")]), some(&[1.0]));
+    assert_eq!((of(&[("sqlstate", "23505")]), of(&[("sqlstate", "23505"), ("constraint", "orders_key")])), (some(&[2.0]), some(&[1.0])));
+    let many: Vec<Value> = (0..500).map(|one| row("23505", &format!("name_{one}"))).collect();
+    let found = ask.read(&json!({ "result": many })).unwrap();
+    assert!(found.items.len() < 25, "a flood of names is no flood of records");
+    assert_eq!(values(&found, "db.errors", "database@r2", &[]), some(&[500.0]));
+}

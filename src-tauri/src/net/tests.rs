@@ -92,7 +92,7 @@ impl Setup {
 
     fn call<'a>(&'a self, collector: &'a Collector) -> Call<'a> {
         let is_logs = matches!(collector.request, CollectorRequest::Logs { .. });
-        let span = is_logs.then_some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS });
+        let span = is_logs.then_some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS, step_sec: 60 });
         Call { collector, values: &self.values, share: Share::Detail, span, next_run_ms: self.next_run_ms }
     }
 
@@ -143,7 +143,7 @@ fn authorization(seen: &Seen) -> Option<&str> {
 fn sends_get_with_the_token_and_gives_back_the_body() {
     let server = Server::answering(200, "[1]");
     let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
-    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec() });
+    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec(), date_ms: None });
     let seen = &server.seen()[0];
     assert_eq!((seen.method.as_str(), seen.target.as_str()), ("GET", "/v1/projects"));
     assert_eq!(authorization(seen), Some(format!("Bearer {TOKEN}").as_str()));
@@ -178,20 +178,22 @@ fn a_log_question_carries_its_sql_its_step_and_its_span() {
     let server = Server::answering(200, "{}");
     let setup = Setup::online(&server);
     let edge = collector("supabase.logs.edge");
-    let asked = |share| {
-        setup.send(&Call { share, ..setup.call(&edge) }, Token::Supabase(&setup.token)).unwrap();
+    let asked = |share, step_sec| {
+        let span = Some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS, step_sec });
+        setup.send(&Call { share, span, ..setup.call(&edge) }, Token::Supabase(&setup.token)).unwrap();
         let target = server.seen().pop().unwrap().target;
         let url = reqwest::Url::parse(&format!("http://x{target}")).unwrap();
         assert_eq!(url.path(), format!("/v1/projects/{REF}/analytics/endpoints/logs"));
         url.query_pairs().into_owned().collect::<Values>()
     };
-    let query = asked(Share::Pulse);
+    let query = asked(Share::Pulse, 60);
     let CollectorRequest::Logs { sql, .. } = &edge.request else { panic!() };
     assert_eq!(query["sql"], sql.replace("{step}", "60"));
     assert_eq!((query["iso_timestamp_start"].as_str(), query["iso_timestamp_end"].as_str()), ("2026-12-23T23:00:00Z", "2026-12-24T00:00:00Z"));
     assert_eq!(query.len(), 3);
-    let step = edge.backfill.as_ref().unwrap().step_sec;
-    assert_eq!(asked(Share::Backfill)["sql"], sql.replace("{step}", &step.to_string()));
+    for step in [60, 300] {
+        assert_eq!(asked(Share::Backfill, step)["sql"], sql.replace("{step}", &step.to_string()), "the past is read in the cells that were asked for");
+    }
 }
 
 #[test]
@@ -369,10 +371,15 @@ fn a_log_question_without_a_fitting_span_is_not_sent() {
     let CollectorRequest::Logs { max_span_sec, .. } = edge.request else { panic!() };
     let longest = i64::from(max_span_sec) * 1000;
     let ask = |span| setup.send(&Call { span, ..setup.call(&edge) }, Token::Supabase(&setup.token));
-    let of = |length_ms| Some(Span { start_ms: START_MS, end_ms: START_MS + length_ms });
-    for span in
-        [None, of(0), of(-1), of(longest + 1), Some(Span { start_ms: i64::MIN, end_ms: i64::MAX }), Some(Span { start_ms: i64::MAX - 1, end_ms: i64::MAX })]
-    {
+    let of = |length_ms| Some(Span { start_ms: START_MS, end_ms: START_MS + length_ms, step_sec: 60 });
+    for span in [
+        None,
+        of(0),
+        of(-1),
+        of(longest + 1),
+        Some(Span { start_ms: i64::MIN, end_ms: i64::MAX, step_sec: 60 }),
+        Some(Span { start_ms: i64::MAX - 1, end_ms: i64::MAX, step_sec: 60 }),
+    ] {
         assert_eq!(refused(ask(span)), Refusal::BadSpan, "{span:?}");
     }
     assert_eq!(server.count(), 0);

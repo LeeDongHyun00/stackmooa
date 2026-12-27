@@ -19,44 +19,58 @@ const SEAM_MS: i64 = 5 * MINUTE_MS;
 /// After a part of the past could not be read
 const PAUSE_MS: i64 = 10 * MINUTE_MS;
 
+/// A stretch that is still missing
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Part {
+    from_ms: i64,
+    to_ms: i64,
+    /// The records take minutes over a longer cell they lie in, so next to minutes it goes on in minutes until the next seam.
+    in_minutes: bool,
+}
+
+impl Part {
+    /// What is left of it without the time from `from_ms` to `to_ms`
+    fn without(self, (from_ms, to_ms): (i64, i64)) -> impl Iterator<Item = Self> {
+        let sides = [Self { to_ms: self.to_ms.min(from_ms), ..self }, Self { from_ms: self.from_ms.max(to_ms), ..self }];
+        sides.into_iter().filter(|part| part.from_ms < part.to_ms)
+    }
+}
+
 /// Up to where a log was read, and what is still missing before that
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Reach {
     up_to_ms: Option<i64>,
-    /// Oldest first. They don't touch each other.
-    missing: Vec<(i64, i64)>,
+    /// The last one is asked for next: the newest, unless it failed.
+    missing: Vec<Part>,
     /// Smaller than usual after an answer was cut off
-    at_most: Option<usize>,
+    recent_at_most: Option<usize>,
+    past_at_most: Option<usize>,
     past_not_before_ms: i64,
 }
 
 impl Reach {
     /// The minutes that are due. None if none has ended yet.
     pub fn recent(&self, now_ms: i64) -> Option<Cells> {
-        let end = (now_ms - SETTLES_MS).div_euclid(MINUTE_MS) * MINUTE_MS;
-        // Where a cell of the past ends. The records take minutes over a longer cell they lie in, and its rest would be lost.
+        let end = down_to(now_ms - SETTLES_MS, MINUTE_MS);
+        // Where a cell of the past ends
         let newest = down_to(end - RECENT_MS, SEAM_MS);
         let from = self.up_to_ms.filter(|up_to| *up_to >= newest).map_or(newest, |up_to| up_to.min(end) - AGAIN_MS);
         let count = usize::try_from((end - from) / MINUTE_MS).ok()?.min(usize::try_from(MOST_MINUTES).ok()?);
         // The five minutes that are asked about again don't count: a smaller question has to get on too.
-        let again = usize::try_from(AGAIN_MS / MINUTE_MS).ok()?;
-        let count = self.at_most.map_or(count, |most| count.min(most.max(again + 1)));
+        let count = self.recent_at_most.map_or(count, |most| count.min(most.max(fewest_minutes())));
         (count > 0).then_some(Cells { from_ms: from, step_sec: MINUTE_SEC, count })
     }
 
-    /// The newest part of the past that is still missing
-    /// The few minutes before the first whole cell of a part are asked for one by one, at last.
+    /// The part of the past that is asked for next
     pub fn past(&self, now_ms: i64, plan: &BackfillDef) -> Option<Cells> {
-        let step_ms = i64::from(plan.step_sec) * 1000;
-        let (from, to) = *self.missing.last().filter(|_| now_ms >= self.past_not_before_ms)?;
+        let part = self.missing.last().filter(|_| now_ms >= self.past_not_before_ms)?;
+        let step_sec = if part.in_minutes { MINUTE_SEC } else { plan.step_sec };
+        let step_ms = i64::from(step_sec) * 1000;
         let chunk_ms = i64::from(plan.chunk_sec.unwrap_or(plan.span_sec)) * 1000;
-        let chunk_ms = self.at_most.map_or(chunk_ms, |most| chunk_ms.min(step_ms * i64::try_from(most).unwrap_or(1)));
-        let whole_from = up_to(from, step_ms);
-        if to <= whole_from {
-            return Some(Cells::between(from, to, MINUTE_SEC));
-        }
-        let cells = Cells::between((to - chunk_ms).max(whole_from), to, plan.step_sec);
+        let chunk_ms = self.past_at_most.map_or(chunk_ms, |most| chunk_ms.min(step_ms * i64::try_from(most).unwrap_or(1)));
+        let cells = Cells::between((part.to_ms - chunk_ms).max(part.from_ms), part.to_ms, step_sec);
         (cells.count > 0).then_some(cells)
     }
 
@@ -67,35 +81,62 @@ impl Reach {
         let missing = plan.map(|plan| {
             let step_ms = i64::from(plan.step_sec) * 1000;
             let oldest = down_to(now_ms - i64::from(plan.span_sec) * 1000, step_ms) + step_ms;
-            let gap = (self.up_to_ms.unwrap_or(oldest), cells.from_ms);
-            let is_gap = self.up_to_ms.is_none_or(|old| old < cells.from_ms);
-            let all = self.missing.iter().copied().chain(is_gap.then_some(gap));
-            all.map(|(from, to)| (from.max(oldest), to)).filter(|(from, to)| from < to).collect()
+            let all = self.missing.iter().copied().chain(self.gap_before(cells, oldest));
+            all.map(|part| Part { from_ms: part.from_ms.max(oldest), ..part }).filter(|part| part.from_ms < part.to_ms).collect()
         });
-        Self { up_to_ms: Some(up_to), missing: missing.unwrap_or_default(), at_most: None, past_not_before_ms: self.past_not_before_ms }
+        Self { up_to_ms: Some(up_to), missing: missing.unwrap_or_default(), recent_at_most: None, ..self.clone() }
+    }
+
+    /// The last minutes before a pause may have been read too early, so they are part of the gap.
+    fn gap_before(&self, cells: Cells, oldest: i64) -> Vec<Part> {
+        let Some(old) = self.up_to_ms else { return vec![Part { from_ms: oldest, to_ms: cells.from_ms, in_minutes: false }] };
+        if old >= cells.from_ms {
+            return Vec::new();
+        }
+        let seam = up_to(old, SEAM_MS).min(cells.from_ms);
+        vec![Part { from_ms: old - AGAIN_MS, to_ms: seam, in_minutes: true }, Part { from_ms: seam, to_ms: cells.from_ms, in_minutes: false }]
     }
 
     #[must_use]
     pub fn read_past(&self, cells: Cells) -> Self {
-        let left = self.missing.iter().flat_map(|(from, to)| [(*from, (*to).min(cells.from_ms)), ((*from).max(cells.to_ms()), *to)]);
-        Self { missing: left.filter(|(from, to)| from < to).collect(), at_most: None, ..self.clone() }
+        Self { missing: self.missing_without(cells), past_at_most: None, ..self.clone() }
+    }
+
+    fn missing_without(&self, cells: Cells) -> Vec<Part> {
+        self.missing.iter().flat_map(|part| part.without((cells.from_ms, cells.to_ms()))).collect()
     }
 
     /// The answer was cut off, so the next question is about half as much. None if there is no smaller one.
-    pub fn halved(&self, cells: Cells) -> Option<Self> {
-        let again = if cells.step_sec == MINUTE_SEC { usize::try_from(AGAIN_MS / MINUTE_MS).unwrap_or(0) + 1 } else { 1 };
-        (cells.count > again).then(|| Self { at_most: Some((cells.count / 2).max(again)), ..self.clone() })
+    pub fn halved(&self, cells: Cells, is_past: bool) -> Option<Self> {
+        let fewest = if is_past { 1 } else { fewest_minutes() };
+        let half = Some((cells.count / 2).max(fewest));
+        let smaller = if is_past { Self { past_at_most: half, ..self.clone() } } else { Self { recent_at_most: half, ..self.clone() } };
+        (cells.count > fewest).then_some(smaller)
     }
 
+    /// After a pause everything else has its turn before these cells: one part that can't be read must not keep the others waiting.
     #[must_use]
-    pub fn past_later(&self, now_ms: i64) -> Self {
-        Self { past_not_before_ms: now_ms + PAUSE_MS, ..self.clone() }
+    pub fn past_failed(&self, cells: Cells, now_ms: i64) -> Self {
+        let in_minutes = cells.step_sec == MINUTE_SEC;
+        let failed = Part { from_ms: cells.from_ms, to_ms: cells.to_ms(), in_minutes };
+        let missing = std::iter::once(failed).chain(self.missing_without(cells)).collect();
+        Self { missing, past_at_most: None, past_not_before_ms: now_ms + PAUSE_MS, ..self.clone() }
+    }
+
+    /// Much more than the next minute is still to be read, so nobody waits for the next regular look.
+    pub fn is_behind(&self, now_ms: i64) -> bool {
+        self.recent(now_ms).is_some_and(|cells| cells.count > fewest_minutes() + 1)
     }
 
     /// The whole look back was read without a gap.
     pub fn is_whole(&self) -> bool {
         self.up_to_ms.is_some() && self.missing.is_empty()
     }
+}
+
+/// The minutes that are asked about again and a new one
+fn fewest_minutes() -> usize {
+    usize::try_from(AGAIN_MS / MINUTE_MS).unwrap_or(0) + 1
 }
 
 /// The next moment at which cells of the past can end
@@ -164,9 +205,10 @@ mod tests {
         let next = reach.recent(later).unwrap();
         let reach = reach.read_recent(next, later, Some(&PLAN));
         let (reach, asked) = all_of_the_past(reach, later);
-        assert_eq!((asked[0].to_ms(), asked.last().unwrap().from_ms), (next.from_ms, first.to_ms()), "neither a hole nor an overlap");
+        assert!(asked[0].to_ms() == next.from_ms && asked.windows(2).all(|two| two[1].to_ms() == two[0].from_ms), "neither a hole nor an overlap");
         let single = asked.last().unwrap();
-        assert!(single.step_sec == 60 && single.count < 5 && single.to_ms() % SEAM_MS == 0, "the minutes before the first whole cell");
+        assert_eq!((single.step_sec, single.from_ms), (60, first.to_ms() - AGAIN_MS), "what came late before the pause is read too");
+        assert!(single.to_ms() >= first.to_ms() && single.to_ms() % SEAM_MS == 0, "a longer cell never lies over a minute that is known");
         assert!(reach.is_whole());
         let short = NOW + 25 * MINUTE_MS;
         assert_eq!(after_first(NOW).0.recent(short).unwrap().from_ms, first.to_ms() - AGAIN_MS, "a short one is read in minutes");
@@ -197,7 +239,7 @@ mod tests {
         let (mut reach, mut cells) = after_first(NOW);
         let mut now = NOW + 25 * MINUTE_MS;
         cells = reach.recent(now).unwrap_or(cells);
-        while let Some(half) = reach.halved(cells) {
+        while let Some(half) = reach.halved(cells, false) {
             reach = half;
             cells = reach.recent(now).unwrap();
         }
@@ -205,18 +247,30 @@ mod tests {
         let before = reach.clone();
         reach = reach.read_recent(cells, now, Some(&PLAN));
         now += MINUTE_MS;
-        assert!(
-            reach.recent(now).unwrap().from_ms > before.recent(now).unwrap().from_ms
-                && reach.missing.last().map(|one| one.1) == before.missing.last().map(|one| one.1)
-        );
+        assert!(reach.recent(now).unwrap().from_ms > before.recent(now).unwrap().from_ms && reach.missing.len() == before.missing.len());
     }
 
     #[test]
     fn a_part_of_the_past_that_failed_waits() {
-        let reach = after_first(NOW).0.past_later(NOW);
+        let reach = after_first(NOW).0;
+        let failed = reach.past(NOW, &PLAN).unwrap();
+        let reach = reach.past_failed(failed, NOW);
         assert_eq!(reach.past(NOW + MINUTE_MS, &PLAN), None);
-        assert!(reach.past(NOW + PAUSE_MS, &PLAN).is_some());
+        let (whole, asked) = all_of_the_past(reach.clone(), NOW + PAUSE_MS);
+        assert_eq!((asked[0].to_ms(), *asked.last().unwrap()), (failed.from_ms, failed), "the others come first");
+        assert!(whole.is_whole());
         assert_eq!(serde_json::from_value::<Reach>(serde_json::to_value(&reach).unwrap()).unwrap(), reach);
+    }
+
+    #[test]
+    fn the_newest_minutes_don_t_make_a_question_about_the_past_large_again() {
+        let reach = after_first(NOW).0;
+        let cells = reach.past(NOW, &PLAN).unwrap();
+        let reach = reach.halved(cells, true).unwrap();
+        let recent = reach.recent(NOW + MINUTE_MS).unwrap();
+        assert_eq!(recent.count, 6);
+        let reach = reach.read_recent(recent, NOW + MINUTE_MS, Some(&PLAN));
+        assert_eq!(reach.past(NOW + MINUTE_MS, &PLAN).unwrap().count, cells.count / 2);
     }
 
     #[test]

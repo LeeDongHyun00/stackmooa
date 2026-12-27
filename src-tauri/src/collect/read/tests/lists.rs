@@ -19,7 +19,7 @@ fn backup(day: i64, status: &str) -> Value {
 }
 
 pub fn one_of_each() -> Vec<(&'static str, Found)> {
-    let one = |id, body: Value| (id, Try::of(id).memory(json!({"versions": {}})).read(&body).unwrap());
+    let one = |id, body: Value| (id, Try::of(id).memory(json!({"seen": {}})).read(&body).unwrap());
     vec![
         one("supabase.advisors", json!({"lints": [lint("rls_disabled_in_public", "SECURITY", "k", &json!(null))]})),
         one("supabase.functions", json!([function("a", 1)])),
@@ -76,8 +76,9 @@ fn a_higher_version_is_a_new_deployment() {
     let told = events(&next);
     assert_eq!((told.len(), told[0].kind, millis(&told[0].at)), (2, EventKind::FunctionDeployed, Some(T + MIN)));
     assert!(!serde_json::to_string(&next.items).unwrap().contains("secret-id"));
-    assert_eq!(function_ids(&next.memory).map(|ids| ids.len()), Some(2));
-    assert_eq!(function_ids(&Value::Null), None);
+    assert_eq!(next.functions, ["secret-id", "new"]);
+    assert!(!next.memory.to_string().contains("secret-id"), "an id of the provider is never stored");
+    assert!(!has_no_functions(&next.memory) && !has_no_functions(&Value::Null));
 }
 
 #[test]
@@ -87,6 +88,7 @@ fn a_project_without_functions_has_nothing_to_watch() {
         let found = Try::of("supabase.functions").read(&rows).unwrap();
         assert_eq!(found.absent, Some(StatusReason::NoEdgeFunctions));
         assert_eq!(fact(&found, "supabase.has_edge_functions").value, Some(Scalar::Bool(false)));
+        assert!(has_no_functions(&found.memory));
         assert!(places(&found).is_empty() && map_of(&found).complete);
     }
 }

@@ -61,7 +61,7 @@ pub fn scrape(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
     let before = serde_json::from_value::<Counters>(asked.memory.clone()).ok().filter(|before| before.at_ms > 0);
     if let Some(before) = before.as_ref().filter(|before| (0..SHORTEST_PAUSE_MS).contains(&(now.at_ms - before.at_ms)) && !now.is_restarted(before)) {
         let memory = serde_json::to_value(before).map_err(|_| Unread::Shape("counters"))?;
-        return Ok(Found { items: found.into_iter().flatten().collect(), memory, absent: None });
+        return Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() });
     }
     if let Some(before) = before.filter(|before| now.follows(before)) {
         found.push(gauge("host.cpu_ratio", now.cpu(&before))?);
@@ -69,7 +69,7 @@ pub fn scrape(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         found.push(now.commits(&before, asked)?);
     }
     let memory = serde_json::to_value(&now).map_err(|_| Unread::Shape("counters"))?;
-    Ok(Found { items: found.into_iter().flatten().collect(), memory, absent: None })
+    Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() })
 }
 
 /// `name{label="value",…} value [time]`. Anything else is a comment.

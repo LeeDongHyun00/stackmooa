@@ -31,7 +31,7 @@
       "request": {
         "kind": "logs",
         "host": "supabase_api",
-        "sql": "select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['parsed.sql_state_code'] as sqlstate, extract(event_message, 'unique constraint \"([^\"]+)\"') as constraint_name, count() as errors from logs where source = 'postgres_logs' and log_attributes['parsed.error_severity'] in ('ERROR', 'FATAL', 'PANIC') group by minute, sqlstate, constraint_name order by minute limit 1000",
+        "sql": "select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['parsed.sql_state_code'] as sqlstate, multiIf(log_attributes['parsed.sql_state_code'] = '23505', extract(event_message, 'unique constraint \"([^\"]+)\"'), '') as constraint_name, count() as errors from logs where source = 'postgres_logs' and log_attributes['parsed.error_severity'] in ('ERROR', 'FATAL', 'PANIC') group by minute, sqlstate, constraint_name order by minute limit 1000",
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 120, "hiddenSec": 300 },

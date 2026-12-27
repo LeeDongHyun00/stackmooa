@@ -35,7 +35,7 @@ pub use coverage::{blind_spots, place_of, rows as coverage_rows};
 pub use house::keep_house;
 pub use keys::list as connections;
 use projects::List;
-pub use reading::{Missed, Question};
+pub use reading::{Missed, Question, Reply};
 pub use settings::{get as get_settings, set as set_settings};
 
 /// What the limits have to remember over a restart

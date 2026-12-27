@@ -39,6 +39,8 @@ pub struct Call<'a> {
 pub struct Answer {
     pub status: u16,
     pub body: Vec<u8>,
+    /// When it was given, on the clock of the provider. The one of this PC can be wrong.
+    pub date_ms: Option<i64>,
 }
 
 /// A body can hold personal data, so it is never printed.
@@ -218,7 +220,7 @@ fn judge(collector: &Collector, replied: Result<Reply, Broken>, with_token: bool
     let miss = |reason| Miss { reason, status: Some(status), missing_permissions: Vec::new(), may_pass: false, wait_ms: 0, cause: None };
     if meaning::is_success(status) {
         let body = body.unwrap_or_default();
-        return meaning::from_body(collector, status, &body).map_or(Ok(Answer { status, body }), |reason| Err(miss(reason)));
+        return meaning::from_body(collector, status, &body).map_or(Ok(Answer { status, body, date_ms: heard.date_ms() }), |reason| Err(miss(reason)));
     }
     let reason = if is_cut && meaning::depends_on_body(collector, status) {
         // It may have been about the token or about a permission.

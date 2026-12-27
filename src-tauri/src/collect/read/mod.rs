@@ -54,6 +54,8 @@ pub struct Found {
     pub items: Vec<IngestItem>,
     /// To be remembered until the next time
     pub memory: Value,
+    /// The ids of the Edge Functions a list named. They are ids of the provider, so they are never stored.
+    pub functions: Vec<String>,
     /// There is nothing to watch here, and why.
     pub absent: Option<StatusReason>,
 }
@@ -108,7 +110,7 @@ pub fn read_stats(asked: &Asked<'_>, bodies: &[Vec<u8>]) -> Result<Found, Unread
     stats::functions(asked, &answers)
 }
 
-/// The ids of the Edge Functions the list named the last time. None if there was no list yet.
-pub fn function_ids(memory: &Value) -> Option<Vec<String>> {
-    memory.get("versions")?.as_object().map(|all| all.keys().cloned().collect())
+/// Whether the last list of Edge Functions was empty. False if there was no list yet.
+pub fn has_no_functions(memory: &Value) -> bool {
+    memory.get(lists::SEEN).and_then(Value::as_object).is_some_and(serde_json::Map::is_empty)
 }

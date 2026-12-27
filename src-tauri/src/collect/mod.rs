@@ -19,7 +19,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::budget::{Clock, SystemClock};
-use crate::connect::{Connections, Missed};
+use crate::connect::{Connections, Missed, Reply};
 use crate::state::AppState;
 use crate::store::Store;
 use crate::window;
@@ -29,7 +29,7 @@ const EVERY: Duration = Duration::from_secs(1);
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 
-type Answered = (Order, Result<Vec<Vec<u8>>, Missed>);
+type Answered = (Order, Result<Reply, Missed>);
 
 /// Runs as long as the app.
 pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {

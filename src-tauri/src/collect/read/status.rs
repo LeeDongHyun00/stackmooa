@@ -56,7 +56,7 @@ pub fn components(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         }
         (false, Some(since)) => (Some(incident(asked, source(since), since, Some(asked.as_of_ms))?), None),
     };
-    Ok(Found { items: event.into_iter().collect(), memory: since.map_or(Value::Null, |since| json!({ "sinceMs": since })), absent: None })
+    Ok(Found { items: event.into_iter().collect(), memory: since.map_or(Value::Null, |since| json!({ "sinceMs": since })), ..Found::default() })
 }
 
 fn incident(asked: &Asked<'_>, source: String, started: i64, ended: Option<i64>) -> Result<IngestItem, Unread> {

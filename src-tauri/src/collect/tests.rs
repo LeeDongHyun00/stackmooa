@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::budget::Moment;
+use crate::budget::{Moment, Share};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
@@ -26,6 +26,8 @@ struct World {
     now: Moment,
     answers: Answers,
     asked: Vec<Asked>,
+    /// How far the clock of the PC is ahead
+    ahead_ms: Option<i64>,
     dir: TempDir,
 }
 
@@ -86,7 +88,7 @@ impl World {
         };
         assert!(store.create_service(&ServiceSummary { id: SERVICE.to_owned(), name: "Shop".to_owned() }, &[project], START).unwrap());
         let now = Moment { wall_ms: START, mono_ms: 0 };
-        Self { watch: Watch::new(Arc::clone(&store)), store, now, answers: Box::new(answers), asked: Vec::new(), dir }
+        Self { watch: Watch::new(Arc::clone(&store)), store, now, answers: Box::new(answers), asked: Vec::new(), ahead_ms: None, dir }
     }
 
     /// Answers at once whatever is due, every five seconds.
@@ -107,7 +109,7 @@ impl World {
             let usual = || {
                 if id == "supabase.metrics" { Ok(vec![page]) } else { Ok(order.question.each.iter().map(|_| usual(&id).to_string().into_bytes()).collect()) }
             };
-            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual);
+            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual).map(|bodies| Reply { bodies, ahead_ms: self.ahead_ms });
             if let Some(refused) = self.watch.take(order, answer, self.now) {
                 self.store.refuse_connection(&refused.id, self.now.wall_ms).unwrap();
             }
@@ -225,7 +227,7 @@ fn an_answer_to_an_old_key_says_nothing_about_the_new_one() {
     world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], START).unwrap();
     let fresh = world.watch.due(world.now, true);
     assert!(!fresh.is_empty(), "the new key is tried at once");
-    let refused = miss(StatusReason::TokenInvalid, Some(401)).unwrap();
+    let refused = Err(Missed { reason: StatusReason::TokenInvalid, status: Some(401), sent: 1 });
     assert_eq!(world.watch.take(old, refused, world.now), None);
     world.answer(fresh);
     world.runs(MINUTE_MS);
@@ -351,4 +353,66 @@ fn the_records_are_told_every_minute_that_the_app_is_on() {
     assert_eq!((house.alive_ms, house.tidy_ms), (Some(START + MINUTE_MS), Some(START)));
     house.look_after(&world.store, START - HOUR_MS);
     assert_eq!(house.alive_ms, Some(START - HOUR_MS), "also after the clock was set back");
+}
+
+/// A log that counts one request to the Data API in every minute that is over, in the cells it was asked for
+fn busy(order: &Order, provider_ms: i64) -> Option<Said> {
+    let span = order.question.span.filter(|_| is(order, "supabase.logs.edge"))?;
+    let mut cells = std::collections::BTreeMap::new();
+    for at in (span.start_ms..span.end_ms.min(provider_ms)).step_by(60_000) {
+        *cells.entry(at.div_euclid(i64::from(span.step_sec) * 1000) * i64::from(span.step_sec) * 1000).or_insert(0) += 1;
+    }
+    let row = |(at, count): (&i64, &i32)| json!({"minute": at, "service": "data_api", "caller": "browser", "requests": count, "server_errors": 0, "client_errors": 0, "rate_limited": 0, "p95_ms": 9});
+    say(&json!({ "result": cells.iter().map(row).collect::<Vec<_>>() }))
+}
+
+#[test]
+fn the_minutes_around_a_pause_are_counted_and_not_taken_for_silence() {
+    let mut world = World::new(busy);
+    world.runs(23 * MINUTE_MS);
+    world.passes(HOUR_MS);
+    world.runs(20 * MINUTE_MS);
+    assert_eq!(world.sum("http.requests", "data_api@r1", 100 * MINUTE_MS), Some(100.0));
+}
+
+#[test]
+fn a_pc_whose_clock_is_ahead_records_no_silence() {
+    const AHEAD: i64 = 10 * MINUTE_MS;
+    let mut world = World::new(|order, now| busy(order, now - AHEAD));
+    world.ahead_ms = Some(AHEAD);
+    world.runs(30 * MINUTE_MS);
+    assert_eq!(world.sum("http.requests", "data_api@r1", 5 * MINUTE_MS), None, "these minutes are still to come");
+    world.passes(-AHEAD);
+    world.now.mono_ms += 2 * AHEAD;
+    assert_eq!(world.sum("http.requests", "data_api@r1", 15 * MINUTE_MS), Some(15.0));
+}
+
+#[test]
+fn a_key_that_was_refused_elsewhere_leaves_nothing_looking_well() {
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!(world.state(ItemId::Sb4), READ);
+    world.store.refuse_connection("key", world.now.wall_ms).unwrap();
+    world.runs(5000);
+    for item in [ItemId::Db5, ItemId::Db6, ItemId::Sb1, ItemId::Sb3, ItemId::Sb4, ItemId::Sb5] {
+        assert_eq!(world.state(item).1, Some(StatusReason::TokenInvalid), "{item:?}");
+    }
+}
+
+#[test]
+fn a_no_to_a_question_about_the_past_counts_as_well() {
+    let mut world = World::new(|order, _| if matches!(order.question.share, Share::Backfill) { miss(StatusReason::TokenInvalid, Some(401)) } else { None });
+    world.runs(MINUTE_MS);
+    assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
+}
+
+#[test]
+fn a_part_of_so_many_functions_is_not_shown_as_all_of_them() {
+    let world = World::new(|order, _| {
+        let one = |id: usize| json!({"id": format!("f{id}"), "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START});
+        is(order, "supabase.functions").then(|| say(&json!((0..101).map(one).collect::<Vec<_>>()))).flatten()
+    });
+    let mut world = world;
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.count("supabase.function_stats"), world.state(ItemId::Sb6)), (0, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
 }
