@@ -76,10 +76,14 @@ impl Folded {
 
     /// Whether a longer cell counts although there are finer ones inside it that know this much.
     ///
-    /// Usually the finer ones win. But where they were folded, or if the cell has gaps, which only condensing makes, they are late ones.
+    /// It does if they know less than 80 % of it: a few minutes seen live must not hide the hour they are part of.
     pub fn outknows(&self, long: &Cell, finer_known: i64) -> bool {
-        let until = if long.step == FIVE_MINUTES { self.minutes } else { self.five_minutes };
-        long.known > finer_known && (long.known < long.step || long.to <= until)
+        finer_known * 5 < long.known * 4 || self.was_made_of_finer(long) && long.known > finer_known
+    }
+
+    /// Where the finer cells were folded, or if the cell has gaps, which only condensing makes, those that are there now came late.
+    fn was_made_of_finer(&self, long: &Cell) -> bool {
+        long.known < long.step || long.to <= if long.step == FIVE_MINUTES { self.minutes } else { self.five_minutes }
     }
 }
 
@@ -204,11 +208,14 @@ impl Condensing<'_> {
         if from >= to {
             return Ok(());
         }
+        let folded = Folded::of(self.connection, self.series)?;
         let mut around = Vec::new();
         for step in [MINUTE, FIVE_MINUTES, HOUR] {
             around.extend(self.cells(step, slot(from, HOUR), slot(to - 1, HOUR) + HOUR)?);
         }
-        let finer = survivors(around, &Folded::of(self.connection, self.series)?).into_iter();
+        // An hour the provider told doesn't take away the half that was read minute by minute.
+        around.retain(|cell| cell.step < HOUR || folded.was_made_of_finer(cell));
+        let finer = survivors(around, &folded).into_iter();
         let finer: Vec<Cell> = finer.filter(|cell| cell.step < USUAL_STEP && (from..to).contains(&cell.from)).collect();
         for (start, sum) in self.sums(&finer, USUAL_STEP) {
             let known = self.cells(USUAL_STEP, start, start + 1)?.first().map_or(0, |half| half.known);

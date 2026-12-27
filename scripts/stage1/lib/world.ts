@@ -18,6 +18,7 @@ const WEEKDAY_DAYS = 28;
 const WEEKDAY_SAMPLES = 4;
 /** "평소"를 쌓는 칸의 길이. 규칙이 보는 구간(30분)과 같아야 짧게 몰리는 배치를 급증으로 보지 않는다. */
 export const USUAL_STEP_SEC = 1800;
+const HOUR = 3600;
 const DAY = 86400;
 /** 목록(Advisors, 노출 파일)은 하루 한 번 넘게 읽는다. 이보다 오래되면 모름으로 본다. */
 const OBJECTS_STALE_SEC = 2 * DAY;
@@ -138,23 +139,62 @@ function rawCells(series: MetricSeries[], isCount: boolean): Cell[] {
   }).filter((cell) => cell.value !== null);
 }
 
-/**
- * 값이 있는 칸만 돌려준다. 같은 칸이 다시 오면 나중 값을 쓰고, 긴 칸이 촘촘한 칸과 겹치면 촘촘한 쪽을 쓴다.
- * 겹쳐 읽거나 합친 값(1시간)과 원래 값(1분)이 함께 있어도 두 번 세지 않는다.
- */
-function cells(series: MetricSeries[], isCount: boolean): Cell[] {
-  const latest = newestBy(rawCells(series, isCount), (cell) => `${cell.dims}|${cell.step}|${cell.from}`);
-  const slot = (cell: Cell, step: number) => `${cell.dims}|${Math.floor(cell.from / step)}`;
-  const steps = [...new Set(latest.map((cell) => cell.step))];
-  const finer = new Map(steps.map((step) =>
-    [step, new Set(latest.filter((cell) => cell.step < step).map((cell) => slot(cell, step)))]));
-  return latest.filter((cell) => !finer.get(cell.step)!.has(slot(cell, cell.step))).sort((a, b) => a.to - b.to);
+/** Every cell with a value, in order of its end. If the same cell comes again the later one counts. */
+interface Cells { all: Cell[]; isMixed: boolean }
+
+function cells(series: MetricSeries[], isCount: boolean): Cells {
+  const all = newestBy(rawCells(series, isCount), (cell) => `${cell.dims}|${cell.step}|${cell.from}`).sort((a, b) => a.to - b.to);
+  return { all, isMixed: new Set(all.map((cell) => cell.step)).size > 1 };
 }
 
+const slotOf = (cell: Cell, step: number): string => `${cell.dims}|${Math.floor(cell.from / step)}`;
+
+/** The longer cells that know clearly more than the finer ones inside them, and the finer ones they don't replace. */
+function replaced(finer: Cell[], longer: Cell[], step: number): Cell[] {
+  const known = new Map<string, number>();
+  for (const cell of finer) known.set(slotOf(cell, step), (known.get(slotOf(cell, step)) ?? 0) + cell.step);
+  const winners = longer.filter((cell) => (known.get(slotOf(cell, step)) ?? 0) < step * MIN_KNOWN_RATIO);
+  const taken = new Set(winners.map((cell) => slotOf(cell, step)));
+  return [...finer.filter((cell) => !taken.has(slotOf(cell, step))), ...winners];
+}
+
+/**
+ * Of cells that lie over each other only one kind may count, or a request is counted twice. The finer ones count if they cover at least
+ * 80 % of the longer one. A few minutes that were seen live must not hide the hour they are part of.
+ * Half hours are a copy for the usual value: they give way to an hour, whatever they know.
+ */
+function withoutOverlap(all: Cell[]): Cell[] {
+  const steps = [...new Set(all.map((cell) => cell.step))].sort((a, b) => a - b);
+  if (steps.length < 2) return all;
+  const of = (step: number) => all.filter((cell) => cell.step === step);
+  const climb = (found: Cell[], step: number) => replaced(found, of(step), step);
+  const upToHour = steps.filter((step) => step <= HOUR && step !== USUAL_STEP_SEC).reduce<Cell[]>(climb, []);
+  const hours = new Set(upToHour.filter((cell) => cell.step === HOUR).map((cell) => slotOf(cell, HOUR)));
+  const halves = of(USUAL_STEP_SEC).filter((cell) => !hours.has(slotOf(cell, HOUR)));
+  return steps.filter((step) => step > HOUR).reduce<Cell[]>(climb, replaced(upToHour, halves, USUAL_STEP_SEC)).sort((a, b) => a.to - b.to);
+}
+
+/**
+ * The cells that answer a question about [from, to]: only those that lie wholly inside. A longer one that sticks out can't be cut,
+ * so it doesn't push out the finer ones inside either.
+ */
+function between({ all, isMixed }: Cells, from: number, to: number): Cell[] {
+  const inside = all.slice(countUntil(all, from), countUntil(all, to)).filter((cell) => cell.from >= from);
+  return isMixed ? withoutOverlap(inside) : inside;
+}
+
+/** The newest cell that is over. Of several that end together the finest. It says up to when and how finely was read. */
+function newestOf({ all }: Cells, now: number): Cell | undefined {
+  const last = all[countUntil(all, now) - 1];
+  return last && all.slice(countUntil(all, last.to - 1), countUntil(all, last.to)).filter((cell) => cell.to === last.to).reduce((a, b) => (b.step < a.step ? b : a));
+}
+
+const isStale = (newest: Cell, now: number): boolean => now - newest.to > Math.max(STALE_FLOOR_SEC, STALE_STEPS * newest.step);
+
 /** 같은 자료를 1분마다 다시 풀지 않게 기억해 둔다. 자료가 바뀌면 world.series가 새 배열이 되어 저절로 다시 만든다. */
-const remembered = new WeakMap<MetricSeries[], Map<string, Cell[]>>();
-function cellsOf(world: World, key: string, make: () => Cell[]): Cell[] {
-  const mine = remembered.get(world.series) ?? new Map<string, Cell[]>();
+const remembered = new WeakMap<MetricSeries[], Map<string, Cells>>();
+function cellsOf(world: World, key: string, make: () => Cells): Cells {
+  const mine = remembered.get(world.series) ?? new Map<string, Cells>();
   remembered.set(world.series, mine);
   const found = mine.get(key) ?? make();
   mine.set(key, found);
@@ -191,16 +231,23 @@ const isCount = (vocabulary: Vocabulary, metric: string): boolean => entryOf(voc
 
 function aggregate(all: Cell[], agg: Aggregation): Value {
   const values = all.map((cell) => cell.value!);
-  const sum = values.reduce((a, b) => a + b, 0);
   switch (agg) {
-    case "sum": return sum;
-    case "avg": return sum / values.length;
+    case "sum": return sumOf(all);
+    // An hour weighs more than a minute.
+    case "avg": return averageOf(all);
     case "max": return Math.max(...values);
     case "min": return Math.min(...values);
     case "last": return values.at(-1)!;
     case "minutes": return all.some((cell) => cell.step > 60) ? undefined : values.filter((value) => value > 0).length;
   }
 }
+
+const sumOf = (all: Cell[]): number => all.reduce((total, cell) => total + cell.value!, 0);
+const averageOf = (all: Cell[]): number => {
+  const shortest = Math.min(...all.map((cell) => cell.step));
+  return all.reduce((total, cell) => total + cell.value! * (cell.step / shortest), 0) / (lengthOf(all) / shortest);
+};
+const lengthOf = (all: Cell[]): number => all.reduce((total, cell) => total + cell.step, 0);
 
 export interface Span {
   agg: Aggregation;
@@ -216,7 +263,7 @@ export interface Span {
 const isWhole = (one: MetricSeries): boolean => !Object.keys(one.dims ?? {}).length;
 
 /** 어디까지 읽었는지 보여 주는 칸들. count는 꼬리표 없는 합계 계열로 본다. */
-function knownCells(world: World, vocabulary: Vocabulary, query: MetricQuery): Cell[] {
+function knownCells(world: World, vocabulary: Vocabulary, query: MetricQuery): Cells {
   const count = isCount(vocabulary, query.metric);
   const asked = count ? { ...query, dims: undefined } : query;
   return cellsOf(world, `known|${JSON.stringify([asked.metric, asked.target, asked.dims ?? null])}`, () => {
@@ -227,10 +274,9 @@ function knownCells(world: World, vocabulary: Vocabulary, query: MetricQuery): C
 
 /** 값을 모르는 까닭. 알면 null이다. */
 export function whyNoMetric(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): "not_checked_yet" | "no_new_data" | null {
-  const known = knownCells(world, vocabulary, query);
-  const newest = known[countUntil(known, now) - 1];
+  const newest = newestOf(knownCells(world, vocabulary, query), now);
   if (!newest) return "not_checked_yet";
-  return now - newest.to > Math.max(STALE_FLOOR_SEC, STALE_STEPS * newest.step) ? "no_new_data" : null;
+  return isStale(newest, now) ? "no_new_data" : null;
 }
 
 /** 볼 구간 [from, to). 나누는 시각이 있으면 그 앞이나 뒤로 잘라 낸다. */
@@ -251,100 +297,93 @@ export function readMetric(world: World, vocabulary: Vocabulary, query: MetricQu
   const { agg, windowSec, now, minKnown = MIN_KNOWN_RATIO } = span;
   const count = isCount(vocabulary, query.metric);
   const known = knownCells(world, vocabulary, query);
-  const newest = known[countUntil(known, now) - 1];
+  const newest = newestOf(known, now);
   if (!newest) return undefined;
   if (agg === "last") return now - newest.at <= windowSec ? newest.value : undefined;
-  if (now - newest.to > Math.max(STALE_FLOOR_SEC, STALE_STEPS * newest.step)) return undefined;
+  if (isStale(newest, now)) return undefined;
 
   const { from, to } = rangeOf(span, newest.to);
   // Not one whole cell fits in: nobody read this span, so nobody knows that nothing came.
   if (to - from < newest.step) return undefined;
-  const inside = (all: Cell[]) => all.slice(countUntil(all, from), countUntil(all, to)).filter((cell) => cell.from >= from);
-  const covered = inside(known).reduce((total, cell) => total + cell.step, 0);
+  const covered = lengthOf(between(known, from, to));
   // 나누는 시각은 칸의 가운데일 수 있다. 걸친 칸은 어느 쪽에도 넣지 않으므로 한 칸만큼 봐준다.
   const spare = span.split ? newest.step : 0;
   if (covered === 0 || covered + spare < (to - from) * minKnown) return undefined;
-  const chosen = inside(query.dims && count ? partCells(world, vocabulary, query) : known);
+  const chosen = between(query.dims && count ? partCells(world, vocabulary, query) : known, from, to);
   return chosen.length ? aggregate(chosen, agg) : 0;
 }
 
 /** 꼬리표를 붙여 물은 count 지표의 칸 */
-function partCells(world: World, vocabulary: Vocabulary, query: MetricQuery): Cell[] {
+function partCells(world: World, vocabulary: Vocabulary, query: MetricQuery): Cells {
   return cellsOf(world, `part|${JSON.stringify([query.metric, query.target, query.dims])}`, () => cells(matching(world, vocabulary, query), true));
 }
 
 export interface ShareBefore { part: string; whole: string; target: string; dims?: Record<string, string> | undefined; beforeSec: number; atLeast: number; withinSec: number; now: number }
 
-/** 앞서 본 요청 atLeast건 가운데의 몫. 뜻은 contracts/rules.ts의 shareBefore에 있다. */
+/**
+ * 앞서 본 요청 atLeast건 가운데의 몫. 뜻은 contracts/rules.ts의 shareBefore에 있다.
+ * Unknown unless the part was read for 80 % of the time in which the whole was read. Failures nobody has read are not "none".
+ */
 export function readShareBefore(world: World, vocabulary: Vocabulary, asked: ShareBefore): Value {
-  const cellsFor = (metric: string) => {
-    const query = { metric, target: asked.target, dims: asked.dims };
-    return asked.dims ? partCells(world, vocabulary, query) : knownCells(world, vocabulary, query);
-  };
-  const whole = cellsFor(asked.whole);
+  const queryOf = (metric: string): MetricQuery => ({ metric, target: asked.target, dims: asked.dims });
+  const cellsFor = (metric: string) => (asked.dims ? partCells : knownCells)(world, vocabulary, queryOf(metric));
   const seenTo = knownCells(world, vocabulary, { metric: asked.whole, target: asked.target });
-  const newest = seenTo[countUntil(seenTo, asked.now) - 1];
+  const newest = newestOf(seenTo, asked.now);
   if (!newest) return undefined;
   const to = newest.to - asked.beforeSec;
-  const older = whole.slice(countUntil(whole, to - asked.withinSec), countUntil(whole, to));
+  const older = between(cellsFor(asked.whole), to - asked.withinSec, to);
   let [sum, from] = [0, to];
   for (let i = older.length - 1; i >= 0 && sum < asked.atLeast; i -= 1) [sum, from] = [sum + older[i]!.value!, older[i]!.from];
-  if (sum < asked.atLeast) return undefined;
-  const part = cellsFor(asked.part);
-  const failed = part.slice(countUntil(part, from), countUntil(part, to)).reduce((total, cell) => total + cell.value!, 0);
-  return failed / sum;
+  if (sum < asked.atLeast || sum === 0) return undefined;
+  const needed = lengthOf(between(seenTo, from, to));
+  const read = lengthOf(between(knownCells(world, vocabulary, queryOf(asked.part)), from, to));
+  if (read === 0 || read < needed * MIN_KNOWN_RATIO) return undefined;
+  return sumOf(between(cellsFor(asked.part), from, to)) / sum;
 }
 
 /** 못 읽은 칸을 빼고 센 합과, 실제로 읽은 시간. "원래 얼마나 오던 곳인가"를 볼 때만 쓴다. */
 export function readKnown(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): { sum: number; knownSec: number } {
-  const known = knownCells(world, vocabulary, query);
-  const inside = known.slice(countUntil(known, from), countUntil(known, to)).filter((cell) => cell.from >= from);
-  return { sum: inside.reduce((total, cell) => total + cell.value!, 0), knownSec: inside.reduce((total, cell) => total + cell.step, 0) };
+  const inside = between(knownCells(world, vocabulary, query), from, to);
+  return { sum: sumOf(inside), knownSec: lengthOf(inside) };
 }
 
 /** The sum of one part (one caller, for example) in the cells that were read. */
 export function readPart(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): number {
-  const part = partCells(world, vocabulary, query);
-  return part.slice(countUntil(part, from), countUntil(part, to)).filter((cell) => cell.from >= from).reduce((total, cell) => total + cell.value!, 0);
+  return sumOf(between(partCells(world, vocabulary, query), from, to));
 }
 
 /** How long the newest cell is. Some providers give only one value an hour. */
 export function stepOf(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): number | null {
-  const known = knownCells(world, vocabulary, query);
-  return known[countUntil(known, now) - 1]?.step ?? null;
+  return newestOf(knownCells(world, vocabulary, query), now)?.step ?? null;
 }
 
 /** The longest cell that was read in this span. Whoever draws the span cell by cell must not cut a longer one. */
 export function longestStep(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): number | null {
-  const steps = knownCells(world, vocabulary, query).filter((cell) => cell.to > from && cell.to <= to).map((cell) => cell.step);
+  const steps = between(knownCells(world, vocabulary, query), from, to).map((cell) => cell.step);
   return steps.length ? Math.max(...steps) : null;
 }
 
 /** Values keep coming, but not one whole cell of them lies after this time yet. */
 export function isTooSoonAfter(world: World, vocabulary: Vocabulary, query: MetricQuery, at: number, now: number): boolean {
-  const known = knownCells(world, vocabulary, query);
-  const newest = known[countUntil(known, now) - 1];
+  const newest = newestOf(knownCells(world, vocabulary, query), now);
   return newest !== undefined && whyNoMetric(world, vocabulary, query, now) === null && newest.to - at < newest.step;
 }
 
-/** 어디까지 읽었는가. 이보다 뒤의 빈 시간을 "실패가 없던 시간"으로 세지 않으려고 본다. 새 값이 10분 넘게 오지 않았으면 지금으로 본다. */
+/** 어디까지 읽었는가. 이보다 뒤의 빈 시간을 "실패가 없던 시간"으로 세지 않으려고 본다. 자료가 끊겨 모름이 된 뒤에는(whyNoMetric) 지금으로 본다. */
 export function readUntil(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): number {
-  const known = knownCells(world, vocabulary, query);
-  const newest = known[countUntil(known, now) - 1];
-  return newest && now - newest.to <= STALE_FLOOR_SEC ? newest.to : now;
+  const newest = newestOf(knownCells(world, vocabulary, query), now);
+  return newest && !isStale(newest, now) ? newest.to : now;
 }
 
 /** [from, to) 안에서 0이 아닌 값이 처음 있던 칸의 시작과 마지막으로 있던 칸의 끝. 없으면 null이다. */
 export function spanSeen(world: World, vocabulary: Vocabulary, query: MetricQuery, from: number, to: number): { from: number; to: number } | null {
-  const known = knownCells(world, vocabulary, query);
-  const inside = known.slice(countUntil(known, from), countUntil(known, to)).filter((cell) => cell.from >= from && cell.value! > 0);
+  const inside = between(knownCells(world, vocabulary, query), from, to).filter((cell) => cell.value! > 0);
   return inside.length ? { from: inside[0]!.from, to: inside.at(-1)!.to } : null;
 }
 
 /** 0이 아닌 값이 마지막으로 있던 칸의 끝. 한 번도 없었으면 null이다. */
 export function lastSeenAt(world: World, vocabulary: Vocabulary, query: MetricQuery, now: number): number | null {
-  const known = knownCells(world, vocabulary, query);
-  return known.slice(0, countUntil(known, now)).findLast((cell) => cell.value! > 0)?.to ?? null;
+  return between(knownCells(world, vocabulary, query), -Infinity, now).findLast((cell) => cell.value! > 0)?.to ?? null;
 }
 
 export type Usual = { value: number } | "learning";
@@ -359,7 +398,7 @@ export function readUsual(world: World, vocabulary: Vocabulary, query: MetricQue
   const count = isCount(vocabulary, query.metric);
   const slots = cellsOf(world, `usual|${JSON.stringify([query.metric, query.target, query.dims ?? null])}`, () =>
     cells(matching(world, vocabulary, query).filter((one) => one.stepSec === USUAL_STEP_SEC && (!count || query.dims !== undefined || isWhole(one))), count));
-  const known = slots.slice(0, countUntil(slots, now));
+  const known = between(slots, -Infinity, now);
   const touched = [now - windowSec, now - 1].map((time) => usualAt(known, time));
   if (touched.includes(null)) return "learning";
   const median = Math[pick](...touched.map((value) => value!));
@@ -392,7 +431,7 @@ export function readEvents(world: World, kind: string, target: string, withinSec
     event.kind === kind && event.target === target && seconds(event.at) <= now && now - seconds(event.at) <= withinSec);
 }
 
-/** 일부만 읽은 목록(complete가 거짓)은 마지막으로 다 읽은 목록에 더한다. 빠진 대상을 사라진 것으로 보지 않는다. */
+/** 일부만 읽은 목록(complete가 거짓)은 마지막으로 다 읽은 목록에 더한다. 빠진 대상을 사라진 것으로 보지 않는다. 다 읽은 지 이틀이 넘으면 "없다"고 말할 수 없다. */
 export function readObjects(world: World, set: string, target: string, now: number): ObjectSet | undefined {
   const sets = world.objects.filter((item) => item.set === set && item.target === target && seconds(item.asOf) <= now)
     .toSorted((a, b) => seconds(a.asOf) - seconds(b.asOf));
@@ -401,5 +440,5 @@ export function readObjects(world: World, set: string, target: string, now: numb
   if (last.complete) return last;
   const base = sets.findLastIndex((item) => item.complete);
   const objects = newestBy(sets.slice(Math.max(base, 0)).flatMap((item) => item.objects), (item) => item.key);
-  return { ...last, complete: base >= 0, objects };
+  return { ...last, complete: base >= 0 && now - seconds(sets[base]!.asOf) <= OBJECTS_STALE_SEC, objects };
 }

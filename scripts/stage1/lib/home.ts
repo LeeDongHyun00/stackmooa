@@ -81,16 +81,17 @@ function ofLastHour(input: HomeInput, target: string, message: Message): Message
 /** "문제 없어요"는 판단을 마쳤고(clear), 눈에 보이는 실패도 없을 때만 붙인다. */
 function requestSummary(input: HomeInput, { id: target, kind }: FlowNode, judged: Judged): Message {
   if (judged.reason === "requests_stopped") return { key: "summary.stopped" };
-  if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
   const hour = seen(input, target, HOUR);
   const { requests, serverErrors: failed, clientErrors, failedSignIns } = hour;
   const trouble = troubleOf(input, target);
   if (trouble) return ofLastHour(input, target, troubleSummary(trouble, hour));
+  // 실패가 한두 건이라도 있으면 판단이 어떻든 그 수를 적는다. "문제 없어요"나 요청 수만 적으면 실패를 숨기는 말이 된다.
+  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
+  // Only now: failures that can be seen already are told while the rest is still being collected.
+  if (judged.reason === "warming_up" || judged.reason === "not_checked_yet") return { key: "summary.warming_up" };
   const first = judged.verdict === "clear" && isJudgedByRequests(input, kind) ? null : firstRequest(input, target);
   if (first) return first;
   if (requests === 0) return ofLastHour(input, target, { key: "summary.quiet" });
-  // 실패가 한두 건이라도 있으면 판단이 어떻든 그 수를 적는다. "문제 없어요"나 요청 수만 적으면 실패를 숨기는 말이 된다.
-  if (failed > 0) return ofLastHour(input, target, { key: "summary.requests_failed", params: { count: { type: "count", value: requests }, failed: { type: "count", value: failed } } });
   if (judged.verdict === "insufficient") return ofLastHour(input, target, counted("summary.undecided", requests));
   if (judged.verdict !== "clear" || requests < FEW_REQUESTS) return ofLastHour(input, target, counted("summary.few", requests));
   // Refused requests are ordinary answers, but the card counts them. "No problems" beside that number would contradict it.

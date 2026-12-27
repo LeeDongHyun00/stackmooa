@@ -1,5 +1,6 @@
 //! Finding the cells of a metric. One moment can be covered by several rows of different length; only the finest may count.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -84,25 +85,20 @@ impl Snapshot<'_> {
         found.into_iter().map(|(dims, places)| Ok(Series { dims: from_json(&dims)?, places })).collect()
     }
 
-    /// The newest cell that ends no later than `now`.
+    /// The newest cell that ends no later than `now`. Of several that end together the finest: it says how finely was read.
     pub(super) fn newest(&self, asked: &Asked<'_>, now: i64) -> Result<Option<Cell>, StoreError> {
-        let mut last: Option<(i64, i64)> = None;
+        let mut last: Option<(i64, Reverse<i64>)> = None;
         for (place, id) in asked.series.iter().flat_map(|series| &series.places) {
             for step in STEPS {
                 let to_end = if asked.is_count { step } else { 0 };
                 let mut query =
                     self.place(*place)?.prepare_cached("SELECT max(at_ms) FROM metric_point WHERE series_id = ?1 AND step_sec = ?2 AND at_ms <= ?3")?;
                 let at: Option<i64> = query.query_row(params![id, step / 1000, now.saturating_sub(to_end)], |row| row.get(0))?;
-                last = last.max(at.map(|at| (at + to_end, step)));
+                last = last.max(at.map(|at| (at + to_end, Reverse(step))));
             }
         }
-        let Some((end, step)) = last else { return Ok(None) };
-        // The last cell may give way to finer ones inside it, so look at a little more than that cell.
-        let near = self.cells(asked, end.saturating_sub(2 * step), now)?;
-        if let Some(cell) = near.last() {
-            return Ok(Some(*cell));
-        }
-        Ok(self.cells(asked, i64::MIN, now)?.last().copied())
+        let Some((end, Reverse(step))) = last else { return Ok(None) };
+        Ok(self.rows(asked, &[step], end - step, end)?.last().copied())
     }
 
     /// The time of the last row above zero before a moment.
@@ -120,19 +116,14 @@ impl Snapshot<'_> {
     }
 
     /// The cells that lie wholly between two moments, in order of their end. Where cells overlap only one kind is left.
+    /// A longer cell that sticks out can't be cut, so it takes nothing away from the finer ones inside either.
     pub(super) fn cells(&self, asked: &Asked<'_>, from: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
         let mut result = Vec::new();
         for series in &asked.series {
-            let alone = Asked { series: vec![series], is_count: asked.is_count };
-            let rows = self.rows(&alone, &STEPS, from, to)?;
-            let folded = self.folded(series)?;
-            // Minutes that nothing longer can lie over are the usual case.
-            let Some((first, last)) = around(&rows, from, &folded) else {
-                result.extend(rows);
-                continue;
-            };
-            let all = survivors(self.rows(&alone, &STEPS, first, last)?, &folded);
-            result.extend(all.into_iter().filter(|cell| cell.from >= from && cell.to <= to));
+            let rows = self.rows(&Asked { series: vec![series], is_count: asked.is_count }, &STEPS, from, to)?;
+            // Cells of one length are the usual case.
+            let is_mixed = rows.windows(2).any(|pair| matches!(pair, [one, next] if one.step != next.step));
+            result.extend(if is_mixed { survivors(rows, &self.folded(series)?) } else { rows });
         }
         result.sort_by_key(|cell| cell.to);
         Ok(result)
@@ -165,45 +156,24 @@ impl Snapshot<'_> {
     }
 }
 
-/// The span to look at to know which of these cells count, at least their own. None if nothing can overlap.
-fn around(rows: &[Cell], from: i64, folded: &Folded) -> Option<(i64, i64)> {
-    // Late minutes can give way to an hour that begins before them.
-    let whole = |cell: &Cell| if cell.step > MINUTE { cell.step.max(HOUR) } else { HOUR };
-    let overlapping = || rows.iter().filter(|cell| cell.step > MINUTE || from < folded.minutes);
-    let first = overlapping().map(|cell| slot(cell.from, whole(cell))).min()?;
-    // A cell that begins inside the last slot can end as long after it.
-    let last = overlapping().map(|cell| slot(cell.from, whole(cell)) + 2 * whole(cell)).max()?;
-    let all_from = rows.iter().map(|cell| cell.from).min()?;
-    let all_to = rows.last()?.to;
-    Some((first.min(all_from), last.max(all_to)))
-}
-
-/// Of cells that overlap those that count. The finer ones, unless they are late and know less than the longer one.
+/// Of cells that overlap those that count: the finer ones, unless the longer one knows clearly more (`Folded::outknows`).
 pub fn survivors(cells: Vec<Cell>, folded: &Folded) -> Vec<Cell> {
-    let of = |step: i64| cells.iter().filter(move |cell| cell.step == step);
-    let known_by_slot = |finer: &[&Cell], step: i64| {
+    let of = |step: i64| cells.iter().filter(move |cell| cell.step == step).copied().collect::<Vec<_>>();
+    let climb = |finer: Vec<Cell>, longer: Vec<Cell>, step: i64| -> Vec<Cell> {
         let mut known: BTreeMap<i64, i64> = BTreeMap::new();
-        for cell in finer {
+        for cell in &finer {
             *known.entry(slot(cell.from, step)).or_default() += cell.known;
         }
-        known
-    };
-    let resolve = |finer: Vec<&'_ Cell>, step: i64| -> Vec<Cell> {
-        let known = known_by_slot(&finer, step);
-        let counts = |long: &&Cell| known.get(&slot(long.from, step)).is_none_or(|known| folded.outknows(long, (*known).min(step)));
-        let longer: Vec<&Cell> = of(step).filter(counts).collect();
+        let counts = |long: &Cell| known.get(&slot(long.from, step)).is_none_or(|known| folded.outknows(long, (*known).min(step)));
+        let longer: Vec<Cell> = longer.into_iter().filter(counts).collect();
         let taken: BTreeSet<i64> = longer.iter().map(|long| slot(long.from, step)).collect();
-        finer.into_iter().filter(|cell| !taken.contains(&slot(cell.from, step))).chain(longer).copied().collect()
+        finer.into_iter().filter(|cell| !taken.contains(&slot(cell.from, step))).chain(longer).collect()
     };
-    let to_five = resolve(of(MINUTE).collect(), FIVE_MINUTES);
-    let to_hour = resolve(to_five.iter().collect(), HOUR);
-    let covered = |step: i64, finer: &[Cell]| -> BTreeSet<i64> { finer.iter().map(|cell| slot(cell.from, step)).collect() };
-    // Half hours are a copy for the usual value: they also give way to an hour.
-    let (half_taken, hours) = (covered(USUAL_STEP, &to_hour), covered(HOUR, &to_hour.iter().copied().filter(|cell| cell.step == HOUR).collect::<Vec<_>>()));
-    let halves = of(USUAL_STEP).filter(|half| !half_taken.contains(&slot(half.from, USUAL_STEP)) && !hours.contains(&slot(half.from, HOUR)));
-    let mut result: Vec<Cell> = halves.copied().chain(to_hour).collect();
-    let days = covered(DAY, &result);
-    result.extend(of(DAY).filter(|day| !days.contains(&slot(day.from, DAY))));
+    let to_hour = climb(climb(of(MINUTE), of(FIVE_MINUTES), FIVE_MINUTES), of(HOUR), HOUR);
+    // Half hours are a copy for the usual value: they give way to an hour, whatever they know.
+    let hours: BTreeSet<i64> = to_hour.iter().filter(|cell| cell.step == HOUR).map(|cell| slot(cell.from, HOUR)).collect();
+    let halves = of(USUAL_STEP).into_iter().filter(|half| !hours.contains(&slot(half.from, HOUR))).collect();
+    let mut result = climb(climb(to_hour, halves, USUAL_STEP), of(DAY), DAY);
     result.sort_by_key(|cell| cell.to);
     result
 }

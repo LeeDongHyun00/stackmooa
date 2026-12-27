@@ -122,7 +122,7 @@ impl Snapshot<'_> {
         };
         let to = newest.to - asked.before;
         let (mut sum, mut from) = (0.0, to);
-        for cell in self.ending(&labelled(&wholes, whole_kind, &asked.dims), to - asked.within, to)?.iter().rev() {
+        for cell in self.cells(&labelled(&wholes, whole_kind, &asked.dims), to - asked.within, to)?.iter().rev() {
             if sum >= asked.at_least {
                 break;
             }
@@ -134,12 +134,12 @@ impl Snapshot<'_> {
         }
         // Labels that aren't there count as zero only where the part was read as well as the whole.
         let (parts, part_kind) = self.asked(service, &asked.part, &asked.target)?;
-        let needed = length_after(from, &self.ending(&whole(&wholes, whole_kind, &Labels::new()), from, to)?);
-        let read = length_after(from, &self.ending(&whole(&parts, part_kind, &asked.dims), from, to)?);
+        let needed = length(&self.cells(&whole(&wholes, whole_kind, &Labels::new()), from, to)?);
+        let read = length(&self.cells(&whole(&parts, part_kind, &asked.dims), from, to)?);
         if read == 0 || seconds(read) < seconds(needed) * MIN_KNOWN_RATIO {
             return Ok(Answer::Unknown(Why::PartlyRead));
         }
-        let failed = sum_of(&self.ending(&labelled(&parts, part_kind, &asked.dims), from, to)?);
+        let failed = sum_of(&self.cells(&labelled(&parts, part_kind, &asked.dims), from, to)?);
         Ok(Answer::Known(failed / sum))
     }
 
@@ -160,10 +160,10 @@ impl Snapshot<'_> {
         Ok(self.newest_known(service, query, now)?.map(|cell| cell.step))
     }
 
-    /// Up to when the metric was read. If nothing came for ten minutes this is `now`.
+    /// Up to when the metric was read. Once nothing is known any more (`why_no_metric`) this is `now`.
     pub fn read_until(&self, service: &str, query: &MetricQuery, now: i64) -> Result<i64, StoreError> {
         let newest = self.newest_known(service, query, now)?;
-        Ok(newest.filter(|cell| now - cell.to <= STALE_FLOOR).map_or(now, |cell| cell.to))
+        Ok(newest.filter(|cell| !is_stale(cell, now)).map_or(now, |cell| cell.to))
     }
 
     /// From the start of the first to the end of the last cell between two moments that is above zero.
@@ -181,7 +181,7 @@ impl Snapshot<'_> {
         let mut before = now.saturating_add(1);
         while let Some(at) = self.last_above_zero(&known, before)? {
             // The row itself may give way to finer ones, or end after `now`.
-            let near = self.cells(&known, at.saturating_sub(DAY), now.min(at.saturating_add(DAY)))?;
+            let near = self.cells(&known, at.saturating_sub(2 * DAY), now.min(at.saturating_add(2 * DAY)))?;
             if let Some(cell) = near.iter().rfind(|cell| cell.value > 0.0) {
                 return Ok(Some(cell.to));
             }
@@ -214,17 +214,6 @@ impl Snapshot<'_> {
         let (all, kind) = self.asked(service, &query.metric, &query.target)?;
         self.cells(&whole(&all, kind, &query.dims), from, to)
     }
-
-    /// Cells that end in (after, to]. The first one may begin earlier.
-    fn ending(&self, asked: &Asked<'_>, after: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
-        let cells = self.cells(asked, after.saturating_sub(DAY), to)?;
-        Ok(cells.into_iter().filter(|cell| cell.to > after).collect())
-    }
-}
-
-/// How much of the time after a moment was read, at most. The first one may begin before it.
-fn length_after(from: i64, cells: &[Cell]) -> i64 {
-    cells.iter().map(|cell| cell.known.min(cell.to - from)).sum()
 }
 
 fn sum_of(cells: &[Cell]) -> f64 {
