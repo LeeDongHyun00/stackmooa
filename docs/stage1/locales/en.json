@@ -225,6 +225,7 @@
   "connect.pick.ask": "Which project should be watched?",
   "connect.pick.confirm": "Watch this project?",
   "connect.pick.empty": "The {provider} token can't see any project.",
+  "connect.pick.elsewhere": "If your project is not here, a {provider} token made for just that project will show it.",
   "connect.pick.go": "Yes, watch it",
   "connect.pick.incomplete": "The {provider} list could not be read to its end. There may be more projects.",
   "connect.pick.looking": "Looking for your projects",

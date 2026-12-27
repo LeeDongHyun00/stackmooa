@@ -169,6 +169,7 @@
   "connect.pick.ask": "어떤 프로젝트를 지켜볼까요?",
   "connect.pick.confirm": "이 프로젝트를 지켜볼까요?",
   "connect.pick.empty": "{provider} 토큰으로 볼 수 있는 프로젝트가 없어요.",
+  "connect.pick.elsewhere": "찾는 프로젝트가 없다면, 그 프로젝트 하나만 골라 만든 {provider} 토큰으로 볼 수 있어요.",
   "connect.pick.go": "네, 지켜봐 주세요",
   "connect.pick.incomplete": "{provider} 목록을 끝까지 읽지 못했어요. 프로젝트가 더 있을 수 있어요.",
   "connect.pick.looking": "프로젝트를 찾고 있어요",

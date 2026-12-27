@@ -166,3 +166,17 @@ describe("choosing the project", () => {
     expect(page(["supabase"])).not.toContain("볼 수 있는 프로젝트가 없어요");
   });
 });
+
+test("whoever misses a project at Vercel hears which token shows it, and at Supabase nobody does", () => {
+  const hint = "찾는 프로젝트가 없다면, 그 프로젝트 하나만 골라 만든 Vercel 토큰으로 볼 수 있어요.";
+  const count = (vercel: typeof PAIR.vercel, supabase: typeof PAIR.supabase, connected: ("vercel" | "supabase")[]) => {
+    const { container, unmount } = render(<PickPage candidates={{ vercel, supabase, incomplete: [], suggestion: null }} connected={connected} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+    const text = container.textContent!;
+    unmount();
+    return text.split(hint).length - 1;
+  };
+  expect(count(PAIR.vercel, PAIR.supabase, ["vercel", "supabase"])).toBe(1);
+  expect(count([], PAIR.supabase, ["vercel", "supabase"])).toBe(1);
+  expect(count([], [], ["vercel"])).toBe(1);
+  expect(count([], PAIR.supabase, ["supabase"])).toBe(0);
+});
