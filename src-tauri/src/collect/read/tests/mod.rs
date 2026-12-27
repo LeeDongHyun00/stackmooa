@@ -4,6 +4,7 @@ mod counted;
 mod gateway;
 mod lists;
 mod metrics;
+mod samples;
 mod states;
 mod status;
 mod vercel;

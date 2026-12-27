@@ -280,7 +280,7 @@ fn another_shape_is_no_zero() {
 }
 
 #[test]
-fn the_apps_own_looks_are_not_somebody_who_signs_in() {
+fn a_look_of_the_apps_own_never_hides_somebody_who_signs_in() {
     let world = World::new(|order, _| {
         let span = order.question.span.filter(|_| is(order, "supabase.logs.edge"))?;
         let looks = (0..).map(|look| START + look * 5 * MINUTE_MS).take_while(|at| *at < span.end_ms).filter(|at| *at >= span.start_ms);
@@ -289,8 +289,7 @@ fn the_apps_own_looks_are_not_somebody_who_signs_in() {
     });
     let mut world = world;
     world.runs(30 * MINUTE_MS);
-    assert_eq!(world.sum("http.requests", "auth@r1", 20 * MINUTE_MS), Some(0.0));
-    assert_eq!(world.sum("http.own_checks", "auth@r1", 20 * MINUTE_MS), Some(4.0));
+    assert_eq!(world.sum("http.requests", "auth@r1", 20 * MINUTE_MS), Some(4.0), "the log leaves the app's own looks out by itself");
 }
 
 #[test]

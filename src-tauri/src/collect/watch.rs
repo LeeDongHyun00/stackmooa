@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::coverage::{self, Looks, Read};
-use super::read::{self, Asked, Cells, CheckAnswer, Found, OwnChecks, Unread};
+use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
@@ -199,12 +199,12 @@ impl Trouble {
 
 /// A look at the health is a request to the sign-in service, also if it failed. What the management API itself refused never got there.
 fn with_own_checks(memory: &Value, answer: &Result<Reply, Missed>, now_ms: i64) -> Value {
-    let (count, told) = match answer {
-        Ok(reply) => (1, if reply.bodies.first().is_none_or(|body| read::sign_in_is_well(body)) { CheckAnswer::Ok } else { CheckAnswer::Failed }),
-        Err(missed) if missed.status.is_some_and(|status| status < 500) => (0, CheckAnswer::None),
-        Err(missed) => (missed.sent, CheckAnswer::None),
+    let count = match answer {
+        Ok(_) => 1,
+        Err(missed) if missed.status.is_some_and(|status| status < 500) => 0,
+        Err(missed) => missed.sent,
     };
-    let own = (0..count).fold(own_checks(memory), |own, _| own.with(now_ms, told));
+    let own = (0..count).fold(own_checks(memory), |own, _| own.with(now_ms));
     serde_json::to_value(own).unwrap_or_default()
 }
 

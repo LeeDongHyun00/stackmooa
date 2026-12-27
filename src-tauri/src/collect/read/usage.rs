@@ -47,7 +47,7 @@ fn of_minutes(asked: &Asked<'_>, cells: Cells, read: &[(NodeKind, Vec<f64>)]) ->
     let mut seen = Sightings::default();
     let mut found = Vec::new();
     for (kind, counts) in read {
-        let own = own_of(asked, *kind, counts, cells);
+        let own = asked.own.among(&asked.collector.id, *kind, counts, cells);
         let real: Vec<f64> = counts.iter().zip(&own).map(|(count, own)| count - own).collect();
         if let Some(times) = when_seen(&real, cells) {
             seen.places.push(items::place(*kind, times)?);
@@ -60,12 +60,6 @@ fn of_minutes(asked: &Asked<'_>, cells: Cells, read: &[(NodeKind, Vec<f64>)]) ->
     }
     found.insert(0, items::topology(asked, false, seen)?);
     Ok(Found::of(found))
-}
-
-fn own_of(asked: &Asked<'_>, kind: NodeKind, counts: &[f64], cells: Cells) -> Vec<f64> {
-    let mut own = cells.zeros();
-    asked.own.among(&asked.collector.id, kind, counts, cells).iter().for_each(|one| own[one.cell] += 1.0);
-    own
 }
 
 /// A daily sum doesn't say when on that day, so the places get the time of asking.
