@@ -1,6 +1,6 @@
 # The trial of the criteria
 
-For step 1 of the rules. Every try is written down, also those that failed. Reviewers and jurors are AI agents (Claude Opus 5.6, kind `Explore`) playing a role, never people. All faults were planted in copies.
+For the rules. Every try is written down, also those that failed. Reviewers and jurors are AI agents (Claude Opus 5.6, kind `Explore`) playing a role, never people. All faults were planted in copies.
 
 ## Checks
 
@@ -64,3 +64,7 @@ What the trial does not show:
 - The noise stops comparing files, not comparing pixels: all eight of pair 7 subtracted the pictures and saw that at most 2 of 255 steps differ. In pairs that differ in one place this finds the place. So the 8 of 8 in pairs 1 to 3 is the best case, not what to expect of a real jury.
 - One model plays all eight roles, so its blind spots are common to all. No person has judged.
 - Nobody saw motion.
+
+## The questions for a way that has nothing before it
+
+**Not tried yet.** `jury.md`, last part, says how. It needs screens to show, so it comes with `connect-screens`, before its jury.
