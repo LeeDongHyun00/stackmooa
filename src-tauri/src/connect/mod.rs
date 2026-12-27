@@ -27,6 +27,8 @@ use crate::net::Net;
 use crate::secrets::{Held, SecretError, Vault, random_id};
 use crate::store::{Store, Stored};
 
+#[cfg(test)]
+pub use calls::{collector, collectors};
 pub use coverage::{blind_spots, rows as coverage_rows};
 pub use house::keep_house;
 pub use keys::list as connections;
