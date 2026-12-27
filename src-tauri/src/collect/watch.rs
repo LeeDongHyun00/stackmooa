@@ -57,6 +57,8 @@ pub struct Order {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
+    /// Where the key lies in the vault. What another key could read says nothing about this one.
+    key: String,
     looks: Looks,
     memory: Value,
     reach: Reach,
@@ -157,7 +159,9 @@ impl Watch {
         if id == HEALTH {
             job.kept.memory = with_own_checks(&job.kept.memory, &answer, provider_ms);
         }
-        let result = answer.map_err(Trouble::Missed).and_then(|reply| book.read(question.collector, &reply.bodies, cells, now).map_err(Trouble::Unread));
+        let result = answer
+            .map_err(Trouble::Missed)
+            .and_then(|reply| book.read(question.collector, &reply.bodies, (cells, is_past), given_ms, now).map_err(Trouble::Unread));
         match (result, cells, is_past) {
             (Ok(found), _, false) => book.went_well(&self.store, question.collector, found, cells, now),
             (Ok(found), Some(cells), true) => book.past_went_well(&self.store, question.collector, found, cells, now),
@@ -205,7 +209,7 @@ fn own_checks(memory: &Value) -> OwnChecks {
 }
 
 impl Job {
-    fn open(store: &Store, service_id: &str, collector: &'static Collector, target: &str, now: Moment) -> Result<Self, StoreError> {
+    fn open(store: &Store, (service_id, key): (&str, &str), collector: &'static Collector, target: &str, now: Moment) -> Result<Self, StoreError> {
         let stored = store.read(|snapshot| snapshot.progress(service_id, &collector.id, target))?;
         let progress = stored.unwrap_or_else(|| Progress {
             collector_id: collector.id.clone(),
@@ -216,9 +220,11 @@ impl Job {
             failures: 0,
         });
         // Written by an older version, or never: it starts anew.
-        let kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
+        let kept: Kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
+        let is_same_key = kept.key == key;
+        let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
         // The ids of the functions are not stored, so their list is read at every start.
-        let is_rare = |pause: &i64| *pause >= RARE_MS && progress.failures == 0 && collector.id != FUNCTIONS;
+        let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0 && collector.id != FUNCTIONS;
         let rest = longest_pause(&collector.schedule).filter(is_rare);
         let rest_ms = rest.map_or(0, |pause| (progress.next_ms - now.wall_ms).clamp(0, pause));
         Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, rest_ms), is_asking: false, is_asking_past: false, progress, kept })
@@ -229,7 +235,9 @@ impl Book {
     fn open(store: &Store, service_id: &str, project: StoredProject, connection: StoredConnection, now: Moment) -> Result<Self, StoreError> {
         let target = format!("supabase@{}", project.alias);
         let all = collectors().iter().filter(|one| one.id.starts_with("supabase.")).chain(status_pages());
-        let jobs = all.map(|one| Ok((one.id.as_str(), Job::open(store, service_id, one, &target, now)?))).collect::<Result<_, StoreError>>()?;
+        let jobs = all
+            .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
+            .collect::<Result<_, StoreError>>()?;
         Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, functions: Vec::new(), ahead_ms: 0, is_refused: false })
     }
 
@@ -299,16 +307,19 @@ impl Book {
 
     // ── What came back ───────────────────────────────────────
 
-    fn read(&self, collector: &Collector, bodies: &[Vec<u8>], cells: Option<Cells>, now: Moment) -> Result<Found, Unread> {
+    fn read(&self, collector: &Collector, bodies: &[Vec<u8>], (cells, is_past): (Option<Cells>, bool), given_ms: i64, now: Moment) -> Result<Found, Unread> {
         let kept = self.jobs.get(collector.id.as_str()).map(|job| &job.kept);
+        let provider_ms = self.provider_ms(now);
+        let after =
+            |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, provider_ms, collector.backfill.as_ref()) };
         let asked = Asked {
             collector,
             alias: &self.project.alias,
             provider_id: &self.project.provider_id,
             region: region_of(self.memory(PROJECT)),
             as_of_ms: now.wall_ms,
-            cells: cells.or_else(|| counted_cells(&collector.id, self.provider_ms(now))),
-            is_whole: cells.is_none() || kept.is_some_and(|kept| kept.reach.is_whole()),
+            cells: cells.or_else(|| counted_cells(&collector.id, (provider_ms - (now.mono_ms - given_ms), provider_ms))),
+            is_whole: cells.is_none_or(|cells| kept.is_some_and(|kept| after(kept, cells).is_whole())),
             own: &own_checks(self.memory(HEALTH)),
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),
         };
@@ -464,7 +475,7 @@ impl Book {
         job.progress = progress;
         if taken.skipped.progress {
             // Something in between was lost. The stored one knows from where to go on.
-            let fresh = Job::open(store, &self.service_id, collector, &job.progress.target_id, now)?;
+            let fresh = Job::open(store, (&self.service_id, &self.connection.secret_ref), collector, &job.progress.target_id, now)?;
             (job.progress, job.kept) = (fresh.progress, fresh.kept);
         }
         Ok(())
@@ -487,14 +498,15 @@ fn share_of(id: &str) -> Share {
     }
 }
 
-/// The cells a count that names no stretch of time is about, seen from now: `1hr` is the last hour, `7day` the last seven days.
-fn counted_cells(id: &str, now_ms: i64) -> Option<Cells> {
+/// The cells a count that names no stretch of time is about: `1hr` is the last hour, `7day` the last seven days. With many
+/// functions the answers come minutes apart, so what all of them know goes from the last answer to when they were asked for.
+fn counted_cells(id: &str, (given_ms, now_ms): (i64, i64)) -> Option<Cells> {
     match id {
         // It writes about the same as the log, whose past is read in longer cells.
-        RECENT_COUNTS => Some(Cells::between(spans::seam_after(now_ms - HOUR_MS), now_ms - UNSETTLED_MS, 60)),
-        FUNCTION_STATS => Some(Cells::between(now_ms - HOUR_MS + MINUTE_MS, now_ms - UNSETTLED_MS, 60)),
+        RECENT_COUNTS => Some(Cells::between(spans::seam_after(now_ms - HOUR_MS), given_ms - UNSETTLED_MS, 60)),
+        FUNCTION_STATS => Some(Cells::between(now_ms - HOUR_MS + MINUTE_MS, given_ms - UNSETTLED_MS, 60)),
         // The first of the seven may have begun before the answer does, and today is not over.
-        DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, now_ms, 86_400)),
+        DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, given_ms, 86_400)),
         _ => None,
     }
 }

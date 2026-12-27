@@ -235,6 +235,20 @@ fn an_answer_to_an_old_key_says_nothing_about_the_new_one() {
 }
 
 #[test]
+fn what_an_old_key_could_read_says_nothing_about_the_new_one() {
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    world.store.refuse_connection("key", world.now.wall_ms).unwrap();
+    world.runs(5000);
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+    world.answers = Box::new(|order, _| if is(order, "supabase.advisors") { miss(StatusReason::MissingPermission, Some(403)) } else { None });
+    world.asked.clear();
+    world.runs(MINUTE_MS);
+    assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 1), "nothing rests on what the old one read");
+    assert_eq!((world.coverage(ItemId::Sb3).capability, world.state(ItemId::Sb1)), (Capability::NeedsSetup, READ));
+}
+
+#[test]
 fn a_missing_permission_is_named_and_the_rest_goes_on() {
     let mut world = World::new(|order, _| if is(order, "supabase.advisors") { miss(StatusReason::MissingPermission, Some(403)) } else { None });
     world.runs(MINUTE_MS);
@@ -404,6 +418,27 @@ fn a_no_to_a_question_about_the_past_counts_as_well() {
     let mut world = World::new(|order, _| if matches!(order.question.share, Share::Backfill) { miss(StatusReason::TokenInvalid, Some(401)) } else { None });
     world.runs(MINUTE_MS);
     assert_eq!(world.store.connections().unwrap()[0].status, ConnectionStatus::Invalid);
+}
+
+#[test]
+fn answers_that_take_long_are_no_zeros_for_what_happened_meanwhile() {
+    let world = World::new(|order, _| {
+        let row = json!({"timestamp": START - 30 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 0, "avg_execution_time": 5});
+        let near = json!({"timestamp": START - 29 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 0, "avg_execution_time": 5});
+        match order.question.collector.id.as_str() {
+            "supabase.functions" => say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START}])),
+            "supabase.function_stats" => say(&json!({"result": [row, near]})),
+            _ => None,
+        }
+    });
+    let mut world = world;
+    world.runs(5000);
+    let orders = world.watch.due(world.now, true);
+    assert!(orders.iter().any(|order| is(order, "supabase.function_stats")));
+    world.passes(10 * MINUTE_MS);
+    world.answer(orders);
+    assert_eq!(world.known_minutes("http.requests", "edge_functions@r1", 10), 0);
+    assert!(world.known_minutes("http.requests", "edge_functions@r1", 30) > 15);
 }
 
 #[test]
