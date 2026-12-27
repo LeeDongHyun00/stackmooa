@@ -22,6 +22,8 @@ export interface Page {
   open: (query: string) => Promise<void>;
   /** Runs a function of the page. It must not use anything from outside itself. */
   run: <Args extends unknown[], Value>(work: (...args: Args) => Value | Promise<Value>, ...args: Args) => Promise<Value>;
+  /** What is seen now, as a PNG in base64 */
+  picture: () => Promise<string>;
   key: (key: string, code: string, keyCode: number) => Promise<void>;
   /** Errors since the last call */
   errors: () => string[];
@@ -93,11 +95,12 @@ export async function openPage(): Promise<Page> {
       await send("Page.navigate", { url: `http://localhost:${PORT}/preview.html?${query}` });
       await loaded;
       await run(async () => {
-        while (!document.querySelector(".home h1")) await new Promise((done) => { setTimeout(done, 20); });
+        while (!document.querySelector("h1")) await new Promise((done) => { setTimeout(done, 20); });
         await document.fonts.ready;
       });
     },
     run,
+    picture: async () => String((await send("Page.captureScreenshot", { format: "png" }))["data"]),
     key: async (key, code, keyCode) => {
       const shared = { key, code, windowsVirtualKeyCode: keyCode, ...(key === "Enter" ? { text: "\r" } : {}) };
       await send("Input.dispatchKeyEvent", { type: "keyDown", ...shared });

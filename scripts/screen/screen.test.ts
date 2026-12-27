@@ -37,6 +37,32 @@ test("in every scene, language and size nothing is cut, covered or uncounted, an
   assert.deepEqual(faults, []);
 });
 
+test("on every page of connecting nothing is wider than its place, and the buttons are in sight", async () => {
+  const faults: string[] = [];
+  await page.size(1280, 800);
+  await page.open("connect=start&bar=on");
+  const states = await page.run(() => [...document.querySelectorAll<HTMLSelectElement>(".preview-bar select")].map((one) => [...one.options].map((option) => option.value)).find((all) => all.includes("paste-busy"))!.filter((one) => one !== "none"));
+  assert.ok(states.length > 20);
+  for (const state of states) for (const locale of LOCALES) {
+    await page.open(`connect=${state}&locale=${locale}&bar=off`);
+    for (const [width, height] of SIZES) {
+      await page.size(width, height);
+      await settle();
+      const found = await page.run(() => {
+        const wide = [...document.querySelectorAll<HTMLElement>(".connect *")].filter((one) => !(one instanceof SVGElement) && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" && !one.matches(".visually-hidden, .visually-hidden *, input")).map((one) => `wide ${one.tagName} ${one.className} ${one.textContent!.slice(0, 40)}`);
+        const hidden = [...document.querySelectorAll<HTMLElement>(".connect-actions .button")].filter((one) => {
+          const { left, top, right, bottom } = one.getBoundingClientRect();
+          return left < 0 || top < 0 || right > innerWidth || bottom > innerHeight || !one.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+        }).map((one) => `out of sight: ${one.textContent}`);
+        return [...wide, ...hidden];
+      });
+      faults.push(...found.map((one) => `${state} ${locale} ${width}x${height}: ${one}`));
+    }
+    faults.push(...page.errors().map((one) => `${state} ${locale}: ${one}`));
+  }
+  assert.deepEqual([...new Set(faults)], []);
+});
+
 test("whatever is opened fits, and fades only while something follows", async () => {
   const faults: string[] = [];
   const lasts = new Map(scenes().map((one) => [one.demo, one]));
