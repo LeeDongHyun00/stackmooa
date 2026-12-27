@@ -12,6 +12,7 @@ mod logs;
 mod metrics;
 mod own;
 mod stats;
+mod status;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -34,6 +35,8 @@ pub struct Asked<'a> {
     pub alias: &'a str,
     /// The provider's id of the project. It never gets into an item.
     pub provider_id: &'a str,
+    /// The region the project runs in, once it is known
+    pub region: Option<&'a str>,
     /// When the answer came, on the clock of this PC
     pub as_of_ms: i64,
     /// The cells a question about a stretch of time was about
@@ -51,6 +54,8 @@ pub struct Found {
     pub items: Vec<IngestItem>,
     /// To be remembered until the next time
     pub memory: Value,
+    /// The ids of the Edge Functions a list named. They are ids of the provider, so they are never stored.
+    pub functions: Vec<String>,
     /// There is nothing to watch here, and why.
     pub absent: Option<StatusReason>,
 }
@@ -93,6 +98,8 @@ pub fn read(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         "logs_auth" => logs::sign_ins(asked, &answer::json(body)?),
         "logs_repeats" => logs::repeats(asked, &answer::json(body)?),
         "logs_functions" => logs::boot_errors(asked, &answer::json(body)?),
+        "statuspage_incidents" => status::incidents(asked, &answer::json(body)?),
+        "statuspage_components" => status::components(asked, &answer::json(body)?),
         _ => Err(Unread::Shape("parser")),
     }
 }
@@ -103,7 +110,7 @@ pub fn read_stats(asked: &Asked<'_>, bodies: &[Vec<u8>]) -> Result<Found, Unread
     stats::functions(asked, &answers)
 }
 
-/// The ids of the Edge Functions the list named the last time. None if there was no list yet.
-pub fn function_ids(memory: &Value) -> Option<Vec<String>> {
-    memory.get("versions")?.as_object().map(|all| all.keys().cloned().collect())
+/// Whether the last list of Edge Functions was empty. False if there was no list yet.
+pub fn has_no_functions(memory: &Value) -> bool {
+    memory.get(lists::SEEN).and_then(Value::as_object).is_some_and(serde_json::Map::is_empty)
 }

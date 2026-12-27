@@ -11,7 +11,14 @@ use crate::contracts::common::TargetId;
 use crate::contracts::ingest::NodeKind;
 use crate::store::Labels;
 
-const LONGEST_NAME: usize = 128;
+/// The longest name Postgres gives anything, in bytes
+const LONGEST_NAME: usize = 63;
+/// The error of a value that is there already. Only its message is known to name a constraint.
+const NOT_UNIQUE: &str = "23505";
+/// More names than that are counted without one.
+const MOST_NAMES: usize = 20;
+
+const CONSTRAINT: &str = "constraint";
 
 /// A row and the cell it belongs to
 type Placed<'a> = (usize, &'a Value);
@@ -62,7 +69,10 @@ pub fn db_errors(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     for (cell, row) in rows {
         let errors = column(row, "errors")?;
         total[cell] += errors;
-        kinds.entry(kind_of(row)?).or_insert_with(|| cells.zeros())[cell] += errors;
+        let kind = kind_of(row)?;
+        let is_one_more = kinds.len() >= MOST_NAMES && !kinds.contains_key(&kind);
+        let kind = if is_one_more { kind.into_iter().filter(|(name, _)| name != CONSTRAINT).collect() } else { kind };
+        kinds.entry(kind).or_insert_with(|| cells.zeros())[cell] += errors;
     }
     let target = items::target(NodeKind::SupabaseDatabase, asked.alias);
     let mut found = vec![items::counts("db.errors", target.clone(), Labels::new(), cells, &total)?];
@@ -79,10 +89,15 @@ fn kind_of(row: &Value) -> Result<Labels, Unread> {
     };
     let state = text("sqlstate")?;
     let is_state = state.len() == 5 && state.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
-    let constraint: String = text("constraint_name")?.chars().filter(|letter| !letter.is_control()).take(LONGEST_NAME).collect();
+    let constraint = text("constraint_name")?;
     let mut dims = items::labels(&[("sqlstate", if is_state { state } else { "unknown" })]);
-    if !constraint.is_empty() {
-        dims.insert("constraint".to_owned(), constraint);
+    if state == NOT_UNIQUE && is_name(constraint) {
+        dims.insert(CONSTRAINT.to_owned(), constraint.to_owned());
     }
     Ok(dims)
+}
+
+/// An error can repeat what a visitor typed, such as an address. Whatever isn't clearly a name is left out.
+fn is_name(text: &str) -> bool {
+    (1..=LONGEST_NAME).contains(&text.len()) && text.chars().all(|letter| letter.is_alphanumeric() || letter == '_')
 }

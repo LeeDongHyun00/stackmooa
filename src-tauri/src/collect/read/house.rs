@@ -45,7 +45,7 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let words = items::message("event.project.status_changed", BTreeMap::from([("status".to_owned(), MessageParam::Term(status.clone()))]));
         found.push(items::event(EventKind::ProjectStatusChanged, source, group, asked.as_of_ms, words)?);
     }
-    Ok(Found { items: found, memory: json!({ "status": status }), absent: None })
+    Ok(Found { items: found, memory: json!({ "status": status, "region": field(asked, answer, "region") }), ..Found::default() })
 }
 
 fn status(asked: &Asked<'_>, value: &Value) -> Result<String, Unread> {
@@ -102,7 +102,7 @@ pub fn sign_in_is_well(answer: &[u8]) -> bool {
 pub fn organization(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let plan = word(text(asked, answer, "plan")?, "plan")?;
     let fact = items::fact("supabase.plan", items::group(asked.alias), Some(Scalar::Text(plan.clone())), asked.as_of_ms)?;
-    Ok(Found { items: vec![fact], memory: json!({ "plan": plan }), absent: None })
+    Ok(Found { items: vec![fact], memory: json!({ "plan": plan }), ..Found::default() })
 }
 
 /// How long the key still works. The provider doesn't say; it is what the person chose when connecting.

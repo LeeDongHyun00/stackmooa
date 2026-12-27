@@ -91,10 +91,14 @@ fn arguments(asked: &Asked<'_>, row: &Value) -> Option<String> {
 /// Two findings about the same thing, such as two rules of one table, stay two.
 /// The order of the answer must not matter, so each of them gets the longer name.
 fn apart<'a>(lints: impl Iterator<Item = &'a Lint> + Clone) -> Vec<InventoryObject> {
+    let mut shared: BTreeMap<&str, usize> = BTreeMap::new();
+    for lint in lints.clone() {
+        *shared.entry(&lint.object.key).or_default() += 1;
+    }
     let mut taken = BTreeSet::new();
     let mut objects = Vec::new();
-    for Lint { object, provider_key, .. } in lints.clone() {
-        let is_shared = lints.clone().filter(|other| other.object.key == object.key).count() > 1;
+    for Lint { object, provider_key, .. } in lints {
+        let is_shared = shared.get(object.key.as_str()).is_some_and(|count| *count > 1);
         let key = if is_shared { format!("{}:{provider_key}", object.key) } else { object.key.clone() };
         if taken.insert(key.clone()) {
             objects.push(InventoryObject { key, ..object.clone() });
@@ -107,22 +111,27 @@ fn plain(text: &str) -> String {
     text.chars().filter(|letter| !letter.is_control()).take(LONGEST_NAME).collect()
 }
 
+/// Under this name the versions are remembered, by the fingerprint of the id.
+pub const SEEN: &str = "seen";
+
 /// Which Edge Functions there are. A higher number of a version is a new deployment; the first look only learns the numbers.
 pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let rows = answer.as_array().ok_or(Unread::Shape("list"))?;
-    let before = asked.memory.get("versions").and_then(Value::as_object);
+    let before = asked.memory.get(SEEN).and_then(Value::as_object);
     let place = items::target(NodeKind::SupabaseEdgeFunctions, asked.alias);
-    let (mut versions, mut events) = (Map::new(), Vec::new());
+    let (mut versions, mut events, mut ids) = (Map::new(), Vec::new(), Vec::new());
     for row in rows.iter().filter(|row| row.get("status").and_then(Value::as_str) != Some("REMOVED")) {
         let id = text(asked, row, "id")?;
         let version = field(asked, row, "version").and_then(Value::as_u64).ok_or(Unread::Shape("version"))?;
-        let is_new = before.is_some_and(|before| before.get(id).and_then(Value::as_u64).is_none_or(|old| version > old));
+        let print = fingerprint(id);
+        let is_new = before.is_some_and(|before| before.get(&print).and_then(Value::as_u64).is_none_or(|old| version > old));
         if is_new {
             let at_ms = moment(field(asked, row, "updatedAt")).ok_or(Unread::Shape("updatedAt"))?.min(asked.as_of_ms);
-            let source = format!("{}@{}", fingerprint(id), at_ms / 1000);
+            let source = format!("{print}@{}", at_ms / 1000);
             events.push(items::event(EventKind::FunctionDeployed, source, place.clone(), at_ms, items::message("event.function.deployed", BTreeMap::new()))?);
         }
-        versions.insert(id.to_owned(), json!(version));
+        versions.insert(print, json!(version));
+        ids.push(id.to_owned());
     }
     let is_empty = versions.is_empty();
     let seen = if is_empty { Vec::new() } else { vec![items::place(NodeKind::SupabaseEdgeFunctions, (asked.as_of_ms, asked.as_of_ms))?] };
@@ -131,7 +140,7 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         items::fact("supabase.has_edge_functions", items::group(asked.alias), Some(Scalar::Bool(!is_empty)), asked.as_of_ms)?,
     ];
     found.extend(events);
-    Ok(Found { items: found, memory: json!({ "versions": versions }), absent: is_empty.then_some(StatusReason::NoEdgeFunctions) })
+    Ok(Found { items: found, memory: json!({ SEEN: versions }), functions: ids, absent: is_empty.then_some(StatusReason::NoEdgeFunctions) })
 }
 
 /// Ids of the provider are never stored in an event. The same id always gives the same text.

@@ -5,11 +5,12 @@ mod gateway;
 mod lists;
 mod metrics;
 mod states;
+mod status;
 
 use serde_json::Value;
 
 use super::*;
-use crate::connect::{collector, collectors};
+use crate::connect::{collector, collectors, status_pages};
 use crate::contracts::ingest::{EventKind, FactUpdate, MetricSeries, MonitorEvent, NodeKind, ObjectSet, Scalar, TopologyUpdate};
 use crate::store::millis;
 
@@ -51,6 +52,7 @@ impl Try {
             collector: collector(self.id).unwrap(),
             alias: "r2",
             provider_id: "madeupref",
+            region: Some("eu-west-1"),
             as_of_ms: self.as_of_ms,
             cells: self.cells,
             is_whole: self.is_whole,
@@ -119,7 +121,7 @@ pub fn set<'a>(found: &'a Found, name: &str) -> &'a ObjectSet {
 /// Whatever an answer holds, the id of the project never leaves the parser.
 #[test]
 fn no_parser_takes_an_error_or_another_shape_for_nothing() {
-    for one in collectors().iter().filter(|one| one.id.starts_with("supabase.")) {
+    for one in collectors().iter().filter(|one| one.id.starts_with("supabase.")).chain(status_pages()) {
         let id: &'static str = &one.id;
         let ask = Try::of(id).cells(T, 60, 5);
         for wrong in ["", "[1", "{}", "null", "7", r#"{"result":[],"error":"no"}"#, r#"{"message":"x"}"#] {
@@ -135,7 +137,7 @@ fn every_parser_only_says_what_its_file_promises() {
         let outputs = &collector(id).unwrap().outputs;
         [&outputs.metrics, &outputs.facts].into_iter().flatten().flatten().any(|one| one == name)
     };
-    for (id, found) in states::one_of_each().into_iter().chain(counted::one_of_each()).chain(lists::one_of_each()) {
+    for (id, found) in states::one_of_each().into_iter().chain(counted::one_of_each()).chain(lists::one_of_each()).chain(status::one_of_each()) {
         for item in &found.items {
             match item {
                 IngestItem::Metric(one) => assert!(promised(id, &one.metric), "{id}: {}", one.metric),
