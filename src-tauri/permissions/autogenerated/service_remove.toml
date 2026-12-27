@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-service-remove"
+description = "Enables the service_remove command without any pre-configured scope."
+commands.allow = ["service_remove"]
+
+[[permission]]
+identifier = "deny-service-remove"
+description = "Denies the service_remove command without any pre-configured scope."
+commands.deny = ["service_remove"]

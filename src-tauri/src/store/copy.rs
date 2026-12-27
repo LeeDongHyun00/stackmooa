@@ -5,6 +5,9 @@ use rusqlite::{Connection, ErrorCode, params_from_iter};
 
 use super::StoreError;
 
+/// What older files don't have but say in another place: the table, the column, and how it is read there.
+const SAID_ELSEWHERE: [(&str, &str, &str); 1] = [("resource", "provider", "(SELECT c.provider FROM connection c WHERE c.id = \"resource\".connection_id)")];
+
 /// How the copying of one table went.
 #[derive(Debug, Default)]
 pub(super) struct Copied {
@@ -24,26 +27,30 @@ impl Copied {
     }
 }
 
-/// Copies every row that can still be read. Only columns that both tables have are taken.
+/// Copies every row that can still be read. Only columns that both tables have are taken, and those of `SAID_ELSEWHERE`.
 pub(super) fn copy_table(from: &Connection, to: &Connection, table: &str) -> Result<Copied, StoreError> {
     let known = columns(to, table)?;
     let found = match columns(from, table) {
         Ok(found) => found,
         Err(error) => return Copied::failed(error),
     };
-    let shared: Vec<String> = known.into_iter().filter(|column| found.contains(column)).map(|column| format!("\"{column}\"")).collect();
-    if shared.is_empty() {
+    if !known.iter().any(|column| found.contains(column)) {
         return Ok(Copied { rows: 0, trouble: Some(StoreError::Other(format!("the table {table} is missing"))) });
     }
-    let names = shared.join(", ");
-    let marks = vec!["?"; shared.len()].join(", ");
+    let read = |column: &String| {
+        let elsewhere = SAID_ELSEWHERE.iter().find(|(place, name, _)| *place == table && name == column).map(|(_, _, read)| (*read).to_owned());
+        if found.contains(column) { Some(format!("\"{column}\"")) } else { elsewhere }
+    };
+    let (names, reads): (Vec<_>, Vec<_>) = known.iter().filter_map(|column| Some((format!("\"{column}\""), read(column)?))).unzip();
+    let marks = vec!["?"; names.len()].join(", ");
+    let (names, reads) = (names.join(", "), reads.join(", "));
     let insert = format!("INSERT INTO \"{table}\" ({names}) VALUES ({marks}) ON CONFLICT DO NOTHING");
     // A damaged page ends the reading. Coming from the other end finds what lies behind it.
-    let forward = copy_rows(from, to, &format!("SELECT {names} FROM \"{table}\" NOT INDEXED ORDER BY rowid"), &insert)?;
+    let forward = copy_rows(from, to, &format!("SELECT {reads} FROM \"{table}\" NOT INDEXED ORDER BY rowid"), &insert)?;
     if forward.trouble.is_none() {
         return Ok(forward);
     }
-    let backward = copy_rows(from, to, &format!("SELECT {names} FROM \"{table}\" NOT INDEXED ORDER BY rowid DESC"), &insert)?;
+    let backward = copy_rows(from, to, &format!("SELECT {reads} FROM \"{table}\" NOT INDEXED ORDER BY rowid DESC"), &insert)?;
     Ok(Copied { rows: forward.rows + backward.rows, trouble: forward.trouble })
 }
 

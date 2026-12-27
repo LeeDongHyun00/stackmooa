@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-coverage-list"
+description = "Enables the coverage_list command without any pre-configured scope."
+commands.allow = ["coverage_list"]
+
+[[permission]]
+identifier = "deny-coverage-list"
+description = "Denies the coverage_list command without any pre-configured scope."
+commands.deny = ["coverage_list"]
