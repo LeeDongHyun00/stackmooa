@@ -70,7 +70,7 @@ function fromSupabase({ edgeFunctions, edgeRequests = 0, calls, logs = true }: N
     listed("supabase.projects", group, now, []),
     ...(edgeFunctions === "unread" ? [] : [listed("supabase.functions", group, now, edgeFunctions === "yes" ? ["supabase.edge_functions"] : [])]),
     ...fromUsage("supabase.usage_daily", { group, asOf: now, span: { from: day - DAYS * DAY, stepSec: DAY, steps: DAYS + 1 }, rows: weekOf(calls, now), healthChecks: [], complete: true }),
-    ...(logs ? fromGatewayLog({ group, asOf: now, span, rows, healthChecks: [], complete: true })
+    ...(logs ? fromGatewayLog({ group, asOf: now, span, rows, complete: true })
       : fromUsage("supabase.usage_recent", { group, asOf: now, span: minutes, rows: perMinute, healthChecks: [], complete: true })),
     ...(edgeFunctions === "yes" ? fromFunctionStats(group, now, span, [{ requests: flat(edgeRequests), serverErrors: flat(0), clientErrors: flat(0), averageMs: flat(210) }]) : []),
     fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", now),
@@ -134,7 +134,7 @@ export function firstCall(registry: ItemRegistry, before: Service, now: number, 
   const lines = functions === "yes" ? [minute("http.requests", NODE.functions, Math.round(requests / span.steps), now), minute("http.server_errors", NODE.functions, 0, now), minute("http.client_errors", NODE.functions, 0, now), minute("http.timeouts", NODE.functions, 0, now)] : [];
   return [
     stepOf(registry, before, now),
-    { atMs: AFTER_MS, asOf: iso(later), caption: { key: "demo.fixture.title" }, ingest: [...fromGatewayLog({ group: ASKED.supabase, asOf: later, span, rows, healthChecks: [], complete: true }), ...site, ...lines, ...coverageOf(registry, before, later)] },
+    { atMs: AFTER_MS, asOf: iso(later), caption: { key: "demo.fixture.title" }, ingest: [...fromGatewayLog({ group: ASKED.supabase, asOf: later, span, rows, complete: true }), ...site, ...lines, ...coverageOf(registry, before, later)] },
   ];
 }
 

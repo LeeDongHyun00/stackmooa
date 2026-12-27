@@ -36,7 +36,7 @@ pub fn one_of_each() -> Vec<(&'static str, Found)> {
 
 #[test]
 fn recent_counts_become_one_series_for_each_place() {
-    let own = OwnChecks::default().with(T + 30_000, CheckAnswer::Ok);
+    let own = OwnChecks::default().with(T + 30_000);
     let question = Try { own, ..Try::of("supabase.usage_recent").cells(T, 60, 3) };
     let found = question.read(&result(&[usage(T, [4, 1, 0, 0]), usage(T + 2 * MIN, [1, 0, 0, 0]), usage(T + 3 * MIN, [9, 9, 9, 9])])).unwrap();
     assert_eq!(values(&found, "http.requests", "storage@r2", &[]), some(&[0.0; 3]));
@@ -49,8 +49,22 @@ fn recent_counts_become_one_series_for_each_place() {
 }
 
 #[test]
+fn a_check_is_found_near_its_minute_and_takes_nothing_from_the_others() {
+    let left = |counts: &[f64], at: i64| {
+        let ask = Try { own: OwnChecks::default().with(T + at * 1000), ..Try::of("supabase.usage_recent").cells(T, 60, 10) };
+        let rows: Vec<Value> = counts.iter().zip(0..).map(|(count, minute)| usage(T + minute * MIN, [0, *count as u32, 0, 0])).collect();
+        values(&ask.read(&result(&rows)).unwrap(), "http.requests", "auth@r2", &[])
+    };
+    let one_in = |cell: usize| std::array::from_fn::<_, 10, _>(|index| if index == cell { 1.0 } else { 0.0 });
+    for off in [0, 90, -90, 120, -120] {
+        assert_eq!(left(&one_in(4), 270 + off), some(&[0.0; 10]), "{off} s");
+    }
+    assert_eq!(left(&one_in(5), 59), some(&one_in(5)), "but not any other minute");
+}
+
+#[test]
 fn days_are_added_up_without_the_apps_own_checks() {
-    let own = (0..3).fold(OwnChecks::default(), |own, hour| own.with(T + DAY + hour * HOUR, CheckAnswer::Ok));
+    let own = (0..3).fold(OwnChecks::default(), |own, hour| own.with(T + DAY + hour * HOUR));
     let question = Try { own, ..Try::of("supabase.usage_daily").cells(T, 86_400, 2).at(T + 2 * DAY + HOUR) };
     let found = question.read(&result(&[usage(T, [5, 0, 0, 0]), usage(T + DAY, [3, 4, 2, 0]), usage(T + 2 * DAY, [9, 0, 0, 0])])).unwrap();
     assert_eq!(values(&found, "usage.daily_requests", "supabase@r2", &[]), some(&[5.0, 3.0]));
@@ -126,9 +140,9 @@ fn minutes_without_a_row_had_nothing_to_count() {
 
 #[test]
 fn checks_are_forgotten_when_no_question_reaches_back_to_them() {
-    let old = OwnChecks::default().with(T, CheckAnswer::Ok).with(T + 27 * HOUR, CheckAnswer::Ok);
-    let counted = |at| old.among("supabase.logs.edge", NodeKind::SupabaseAuth, &[1.0], Cells { from_ms: at, step_sec: 60, count: 1 }).len();
-    assert_eq!((counted(T), counted(T + 27 * HOUR)), (0, 1));
+    let old = OwnChecks::default().with(T).with(T + 27 * HOUR);
+    let counted = |at| old.among("supabase.usage_recent", NodeKind::SupabaseAuth, &[1.0], Cells { from_ms: at, step_sec: 60, count: 1 })[0];
+    assert_eq!([counted(T), counted(T + 27 * HOUR)], [0.0, 1.0]);
     let kept: OwnChecks = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
     assert_eq!(kept, old);
 }

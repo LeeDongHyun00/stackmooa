@@ -23,9 +23,9 @@ use crate::contracts::collectors::Collector;
 use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::IngestItem;
 
-pub use house::{days_left, sign_in_is_well};
+pub use house::days_left;
 pub use items::Cells;
-pub use own::{CheckAnswer, OwnChecks};
+pub use own::OwnChecks;
 pub use stats::has_failures;
 
 /// What a parser has to know besides the answer

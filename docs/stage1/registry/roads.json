@@ -51,7 +51,6 @@
     {"from": "client", "to": "vercel.functions", "told": "never", "note": "사이트를 거치지 않고 함수로 가는 길은 없다"}
   ],
   "ownChecks": [
-    {"by": "supabase.health", "countedIn": "supabase.logs.edge", "place": "supabase.auth", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.auth", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.data_api", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_daily", "place": "supabase.auth", "requests": 1},
