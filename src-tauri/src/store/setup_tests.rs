@@ -81,6 +81,14 @@ fn a_project_that_is_connected_again_keeps_its_alias_and_no_other_gets_it() {
     store.add_connection(&connection("e", Provider::Vercel), &[]).unwrap();
     assert!(store.add_project("s", &project("e", Provider::Vercel, "v")).unwrap());
     assert_eq!(aliases(&store), [row("r1", "v", Some("e")), row("r2", "w", None)]);
+    store.remove_connection("e").unwrap();
+    store.add_connection(&connection("f", Provider::Vercel), &["v", "w"]).unwrap();
+    assert_eq!(aliases(&store), [row("r1", "v", None), row("r2", "w", None)], "never two at a time: the person chooses");
+    let swap = |visible: &[&str]| store.change_secret("f", "new", (None, ExpirySource::Unknown), visible, 9).unwrap();
+    assert!(swap(&["w"]));
+    assert_eq!(aliases(&store), [row("r1", "v", None), row("r2", "w", Some("f"))], "a swapped token finds it too");
+    assert!(swap(&["v", "w"]));
+    assert_eq!(aliases(&store), [row("r1", "v", None), row("r2", "w", Some("f"))], "nothing beside the one that is watched");
 }
 
 #[test]
@@ -89,10 +97,10 @@ fn a_new_token_leaves_everything_else_as_it_was() {
     let store = Store::open(&dir.path().join("a.db")).unwrap();
     let old = StoredConnection { status: ConnectionStatus::Invalid, ..connection("a", Provider::Vercel) };
     store.add_connection(&old, &[]).unwrap();
-    assert!(store.change_secret("a", "new", (None, ExpirySource::Unknown), 9).unwrap());
+    assert!(store.change_secret("a", "new", (None, ExpirySource::Unknown), &[], 9).unwrap());
     let new = StoredConnection { secret_ref: "new".to_owned(), expires_ms: None, expiry_source: ExpirySource::Unknown, ..connection("a", Provider::Vercel) };
     assert_eq!(store.connections().unwrap(), [new]);
-    assert!(!store.change_secret("b", "new", (None, ExpirySource::Unknown), 9).unwrap());
+    assert!(!store.change_secret("b", "new", (None, ExpirySource::Unknown), &[], 9).unwrap());
 }
 
 #[test]

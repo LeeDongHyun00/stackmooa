@@ -317,7 +317,10 @@ export interface Commands {
   connection_list: Command<None, Connection[]>;
   /** 토큰을 보안 저장소에서 먼저 지우고 행을 지운다. 서비스와 기록은 남는다. */
   connection_remove: Command<{ connectionId: string }, null>;
-  /** 저장한 연결들의 프로젝트. 앱을 다시 켠 뒤에는 공급자에게 다시 묻는다. */
+  /**
+   * 저장한 연결들의 프로젝트. 앱을 다시 켠 뒤에는 공급자에게 다시 묻는다.
+   * 한 공급자만 답하지 않으면 다른 쪽은 그대로 주고, 답하지 않은 쪽을 incomplete에 적는다. 모두 답하지 않으면 실패다.
+   */
   service_candidates: Command<None, ServiceCandidates>;
   /** vercel과 supabase는 choiceId다. 적어도 하나는 있어야 한다. 서비스가 이미 있으면 invalid_input(connect.one_service)이다. */
   service_create: Command<{ name: string; vercel: string | null; supabase: string | null }, ServiceSummary>;
@@ -332,7 +335,10 @@ export interface Commands {
    * 연결하지 않은 공급자의 항목은 나오지 않는다.
    */
   coverage_list: Command<{ serviceId: string }, CoverageRow[]>;
-  /** 이 항목들에 필요한 권한을 지금 다시 물어본다. 값은 읽지 않으므로 "켜짐"으로 바꾸지 않는다. */
+  /**
+   * 이 항목들에 필요한 권한을 지금 다시 물어본다. 값은 읽지 않으므로 "켜짐"으로 바꾸지 않는다.
+   * 공급자가 토큰을 더 받지 않으면 provider_refused이고 연결은 invalid가 된다.
+   */
   coverage_recheck: Command<{ serviceId: string; itemIds: ItemId[] }, CoverageRow[]>;
   /** 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지). */
   home_subscribe: Command<{ serviceId: string; updates: Channel<HomeUpdate> }, null>;

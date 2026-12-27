@@ -14,6 +14,7 @@ use crate::budget::testing::START_MS;
 use crate::contracts::common::{Capability, IsoTime, ItemId, Reading, StatusReason, Verdict};
 use crate::contracts::ipc::{Connection, ConnectionCheck, ConnectionStatus, ErrorCode, ExpirySource, ServiceSummary};
 use crate::net::fake::{Reply, Seen, Server, mute, reply};
+use crate::secrets::Secret;
 use crate::secrets::tests::{FakeShelf, Slow, jwt, made_up_token};
 use crate::testing::{TempDir, logged};
 
@@ -153,7 +154,8 @@ fn keys_that_open_everything_are_refused_before_anything_is_sent() {
         assert_eq!(key_of(&error), (ErrorCode::InvalidInput, words));
         assert!(key.trim().is_empty() || !serde_json::to_string(&error).unwrap().contains(key.trim()));
     }
-    for (provider, key) in [(Provider::Vercel, made_up_token()), (Provider::Supabase, vercel_key())] {
+    let in_a_file = format!("VERCEL_TOKEN=\"{}\"", vercel_key());
+    for (provider, key) in [(Provider::Vercel, made_up_token()), (Provider::Supabase, vercel_key()), (Provider::Supabase, in_a_file)] {
         assert_eq!(setup.check(provider, &key).unwrap_err().code, ErrorCode::WrongProvider, "the other provider never sees it");
     }
     assert_eq!(setup.server.count(), 0);
@@ -510,7 +512,7 @@ fn a_choice_must_come_from_the_right_list() {
     let choice = block_on(setup.connections.candidates(&setup.store)).unwrap().supabase.remove(0).choice_id;
     assert_eq!(setup.create(Some(&choice), None).unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(setup.create(None, None).unwrap_err().code, ErrorCode::InvalidInput);
-    for name in ["", "  ", "a\nb", &"a".repeat(81)] {
+    for name in ["", "  ", "\u{202e}", &"a".repeat(81)] {
         let made = block_on(setup.connections.create(&setup.store, name, None, Some(&choice), NOW));
         assert_eq!(made.unwrap_err().code, ErrorCode::InvalidInput);
     }
@@ -601,6 +603,97 @@ fn a_new_key_brings_its_own_permissions() {
     setup.answers(|_| None);
     setup.connected(Provider::Supabase);
     assert_eq!(missing(), 0);
+
+    setup.answers(|target| (target == "/v1/organizations/my-org").then(forbidden).flatten());
+    let id = setup.store.connections().unwrap().into_iter().find(|one| one.provider == Provider::Supabase).unwrap().id;
+    setup.replace(&id, &setup.checked(Provider::Supabase)).unwrap();
+    assert_eq!(missing(), 2);
+    setup.answers(|target| (target == "/v1/organizations/my-org").then(|| (400, "{}".to_owned())));
+    setup.replace(&id, &setup.checked(Provider::Supabase)).unwrap();
+    assert_eq!(missing(), 0, "nobody said it about the new key");
+}
+
+#[test]
+fn a_look_at_one_item_forgets_nothing_about_the_others() {
+    let setup = Setup::new();
+    let shut = |target: &str| target.contains("/functions") || target.contains("usage.");
+    setup.answers(move |target| shut(target).then(forbidden).flatten());
+    let service = setup.service();
+    let lacking = || setup.items(&service, ItemId::Sb6).missing_permissions;
+    let before = lacking();
+    assert!(before.len() >= 2, "{before:?}");
+    block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW + MINUTE)).unwrap();
+    assert_eq!(lacking(), before);
+}
+
+#[test]
+fn what_was_tried_in_one_organization_is_not_said_of_another() {
+    let setup = Setup::new();
+    setup.answers(|target| match target {
+        "/v1/projects" => {
+            let other = supabase_project(BLOG, "blog", "ACTIVE_HEALTHY").replace("my-org", "other-org");
+            Some((200, format!("[{},{other}]", supabase_project(SHOP, "Shop", "ACTIVE_HEALTHY"))))
+        }
+        "/v1/organizations/my-org" => forbidden(),
+        _ => None,
+    });
+    let check = setup.check(Provider::Supabase, &made_up_token()).unwrap();
+    setup.save(&check.check_id.unwrap()).unwrap();
+    let blog = check.projects.iter().find(|project| project.name == "blog").unwrap();
+    let service = setup.create(None, Some(&blog.choice_id)).unwrap();
+    assert_eq!(setup.items(&service, ItemId::Sb2).reason, Some(StatusReason::NotCheckedYet));
+}
+
+#[test]
+fn a_key_that_was_revoked_is_not_passed_over_in_silence() {
+    let setup = Setup::new();
+    let service = setup.service();
+    setup.answers(|_| Some((401, "{}".to_owned())));
+    let error = block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW)).unwrap_err();
+    assert_eq!((error.code, error.reason), (ErrorCode::ProviderRefused, Some(StatusReason::TokenInvalid)));
+    let status = |provider| connections(&setup.store, NOW).unwrap().into_iter().find(|one| one.provider == provider).unwrap().status;
+    assert_eq!((status(Provider::Supabase), status(Provider::Vercel)), (ConnectionStatus::Invalid, ConnectionStatus::Ok));
+}
+
+#[test]
+fn an_answer_that_comes_too_late_changes_nothing() {
+    let setup = Setup::new();
+    let service = setup.service();
+    let id = setup.store.connections().unwrap().into_iter().find(|one| one.provider == Provider::Supabase).unwrap().id;
+    let slowly = |target: &str| {
+        sleep(Duration::from_millis(600));
+        if target == "/v1/projects" { None } else { forbidden() }
+    };
+    setup.answers(slowly);
+    setup.connections.lists.lock().unwrap().clear();
+    let new = setup.connections.held.hold(Provider::Supabase, Secret::accept(&SecretString::from(made_up_token())).unwrap(), NOW).unwrap();
+    let list = List { provider: Provider::Supabase, projects: vec![project_of(SHOP)], is_complete: true, missing: vec![], given: vec![], tried_in: None };
+    setup.connections.checked.lock().unwrap().insert(new.clone(), Checked { connection_id: "x".to_owned(), list, expires_ms: None });
+    std::thread::scope(|scope| {
+        let candidates = scope.spawn(|| block_on(setup.connections.candidates(&setup.store)));
+        let look = scope.spawn(|| block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW)));
+        sleep(Duration::from_millis(200));
+        setup.replace(&id, &new).unwrap();
+        assert_eq!(candidates.join().unwrap().unwrap().supabase.len(), 1, "the list of the new key");
+        look.join().unwrap().unwrap();
+    });
+    assert_eq!(setup.items(&service, ItemId::Sb4).reason, Some(StatusReason::NotCheckedYet), "said about the old key");
+    assert_eq!(setup.connections.lists.lock().unwrap()[&id].projects.len(), 1);
+}
+
+fn project_of(id: &str) -> projects::Project {
+    projects::Project { choice_id: "c".to_owned(), provider_id: id.to_owned(), name: "Shop".to_owned(), region: None, organization: None, is_paused: false }
+}
+
+#[test]
+fn one_provider_that_does_not_answer_leaves_the_other_one_to_choose_from() {
+    let setup = Setup::new();
+    setup.connected(Provider::Supabase);
+    setup.connected(Provider::Vercel);
+    setup.connections.lists.lock().unwrap().clear();
+    setup.answers(|target| (target == "/v1/projects").then(|| (401, "{}".to_owned())));
+    let found = block_on(setup.connections.candidates(&setup.store)).unwrap();
+    assert_eq!((found.vercel.len(), found.supabase.len(), found.incomplete), (1, 0, vec![Provider::Supabase]));
 }
 
 #[test]
@@ -638,6 +731,12 @@ fn a_start_removes_keys_without_a_row_but_only_if_the_file_can_be_trusted() {
     other.shelf.put(left, "left over");
     block_on(other.connections.clean(&other.store));
     assert_eq!(other.vault_values(), [vercel_key()], "the vault was empty when this file began");
+
+    let late = Setup::new();
+    late.connected(Provider::Vercel);
+    late.shelf.put(left, "left over");
+    block_on(late.connections.clean(&late.store));
+    assert_eq!(late.vault_values(), [vercel_key()], "it was still empty when the first key was saved");
 }
 
 #[test]

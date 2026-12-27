@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
+use tokio::time::{Instant, timeout_at};
 
 use super::calls::{self, Key, ask, collector, field};
 use super::new_id;
@@ -30,6 +32,8 @@ pub struct List {
     pub missing: Vec<String>,
     /// The ones that were used without trouble then. All others are unknown.
     pub given: Vec<String>,
+    /// The organization of the project they were tried with. In another one the same key may do more or less.
+    pub tried_in: Option<String>,
 }
 
 /// `choice_id` is ours. The window never sees the one of the provider.
@@ -64,16 +68,20 @@ impl From<AppError> for NoList {
     }
 }
 
-pub async fn list(net: &Arc<Net>, key: &Key) -> Result<List, NoList> {
+/// `time` is for all pages together. When it is over, the list ends with what was read.
+pub async fn list(net: &Arc<Net>, key: &Key, time: Duration) -> Result<List, NoList> {
+    let end = Instant::now() + time;
     let first = collector(match key.provider {
         Provider::Supabase => "supabase.projects",
         Provider::Vercel => "vercel.projects",
     })?;
-    let answer = ask(net, key, first, &Values::new(), None).await.map_err(|failure| no_list(first, failure))?;
+    let asked = timeout_at(end, ask(net, key, first, &Values::new(), None)).await;
+    let answer = asked.map_err(|_| calls::no_answer(Some(StatusReason::Timeout)))?.map_err(|failure| no_list(first, failure))?;
     let page = page(first, key.provider, &answer).ok_or_else(|| calls::no_answer(Some(StatusReason::FormatChanged)))?;
-    let mut list = List { provider: key.provider, projects: Vec::new(), is_complete: page.is_whole, missing: Vec::new(), given: Vec::new() };
+    let (missing, given) = (Vec::new(), Vec::new());
+    let mut list = List { provider: key.provider, projects: Vec::new(), is_complete: page.is_whole, missing, given, tried_in: None };
     add(&mut list.projects, page.projects)?;
-    follow(net, key, &mut list, page.next).await?;
+    follow(net, key, &mut list, page.next, end).await?;
     Ok(list)
 }
 
@@ -86,12 +94,13 @@ fn no_list(collector: &Collector, failure: Failure) -> NoList {
 }
 
 /// Reads on until the provider says that this was all. Whatever stands in the way, what was read stays, and the list says that it is not whole.
-async fn follow(net: &Arc<Net>, key: &Key, list: &mut List, mut next: Option<String>) -> Result<(), AppError> {
+async fn follow(net: &Arc<Net>, key: &Key, list: &mut List, mut next: Option<String>, end: Instant) -> Result<(), AppError> {
     let collector = collector("vercel.projects_next")?;
     let mut pages = 1;
     while let Some(from) = next.take() {
         let values = Values::from([("from".to_owned(), from)]);
-        let answer = if pages < MOST_PAGES { ask(net, key, collector, &values, None).await.ok() } else { None };
+        let asked = async { timeout_at(end, ask(net, key, collector, &values, None)).await.ok()?.ok() };
+        let answer = if pages < MOST_PAGES { asked.await } else { None };
         let Some(page) = answer.and_then(|answer| page(collector, key.provider, &answer)) else {
             list.is_complete = false;
             return Ok(());
@@ -153,11 +162,16 @@ fn read(collector: &Collector, provider: Provider, row: &Value) -> Option<Row> {
     let is_paused = status(collector, row).is_some_and(|status| PAUSED.contains(&status)) || row.get("paused") == Some(&Value::Bool(true));
     Some(Row {
         provider_id: provider_id.to_owned(),
-        name: clean(text("name")?).chars().take(LONGEST_NAME).collect(),
-        region: text("region").map(str::to_owned),
-        organization: text("organization").map(str::to_owned),
+        name: shown(text("name")?),
+        region: text("region").map(shown),
+        organization: text("organization").filter(|slug| slug.len() <= LONGEST_NAME).map(str::to_owned),
         is_paused,
     })
+}
+
+/// What the window may see of a text from outside
+fn shown(text: &str) -> String {
+    clean(text).chars().take(LONGEST_NAME).collect()
 }
 
 /// Whether there was a new one among them

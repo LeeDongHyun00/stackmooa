@@ -2,53 +2,70 @@
 
 use std::sync::Arc;
 
-use tokio::time::timeout;
-
-use super::calls::{self, Key};
+use super::calls::Key;
+use super::coverage::{self, Found};
 use super::projects::{self, List, NoList, Project};
-use super::{Connections, coverage, locked, new_id, pair};
+use super::{Connections, locked, new_id, pair};
 use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{AppError, ErrorCode, ProjectChoice, ServiceCandidates, ServiceSummary};
 use crate::errors;
+use crate::redact::clean;
 use crate::store::{NewProject, Store, StoredConnection};
 
 const LONGEST_NAME: usize = 80;
 
 impl Connections {
     pub async fn candidates(&self, store: &Arc<Store>) -> Result<ServiceCandidates, AppError> {
-        let mut lists = Vec::new();
+        let (mut lists, mut unread, mut first_error) = (Vec::new(), Vec::new(), None);
         for connection in store.connections()? {
-            lists.push(self.list_of(store, &connection).await?);
+            match self.list_of(store, &connection).await {
+                Ok(list) => lists.extend(list),
+                Err(error) => {
+                    unread.push(connection.provider);
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        // What one provider answers does not hang on the other one.
+        if let (true, Some(error)) = (lists.is_empty(), first_error) {
+            return Err(error);
         }
         let of = |provider: Provider| lists.iter().filter(|list| list.provider == provider).collect::<Vec<_>>();
         let choices = |provider: Provider| -> Vec<ProjectChoice> { of(provider).iter().flat_map(|list| list.projects.iter().map(Project::choice)).collect() };
         Ok(ServiceCandidates {
             vercel: choices(Provider::Vercel),
             supabase: choices(Provider::Supabase),
-            incomplete: lists.iter().filter(|list| !list.is_complete).map(|list| list.provider).collect(),
+            incomplete: lists.iter().filter(|list| !list.is_complete).map(|list| list.provider).chain(unread).collect(),
             suggestion: pair::suggest(&of(Provider::Vercel), &of(Provider::Supabase)),
         })
     }
 
     /// The list from the check, or a new one after a restart. An empty one is always asked for again: the person may have made a project meanwhile.
-    async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection) -> Result<List, AppError> {
-        let known = locked(&self.lists).get(&connection.id).filter(|list| !list.projects.is_empty()).cloned();
-        if let Some(list) = known {
-            return Ok(list);
+    /// None if the connection is gone by now.
+    async fn list_of(&self, store: &Arc<Store>, connection: &StoredConnection) -> Result<Option<List>, AppError> {
+        let known = || locked(&self.lists).get(&connection.id).filter(|list| !list.projects.is_empty()).cloned();
+        if let Some(list) = known() {
+            return Ok(Some(list));
         }
         let key = self.key_of(connection).await?;
         let net = self.way_out(store)?.net;
-        let listed = timeout(self.times.list, projects::list(&net, &key)).await;
-        let list = match listed.unwrap_or_else(|_| Err(calls::no_answer(Some(StatusReason::Timeout)).into())) {
+        let list = match projects::list(&net, &key, self.times.list).await {
             Ok(list) => list,
             Err(NoList::Unheard(error)) => return Err(error),
-            Err(NoList::Refused { reason, .. }) => {
-                return Err(AppError { reason: Some(reason), ..errors::say(ErrorCode::ProviderRefused, "error.provider_refused", false) });
-            }
+            Err(NoList::Refused { reason, .. }) => return Err(refused(reason)),
         };
+        // Meanwhile the connection may have been removed or got another key, or somebody else asked too. A list that stands
+        // there counts: the window may have its names already.
+        let _turn = self.changing.lock().await;
+        if let Some(newer) = known() {
+            return Ok(Some(newer));
+        }
+        if !store.connections()?.contains(connection) {
+            return Ok(None);
+        }
         locked(&self.lists).insert(connection.id.clone(), list.clone());
-        Ok(list)
+        Ok(Some(list))
     }
 
     pub(super) async fn key_of(&self, connection: &StoredConnection) -> Result<Key, AppError> {
@@ -58,8 +75,9 @@ impl Connections {
 
     pub async fn create(&self, store: &Store, name: &str, vercel: Option<&str>, supabase: Option<&str>, now_ms: i64) -> Result<ServiceSummary, AppError> {
         let _turn = self.changing.lock().await;
+        let name = clean(name);
         let name = name.trim();
-        let is_name = !name.is_empty() && name.chars().count() <= LONGEST_NAME && !name.chars().any(char::is_control);
+        let is_name = !name.is_empty() && name.chars().count() <= LONGEST_NAME;
         if !is_name || vercel.is_none() && supabase.is_none() {
             return Err(errors::invalid_input());
         }
@@ -98,10 +116,17 @@ impl Connections {
         let Some(list) = locked(&self.lists).get(connection_id).cloned() else { return };
         let noted = store.service().map_err(AppError::from).and_then(|service| {
             let Some(service) = service else { return Ok(()) };
-            coverage::note(store, &service.id, provider, &list.missing, &list.given, now_ms)
+            let projects = store.projects(&service.id)?;
+            let is_same = projects.iter().any(|one| one.connection_id.as_deref() == Some(connection_id) && one.organization == list.tried_in);
+            let (missing, given) = if is_same { (list.missing, list.given) } else { Default::default() };
+            coverage::note(store, &service.id, provider, &Found { missing, given, is_new_key: true }, now_ms)
         });
         if let Err(error) = noted {
             log::warn!("the permissions could not be noted: {}", error.message.key);
         }
     }
+}
+
+pub(super) fn refused(reason: StatusReason) -> AppError {
+    AppError { reason: Some(reason), ..errors::say(ErrorCode::ProviderRefused, "error.provider_refused", false) }
 }

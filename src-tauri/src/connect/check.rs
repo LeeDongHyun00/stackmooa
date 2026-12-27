@@ -44,6 +44,8 @@ pub struct Permissions {
     pub given: Vec<String>,
     /// Neither given nor missing, as far as anybody knows
     pub unknown: Vec<String>,
+    /// The provider no longer takes this key at all.
+    pub is_refused: bool,
 }
 
 impl Connections {
@@ -68,8 +70,7 @@ impl Connections {
             all_projects: false,
             expires_at: None,
         };
-        let listed = timeout(self.times.list, projects::list(&net, &key)).await;
-        let mut list = match listed.unwrap_or_else(|_| Err(calls::no_answer(Some(StatusReason::Timeout)).into())) {
+        let mut list = match projects::list(&net, &key, self.times.list).await {
             Ok(list) => list,
             Err(NoList::Refused { reason, missing }) => return Ok(ConnectionCheck { reason: Some(reason), missing_permissions: missing, ..blank }),
             Err(NoList::Unheard(error)) => return Err(error),
@@ -78,6 +79,7 @@ impl Connections {
         let expires_ms = expiry(&net, &key, self.times.permissions).await;
         list.missing.clone_from(&permissions.missing);
         list.given = permissions.given;
+        list.tried_in = chosen_for_trying(&list).and_then(|project| project.organization.clone());
         let check_id = self.held.hold(provider, secret, now_ms)?;
         let answer = ConnectionCheck {
             check_id: Some(check_id.clone()),
@@ -107,7 +109,8 @@ fn not_taken(refused: Refused) -> AppError {
 
 fn belongs_to_other(provider: Provider, key: &str) -> bool {
     let foreign: &[&str] = if provider == Provider::Supabase { &VERCEL_KEYS } else { &SUPABASE_KEYS };
-    foreign.iter().any(|start| key.starts_with(start))
+    // Not only at the start: `VERCEL_TOKEN=vcp_…` copied from a settings file is the same key.
+    foreign.iter().any(|start| key.contains(start))
 }
 
 /// A project that sleeps answers differently, so one that is awake goes first.
@@ -142,20 +145,24 @@ pub async fn try_out(net: &Arc<Net>, key: &Key, probes: Vec<&str>, project: Opti
         answers.spawn(async move { (collector, ask(&net, &key, collector, &values, Some(&project)).await) });
     }
     let end = Instant::now() + time;
-    let (mut given, mut missing) = (Vec::new(), Vec::new());
+    let (mut given, mut missing, mut is_refused) = (Vec::new(), Vec::new(), false);
     while let Ok(Some(answer)) = timeout_at(end, answers.join_next()).await {
         match answer {
             Ok((collector, Ok(_))) => given.extend(&collector.permissions),
             Ok((collector, Err(Failure::Failed(failed)))) if calls::is_missing_permission(&failed) => missing.extend(&collector.permissions),
+            Ok((_, Err(Failure::Failed(failed)))) => is_refused |= failed.reason == StatusReason::TokenInvalid,
             _ => {}
         }
     }
+    // A key that opened anything is a good key.
+    let is_refused = is_refused && given.is_empty() && missing.is_empty();
     let names = |of: &dyn Fn(&&&String) -> bool| wanted.iter().filter(of).map(|name| (*name).clone()).collect();
     // A permission two questions need is only given if none of them said otherwise.
     Ok(Permissions {
         missing: names(&|name| missing.contains(name)),
         given: names(&|name| given.contains(name) && !missing.contains(name)),
         unknown: names(&|name| !missing.contains(name) && !given.contains(name)),
+        is_refused,
     })
 }
 
@@ -169,5 +176,5 @@ async fn expiry(net: &Arc<Net>, key: &Key, time: Duration) -> Option<i64> {
     let body: Value = serde_json::from_slice(&answer.body).ok()?;
     let at = field(collector, &body, "expiresAt")?;
     // The documents show it as a number in one place and as text in another.
-    at.as_i64().or_else(|| at.as_str()?.parse().ok()).filter(|at| *at > 0)
+    at.as_i64().or_else(|| at.as_str()?.parse().ok()).filter(|at| *at > 0 && iso(*at).is_ok())
 }

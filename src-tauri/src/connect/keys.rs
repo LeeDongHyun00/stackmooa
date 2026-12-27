@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tokio::time::timeout;
 
+use super::projects::List;
 use super::{Connections, locked};
 use crate::contracts::common::IsoTime;
 use crate::contracts::ipc::{AppError, Connection, ConnectionStatus, ErrorCode, ExpirySource};
@@ -29,6 +30,10 @@ impl Connections {
             return Err(errors::say(ErrorCode::InvalidInput, "connect.already_connected", false));
         }
         let vault = self.vault()?;
+        // The last moment at which an empty vault shows that nothing in it is from another file
+        if let Err(error) = self.belongs(store, &vault).await {
+            log::warn!("whether the vault belongs to this file is not known: {error}");
+        }
         let secret_ref = self.put(&vault, &taken).await?;
         let new = StoredConnection {
             id: checked.connection_id,
@@ -39,8 +44,7 @@ impl Connections {
             expiry_source,
             created_ms: now_ms,
         };
-        let visible: Vec<&str> = checked.list.projects.iter().map(|project| project.provider_id.as_str()).collect();
-        if let Err(error) = store.add_connection(&new, &visible) {
+        if let Err(error) = store.add_connection(&new, &visible(&checked.list)) {
             self.take_back(&vault, &new.secret_ref).await;
             return Err(error.into());
         }
@@ -79,7 +83,7 @@ impl Connections {
         let expires = expires(checked.expires_ms, chosen, now_ms)?;
         let vault = self.vault()?;
         let secret_ref = self.put(&vault, &taken).await?;
-        let changed = store.change_secret(id, &secret_ref, expires, now_ms).map_err(AppError::from);
+        let changed = store.change_secret(id, &secret_ref, expires, &visible(&checked.list), now_ms).map_err(AppError::from);
         if let Err(error) = changed.and_then(|is_there| if is_there { Ok(()) } else { Err(errors::not_found()) }) {
             self.take_back(&vault, &secret_ref).await;
             return Err(error);
@@ -173,6 +177,10 @@ fn expires(told_ms: Option<i64>, chosen: Option<IsoTime>, now_ms: i64) -> Result
 
 fn connection(store: &Store, id: &str) -> Result<StoredConnection, AppError> {
     store.connections()?.into_iter().find(|one| one.id == id).ok_or_else(errors::not_found)
+}
+
+fn visible(list: &List) -> Vec<&str> {
+    list.projects.iter().map(|project| project.provider_id.as_str()).collect()
 }
 
 /// The connection and the provider's id of every project that is watched now

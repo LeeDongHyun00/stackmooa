@@ -56,7 +56,7 @@ impl Store {
         })
     }
 
-    /// `visible` are the provider's ids of the projects this token sees. A project whose connection was removed goes on with this one.
+    /// `visible` are the provider's ids of the projects this token sees. The project whose connection was removed goes on with this one.
     pub fn add_connection(&self, new: &StoredConnection, visible: &[&str]) -> Result<(), StoreError> {
         let (provider, status, source) = (name_of(&new.provider)?, name_of(&new.status)?, name_of(&new.expiry_source)?);
         self.with(|connection| {
@@ -66,22 +66,30 @@ impl Store {
                  VALUES (?1, ?2, 'token', ?3, ?4, ?5, ?6, ?7, ?7)",
                 params![new.id, provider, new.secret_ref, status, new.expires_ms, source, new.created_ms],
             )?;
-            for id in visible {
-                transaction.execute(
-                    "UPDATE resource SET connection_id = ?1 WHERE connection_id IS NULL AND provider = ?2 AND provider_id = ?3",
-                    params![new.id, provider, id],
-                )?;
-            }
+            go_on(&transaction, &new.id, visible)?;
             Ok(transaction.commit()?)
         })
     }
 
-    /// Another token for the same connection. False if there is no such connection any more.
-    pub fn change_secret(&self, id: &str, secret_ref: &str, expires: (Option<i64>, ExpirySource), now: i64) -> Result<bool, StoreError> {
+    /// Another token for the same connection, and the projects it sees. False if there is no such connection any more.
+    pub fn change_secret(&self, id: &str, secret_ref: &str, expires: (Option<i64>, ExpirySource), visible: &[&str], now: i64) -> Result<bool, StoreError> {
         let source = name_of(&expires.1)?;
         self.with(|connection| {
             const CHANGE: &str = "UPDATE connection SET secret_ref = ?2, status = 'ok', expires_ms = ?3, expiry_source = ?4, checked_ms = ?5 WHERE id = ?1";
-            Ok(connection.execute(CHANGE, params![id, secret_ref, expires.0, source, now])? > 0)
+            let transaction = connection.transaction()?;
+            let is_there = transaction.execute(CHANGE, params![id, secret_ref, expires.0, source, now])? > 0;
+            go_on(&transaction, id, visible)?;
+            transaction.commit()?;
+            Ok(is_there)
+        })
+    }
+
+    /// The provider says no to this token. Only another one changes that.
+    pub fn refuse_connection(&self, id: &str, now: i64) -> Result<(), StoreError> {
+        let status = name_of(&ConnectionStatus::Invalid)?;
+        self.with(|connection| {
+            connection.execute("UPDATE connection SET status = ?2, checked_ms = ?3 WHERE id = ?1", params![id, status, now])?;
+            Ok(())
         })
     }
 
@@ -155,11 +163,30 @@ impl Store {
     }
 }
 
+/// The project whose connection was removed goes on with this one if its token sees it. One project of a provider is watched:
+/// beside another one it stays as it is, and if two could go on, the person says which.
+fn go_on(transaction: &Transaction<'_>, connection_id: &str, visible: &[&str]) -> Result<(), StoreError> {
+    const SAME_PROVIDER: &str =
+        "SELECT id, provider_id, connection_id IS NOT NULL FROM resource WHERE provider = (SELECT provider FROM connection WHERE id = ?1)";
+    let mut query = transaction.prepare(SAME_PROVIDER)?;
+    let known: Vec<(String, String, bool)> = query.query_map([connection_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<Result<_, _>>()?;
+    if known.iter().any(|(_, _, is_watched)| *is_watched) {
+        return Ok(());
+    }
+    let mut seen = known.iter().filter(|(_, provider_id, _)| visible.contains(&provider_id.as_str()));
+    if let (Some((id, _, _)), None) = (seen.next(), seen.next()) {
+        transaction.execute("UPDATE resource SET connection_id = ?1 WHERE id = ?2", [connection_id, id])?;
+    }
+    Ok(())
+}
+
 /// The same project gets the alias it had before. No other one ever gets it: what was recorded goes by the alias.
 fn add_project(transaction: &Transaction<'_>, service_id: &str, project: &NewProject) -> Result<(), StoreError> {
     let provider = name_of(&project.provider)?;
-    const AGAIN: &str = "UPDATE resource SET connection_id = ?4, name = ?5 WHERE service_id = ?1 AND provider = ?2 AND provider_id = ?3";
-    if transaction.execute(AGAIN, params![service_id, provider, project.provider_id, project.connection_id, project.name])? > 0 {
+    const AGAIN: &str = "UPDATE resource SET connection_id = ?4, name = ?5, region = ?6, organization = ?7
+                         WHERE service_id = ?1 AND provider = ?2 AND provider_id = ?3";
+    let now = params![service_id, provider, project.provider_id, project.connection_id, project.name, project.region, project.organization];
+    if transaction.execute(AGAIN, now)? > 0 {
         return Ok(());
     }
     transaction.execute(

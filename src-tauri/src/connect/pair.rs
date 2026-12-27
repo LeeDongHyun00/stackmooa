@@ -53,7 +53,7 @@ mod tests {
             organization: None,
             is_paused: false,
         };
-        List { provider, projects: names.iter().map(project).collect(), is_complete: true, missing: Vec::new(), given: Vec::new() }
+        List { provider, projects: names.iter().map(project).collect(), is_complete: true, missing: Vec::new(), given: Vec::new(), tried_in: None }
     }
 
     fn pair(vercel: &[&str], supabase: &[&str]) -> Option<(Option<String>, Option<String>)> {

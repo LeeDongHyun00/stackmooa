@@ -1,9 +1,13 @@
 //! What a person sets for the service: the address, the word and the path the site is looked at with
 
+use std::sync::Mutex;
+
 use tauri::Url;
 
+use super::locked;
 use crate::contracts::ipc::{AppError, ServiceSettings, ServiceSettingsChange};
 use crate::errors;
+use crate::redact::clean;
 use crate::store::Store;
 
 const LONGEST_WORD: usize = 200;
@@ -14,6 +18,9 @@ pub fn get(store: &Store, service_id: &str) -> Result<ServiceSettings, AppError>
 }
 
 pub fn set(store: &Store, service_id: &str, change: ServiceSettingsChange) -> Result<ServiceSettings, AppError> {
+    // Two changes at once would each write back what the other one had not seen yet.
+    static ONE_BY_ONE: Mutex<()> = Mutex::new(());
+    let _turn = locked(&ONE_BY_ONE);
     let old = get(store, service_id)?;
     let new = ServiceSettings {
         site_keyword: changed(change.site_keyword, old.site_keyword, word)?,
@@ -27,12 +34,12 @@ fn changed(change: Option<Option<String>>, old: Option<String>, read: impl Fn(&s
     match change {
         None => Ok(old),
         Some(None) => Ok(None),
-        Some(Some(text)) => read(text.trim()).map(Some).ok_or_else(errors::invalid_input),
+        Some(Some(text)) => read(clean(&text).trim()).map(Some).ok_or_else(errors::invalid_input),
     }
 }
 
 fn word(text: &str) -> Option<String> {
-    let fits = !text.is_empty() && text.chars().count() <= LONGEST_WORD && !text.chars().any(char::is_control);
+    let fits = !text.is_empty() && text.chars().count() <= LONGEST_WORD;
     fits.then(|| text.to_owned())
 }
 

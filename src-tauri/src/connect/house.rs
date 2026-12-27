@@ -6,7 +6,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::{Connections, locked};
-use crate::secrets::{Cleanup, SecretError};
+use crate::secrets::{Cleanup, SecretError, Vault};
 use crate::state::{AppState, now_ms};
 use crate::store::{SecretRefs, Store, StoreError, Stored};
 
@@ -50,19 +50,28 @@ impl Connections {
 
     async fn try_to_clean(&self, store: &Store) -> Result<Cleanup, SecretError> {
         let vault = self.vault()?;
-        let unread = |error: StoreError| {
-            log::warn!("{error}");
-            SecretError::Internal("the names in use can't be read")
-        };
-        let mut belongs = matches!(store.stored(BELONGS).map_err(unread)?, Stored::Value(true));
-        if !belongs && self.within_time(vault.list()).await?.is_empty() {
-            store.save_setting(BELONGS, &true).map_err(unread)?;
-            belongs = true;
-        }
+        let belongs = self.belongs(store, &vault).await?;
         let in_use = match store.secret_refs().map_err(unread)? {
             SecretRefs::Known(names) if belongs => Some(names),
             _ => None,
         };
         self.within_time(vault.remove_leftovers(in_use)).await
     }
+
+    /// Whether everything in the vault was put there while this file was in use. An empty vault begins that.
+    pub(super) async fn belongs(&self, store: &Store, vault: &Vault) -> Result<bool, SecretError> {
+        if matches!(store.stored(BELONGS).map_err(unread)?, Stored::Value(true)) {
+            return Ok(true);
+        }
+        let is_empty = self.within_time(vault.list()).await?.is_empty();
+        if is_empty {
+            store.save_setting(BELONGS, &true).map_err(unread)?;
+        }
+        Ok(is_empty)
+    }
+}
+
+fn unread(error: StoreError) -> SecretError {
+    log::warn!("{error}");
+    SecretError::Internal("the names in use can't be read")
 }

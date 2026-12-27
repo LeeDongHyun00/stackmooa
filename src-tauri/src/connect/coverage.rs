@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::calls::collectors;
 use super::check::{PROBES, try_out, values_of};
+use super::services::refused;
 use super::{Connections, broken};
 use crate::contracts::SchemaVersion;
 use crate::contracts::common::{Capability, ItemId, Message, Reading, StatusReason, TargetId, Verdict};
@@ -90,22 +91,29 @@ fn row(now: &CoverageNow) -> Result<CoverageRow, AppError> {
     })
 }
 
-/// Notes which items can't be watched because `missing` isn't there. An item that was noted so before and lacks nothing among
-/// `given` any more goes back to "not checked yet"; only a collector can say that it was read.
-pub fn note(store: &Store, service_id: &str, provider: Provider, missing: &[String], given: &[String], now_ms: i64) -> Result<(), AppError> {
+/// What was found out about the permissions of a key. Whatever is in neither list stays as it was known before.
+pub struct Found {
+    pub missing: Vec<String>,
+    pub given: Vec<String>,
+    /// What was known of the key before it says nothing about this one.
+    pub is_new_key: bool,
+}
+
+/// Notes which items can't be watched because a permission isn't there. An item that lacks nothing any more goes back to
+/// "not checked yet"; only a collector can say that it was read.
+pub fn note(store: &Store, service_id: &str, provider: Provider, found: &Found, now_ms: i64) -> Result<(), AppError> {
     let mut items = Vec::new();
     for row in rows(store, service_id, now_ms)? {
         let entry = registry()?.items.iter().find(|item| item.id == row.item_id);
         if entry.map(place).transpose()?.is_none_or(|(place, _)| place != provider) {
             continue;
         }
-        let needed = needed(row.item_id);
-        let lacks: Vec<String> = needed.iter().filter(|name| missing.contains(name)).cloned().collect();
         let was_missing = row.capability == Capability::NeedsSetup && row.reason == Some(StatusReason::MissingPermission);
-        let is_new = was_missing && row.missing_permissions.iter().all(|name| given.contains(name));
+        let still = |name: &String| !found.is_new_key && row.missing_permissions.contains(name) && !found.given.contains(name);
+        let lacks: Vec<String> = needed(row.item_id).into_iter().filter(|name| found.missing.contains(name) || still(name)).collect();
         if !lacks.is_empty() {
             items.push(update(row, Capability::NeedsSetup, None, StatusReason::MissingPermission, Some(lacks), now_ms)?);
-        } else if is_new {
+        } else if was_missing {
             items.push(update(row, Capability::On, Some(Reading::Unavailable), StatusReason::NotCheckedYet, None, now_ms)?);
         }
     }
@@ -163,8 +171,18 @@ impl Connections {
             let key = self.key_of(connection).await?;
             let net = self.way_out(store)?.net;
             let asked = (project.id.as_str(), values_of(&project.provider_id, project.organization.as_deref()));
-            let found = try_out(&net, &key, probes.clone(), Some(asked), self.times.permissions).await?;
-            note(store, service_id, project.provider, &found.missing, &found.given, now_ms)?;
+            let answer = try_out(&net, &key, probes.clone(), Some(asked), self.times.permissions).await?;
+            // An answer about a key that was swapped or removed meanwhile says nothing about the one that is there now.
+            let _turn = self.changing.lock().await;
+            if !store.connections()?.contains(connection) {
+                continue;
+            }
+            if answer.is_refused {
+                store.refuse_connection(&connection.id, now_ms)?;
+                return Err(refused(StatusReason::TokenInvalid));
+            }
+            let found = Found { missing: answer.missing, given: answer.given, is_new_key: false };
+            note(store, service_id, project.provider, &found, now_ms)?;
         }
         Ok(rows(store, service_id, now_ms)?.into_iter().filter(|row| items.contains(&row.item_id)).collect())
     }
