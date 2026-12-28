@@ -204,8 +204,9 @@ impl<'a> Context<'a> {
         let finding = before.and_then(|entry| entry.finding);
         let Some(open) = finding.clone().filter(is_open) else { return Ok(self.noted(judged, Some(clear_since), finding)) };
         if rule.recovered_by_success == Some(true) && !self.world.has_succeeded(self.target, clear_since)? {
-            // No request comes that could show it. If that lasts, nobody says any more that it happens "now".
-            let finding = if has_lasted { unconfirmed(open, clear_since)? } else { open };
+            // No request comes that could show it. If that lasts, nobody says any more that it happens "now", however little of that time was read.
+            let is_long_ago = now - clear_since >= i64::from(rule.recover_sec) * 1000;
+            let finding = if is_long_ago { unconfirmed(open, clear_since)? } else { open };
             let entry = self.noted(judged, Some(clear_since), Some(finding));
             return Ok(Entry { verdict: Verdict::Insufficient, reason: Some(StatusReason::LowTraffic), ..entry });
         }
