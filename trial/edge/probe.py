@@ -53,6 +53,12 @@ def start():
     global app
     app = subprocess.Popen([str(EXE), "--hidden"])
     return until(visible, 30)
+def app_starts():
+    global app
+    app = subprocess.Popen([str(EXE), "--hidden"])
+def animations(wanted=None):
+    if wanted is not None: u.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(int(wanted)), 3)
+    now = W.BOOL(); u.SystemParametersInfoW(0x1042, 0, ctypes.byref(now), 0); return bool(now.value)
 def stop(): app.kill(); app.wait(); time.sleep(1)
 
 size = (u.GetSystemMetrics(0), u.GetSystemMetrics(1))
@@ -83,7 +89,8 @@ def run():
     mouse(200, 200)
     typed = tkinter.Tk(); typed.geometry("500x200+100+100"); text = tkinter.Text(typed); text.pack(); typed.update(); typed.focus_force(); text.focus_set(); typed.update()
     before = u.GetForegroundWindow()
-    check("it is there", start())
+    app_starts(); time.sleep(10); check("off as long as nobody switched it on", not visible() and app.poll() is None)
+    setting("edge_window", True); check("it is there", until(visible, 15))
     time.sleep(2); typed.update()
     h = edge(); ex = u.GetWindowLongPtrW(W.HWND(h), -20); r = rect(h)
     check("layered, never active, on top, not in the taskbar", all(ex & b for b in (0x80000, 0x8000000, 8, 0x80)), hex(ex))
@@ -200,6 +207,10 @@ def live():
     if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
     until(lambda: not main_window()); mouse(500, 10); time.sleep(3)
     def small(name): r = rect(h); ImageGrab.grab(bbox=(r[0] - 20, r[1] - 20, r[2] + 20, r[3] + 20)).save(OUT / name); return ImageGrab.grab(bbox=r).tobytes()
+    print("animations of Windows were on:", animations()); animations(False); time.sleep(7); looks = set()
+    for _ in range(8): looks.add(small("9-still.png")); time.sleep(1.5)
+    check("LIVE without animations in Windows the hand stands still", len(looks) == 1, len(looks))
+    animations(True); time.sleep(7)
     p = psutil.Process(app.pid); a = p.cpu_times(); t = time.time(); looks = set()
     while time.time() - t < 40: looks.add(small("9-fine.png")); time.sleep(2)
     b = p.cpu_times(); cost = (b.user + b.system - a.user - a.system) / (time.time() - t) * 100
