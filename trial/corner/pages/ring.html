@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+#plate{position:fixed;inset:4px;border-radius:50%;background:#fff}
+#dial{position:fixed;inset:10px}
+#hand{transform-origin:22px 22px;transition:transform 300ms ease-out}
+</style><div id="plate"></div>
+<svg id="dial" viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#1d9a8f" stroke-width="5"/><rect id="hand" x="20.5" y="2" width="3" height="9" fill="#0b4f4a"/></svg>
+<script>
+const say=(what)=>window.__TAURI__.core.invoke('note',{what});let turn=0,timer;
+// Beats per minute; `smooth` moves the hand for 300 ms, otherwise it jumps once.
+window.beat=(perMinute,smooth)=>{clearInterval(timer);hand.style.transition=smooth?'':'none';if(perMinute)timer=setInterval(()=>{hand.style.transform=`rotate(${turn+=10}deg)`},60000/perMinute)};
+addEventListener('pointerdown',()=>say('ring clicked'));
+requestAnimationFrame(()=>requestAnimationFrame(()=>say('ring painted')));
+</script>

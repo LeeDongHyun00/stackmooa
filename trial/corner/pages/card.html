@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:15px "Segoe UI",sans-serif}
+#card{position:fixed;right:4px;bottom:4px;width:372px;height:232px;border-radius:14px;background:#fff;overflow:hidden}
+#card.small{width:56px;height:56px;border-radius:28px}
+#card.move{transition:width 260ms ease-out,height 260ms ease-out,border-radius 260ms ease-out}
+#fill{position:fixed;inset:4px;border-radius:28px;background:#fff;display:none}
+svg{position:absolute;right:6px;bottom:6px;width:44px;height:44px}
+p{position:absolute;left:24px;width:300px;margin:0}
+</style><div id="fill"></div><div id="card"><p style="top:24px;font-size:22px"><b>All is well</b></p><p style="top:80px">Orders&emsp;36 saved, the last 2 minutes ago</p><p style="top:110px">Deployed&emsp;10:15, nothing wrong since</p><p style="top:140px">Next&emsp;a token ends in 6 days</p>
+<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="#1d9a8f" stroke-width="5"/></svg></div>
+<script>
+const say=(what)=>window.__TAURI__.core.invoke('note',{what});
+window.small=()=>{card.className='small'};
+window.grow=()=>{card.className='move'};
+// The other way: the window itself changes its size and the page fills whatever it gets.
+window.fill=()=>{card.className='';card.style.cssText='width:auto;height:auto;inset:4px;border-radius:28px'};
+addEventListener('pointerdown',()=>say('card clicked'));
+if(location.hash==='#small')small();
+requestAnimationFrame(()=>requestAnimationFrame(()=>say('card painted')));
+</script>

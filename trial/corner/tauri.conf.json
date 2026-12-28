@@ -1,0 +1,6 @@
+{
+  "productName": "corner", "version": "0.0.0", "identifier": "trial.corner",
+  "build": { "frontendDist": "pages" },
+  "app": { "withGlobalTauri": true, "windows": [], "security": { "csp": null } },
+  "bundle": { "icon": ["../../src-tauri/icons/icon.ico"] }
+}
