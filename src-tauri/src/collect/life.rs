@@ -2,8 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use time::{OffsetDateTime, UtcOffset};
-
 use super::coverage::{Looks, is_good};
 use super::read::life::{Act, Kind, Life, STEP_MS, remembered};
 use super::read::{Written, target, written};
@@ -16,8 +14,6 @@ use crate::contracts::ipc::{AppError, ConnectionStatus, LifeAct, LifeKind, LifeS
 use crate::contracts::rules::Aggregation;
 use crate::errors;
 use crate::store::{Answer, Labels, MetricQuery, Span, Store, StoreError, iso};
-
-const DAY_MS: i64 = 24 * 60 * 60_000;
 
 /// None if no Supabase project is connected to the service. `day_start`: when today began where this PC is
 pub fn today(store: &Store, service_id: &str, now_ms: i64, day_start: i64) -> Result<Option<SignsOfLife>, AppError> {
@@ -184,19 +180,4 @@ impl Day {
         let counter_from = self.written.since_ms.filter(|_| self.is_counted).map(stood_since);
         Ok(SavesToday::NoneSeen { counter_from: counter_from.map(iso).transpose()? })
     }
-}
-
-/// When today began where this PC is
-pub fn day_start(now_ms: i64) -> i64 {
-    midnight_before(now_ms, |at_ms| {
-        let offset = OffsetDateTime::from_unix_timestamp(at_ms.div_euclid(1000)).ok().and_then(|at| UtcOffset::local_offset_at(at).ok());
-        i64::from(offset.unwrap_or(UtcOffset::UTC).whole_seconds()) * 1000
-    })
-}
-
-/// On the day the clocks change, midnight had another offset than now.
-pub(super) fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
-    let day = (now_ms + offset_at(now_ms)).div_euclid(DAY_MS) * DAY_MS;
-    let near = day - offset_at(now_ms);
-    day - offset_at(near)
 }

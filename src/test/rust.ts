@@ -64,7 +64,7 @@ interface Feed {
   /** answer에 넣는다. */
   answers: Answers;
   /** 그 서비스를 구독한 화면에 보낸다. 아직 구독하지 않았으면 기다린다. 번호를 주지 않으면 1부터 차례로 붙인다. */
-  send: (serviceId: string, snapshot: HomeSnapshot, picture?: number) => Promise<void>;
+  send: (serviceId: string, snapshot: HomeSnapshot, picture?: number, hasUnreadable?: boolean) => Promise<void>;
 }
 
 /** 홈을 구독한 창에 화면을 보내는 Rust. 진짜처럼 채널의 번호와 순서로 보낸다. */
@@ -79,7 +79,7 @@ export function homeFeed(): Feed {
         return null;
       },
     },
-    send: async (serviceId, snapshot, picture = last + 1) => {
+    send: async (serviceId, snapshot, picture = last + 1, hasUnreadable = false) => {
       last = picture;
       const { id, index } = await vi.waitFor(() => {
         const channel = channels.get(serviceId);
@@ -87,7 +87,7 @@ export function homeFeed(): Feed {
         return channel;
       });
       channels.set(serviceId, { id, index: index + 1 });
-      act(() => internals().runCallback(id, { index, message: { picture, snapshot } }));
+      act(() => internals().runCallback(id, { index, message: { picture, snapshot, hasUnreadable } }));
     },
   };
 }

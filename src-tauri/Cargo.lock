@@ -3650,6 +3650,9 @@ dependencies = [
  "dirs 7.0.0",
  "flate2",
  "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "keyring-core",
  "log",
  "objc2",
@@ -3665,6 +3668,7 @@ dependencies = [
  "rusqlite",
  "rusqlite_migration",
  "rustls",
+ "rustls-platform-verifier",
  "schemars 1.2.3",
  "secrecy",
  "semver",
@@ -3682,9 +3686,11 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tokio-rustls",
  "ts-rs",
  "windows-native-keyring-store",
  "windows-registry 0.6.1",
+ "x509-parser",
 ]
 
 [[package]]

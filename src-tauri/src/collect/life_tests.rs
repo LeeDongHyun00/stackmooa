@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use super::life::{midnight_before, today};
+use super::life::today;
+use super::picture::midnight_before;
 use super::tests::{SERVICE, START, World, miss, say};
 use super::*;
 use crate::budget::Share;

@@ -19,7 +19,7 @@ pub fn one_of_each() -> Vec<(&'static str, Found)> {
     let one = |id, body: Value| (id, Try::of(id).memory(json!({"status": "RESTORING"})).read(&body).unwrap());
     vec![
         one("supabase.projects", listed()),
-        one("supabase.project", json!({"status": "ACTIVE_HEALTHY"})),
+        one("supabase.project", json!({"status": "ACTIVE_HEALTHY", "region": "eu-west-1"})),
         one("supabase.health", json!([{"name": "auth", "healthy": true, "status": "ACTIVE_HEALTHY"}])),
         one("supabase.organization", json!({"plan": "free"})),
         one("supabase.disk", disk()),
@@ -39,7 +39,7 @@ fn a_project_is_found_in_the_list_by_its_id() {
 
 #[test]
 fn another_status_is_told_once_and_not_at_the_first_look() {
-    let ask = |memory, status: &str| Try::of("supabase.project").memory(memory).read(&json!({ "status": status })).unwrap();
+    let ask = |memory, status: &str| Try::of("supabase.project").memory(memory).read(&json!({ "status": status, "region": "eu-west-1" })).unwrap();
     let first = ask(Value::Null, "ACTIVE_HEALTHY");
     assert!(events(&first).is_empty());
     let second = ask(first.memory, "INACTIVE");
@@ -47,6 +47,7 @@ fn another_status_is_told_once_and_not_at_the_first_look() {
     assert_eq!((event.kind, event.target.0.as_str()), (EventKind::ProjectStatusChanged, GROUP));
     assert!(events(&ask(second.memory.clone(), "INACTIVE")).is_empty());
     assert_eq!(Try::of("supabase.project").read(&json!({"status": "a whole sentence"})), Err(Unread::Shape("status")));
+    assert_eq!(Try::of("supabase.project").read(&json!({"status": "blocked"})), Err(Unread::Shape("region")), "something on the way");
 }
 
 #[test]
