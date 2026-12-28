@@ -316,7 +316,7 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Option<Connection
     let mut connection = Connection::open(path)?;
     keep_wal(&connection, true)?;
     connection.busy_timeout(BUSY_WAIT)?;
-    connection.set_prepared_statement_cache_capacity(STATEMENTS);
+    keep_statements(&connection)?;
     let found = usize::try_from(connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?).unwrap_or(usize::MAX);
     let known = latest_version(migrations)?;
     if found > known {
@@ -345,16 +345,25 @@ fn keep_wal(connection: &Connection, keep: bool) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// SQLite would prepare a question about a range of times again for every new time, because it looks at the time to choose the
+/// way. All questions here have one good way, so it must not look.
+fn keep_statements(connection: &Connection) -> Result<(), StoreError> {
+    connection.set_prepared_statement_cache_capacity(STATEMENTS);
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    Ok(())
+}
+
 fn open_reader(path: &Path) -> Result<Connection, StoreError> {
     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     reader.busy_timeout(BUSY_WAIT)?;
-    reader.set_prepared_statement_cache_capacity(STATEMENTS);
+    keep_statements(&reader)?;
     Ok(reader)
 }
 
 /// 지금 판의 빈 DB. 디스크를 쓰지 않는다.
 fn in_memory() -> Result<Connection, StoreError> {
     let mut connection = Connection::open_in_memory()?;
+    keep_statements(&connection)?;
     migrations().to_latest(&mut connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
     Ok(connection)

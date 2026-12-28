@@ -142,13 +142,15 @@ impl Snapshot<'_> {
     }
 }
 
+/// The problem (f) that a state (s) points to.
+const ITS_FINDING: &str = "f.service_id = s.service_id AND f.opened_ms = s.opened_ms AND f.id = s.rule_id || '|' || s.target_id || s.group_key";
+
 fn read_states(connection: &Connection, service: &str) -> Result<States, StoreError> {
-    let mut query = connection.prepare_cached(
+    let mut query = connection.prepare_cached(&format!(
         "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json
-         FROM rule_state s LEFT JOIN finding f ON f.service_id = s.service_id AND f.opened_ms = s.opened_ms
-             AND f.id = s.rule_id || '|' || s.target_id || s.group_key
-         WHERE s.service_id = ?1",
-    )?;
+         FROM rule_state s LEFT JOIN finding f ON {ITS_FINDING}
+         WHERE s.service_id = ?1"
+    ))?;
     let mut rows = query.query([service])?;
     let mut states = States::new();
     while let Some(row) = rows.next()? {
@@ -180,11 +182,10 @@ fn read_acks(connection: &Connection, service: &str) -> Result<Acks, StoreError>
 
 /// Only of the problems that a state points to. Those of older ones stay in the table for the history.
 fn read_steps(connection: &Connection, service: &str) -> Result<Steps, StoreError> {
-    let mut query = connection.prepare_cached(
-        "SELECT f.id, f.opened_ms, f.steps_json FROM rule_state s JOIN finding f ON f.service_id = s.service_id AND f.opened_ms = s.opened_ms
-             AND f.id = s.rule_id || '|' || s.target_id || CASE s.group_key WHEN '' THEN '' ELSE '|' || s.group_key END
-         WHERE s.service_id = ?1 AND f.steps_json <> '[]'",
-    )?;
+    let mut query = connection.prepare_cached(&format!(
+        "SELECT f.id, f.opened_ms, f.steps_json FROM rule_state s JOIN finding f ON {ITS_FINDING}
+         WHERE s.service_id = ?1 AND f.steps_json <> '[]'"
+    ))?;
     let mut rows = query.query([service])?;
     let mut steps = Steps::new();
     while let Some(row) = rows.next()? {
