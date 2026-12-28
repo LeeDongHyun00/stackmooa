@@ -22,12 +22,12 @@
       "permissions": [],
       "budget": "own_site",
       "request": { "kind": "probe", "host": "own_site", "probe": "dns" },
-      "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 600 },
-      "timeoutSec": 5, "tries": 3,
+      "schedule": { "phase": "first", "visibleSec": 60, "hiddenSec": 60 },
+      "timeoutSec": 10, "tries": 3,
       "parser": "probe_dns",
       "outputs": { "facts": ["dns.status"] },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 CNAME을 읽었다. 리졸버마다 IP가 다른 것은 정상일 수 있어 비교하지 않는다. wrong_target은 Vercel이 그렇다고 하거나 CNAME이 다른 곳을 가리킬 때만 적는다. 주소(A)만 보고 짐작하지 않는다" }
+      "evidence": { "level": "measured", "note": "따로 부르지 않는다. probe.site가 도메인을 열 때 이름이 어디로 이어지는지 같이 본다. 리졸버마다 IP가 다른 것은 정상일 수 있어 비교하지 않는다. wrong_target은 그 도메인이 답했는데 Vercel의 응답이 아닐 때(x-vercel-id도 server: Vercel도 없다)만 적고, 프록시가 앞에 있다는 표시가 있으면 적지 않는다" }
     },
     {
       "id": "probe.exposed_files",
@@ -56,7 +56,7 @@
       "parser": "probe_control",
       "outputs": { "metrics": ["probe.control_ok"] },
       "stability": "stable",
-      "evidence": { "level": "assumed", "note": "내 사이트 확인이 실패했을 때만 부른다. 이미 쓰는 두 공급자의 상태 페이지가 열리는지 본다" }
+      "evidence": { "level": "assumed", "note": "내 사이트가 답하지 않았을 때만, 사이트를 여는 것과 똑같은 길(프록시 없이 바로)로 두 공급자의 상태 페이지를 연다. 사이트가 안전한 연결로 답했으면 부르지 않고 1로 적는다" }
     },
     {
       "id": "status.supabase",

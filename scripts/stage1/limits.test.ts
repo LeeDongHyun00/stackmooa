@@ -9,7 +9,7 @@ import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { fold, keepAcks, tick, visibleFindings, type EngineState } from "./lib/engine.ts";
 import { besides } from "./lib/random-edges.ts";
 import { collectedAt, deploy, design, FUNCTIONS, http, play, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Row, type Traffic } from "./lib/scenes.ts";
-import { EMPTY, type World } from "./lib/world.ts";
+import { addItems, EMPTY, type World } from "./lib/world.ts";
 
 const steady = (more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), more });
 /** There is no rule about the requests to storage. What the numbers show is said all the same. */
@@ -61,6 +61,18 @@ test("where a value stands for half an hour, all of it is looked at", () => {
   const world = steady([asked, halfHour("http.requests", [1000, 100]), halfHour("http.server_errors", [0, 4]), halfHour("http.client_errors", [0, 0])]);
   const moment = play(world, 0, 60, { rulesOff: ["a-10.failing-now"] }).moments.at(-1)!;
   assert.ok(isTold(moment), moment.headlineKey);
+});
+
+// ── Nothing to watch any more ────────────────────────────────────────
+
+test("a health path that was taken out ends its problem, and nobody claims that it got better", () => {
+  const id = `in-1.health-failing|${NODE.site}`;
+  const health: IngestItem = { type: "metric", metric: "probe.health_ok", target: NODE.site, start: stamp(-239), stepSec: 60, values: Array.from({ length: 250 }, () => 0), quality: "measured" };
+  const set = steady([fact("probe.has_health_url", NODE.site, true, timeOf(-240)), health]);
+  const { state, log } = play(set, 0, 10);
+  assert.equal(state[id]!.finding?.status, "open");
+  const after = play(addItems(set, [fact("probe.has_health_url", NODE.site, false, timeOf(11))]), 11, 11, { before: state, log }).state[id]!;
+  assert.deepEqual([after.verdict, after.finding?.status, after.finding?.recovery], ["not_applicable", "resolved", null]);
 });
 
 // ── Several projects ────────────────────────────────────────────────

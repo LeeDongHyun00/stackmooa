@@ -170,6 +170,33 @@ fn a_rule_that_is_switched_off_in_the_store_says_nothing() {
     assert_ne!(home.headline.tone, Tone::Calm, "nobody looks at the failures any more");
 }
 
+/// Whoever takes the health path out has nothing to be watched there any more. No value will ever come that could end the problem.
+#[test]
+fn a_health_path_that_was_taken_out_ends_its_problem() {
+    let dir = TempDir::new();
+    let store = open(&dir);
+    let is_set =
+        |now: i64, value: bool| json!({ "type": "fact", "target": "site@r1", "fact": "probe.has_health_url", "value": value, "at": iso(now).unwrap() });
+    let minutes = |metric: &str, target: &str, value: f64| json!({ "type": "metric", "metric": metric, "target": target, "start": iso(NOON - 9 * MINUTE).unwrap(), "stepSec": 60, "values": vec![value; 15], "quality": "measured" });
+    let place = json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel", "label": { "text": "shop" } },
+        "asOf": iso(NOON).unwrap(), "complete": true, "places": [{ "kind": "vercel.site", "firstSeenAt": iso(NOON - DAY).unwrap(), "lastSeenAt": iso(NOON).unwrap() }], "calls": [] });
+    let looked = json!({ "type": "coverage", "itemId": "IN-1", "target": "site@r1", "capability": "on", "reading": "ok", "reason": null, "lastSuccessAt": iso(NOON).unwrap(),
+        "lastAttemptAt": iso(NOON).unwrap(), "staleAfter": iso(NOON + DAY).unwrap() });
+    let values = [minutes("probe.ok", "site@r1", 1.0), minutes("probe.health_ok", "site@r1", 0.0), minutes("probe.control_ok", "client", 1.0)];
+    let [up, unhealthy, online] = values;
+    take(&store, NOON + 5 * MINUTE, json!([place, looked, is_set(NOON, true), up, unhealthy, online]));
+    let told = |now: i64| -> Vec<_> {
+        let found = screen(&store, now).findings.into_iter().filter(|one| one.rule_id == "in-1.health-failing");
+        found.map(|one| (one.status, one.recovery)).collect()
+    };
+    for minute in 0..5 {
+        told(NOON + minute * MINUTE);
+    }
+    assert_eq!(told(NOON + 5 * MINUTE), [(FindingStatus::Open, None)]);
+    take(&store, NOON + 6 * MINUTE, json!([is_set(NOON + 6 * MINUTE, false)]));
+    assert_eq!(told(NOON + 6 * MINUTE), [(FindingStatus::Resolved, None)], "it is closed, and nobody says that it got better");
+}
+
 /// The hour was read before the clock was set back into it. It must not hide that nothing can be read now.
 #[test]
 fn an_hour_that_is_not_over_yet_hides_no_outage() {

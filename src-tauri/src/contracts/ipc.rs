@@ -108,7 +108,7 @@ pub struct SettingsChange {
 }
 
 /// 서비스마다 따로 두는 설정(IN-1)
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceSettings {
     /// 사이트에 꼭 있어야 하는 글자. 없으면 null
