@@ -65,6 +65,12 @@ describe("ticks of an hour", () => {
     expect(five.at(-1)!.to - five[0]!.from).toBeCloseTo((Math.PI * 2 * 60) / 64);
     expect(ticksOf(hourOf([600, null], { stepSec: 3600 }), false)).toHaveLength(1);
   });
+
+  test("at a full hour both hours are counted, and the newer one is shown with what failed in it", () => {
+    const [tick, ...others] = ticksOf(hourOf([100, 1000], { stepSec: 3600, failed: [0, 500], readTo: at(120) }), false);
+    expect(others).toEqual([]);
+    expect(tick).toMatchObject({ time: START + 3_600_000, until: START + 7_200_000, failed: 0.5 });
+  });
 });
 
 describe("shapes of a tick", () => {

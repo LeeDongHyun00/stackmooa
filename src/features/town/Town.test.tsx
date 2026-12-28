@@ -117,8 +117,12 @@ describe("what the picture tells apart", () => {
     render(picture({ ...home, glance: { ...home.glance, hours } }));
     const names = home.nodes.filter(({ presence }) => presence !== "absent").map(({ id }) => id);
     expect(names).toContain(hours[0]!.place);
-    fireEvent.focus(document.querySelector(`[data-focus="place ${hours[0]!.place}"]`)!);
-    expect(document.querySelector(".town-told")?.textContent).toContain(speechFor("ko").t("town.failures_unknown"));
+    const place = document.querySelector(`[data-focus="place ${hours[0]!.place}"]`)!;
+    fireEvent.focus(place);
+    const told = document.querySelector(".town-told")!.textContent;
+    expect(told).toContain(speechFor("ko").t("town.failures_unknown"));
+    // And a screen reader hears the same.
+    expect(document.getElementById(place.getAttribute("aria-describedby")!)?.textContent).toBe(told);
   });
 
   test("a road in trouble is marked wherever it runs", () => {

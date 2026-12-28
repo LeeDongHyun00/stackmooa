@@ -42,11 +42,18 @@ function lengthOf(count: number, usual: number): number {
   return 1 + Math.max(-BEND, Math.min(BEND, (count + calmer) / (usual + calmer) - 1));
 }
 
+/** What the ring stands for. With one value an hour that is the newest hour that was counted, which at a full hour is the second of the two. */
+export function shownHour(hour: CountedHour): CountedHour {
+  const step = hour.stepSec * 1000;
+  if (step < MINUTES * MINUTE) return hour;
+  const i = Math.max(0, hour.requests.findLastIndex((one) => one !== null));
+  return { ...hour, start: new Date(Date.parse(hour.start) + i * step).toISOString(), requests: hour.requests.slice(i, i + 1), failed: hour.failed.slice(i, i + 1) };
+}
+
 /** isUnread: the place can't be read now. What is missing at its end is lost, not on its way. */
-export function ticksOf({ start, stepSec, requests, failed, readTo, usualPerMinute, isAsUsual }: CountedHour, isUnread: boolean): Tick[] {
+export function ticksOf(hour: CountedHour, isUnread: boolean): Tick[] {
+  const { start, stepSec, requests: shown, failed, readTo, usualPerMinute, isAsUsual } = shownHour(hour);
   const [first, read] = [Date.parse(start), Date.parse(readTo)];
-  // One value an hour: only the last whole one fills the ring.
-  const shown = stepSec * 1000 >= MINUTES * MINUTE ? requests.slice(0, 1) : requests;
   const step = stepSec * 1000;
   const wide = step / MINUTE;
   const usual = Math.max(1, usualPerMinute === null || !isAsUsual ? average(shown.filter((one) => one !== null && one > 0) as number[]) : usualPerMinute * wide);
