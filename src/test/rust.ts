@@ -9,7 +9,7 @@ import type { HomeSnapshot } from "../../docs/stage1/contracts/screen.ts";
 type Answers = { [Name in keyof Commands]?: (args: Commands[Name]["args"]) => Commands[Name]["result"] | Promise<Commands[Name]["result"]> };
 type Asked = { name: string; args: unknown };
 
-export const SETTINGS: Settings = { locale: "ko", theme: "system", motion: "system", autostart: true, osNotifications: true };
+export const SETTINGS: Settings = { locale: "ko", theme: "system", motion: "system", autostart: true, osNotifications: true, edgeWindow: true };
 export const START: AppStart = { version: "0.0.1", platform: "windows", settings: SETTINGS, open: "welcome", service: null, stillOpenNotice: false };
 
 export const refusal = (key: string, change: Partial<AppError> = {}): AppError => ({ code: "internal", message: { key }, retryable: true, reason: null, ...change });

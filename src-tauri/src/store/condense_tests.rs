@@ -222,6 +222,10 @@ fn a_condensed_cell_doesnt_claim_more_than_was_read() {
     let span = Span { agg: Aggregation::Avg, window: 5 * MINUTE, offset: 0, now, min_known: 0.0, split: None };
     let average = store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap();
     assert_eq!(average, Answer::Unknown(Why::TooCoarse), "nor of how many cells a count was made");
+    let one = store.read(|view| view.known_sum(SERVICE, &query(), START, now)).unwrap();
+    let several = store.read(|view| view.known_sums(SERVICE, &query(), START, 5 * MINUTE, 1)).unwrap();
+    assert_eq!((one.sum, one.known_ms), (11.0, 2 * MINUTE));
+    assert_eq!((several[0].sum, several[0].known_ms), (11.0, 2 * MINUTE), "several spans at once say the same as one");
 }
 
 #[test]

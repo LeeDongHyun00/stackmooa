@@ -49,6 +49,8 @@ export function SettingsDrawer({ version, control, updates, connections, onClose
       <Problem control={control} field="autostart" />
       <Switch label={t("settings.notifications")} note={t("settings.notifications_note")} isOn={settings.osNotifications} onChange={(value) => change("osNotifications", value)} />
       <Problem control={control} field="osNotifications" />
+      <Switch label={t("settings.edge_window")} note={t("settings.edge_window_note")} isOn={settings.edgeWindow} onChange={(value) => change("edgeWindow", value)} />
+      <Problem control={control} field="edgeWindow" />
       <VersionBlock version={version} updates={updates} />
     </Drawer>
   );

@@ -10,6 +10,7 @@ const THEME: &str = "theme";
 const MOTION: &str = "motion";
 const AUTOSTART: &str = "autostart";
 const OS_NOTIFICATIONS: &str = "os_notifications";
+const EDGE_WINDOW: &str = "edge_window";
 
 /// 운영체제의 언어가 한국어면 한국어, 그 밖에는 영어
 pub fn locale_from(system: Option<&str>) -> Locale {
@@ -18,7 +19,7 @@ pub fn locale_from(system: Option<&str>) -> Locale {
 }
 
 pub fn defaults(system_locale: Option<&str>) -> Settings {
-    Settings { locale: locale_from(system_locale), theme: Theme::System, motion: Motion::System, autostart: true, os_notifications: true }
+    Settings { locale: locale_from(system_locale), theme: Theme::System, motion: Motion::System, autostart: true, os_notifications: true, edge_window: false }
 }
 
 pub fn load(store: &Store, system_locale: Option<&str>) -> Result<Settings, StoreError> {
@@ -29,6 +30,12 @@ pub fn load(store: &Store, system_locale: Option<&str>) -> Result<Settings, Stor
         motion: store.setting(MOTION)?.unwrap_or(other.motion),
         autostart: store.setting(AUTOSTART)?.unwrap_or(other.autostart),
         os_notifications: store.setting(OS_NOTIFICATIONS)?.unwrap_or(other.os_notifications),
+        // What can't be understood may have been "off".
+        edge_window: match store.stored(EDGE_WINDOW)? {
+            Stored::Never => other.edge_window,
+            Stored::Unclear => false,
+            Stored::Value(wanted) => wanted,
+        },
     })
 }
 
@@ -49,6 +56,7 @@ pub fn save(store: &Store, change: &SettingsChange) -> Result<(), StoreError> {
         (MOTION, change.motion.map(|value| json!(value))),
         (AUTOSTART, change.autostart.map(|value| json!(value))),
         (OS_NOTIFICATIONS, change.os_notifications.map(|value| json!(value))),
+        (EDGE_WINDOW, change.edge_window.map(|value| json!(value))),
     ]
     .into_iter()
     .filter_map(|(name, value)| value.map(|value| (name, value)))
@@ -96,6 +104,21 @@ mod tests {
         store.save_setting("locale", &"a language of a later version").unwrap();
         let settings = load(&store, Some("ko-KR")).unwrap();
         assert_eq!((settings.theme, settings.os_notifications, settings.locale), (Theme::Dark, false, Locale::Ko));
+    }
+
+    /// The person may have switched it off.
+    #[test]
+    fn the_small_window_is_there_only_if_somebody_switched_it_on() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let is_on = || load(&store, None).unwrap().edge_window;
+        assert!(!is_on(), "never chosen");
+        for wanted in [false, true] {
+            save(&store, &SettingsChange { edge_window: Some(wanted), ..SettingsChange::default() }).unwrap();
+            assert_eq!(is_on(), wanted);
+        }
+        store.save_setting("edge_window", &"a value of a later version").unwrap();
+        assert!(!is_on());
     }
 
     /// The person may have switched it off.
