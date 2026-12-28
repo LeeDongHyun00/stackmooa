@@ -28,6 +28,8 @@ use crate::testing::TempDir;
 const SERVICE: &str = "service-1";
 const FILLER: &str = "service-2";
 const THREADS: usize = 6;
+/// With a full disk the store keeps this many steps of any case in memory. After some days it has to throw the oldest away, and says so.
+const STEPS_IN_MEMORY: usize = 2000;
 /// Far behind every time in the cases.
 const NEVER: i64 = 4_102_444_800_000;
 
@@ -208,7 +210,8 @@ fn with_an_end(item: &IngestItem) -> IngestItem {
 fn give(store: &Store, items: &[IngestItem], now: i64) {
     let source = IngestSource { kind: SourceKind::Live, collector: "model".to_owned() };
     let batch = IngestBatch { schema_version: Default::default(), source, sent_at: iso(now).unwrap(), items: items.iter().map(with_an_end).collect() };
-    store.take_in(Incoming { service_id: SERVICE.to_owned(), batch, progress: None }, NEVER).unwrap();
+    let taken = store.take_in(Incoming { service_id: SERVICE.to_owned(), batch, progress: None }, NEVER).unwrap();
+    assert_eq!(taken.given_up, [], "what the store threw away can't be compared");
 }
 
 fn remember(store: &Store, change: impl FnOnce(Judged) -> Judged) {
@@ -220,7 +223,7 @@ fn remember(store: &Store, change: impl FnOnce(Judged) -> Judged) {
         .unwrap();
 }
 
-/// What happens halfway through a case. It must not change anything.
+/// What happens halfway through a case, or later. It must not change anything.
 #[derive(Clone, Copy, PartialEq)]
 enum Halfway {
     Nothing,
@@ -254,11 +257,13 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
     let mut told_home: BTreeMap<String, Value> = BTreeMap::new();
     // What the store should have. If it lost them, the judgement below notices.
     let mut last_acks = Acks::new();
+    let middle = case.steps.len() / 2;
+    let change_at = if halfway == Halfway::Full { middle.max(case.steps.len().saturating_sub(STEPS_IN_MEMORY)) } else { middle };
     for (index, place) in case.steps.iter().enumerate() {
         let step = read_step(&mut file, *place);
         let now = ms(step.now);
         match halfway {
-            _ if index != case.steps.len() / 2 => {}
+            _ if index != change_at => {}
             Halfway::Nothing => {}
             Halfway::Closed => {
                 drop(store);
@@ -284,7 +289,8 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
             let kept = judged.acks.clone();
             Ok((judged, (states, kept, shown, home)))
         });
-        let ((states, kept, shown, home), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
+        let ((states, kept, shown, home), given_up) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
+        assert_eq!(given_up, [], "what the store threw away can't be compared");
         for (id, entry) in &step.states {
             match entry {
                 Some(entry) => told.insert(id.clone(), entry.clone()),
