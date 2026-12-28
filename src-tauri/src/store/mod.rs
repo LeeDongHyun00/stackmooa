@@ -400,6 +400,20 @@ pub fn add_test_service(store: &Store, id: &str) {
     take_in_tests::add_service(store, id);
 }
 
+/// To see what is in the file without a question of the app in between.
+#[cfg(test)]
+pub fn read_test_sql(store: &Store, sql: &str, mut each: impl FnMut(&rusqlite::Row<'_>)) {
+    let read = store.with(|connection| {
+        let mut query = connection.prepare(sql)?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            each(row);
+        }
+        Ok(())
+    });
+    read.unwrap();
+}
+
 /// More than fits into the pages that a file already has.
 #[cfg(test)]
 pub fn large_test_batch(service: &str) -> Incoming {

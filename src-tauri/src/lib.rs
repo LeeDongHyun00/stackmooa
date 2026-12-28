@@ -16,6 +16,7 @@ mod logs;
 mod menu;
 pub mod net;
 mod place;
+mod probe;
 pub mod redact;
 pub mod rules;
 pub mod secrets;

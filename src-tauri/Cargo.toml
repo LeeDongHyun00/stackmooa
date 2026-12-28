@@ -19,6 +19,10 @@ base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 dirs = "7.0.0"
 flate2 = "1.1.11"
 getrandom = "0.4.4"
+# 사용자의 사이트를 열어 보는 probe에서만 쓴다. 연결한 주소, 인증서, 단계마다 걸린 시간을 reqwest는 알려 주지 않는다. 모두 reqwest가 이미 들여온 것이다.
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 keyring-core = "1.1.0"
 log = { version = "0.4.35", features = ["std"] }
 # 기본 브라우저로 링크를 연다. Windows에서 cmd를 거치지 않게 ShellExecute를 쓴다.
@@ -29,7 +33,9 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 rfd = { version = "0.18.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
-rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# 이 컴퓨터가 브라우저에게 하는 것과 같은 답을 준다: 인증서를 믿어도 되는가
+rustls-platform-verifier = "0.7.1"
 schemars = "1.2.3"
 secrecy = "0.10.3"
 semver = "1.0.28"
@@ -45,8 +51,11 @@ tauri-plugin-updater = "2.14.1"
 thiserror = "2.0.21"
 # local-offset: 데모의 "AI용으로 복사" 글에 이 컴퓨터의 시각을 적는다.
 time = { version = "0.3.55", features = ["formatting", "local-offset", "parsing"] }
-tokio = { version = "1.55.0", features = ["rt", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+# 인증서가 언제 끝나는지 읽는다.
+x509-parser = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"

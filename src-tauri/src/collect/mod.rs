@@ -23,6 +23,7 @@ use crate::budget::{Clock, SystemClock};
 use crate::connect::{Connections, Missed, Reply};
 use crate::contracts::ipc::{ConnectionChanged, ConnectionStatus};
 use crate::events;
+use crate::probe::Sites;
 use crate::state::AppState;
 use crate::store::{Store, StoredConnection};
 use crate::window;
@@ -43,6 +44,7 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
     let clock = SystemClock::new();
     let mut watch = Watch::new(Arc::clone(&store));
     let mut house = House::default();
+    let mut sites = Sites::default();
     let mut runs = JoinSet::new();
     loop {
         let end = Instant::now() + EVERY;
@@ -50,6 +52,7 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }
         if watch.knows_the_time(clock.now()) {
+            sites.tick(&store, || app.state::<Connections>().gate(&store), watch.time(clock.now()).wall_ms);
             house.look_after(&store, watch.time(clock.now()).wall_ms, watch.is_sure_of_the_time(clock.now()));
         }
         while let Ok(Some(done)) = timeout_at(end, runs.join_next()).await {
