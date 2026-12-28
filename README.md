@@ -61,9 +61,10 @@ For every screen, from the owner's own design standard (2026-12-28). Where it di
 
 | | Does | Never |
 |---|---|---|
-| **connect**, builder | what comes in, and the window: keys, permissions, projects, collecting, every screen, the documents | gives a verdict |
+| **connect**, builder | what comes in, and the window: keys, permissions, projects, collecting, the screens with their words and buttons, the documents | gives a verdict |
 | **judge**, builder | what it means: the model and its rules, the same rules in Rust, the picture for the home screen, the records | gives a verdict |
 | **corner**, builder | the small window at the edge of the screen, which it had tried before | gives a verdict |
+| **designer**, builder | how it looks: draws it first, then builds the map, the opened place and the rooms in the window itself | gives a verdict |
 | **verifier** | reads what GitHub ran, calls reviewers and jurors as deep as the risk asks for, writes the verdict | builds, repairs or votes; repeats a run that GitHub has done |
 | **measuring** | asks the real services what no document says; tells the builders what is true in general | writes code of the app |
 | **coordinator** | splits the work, merges what has passed, looks at the run on `main` after it, at the real window when something visible has come in, and compares the app with the providers' pages. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
@@ -76,11 +77,13 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | Builder | Writes in |
 |---|---|
 | **judge** | `scripts/stage1/`; in `docs/stage1/`: `rules/`, `registry/`, `demo/`, `02-data-format.md`, `03-rules.md`, `08-demo-scenarios.md`, `09-traceability.md`; in `src-tauri/`: `migrations/`, `src/rules/` and `src/probe/` (both new), `src/store/`, `src/home/`, `src/texts.rs`, `src/texts/`, `src/contracts/{rules,registry,screen,demo}.rs`, `src/commands/{home,findings}.rs` and new command files that only read records (timeline, charts, one finding) |
-| **corner** (since 2026-12-28, for `edge-window` only) | `src-tauri/src/edge/` (new) with its tests and pictures |
+| **corner** (since 2026-12-28) | `src-tauri/src/edge/` (new) with its tests and pictures; `src-tauri/src/home/now.rs`, which it moves out of there |
+| **designer** (since 2026-12-28) | `src/features/town/`, `src/features/place/`, `src/assets/things/` (all new), `src/preview/Town.tsx`, `docs/stage1/design/tokens.json`, `scripts/stage1/build-design.ts`. For `new-rooms`, once `new-home` is in: `src/features/connect/` without `LiveHome.tsx`, `src/screens/{Welcome,SettingsDrawer,StartFailed}.tsx`, `src/components/` |
 | **connect** | everything else: `src/`, the rest of `src-tauri/`, `docs/`, `scripts/`, `.github/` and the root |
 
 - **For `own-details` alone, connect writes in judge's corner:** `src/commands/{home,findings}.rs`, and the new files `src/home/card.rs` and `src/home/trend.rs` with their tests. What they need from the rest of `src/home/` they call, and don't change.
-- **Lists that both need:** `src-tauri/src/lib.rs`, `src/command_names.rs`, `src/commands/mod.rs`, `capabilities/main.json` with `permissions/`, `Cargo.toml` with its lock, `locales/ko.json`, `locales/en.json`, `registry/promises.json`. Add your own lines, change nobody else's, reorder nothing.
+- **For `own-ai-text` alone, judge writes in connect's corner:** `src-tauri/src/commands/ai.rs` and `src-tauri/src/ai/`.
+- **Lists that all need:** `src-tauri/src/lib.rs`, `src/command_names.rs`, `src/commands/mod.rs`, `capabilities/main.json` with `permissions/`, `Cargo.toml` with its lock, `locales/ko.json`, `locales/en.json`, `registry/promises.json`. Add your own lines, change nobody else's, reorder nothing.
 - `docs/stage1/contracts/` is written by `npm run contracts`. Whoever changes a contract commits what it writes.
 - Whoever needs something from the other side asks its builder directly. If a change of a contract breaks code of the other side, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
 
@@ -103,13 +106,28 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | `own-map` | the loop asks for a new picture; the own map in the window, and what the window says while there is none; how far one is while connecting | connect | visible, high | `home-rust` |
 | `own-details` | an opened place of the own service with its numbers, lists and charts; folding, and answering "this is intended" | connect | high | `home-rust` |
 | `collect-vercel` | project, domains, deployments, rollback, planned jobs | connect | middle | `collect-supabase` |
-| **the first real picture** | the owner's own service in the app (chapter 7) | coordinator | | all above |
-| `own-site` | the site from outside: answer, certificate, name, files that should not be public | judge | high | |
-| `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
 | `signs-of-life` | what people did with the service: rows saved by table, sign-ins, new accounts, uploads, each with the time of the last one. Names of tables only, never a filter, an id or an address | connect | high | the measured facts |
-| `new-look` | the look the owner chose on 2026-12-28: a small ring at the edge of the screen that grows into a line, a card and the window, and in the window our map. First a draft, then cut into pieces for the app | a designer, then connect | visible | the owner's yes to the draft, a trial of the small window on Windows, `own-map`, `signs-of-life` |
-| `edge-window` | the small thing at the edge of the screen: point, line and card, drawn by Rust without a page; the key; the way into the large window | corner | high | the trial of 2026-12-28; the final look comes from `new-look` |
+| `own-site` | the site from outside: answer, certificate, name, files that should not be public. In two pieces: one look and what it says; when it looks and what the records get. Without it the site is never read, and nobody's service can be called fine | judge | high | `own-map` |
+| **the first real picture** | the owner's own service in the app, still in the old look (chapter 7) | coordinator | | all above |
+| `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
 | `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
+
+**The new look,** chosen by the owner on 2026-12-28: a small ring at the edge of the screen that grows into a line, a card and the window, and in the window our map. The draft won against today's app with eight of eight (`pieces/new-look/verdict-draft-1.md`); its third round works in what today's app does better. The new parts are built beside today's screen and shown in the preview only. Then one piece switches the window over and takes the old parts out.
+
+| Piece | What is in it | Builder | Risk | Needs |
+|---|---|---|---|---|
+| `edge-window` | the small thing at the edge of the screen, drawn by Rust without a page: window, dragging, places, hiding, Narrator. Goes in with its switch off | corner | high | the trial of 2026-12-28 |
+| `home-facts` | what the new look needs and the home picture lacks: the last hour of every place in minutes, since when a place is unread, the last look for each provider, what people did in the demos, three more headlines | judge | high | `home-rust`, `signs-of-life` |
+| `new-map` | the map with rings, roads and signs; preview only | designer | middle | the contract of `home-facts` |
+| `new-words` | the sentences, the bar at the foot, the question and the pages behind the bar; preview only | connect | middle | the contract of `home-facts` |
+| `own-ai-text` | the text for an AI about a problem of the own service, with everything personal masked | judge | high | `own-details` |
+| `new-place` | an opened place in the new look; preview only | designer | middle | `new-map`, `own-details` |
+| `edge-ring` | the ring and the line with real minutes and the sentence of the home screen. Its look is judged by the jurors of `new-home`, with questions; the switch goes on after that | corner | high | `home-facts`, `edge-window` |
+| `new-home` | the switch: the window shows the new look, the old parts go | connect | visible | `home-facts`, `new-map`, `new-words`, `new-place`, `own-ai-text` |
+| `lying-down` | the rings tip over and become the map; shown as a film | designer | middle | `new-map` |
+| `from-corner` | the way between the small window and the large one, "read again", a pause for alerts | connect | high | `new-home`, `edge-ring`, `lying-down` |
+| `edge-card` | the card, the key, and the movement into the window | corner | visible, high | `from-corner` |
+| `new-rooms` | the first run, connecting and the settings in the new look | designer | visible | `new-home` |
 
 "Needs" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict. A piece with more than about 1,500 changed lines of program, tests not counted, is cut in two: nobody reviews more than that well.
 
