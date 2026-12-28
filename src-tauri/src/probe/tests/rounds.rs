@@ -362,3 +362,30 @@ fn an_open_file_is_kept_by_its_path_and_never_by_its_content() {
     assert!(!format!("{:?}", open(&shop)).contains("ObjectNow"), "{:?}", open(&shop));
     assert!(next(&shop) - shop.now() > 23 * 60 * MINUTE);
 }
+
+/// One path that never answers must not keep a file quiet that was really found.
+#[test]
+fn an_open_file_is_told_though_another_path_does_not_answer() {
+    let refuses = |path: &str| if path == "/.git/HEAD" { says(429, "") } else { says(404, "") };
+    let mut net = Net::new();
+    net.site(SHOP, Arc::new(move |path| if path == "/.env" { says(200, "MADE_UP=1") } else { refuses(path) }));
+    let mut shop = Shop::new(net, &[(SHOP, true)]);
+    let look_thrice = |shop: &Shop| {
+        for _ in 0..3 {
+            shop.look_for_files();
+            shop.next_minute();
+        }
+    };
+    look_thrice(&shop);
+    let open = |shop: &Shop| shop.store.read(|view| view.objects("s", "exposed.files", SITE, shop.now())).unwrap().unwrap();
+    assert_eq!(shop.coverage(ItemId::Se5), READ);
+    assert_eq!((open(&shop).is_complete, open(&shop).objects.len()), (false, 1), "nothing is said about the path that did not answer");
+
+    // The file is gone, but nobody can say so of the other path.
+    shop.change(|net| {
+        net.names.clear();
+        net.site(SHOP, Arc::new(refuses));
+    });
+    look_thrice(&shop);
+    assert_eq!(shop.coverage(ItemId::Se5).1, Some(Reading::Unavailable));
+}

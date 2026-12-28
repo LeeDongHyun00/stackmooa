@@ -6,7 +6,7 @@ use super::about::about_of;
 use super::acks::ack_for;
 use super::conditions::{Values, evaluate};
 use super::finding::Opening;
-use super::values::{Context, ReadValues, list_def};
+use super::values::{Context, ReadValues, applies_by_facts, list_def};
 use super::visible::is_linked;
 use super::world::World;
 use crate::contracts::common::{Capability, ItemId, Message, Nature, Reading, Severity, StatusReason, SystemId, Verdict};
@@ -75,12 +75,12 @@ fn blocked_by(context: &Context<'_>) -> Result<Option<(Verdict, StatusReason)>, 
 
 /// The verdict and the levels whose condition is true, from the values alone.
 fn weigh<'a>(rule: &'a Rule, ReadValues { values, is_learning }: &ReadValues, is_open: bool) -> (Verdict, Vec<&'a Level>) {
-    // Once open, a problem doesn't end only because half an hour has passed since the deployment.
-    let applies = rule.applies_when.as_ref().filter(|_| !is_open).map_or(Some(true), |condition| evaluate(condition, values));
-    match applies {
-        Some(true) => {}
-        Some(false) => return (Verdict::NotApplicable, Vec::new()),
-        None => return (Verdict::Unavailable, Vec::new()),
+    // Once open, a problem doesn't end only because half an hour has passed since the deployment. It does if a setting was taken back
+    // or the plan changed: nothing is watched there any more. A fact nobody knows ends nothing.
+    match rule.applies_when.as_ref().map_or(Some(true), |condition| evaluate(condition, values)) {
+        Some(false) if !is_open || applies_by_facts(rule) => return (Verdict::NotApplicable, Vec::new()),
+        None if !is_open => return (Verdict::Unavailable, Vec::new()),
+        _ => {}
     }
     let is_enough = rule.minimum.as_ref().map_or(Some(true), |condition| evaluate(condition, values));
     // While the usual is being learnt, fixed limits count.
@@ -198,11 +198,15 @@ impl<'a> Context<'a> {
     fn settle(&self, before: Option<Entry>, judged: &Judgement<'_>) -> Result<Entry, StoreError> {
         let (rule, now) = (self.rule, self.world.now);
         let clear_since = before.as_ref().and_then(|entry| entry.clear_since).unwrap_or(now);
+        let finding = before.and_then(|entry| entry.finding);
+        let Some(open) = finding.clone().filter(is_open) else { return Ok(self.noted(judged, Some(clear_since), finding)) };
+        // There is nothing to watch any more, so no value will come that could show an end. It closes without the claim that all is well.
+        if judged.verdict == Verdict::NotApplicable {
+            return Ok(self.noted(judged, Some(clear_since), Some(closed(open, FindingStatus::Resolved, now, None)?)));
+        }
         // Quiet is only what was read. After one good answer and then none at all, nobody knows whether it lasted.
         let seen = if rule.recover_sec == 0 { now } else { self.seen_until()?.map_or(now, |until| until.min(now)) };
         let has_lasted = rule.recover_sec == 0 || seen - clear_since >= i64::from(rule.recover_sec) * 1000;
-        let finding = before.and_then(|entry| entry.finding);
-        let Some(open) = finding.clone().filter(is_open) else { return Ok(self.noted(judged, Some(clear_since), finding)) };
         if rule.recovered_by_success == Some(true) && !self.world.has_succeeded(self.target, clear_since)? {
             // No request comes that could show it. If that lasts, nobody says any more that it happens "now".
             let finding = if has_lasted { unconfirmed(open, clear_since)? } else { open };
@@ -213,8 +217,7 @@ impl<'a> Context<'a> {
             return Ok(self.noted(judged, Some(clear_since), Some(open)));
         }
         let is_answered = self.is_accepted()?;
-        let is_better =
-            judged.verdict == Verdict::Clear && rule.recovered_when.as_ref().is_none_or(|condition| evaluate(condition, &judged.values) == Some(true));
+        let is_better = rule.recovered_when.as_ref().is_none_or(|condition| evaluate(condition, &judged.values) == Some(true));
         let recovery = (is_better && !is_answered).then(|| recovery_of(&open));
         let status = if is_answered { FindingStatus::Accepted } else { FindingStatus::Resolved };
         Ok(self.noted(judged, Some(clear_since), Some(closed(open, status, now, recovery)?)))

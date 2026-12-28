@@ -316,7 +316,10 @@ pub async fn try_to_look_for_files(prober: &Prober, store: &Store, site: &Site, 
         told.files(&found.open, found.but.is_none())?;
     }
     let read = found.as_ref().map_err(|reason| *reason).and_then(|found| found.but.map_or(Ok(()), Err));
-    let is_quiet = read.is_ok() && found.is_ok_and(|found| found.open.is_empty());
+    // A file that was found open is told whatever became of the other paths. The list says itself that it isn't whole.
+    let has_open = found.is_ok_and(|found| !found.open.is_empty());
+    let is_quiet = read.is_ok() && !has_open;
+    let read = if has_open { Ok(()) } else { read };
     let tallies = Tallies::from_cursor(&before.cursor).with(ItemId::Se5, read, now_ms);
     let mut items = told.items;
     items.push(tallies.coverage(ItemId::Se5, &spot.target, FILES_ARE_GOOD_FOR_MS, now_ms)?);

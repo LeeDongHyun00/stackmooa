@@ -6,7 +6,7 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { MessageDef, ParamDef, Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Counts, Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
 import {
-  aboutOf, answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, seenUntil, targetFor, whyUnknown, type About, type Answers, type RuleContext, type Values,
+  aboutOf, answerFor, appliesByFacts, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, seenUntil, targetFor, whyUnknown, type About, type Answers, type RuleContext, type Values,
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
@@ -111,8 +111,10 @@ function judge(context: RuleContext, open: boolean): Judgement {
   };
 
   // 한 번 열린 문제는 배포 30분이 지났다는 이유로 닫히지 않는다.
-  const applies = open || !rule.appliesWhen ? true : evaluate(rule.appliesWhen, values);
-  if (applies !== true) return result(applies === false ? "not_applicable" : "unavailable");
+  // Not so if a setting was taken back or the plan changed: nothing is watched there any more. A fact nobody knows ends nothing.
+  const applies = rule.appliesWhen ? evaluate(rule.appliesWhen, values) : true;
+  const isOver = applies === false && appliesByFacts(rule);
+  if (applies !== true && (!open || isOver)) return result(applies === false ? "not_applicable" : "unavailable");
   const enough = rule.minimum ? evaluate(rule.minimum, values) : true;
   // 평소를 배우는 7일 동안은 고정 기준(learningLevels)으로 본다(A-10).
   const fixed = learning ? rule.learningLevels : undefined;
@@ -374,6 +376,8 @@ function settle(context: RuleContext, entry: Entry | undefined, open: Finding | 
   const { rule, now } = context;
   const { verdict, values } = judged;
   const clearSince = entry?.clearSince ?? now;
+  // There is nothing to watch any more, so no value will come that could show an end. It closes without the claim that all is well.
+  if (open && verdict === "not_applicable") return { ...noted(context, judged), pending: {}, clearSince, finding: closed(open, "resolved", now) };
   // Quiet is only what was read. After one good answer and then none at all, nobody knows whether it lasted.
   const hasLasted = rule.recoverSec === 0 || Math.min(now, seenUntil(context)) - clearSince >= rule.recoverSec;
   if (open && rule.recoveredBySuccess && !sawSuccess(context, clearSince)) {
@@ -383,7 +387,7 @@ function settle(context: RuleContext, entry: Entry | undefined, open: Finding | 
   }
   const isDone = open !== null && hasLasted;
   const isAnswered = isDone && isAccepted(context);
-  const isBetter = verdict === "clear" && (!rule.recoveredWhen || evaluate(rule.recoveredWhen, values) === true);
+  const isBetter = !rule.recoveredWhen || evaluate(rule.recoveredWhen, values) === true;
   const recovery = isDone && !isAnswered && isBetter ? recoveryOf(open) : null;
   const finding = isDone ? closed(open, isAnswered ? "accepted" : "resolved", now, recovery) : (entry?.finding ?? null);
   return { ...noted(context, judged), pending: {}, clearSince, finding };
