@@ -76,6 +76,10 @@ impl Snapshot<'_> {
         self.places().nth(index).ok_or_else(|| StoreError::Other("no such place".to_owned()))
     }
 
+    pub(super) const fn disk(&self) -> &Connection {
+        self.disk
+    }
+
     /// Everything but points is complete in memory while the disk is full.
     pub(super) fn small(&self) -> &Connection {
         self.memory.unwrap_or(self.disk)

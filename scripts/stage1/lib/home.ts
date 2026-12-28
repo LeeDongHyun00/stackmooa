@@ -11,7 +11,7 @@ import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { isFine, unreadPlaces, watchedPlaces } from "./glance.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, missesFailures, partlyUnread } from "./unread.ts";
-import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
+import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, unreadable, type Judged } from "./verdict.ts";
 import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
@@ -211,11 +211,14 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   if (blind.reason === "requests_stopped") return unsureHeadline("headline.undecided", { key: "headline.stopped_where", params: node(blind.target) });
   if (blind.reason === "no_rule") return unsureHeadline("headline.undecided", { key: troubleOf(input, blind.target) === "refused" ? "headline.refused_where" : "headline.failing_where", params: node(blind.target) });
   if (blind.reason === "warming_up" || blind.reason === "not_checked_yet") return unsureHeadline("headline.undecided", { key: "headline.warming_up_where", params: node(blind.target) });
+  // Nobody tried to read these. "We couldn't read" would say that something went wrong.
+  const isNotTried = blind.reason === "not_built" || blind.reason === "not_connected";
+  if (isNotTried) return unsureHeadline("headline.unknown", { key: "headline.partly_unread", params: { ...node(blind.target), reason: { type: "message", value: { key: `reason.${blind.reason}` } } } });
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
 }
 
-/** Everything that could be read is fine. That is worth saying, but not as "fine": the rest is named, with the reason. */
-function partlyFine(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
+/** Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check, and names the first with its reason. */
+function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
   // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see, contradicts it.
   const others = open.filter((finding) => finding.source !== "A-6");
   if (others.some(isAlarm) || visibleHeadline(input, states, others, null)) return null;
@@ -225,7 +228,9 @@ function partlyFine(input: HomeInput, states: TargetState[], open: Finding[]): H
   if (!first || !read.length || !read.every(isFine)) return null;
   const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
   const more = unread.length - 1;
-  return unsureHeadline("headline.partly_fine", more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params });
+  const message: Message = { key: "headline.some_unread", params: { count: { type: "count", value: read.length + unread.length }, unread: { type: "count", value: unread.length } } };
+  const detail: Message = more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params };
+  return { tone: "unknown", message, detail, link: null };
 }
 
 function isSiteOpen(input: HomeInput): boolean {
@@ -272,24 +277,23 @@ function speaksOfFailure(rules: Rule[], { ruleId, severity }: Finding, metrics =
   return severity === "critical" && rules.some((one) => rule.covers?.includes(one.id) && readsFailure(one));
 }
 
-/** 실패에 답한 문제가 걸린 곳들. 프로젝트의 문제에 답했으면, 그 문제가 덮는 규칙으로 보는 안쪽의 곳도 넣는다. */
-function answeredPlaces(input: HomeInput, open: Finding[]): Set<string> {
-  const answered = open.filter((finding) => finding.acknowledgedAt !== null && finding.nature === "incident");
-  return new Set(answered.flatMap((finding) => {
+/** The places whose failures, as these metrics show them, the user answered. With the problem of a project come the places inside it that are judged by the rules it covers. */
+function answeredPlaces(input: HomeInput, answered: Finding[], metrics = FAILURE_METRICS): Set<string> {
+  return new Set(answered.filter((finding) => finding.acknowledgedAt !== null).flatMap((finding) => {
     const self = finding.id.split("|")[1]!;
     const mine = input.rules.find((rule) => rule.id === finding.ruleId);
-    if (!mine || !speaksOfFailure(input.rules, finding)) return [];
+    if (!mine || !speaksOfFailure(input.rules, finding, metrics)) return [];
     const covers = mine.covers ?? [];
     const kinds = input.rules.filter((rule) => rule.decides && covers.includes(rule.id)).flatMap((rule) => rule.decides as string[]);
     return [self, ...input.world.topology.nodes.filter((one) => one.groupId === self && kinds.includes(one.kind)).map((one) => one.id)];
   }));
 }
 
-/** 앱이 직접 연 주소의 실패 가운데 아직 답하지 않은 것. 헬스 주소에 답했어도 첫 화면의 실패는 새 일이다. */
+/** 앱이 직접 연 주소의 실패 가운데 아직 답하지 않은 것. 헬스 주소에 답했어도 첫 화면의 실패는 새 일이다. 다른 사이트에 답한 것은 이 사이트의 답이 아니다. */
 function newProbeTrouble(input: HomeInput, states: TargetState[], open: Finding[], answered: Set<string>): "site" | "health" | null {
-  const isSiteKnown = open.some((finding) => finding.acknowledgedAt !== null && speaksOfFailure(input.rules, finding, ["probe.ok"]));
+  const knownSites = answeredPlaces(input, open, ["probe.ok"]);
   const found = states.map((state) => ({ target: state.target, trouble: probeTrouble(input, state.target) }));
-  return found.find((one) => one.trouble && (!answered.has(one.target) || (one.trouble === "site" && !isSiteKnown)))?.trouble ?? null;
+  return found.find((one) => one.trouble && (!answered.has(one.target) || (one.trouble === "site" && !knownSites.has(one.target))))?.trouble ?? null;
 }
 
 /**
@@ -297,7 +301,7 @@ function newProbeTrouble(input: HomeInput, states: TargetState[], open: Finding[
  * 끈 규칙이 볼 문제나 규칙이 없는 곳의 실패도 마찬가지라, 판단이 무엇이든 숫자를 본다.
  */
 function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline | null {
-  const answered = answeredPlaces(input, open);
+  const answered = answeredPlaces(input, open.filter((finding) => finding.nature === "incident"));
   const others = states.filter((state) => !answered.has(state.target));
   const fewFailing = fewFailingHeadline(input, others);
   if (fewFailing) return fewFailing;
@@ -316,20 +320,31 @@ function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[
 const isOnlyWalled = (input: HomeInput, blind: TargetState[]): boolean =>
   blind.every((state) => state.reason === "site_blocks_probe" || blindHeadline(input, state).message.key === "headline.undecided");
 
+/** A project that was read and is unsure only because of places in it. Those are named, not the project. */
+function isOnlyInside(input: HomeInput, { target }: TargetState, unjudged: TargetState[]): boolean {
+  const { groups, nodes } = input.world.topology;
+  const group = groups.find((one) => one.id === target);
+  if (!group || unreadable(input, target, `group.${group.provider}`)) return false;
+  return nodes.some((one) => one.groupId === target && unjudged.some((state) => state.target === one.id));
+}
+
 function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline {
   if (input.starting) return { tone: "starting", message: { key: "headline.starting" }, detail: null, link: null };
   if (isOffline(input)) return OFFLINE;
   const old = open.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
   const unknownPlaces = states.filter((state) => isUnknownPlace(input, state.target)).length;
-  const blind = states.filter((state) => state.verdict === "unavailable" && !isUnknownPlace(input, state.target));
+  const unjudged = states.filter((state) => state.verdict === "unavailable" && !isUnknownPlace(input, state.target));
+  const blind = unjudged.filter((state) => !isOnlyInside(input, state, unjudged));
   const unread = blind.map((state) => blindHeadline(input, state)).find((one) => one.message.key !== "headline.undecided");
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
+  // 아직 어느 프로젝트도 읽지 못했다. 볼 곳이 하나도 없는 것은 모두 괜찮은 것이 아니다.
+  if (!input.world.topology.groups.length) return unsureHeadline("headline.undecided", { key: "reason.not_checked_yet" });
   const visible = visibleHeadline(input, states, open, later);
-  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states, open) ?? unread);
+  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (someUnread(input, states, open) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
   if (visible) return visible;
-  if (unknownPlaces) return partlyFine(input, states, open) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
+  if (unknownPlaces) return someUnread(input, states, open) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
   const known = open.find((finding) => finding.acknowledgedAt !== null && isAlarm(finding));
   if (known) return { tone: "change", message: { key: "headline.acknowledged" }, detail: known.title, link: linkTo(known) };
   const few = fewHeadline(input, states);

@@ -2,13 +2,14 @@
 
 use std::collections::BTreeSet;
 
+use super::about;
 use super::conditions::{Value, Values, names_in};
 use super::world::World;
-use crate::contracts::common::{Reading, StatusReason};
+use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::{InventoryObject, ObjectLevel, Scalar};
-use crate::contracts::rules::{Aggregation, CoverageRead, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
+use crate::contracts::rules::{Aggregation, Condition, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
 use crate::contracts::screen;
-use crate::store::{Answer, IntentAnswer, IntentAnswers, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, StoreError, Why, millis};
+use crate::store::{Answer, IntentAnswer, IntentAnswers, Labels, Lost, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, StoreError, Why, millis};
 
 const SECOND: i64 = 1000;
 
@@ -22,6 +23,8 @@ pub struct Context<'a> {
     /// Set if every group of a list is judged by itself.
     pub group: Option<String>,
     pub answers: &'a IntentAnswers,
+    /// What the rule can't read now, and what its open problem was about before. Only for rules about lost reads.
+    pub about: Vec<Lost>,
 }
 
 /// The list a rule is about, if it has one.
@@ -87,6 +90,11 @@ fn used_by(def: &ValueDef) -> Vec<&str> {
 fn judged_by(rule: &Rule) -> BTreeSet<&str> {
     let levels = rule.levels.iter().chain(rule.learning_levels.iter().flatten()).map(|level| &level.when);
     let conditions = [&rule.applies_when, &rule.minimum, &rule.hold_when, &rule.recovered_when].into_iter().flatten().chain(levels);
+    names_from(rule, conditions)
+}
+
+/// The values these conditions ask for, and those they are worked out from.
+fn names_from<'r>(rule: &'r Rule, conditions: impl Iterator<Item = &'r Condition>) -> BTreeSet<&'r str> {
     let mut open: Vec<&str> = conditions.flat_map(names_in).collect();
     let mut found = BTreeSet::new();
     while let Some(name) = open.pop() {
@@ -165,7 +173,7 @@ impl<'a> Context<'a> {
             ValueDef::Divide { divide: [part, whole] } => arithmetic(of(part), of(whole), |part, whole| (whole != 0.0).then(|| part / whole)),
             ValueDef::Multiply { multiply: (name, times) } => arithmetic(of(name), &Value::from(*times), |value, times| Some(value * times)),
             ValueDef::Least { least: [left, right] } => least(of(left), of(right)),
-            ValueDef::Coverage { coverage, read } => self.unread(coverage, *read),
+            ValueDef::Coverage { read, .. } => about::value_of(self.world, self.rule, &self.about, *read),
             ValueDef::Objects { .. } => {
                 let counted = as_list(def).map_or(Ok(None), |list| self.objects(list))?;
                 #[expect(clippy::cast_precision_loss, reason = "a list has far less than 2^53 objects")]
@@ -242,21 +250,6 @@ impl<'a> Context<'a> {
         view.usual(service, &query(metric, target, dims.as_ref()), window(*window_sec), now, pick.unwrap_or(UsualPick::Max))
     }
 
-    fn unread(&self, reasons: &[StatusReason], read: CoverageRead) -> Value {
-        let stuck = self.world.coverage.iter().filter(|row| {
-            World::is_watched(row)
-                && row.reading == Some(Reading::Unavailable)
-                && row.reason.is_some_and(|reason| reasons.contains(&reason))
-                && self.world.is_related(&row.target.0, self.target)
-        });
-        let since = |at: i64| seconds(self.world.now - at.max(self.world.running_since.unwrap_or(i64::MIN)));
-        #[expect(clippy::cast_precision_loss, reason = "far less than 2^53 rows")]
-        match read {
-            CoverageRead::Count => Value::from(stuck.count() as f64),
-            CoverageRead::AgeSec => stuck.filter_map(|row| row.since_ms).map(since).reduce(f64::max).into(),
-        }
-    }
-
     /// The objects the rule is about, those the user meant to be so included. None if the list was not read, or only in part and nothing was found.
     pub fn listed(&self, def: ListDef<'_>) -> Result<Option<Vec<InventoryObject>>, StoreError> {
         let Some(target) = self.target_for(def.on) else { return Ok(None) };
@@ -296,6 +289,25 @@ impl<'a> Context<'a> {
         } else {
             StatusReason::WarmingUp
         })
+    }
+
+    /// How far the numbers were read that say whether an open problem goes on. A value stands for its own length after it, too. None without numbers.
+    pub fn seen_until(&self) -> Result<Option<i64>, StoreError> {
+        let rule = self.rule;
+        let names = match &rule.hold_when {
+            Some(hold) => names_from(rule, std::iter::once(hold)),
+            None => names_from(rule, rule.levels.iter().map(|level| &level.when)),
+        };
+        let World { view, service, now, .. } = *self.world;
+        let mut seen = None;
+        for def in names.into_iter().filter_map(|name| rule.values.get(name)) {
+            let ValueDef::Metric { metric, on, dims, .. } = def else { continue };
+            let Some(target) = self.target_for(*on) else { continue };
+            let query = query(metric, target, dims.as_ref());
+            let until = view.read_until(service, &query, now)? + view.step_of(service, &query, now)?.unwrap_or_default();
+            seen = Some(seen.map_or(until, |least: i64| least.min(until)));
+        }
+        Ok(seen)
     }
 
     /// Did what splits the time (a deployment) happen only moments ago? Then nothing is known about the time after it, though everything is being read.
