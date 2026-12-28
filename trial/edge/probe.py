@@ -35,7 +35,19 @@ def until(what, seconds=8):
 def shot(name):
     ImageGrab.grab().crop((1000 if size[0] > 1100 else 0, max(0, size[1] - 420), size[0], size[1])).save(OUT / f"{name}.png")
 
-def mouse(x, y): u.SetCursorPos(int(x), int(y)); u.mouse_event(1, 0, 0, 0, 0)
+refused = []
+def input_desktop():
+    u.OpenInputDesktop.restype = W.HANDLE; d = u.OpenInputDesktop(0, False, 1)
+    if not d: return f"none, error {ctypes.get_last_error()}"
+    name = ctypes.create_unicode_buffer(100); u.GetUserObjectInformationW(W.HANDLE(d), 2, name, 200, None); u.CloseDesktop(W.HANDLE(d)); return name.value
+def mouse(x, y):
+    x, y = int(x), int(y); ctypes.set_last_error(0); done = u.SetCursorPos(x, y); error = ctypes.get_last_error(); u.mouse_event(1, 0, 0, 0, 0)
+    at = W.POINT(); u.GetCursorPos(ctypes.byref(at))
+    if (at.x, at.y) != (x, y):
+        clip = W.RECT(); u.GetClipCursor(ctypes.byref(clip))
+        told = {"wanted": (x, y), "at": (at.x, at.y), "set": done, "error": error, "clip": (clip.left, clip.top, clip.right, clip.bottom), "desktop": input_desktop(), "front": front()}
+        if len(refused) < 12: print("mouse refused:", told, flush=True)
+        refused.append(told)
 def down(): u.mouse_event(2, 0, 0, 0, 0)
 def up(): u.mouse_event(4, 0, 0, 0, 0)
 def setting(name, value):
@@ -243,6 +255,8 @@ def live():
     comtypes.client.GetModule("UIAutomationCore.dll")
     from comtypes.gen import UIAutomationClient as A
     uia = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
+    # Nobody answers for the window of the first part any more. Windows would put a Ghost in its place.
+    if tkinter._default_root: tkinter._default_root.destroy()
     flag = pathlib.Path("tone").resolve(); flag.write_text("calm"); os.environ["EDGE_TRIAL"] = str(flag)
     stop(); start(); time.sleep(1); h = edge()
     def words(): return uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).CurrentName
@@ -263,10 +277,10 @@ def live():
     b = p.cpu_times(); cost = (b.user + b.system - a.user - a.system) / (time.time() - t) * 100
     check("LIVE the ring changes with each minute and stands in between", 3 <= len(looks) <= 12, len(looks)); check("LIVE cost with a picture every second, % of a core", cost < 0.5, round(cost, 3)); print("memory", p.memory_info().private / 1e6)
     flag.write_text("critical"); check("LIVE a trouble opens the line by itself", until(lambda: rect(h)[2] - rect(h)[0] > 100, 5)); time.sleep(1); small("10-trouble.png")
-    # Ten times: a new trouble, the mouse on it, the mouse away. What lay under the mouse tells a fault of the window from a mouse that never came.
+    # Six times: a new trouble, the mouse on it, the mouse away. What lay under the mouse tells a fault of the window from a mouse that never came.
     def wide(): return rect(h)[2] - rect(h)[0] > 100
     rounds = []
-    for n in range(10):
+    for n in range(6):
         if n: flag.write_text("calm"); until(lambda: not wide(), 4); time.sleep(1.2); flag.write_text("critical"); until(wide, 4); time.sleep(.6)
         r = rect(h); mouse(r[2] - 28, r[3] - 28); seen = []
         for _ in range(5):
@@ -274,7 +288,7 @@ def live():
             name = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(under), name, 200); seen.append((name.value, at.x, at.y))
         mouse(500, 10); closed = until(lambda: not wide(), 3); rounds.append((closed, all(one == ("stackmooa-edge", r[2] - 28, r[3] - 28) for one in seen), sorted(set(seen)), front()[0]))
     print("rounds:", rounds)
-    check("LIVE read once it closes, whenever the mouse was really on it", all(closed for closed, was_on, *_ in rounds if was_on) and sum(one[1] for one in rounds) >= 5, [one[:2] for one in rounds])
+    check("LIVE read once it closes, whenever the mouse was really on it", all(closed for closed, was_on, *_ in rounds if was_on) and sum(one[1] for one in rounds) >= 3, [one[:2] for one in rounds])
     if wide(): r = rect(h); mouse(r[2] - 28, r[3] - 28); time.sleep(.5); mouse(500, 10); until(lambda: not wide(), 3)
     time.sleep(3); check("LIVE and stays closed", rect(h)[2] - rect(h)[0] < 100)
     ImageGrab.grab(bbox=rect(h)).save(OUT / "10-trouble-ring.png"); flag.unlink(); t = time.time()

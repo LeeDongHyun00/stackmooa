@@ -143,8 +143,9 @@ impl<R: Runtime> Keeper<R> {
     /// TRIAL: the picture of the demo as if it were the own service, read just now with 35 requests a minute, until the file is gone.
     fn news(&mut self) -> News {
         let Some(file) = std::env::var_os("EDGE_TRIAL") else { return self.real_news() };
-        let Some(newest) = self.app.state::<Feed>().newest() else { return News::NoPicture };
+        // First the file: the demo ends ten minutes after the large window was closed.
         let Ok(tone) = std::fs::read_to_string(file) else { return News::Same };
+        let Some(newest) = self.app.state::<Feed>().newest() else { return News::NoPicture };
         let mut screen = newest.snapshot;
         let now = crate::contracts::common::IsoTime(time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default());
         screen.mode = crate::contracts::ingest::SourceKind::Live;
