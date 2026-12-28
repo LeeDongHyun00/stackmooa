@@ -4,7 +4,7 @@ import psutil
 from PIL import ImageGrab
 
 u = ctypes.WinDLL("user32", use_last_error=True)
-u.SetProcessDPIAware()
+ctypes.windll.shcore.SetProcessDpiAwareness(2)
 u.FindWindowW.restype = u.GetForegroundWindow.restype = W.HWND
 u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 OUT = pathlib.Path("out"); OUT.mkdir(exist_ok=True)
@@ -59,6 +59,10 @@ size = (u.GetSystemMetrics(0), u.GetSystemMetrics(1))
 free = W.RECT(); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
 def corner(): return free.right - 14, free.bottom - 14
 
+def clear():
+    for _ in range(4):
+        for exe in ("WWAHost.exe", "CloudExperienceHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"): subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
+        time.sleep(1)
 def front():
     h = u.GetForegroundWindow(); c = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(h), c, 200); return c.value, rect(h) if h else None
 def shell(name, *keys):
@@ -73,9 +77,9 @@ def shell(name, *keys):
     else: u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0)
     time.sleep(.5); check(f"stays through {name}", all(seen), fronts)
 
+class MODE(ctypes.Structure): _fields_ = [('name', W.WCHAR * 32), ('v', W.WORD * 4), ('fields', W.DWORD), ('rest', ctypes.c_byte * 16), ('more', ctypes.c_short * 5), ('form', W.WCHAR * 32), ('px', W.WORD), ('bits', W.DWORD), ('w', W.DWORD), ('h', W.DWORD), ('tail', ctypes.c_byte * 40)]
 def run():
-    for exe in ("WWAHost.exe", "CloudExperienceHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"): subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
-    time.sleep(1)
+    clear()
     mouse(200, 200)
     typed = tkinter.Tk(); typed.geometry("500x200+100+100"); text = tkinter.Text(typed); text.pack(); typed.update(); typed.focus_force(); text.focus_set(); typed.update()
     before = u.GetForegroundWindow()
@@ -141,13 +145,19 @@ def run():
 
     # Explorer started again
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(3)
-    subprocess.Popen(["explorer.exe"]); time.sleep(6); check("there after Explorer started again", visible() and rect(h)[0] == 14, rect(h))
+    subprocess.Popen(["explorer.exe"]); time.sleep(6); clear(); check("there after Explorer started again", visible() and rect(h)[0] == 14, rect(h))
     u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
 
     # Press
     mouse(left[0] + 28, left[1] + 28); time.sleep(.5); down(); time.sleep(.05); up()
     check("a press opens the large window", until(main_window, 30)); time.sleep(2); check("and the line is closed", rect(h)[2] - rect(h)[0] == 56, rect(h))
     ImageGrab.grab().save(OUT / "6-open.png"); mouse(500, 10)
+    try:
+        def words(): return uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).CurrentName
+        def demo(): return uia.ElementFromHandle(main_window()[0]).FindFirst(4, uia.CreatePropertyCondition(30005, "Look around with demo data"))
+        check("the page has its demo button", until(demo, 30)); demo().GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
+        check("the demo reaches the small window and is called one", until(lambda: words().startswith("Demo data"), 15), ascii(words()))
+    except Exception: check("demo", False, traceback.format_exc())
     if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
     check("the large window closes", until(lambda: not main_window()))
     try:
@@ -155,6 +165,21 @@ def run():
         button.GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
         check("a screen reader can press it", until(main_window, 15))
     except Exception: check("a screen reader can press it", False, traceback.format_exc())
+    if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
+    until(lambda: not main_window()); clear(); mouse(500, 10); shot("7-demo")
+    mode = MODE(); mode.v[2] = ctypes.sizeof(MODE); sizes = set(); i = 0
+    while u.EnumDisplaySettingsW(None, i, ctypes.byref(mode)): sizes.add((mode.w, mode.h)); i += 1
+    u.EnumDisplaySettingsW(None, -1, ctypes.byref(mode)); mode.w, mode.h = max(sizes, key=lambda one: one[0] * one[1]); mode.fields = 0x180000; u.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2)
+    setting("edge_window_spot", {"screen": None, "side": "right", "along": 1.0}); stop(); start(); time.sleep(2); h = edge(); done = set()
+    for step in range(6):
+        u.SystemParametersInfoW(0x9F, step, None, 1); time.sleep(3); x = ctypes.c_uint()
+        ctypes.windll.shcore.GetDpiForMonitor(u.MonitorFromPoint(W.POINT(1, 1), 1), 0, ctypes.byref(x), ctypes.byref(x)); scale = x.value / 96
+        if scale in done: continue
+        done.add(scale); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0); want, gap = round(56 * scale + 1e-6), round(14 * scale + 1e-6)
+        def right(): r = rect(h); return abs(r[2] - r[0] - want) <= 1 and abs(free.right - gap - r[2]) <= 1 and abs(free.bottom - gap - r[3]) <= 1
+        t0 = time.time(); check(f"right at {round(scale * 100)} % without a restart", until(right, 8), (rect(h), want, (free.right, free.bottom), round(time.time() - t0, 1)))
+        r = rect(h); mouse(r[0] + want // 2, r[1] + want // 2); time.sleep(.8); r = rect(h); ImageGrab.grab(bbox=(r[0] - 20, r[1] - 20, r[2] + 20, r[3] + 20)).save(OUT / f"8-scale-{round(scale * 100)}.png"); mouse(500, 10); time.sleep(.5)
+    u.SystemParametersInfoW(0x9F, 0, None, 1)
     check("the app still runs", app.poll() is None)
 
 try: run()
