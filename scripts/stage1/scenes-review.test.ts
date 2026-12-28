@@ -111,6 +111,159 @@ test("1-4 로그인 벽 때문에 첫 화면만 못 볼 때는 보이는 실패�
   assert.equal(fine[30]!.headlineKey, "headline.unknown");
 });
 
+// ── A failure now, and places nobody can read ───────────────────────
+
+/** The key never had the permission for the logs of Supabase, so no problem is open about it. Nobody reads the requests to its places. */
+const withoutPermission = (setup: Partial<Setup> = {}): World => {
+  const world = steadyWorld(setup);
+  return addItems(world, world.coverage.filter((row) => row.capability === "on" && ["SB-4", "SB-5"].includes(row.itemId)).map(({ since: _, ...row }): CoverageUpdate =>
+    ({ ...row, capability: "needs_setup", reading: null, reason: "missing_permission", lastSuccessAt: null, lastAttemptAt: stamp(-2 * DAY), staleAfter: null })));
+};
+const NO_ALARMS = { rulesOff: ["in-1.site-down", "in-1.site-flapping", "a-10.failing-now", "a-10.errors-up"] };
+const headlines = (moments: Moment[]) => [...new Set(moments.map((one) => [one.tone, one.told.message.key, one.told.detail?.key].join(" ")))];
+
+test("a permission missing for days does not hide a site that fails every other minute", () => {
+  const before = play(withoutPermission(), 0, 20).moments;
+  assert.deepEqual(headlines(before.slice(5)), ["unknown headline.no_permission headline.some_unread"]);
+  const failing = withoutPermission({ isUp: (minute) => minute < 0 || minute % 2 === 0 });
+  assert.deepEqual(headlines(play(failing, 0, 60).moments.slice(20)), ["warning rule.in-1.site-flapping.title "]);
+  const { moments } = play(failing, 0, 60, NO_ALARMS);
+  assert.deepEqual(headlines(moments.slice(20)), ["unknown headline.site_failing headline.partly_unread_more"], "and so it is with the rule off");
+  assert.equal(moments.at(-1)!.told.detail!.params!["node"]!.value, DATA_API);
+});
+
+test("failed requests come before places nobody can read, refused ones after them", () => {
+  const failing = play(withoutPermission({ functions: traffic(720, { ratio: 0.1, from: 0 }) }), 0, 60, NO_ALARMS).moments;
+  assert.deepEqual(headlines(failing.slice(30)), ["unknown headline.some_failing headline.partly_unread_more"]);
+  assert.equal(failing.at(-1)!.told.message.params!["node"]!.value, FUNCTIONS);
+  const refusing = play(withoutPermission({ functions: rejected(720) }), 0, 60, NO_ALARMS).moments;
+  assert.deepEqual(headlines(refusing.slice(30)), ["unknown headline.unknown headline.unknown_where"]);
+});
+
+test("where few requests come, the line below holds how many failed", () => {
+  const few: Traffic = (minute) => ({ requests: minute % 30 === 0 ? 1 : 0, errors: minute === 30 ? 1 : 0 });
+  const { moments } = play(withoutPermission({ functions: few }), 0, 60);
+  assert.deepEqual(headlines(moments.slice(32)), ["unknown headline.undecided headline.failing_few_where"]);
+  assert.deepEqual(moments.at(-1)!.told.detail!.params, { node: { type: "node", value: FUNCTIONS }, failed: { type: "count", value: 1 } });
+});
+
+test("what a place showed before it went silent is not now", () => {
+  const world = blocked(steadyWorld({ functions: traffic(720, { ratio: 0.1, from: -60 }) }), ["AP-4"], "provider_error");
+  const { moments } = play(world, 0, 20, NO_ALARMS);
+  assert.deepEqual([...new Set(moments.map((one) => one.tone))], ["unknown"]);
+  assert.ok(headlines(moments).every((one) => !one.includes("failing")), headlines(moments).join());
+});
+
+test("behind a login wall the health address can still be seen failing", () => {
+  const health = count("probe.health_ok", SITE, -30, Array.from({ length: 90 }, () => 0));
+  const { moments } = play(blocked(withoutPermission({ more: [health] }), ["IN-1"], "site_blocks_probe"), 0, 30, { rulesOff: design.rules.filter((one) => one.id.startsWith("in-1.")).map((one) => one.id) });
+  assert.deepEqual(headlines(moments), ["unknown headline.health_failing headline.partly_unread_more"]);
+});
+
+test("a failure the user answered does not come before the places nobody can read", () => {
+  const { moments } = play(withoutPermission({ functions: traffic(720, { ratio: 1, from: 0 }) }), 0, 60, { acknowledgeAt: 20 });
+  assert.ok(headlines(moments.slice(21)).every((one) => !one.includes("failing")), headlines(moments.slice(21)).join());
+});
+
+test("an old problem nobody can confirm stays in the line below a failure that shows now", () => {
+  const world = steadyWorld({ functions: traffic(720, { ratio: 0.03, from: 30 }), api: traffic(1080, { ratio: 1, from: 0 }) });
+  const begun = play(world, 0, 29);
+  const { moments } = play(blocked(world, ["SB-4"], "provider_error", 30), 30, 120, { before: begun.state, log: begun.log });
+  const late = headlines(moments.slice(80));
+  assert.deepEqual(late, ["unknown headline.some_failing headline.unconfirmed"]);
+});
+
+// ── A site that opens only now and then ─────────────────────────────
+
+const FLAPPING = "in-1.site-flapping";
+const flappingAt = (moments: Moment[]) => moments.filter((one) => one.open.includes(FLAPPING)).map((one) => one.minute);
+const titleAt = (moments: Moment[], minute: number) => {
+  const { title } = moments.find((one) => one.minute === minute)!.findings.find((one) => one.ruleId === FLAPPING)!;
+  return [title.params!["failed"]!.value, title.params!["count"]!.value];
+};
+
+test("a site that fails every other minute is a problem, and its title holds the numbers", () => {
+  const { moments } = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 2 === 1 }), 0, 60);
+  const open = flappingAt(moments);
+  assert.ok(open[0]! <= 6, `opened at ${open[0]}`);
+  assert.equal(open.length, 60 - open[0]! + 1);
+  assert.deepEqual(titleAt(moments, 30), [5, 10]);
+  assert.deepEqual([moments[30]!.tone, moments[30]!.told.message.key], ["warning", "rule.in-1.site-flapping.title"]);
+  assert.ok(moments.every((one) => !one.open.includes("in-1.site-down")));
+  assert.equal(moments.flatMap((one) => one.notices).filter((notice) => notice.findingId.startsWith(FLAPPING)).length, 1);
+});
+
+test("two failed checks of the last ten are no problem, the third is one", () => {
+  const failing = (minutes: number[]) => play(steadyWorld({ isUp: (minute) => !minutes.includes(minute) }), 0, 30).moments;
+  assert.deepEqual(flappingAt(failing([5, 9])), []);
+  assert.deepEqual(flappingAt(failing([5, 9, 16])), [], "never three within ten checks");
+  assert.ok(flappingAt(failing([5, 9, 13])).length > 0);
+});
+
+test("it is over after ten good checks in a row, not after nine", () => {
+  const { moments } = play(steadyWorld({ isUp: (minute) => ![5, 9, 13].includes(minute) }), 0, 40);
+  const open = flappingAt(moments);
+  assert.equal(open.at(-1), 23, "the failed check of minute 13 is one of the last ten until then");
+  assert.equal(moments.find((one) => one.minute === 24)!.findings.find((one) => one.ruleId === FLAPPING)!.recovery?.key, "rule.in-1.site-flapping.resolved");
+});
+
+test("with a check missing among the ten the problem closes, but nobody says that all is well", () => {
+  const { moments } = play(steadyWorld({ isUp: (minute) => ![5, 9, 13].includes(minute), isOn: (minute) => minute !== 17 }), 0, 40);
+  assert.equal(flappingAt(moments).at(-1), 23);
+  const closed = moments.find((one) => one.minute === 24)!.findings.find((one) => one.ruleId === FLAPPING)!;
+  assert.deepEqual([closed.status, closed.recovery], ["resolved", null]);
+});
+
+test("checks made while this PC was offline are not counted", () => {
+  const isOn = (minute: number) => minute < 0 || minute % 5 !== 0;
+  const { moments } = play(steadyWorld({ isOn, isUp: (minute) => minute < 0 || minute % 5 !== 0 }), 0, 60);
+  assert.deepEqual(flappingAt(moments), []);
+  const some = play(steadyWorld({ isOn, isUp: (minute) => minute < 0 || minute % 5 > 1 }), 0, 60).moments;
+  assert.deepEqual(flappingAt(some), [], "one failure in five minutes is two of the last ten");
+});
+
+test("an outage that is over leaves no second problem behind, one that goes on now and then does", () => {
+  const once = play(steadyWorld({ isUp: (minute) => minute < 0 || minute >= 20 }), 0, 90).moments;
+  assert.deepEqual(flappingAt(once), []);
+  assert.ok(once.flatMap((one) => one.notices).every((notice) => !notice.findingId.startsWith(FLAPPING)));
+  const again = play(steadyWorld({ isUp: (minute) => minute < 0 || (minute >= 20 && minute % 3 !== 0) }), 0, 90).moments;
+  assert.ok(flappingAt(again)[0]! <= 30, `shown at ${flappingAt(again)[0]}`);
+  assert.ok(flappingAt(again).includes(90));
+});
+
+test("a health address that answers only now and then is a problem of its own", () => {
+  const health = (isUp: (minute: number) => boolean) => [fact("probe.has_health_url", SITE, true, timeOf(-240)), count("probe.health_ok", SITE, -239, Array.from({ length: 300 }, (_, i) => Number(isUp(i - 240))))];
+  const more = health((minute) => minute < 0 || minute % 2 === 1);
+  const { moments } = play(steadyWorld({ more }), 0, 60);
+  assert.ok(moments.slice(8).every((one) => one.open.includes("in-1.health-flapping") && !one.open.includes(FLAPPING)));
+  const both = play(steadyWorld({ more, isUp: (minute) => minute < 0 || minute % 2 === 1 }), 0, 60).moments;
+  assert.ok(both.slice(8).every((one) => !one.open.includes("in-1.health-flapping") && one.open.includes(FLAPPING)), "one cause is told once");
+});
+
+/** A permission that was there is gone: the warning of our own keys. */
+const lostPermission = (setup: Partial<Setup> = {}): World => blocked(steadyWorld(setup), ["SB-4", "SB-5"], "missing_permission", 0);
+
+test("of two problems equally serious the one of the service comes before the one of our keys", () => {
+  const { moments } = play(lostPermission({ isUp: (minute) => minute % 2 === 0 }), 0, 60);
+  const last = moments.at(-1)!;
+  const shown = last.findings.filter((one) => one.status === "open").map((one) => one.ruleId);
+  assert.deepEqual(shown.slice(0, 2), [FLAPPING, "a-6.permission-lost"], "though both began in the same minute and ours comes first by name");
+  assert.equal(last.told.message.key, "rule.in-1.site-flapping.title");
+});
+
+test("a failure no rule names stands before the warning of our keys, which goes into the line below", () => {
+  const { moments } = play(lostPermission({ functions: traffic(720, { ratio: 0.1, from: 0 }) }), 0, 60, NO_ALARMS);
+  assert.deepEqual(headlines(moments.slice(30)), ["warning headline.some_failing rule.a-6.permission-lost.title"]);
+  const calm = play(lostPermission(), 0, 60, NO_ALARMS).moments;
+  assert.ok(headlines(calm.slice(30)).every((one) => one.startsWith("warning rule.a-6.permission-lost.title")), headlines(calm.slice(30)).join());
+});
+
+test("where few requests come the warning of our keys stays above, with the failures below", () => {
+  const few: Traffic = (minute) => ({ requests: minute % 30 === 0 ? 1 : 0, errors: minute === 30 ? 1 : 0 });
+  const { moments } = play(lostPermission({ functions: few }), 0, 60);
+  assert.deepEqual(headlines(moments.slice(35)), ["warning rule.a-6.permission-lost.title headline.failing_few_where"]);
+});
+
 test("8-3 프로젝트 상태가 나빠진 순간부터 괜찮다고 하지 않고, 알림은 2분 뒤에 보낸다", () => {
   const more = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(0)), fact("supabase.project_status", SUPABASE, "RESTORE_FAILED", timeOf(30))];
   const world = steadyWorld({ more });
@@ -256,7 +409,7 @@ test("9-3 헬스 주소의 장애에 답해도 첫 화면에 새로 생긴 실�
   const health = [fact("probe.has_health_url", NODE.site, true, timeOf(-240)), count("probe.health_ok", NODE.site, -239, Array.from({ length: 639 }, (_, i) => (i - 239 >= 0 ? 0 : 1)))];
   const { moments } = play(steadyWorld({ more: health, isUp: (minute) => minute < 60 || minute % 3 !== 0 }), 0, 120, { acknowledgeAt: 20 });
   assert.equal(moments[50]!.headlineKey, NO_NEWS);
-  assert.ok(moments.filter((one) => one.minute >= 75).every((one) => one.headlineKey === "headline.site_failing"));
+  assert.ok(moments.filter((one) => one.minute >= 75).every((one) => one.headlineKey === "rule.in-1.site-flapping.title"));
 });
 
 // ── 답(확인했어요) ────────────────────────────────────────────────
@@ -319,7 +472,7 @@ test("3-2 읽기 전용 거래에서 난 25006 한 건으로 저장이 안 된�
 test("1-3 사이트가 열에 셋꼴로 안 열리는 동안 괜찮다고 하지 않고, 짧게 죽었다 살아나면 15분 안에 돌아온다", () => {
   const third = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 10 >= 3 }), 0, 120).moments;
   assert.deepEqual(third.filter((one) => one.minute >= 13 && one.tone === "calm").map((one) => one.minute), []);
-  const short = play(steadyWorld({ isUp: (minute) => minute < 0 || minute >= 4 }), 5, 60, { rulesOff: ["in-1.site-down"] }).moments;
+  const short = play(steadyWorld({ isUp: (minute) => minute < 0 || minute >= 4 }), 5, 60, { rulesOff: ["in-1.site-down", "in-1.site-flapping"] }).moments;
   assert.ok(firstAt(short, (one) => one.tone === "calm") <= 15);
 });
 
@@ -373,7 +526,7 @@ test("A-11 접속이 두 번 실패한 사이에 인터넷이 돌아왔으면 �
 });
 
 test("1-3 되다 안 되다 하는 사이트를 정상이라고 하지 않는다", () => {
-  const { moments } = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 2 === 0 }), 0, 60);
+  const { moments } = play(steadyWorld({ isUp: (minute) => minute < 0 || minute % 2 === 0 }), 0, 60, { rulesOff: ["in-1.site-flapping"] });
   const site = (moment: Moment) => moment.states.find((one) => one.target === SITE)!;
   assert.deepEqual(moments.filter((one) => one.minute >= 15 && (site(one).summary.key !== "summary.site_failing" || site(one).health !== "info")).map((one) => one.minute), []);
 });

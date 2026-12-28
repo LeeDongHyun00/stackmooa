@@ -6,6 +6,7 @@
     {"item":"IN-1","text":"열리지만 있어야 할 글자가 없으면 알린다","rules":["in-1.wrong-content"],"scenes":["rule:in-1.wrong-content"]},
     {"item":"IN-1","text":"평소보다 느리게 열리면 알린다","rules":["in-1.slow"],"scenes":["rule:in-1.slow"]},
     {"item":"IN-1","text":"사용자가 넣은 헬스 체크 주소가 실패하면 알린다","rules":["in-1.health-failing"],"scenes":["rule:in-1.health-failing","10-1"]},
+    {"item":"IN-1","text":"사이트나 헬스 체크 주소가 되다 안 되다 하면 알린다","rules":["in-1.site-flapping","in-1.health-flapping"],"scenes":["rule:in-1.site-flapping","rule:in-1.health-flapping"]},
     {"item":"IN-1","text":"로그인 벽과 봇 차단을 장애로도 정상으로도 읽지 않는다","rules":[],"scenes":["10-3"]},
     {"item":"IN-2","text":"인증서가 곧 만료되면 알린다","rules":["in-2.cert-expiring"],"scenes":["rule:in-2.cert-expiring"]},
     {"item":"IN-2","text":"인증서가 틀렸거나 체인이 빠졌으면 알린다","rules":["in-2.cert-problem"],"scenes":["rule:in-2.cert-problem"]},

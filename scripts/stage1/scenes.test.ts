@@ -366,9 +366,9 @@ test("10-3 스테이징이 살아 있어도 운영이 죽으면 순서와 상관
 });
 
 test("10-3 로그인 벽과 봇 차단은 장애도 정상도 아니다", () => {
-  for (const status of [401, 403, 429]) assert.deepEqual(openingOf({ status }), { ok: null, reason: "site_blocks_probe" });
-  assert.equal(openingOf({ status: 200, headers: { "x-vercel-mitigated": "challenge" } }).ok, null);
-  assert.deepEqual([openingOf({ status: 204 }).ok, openingOf({ status: 307 }).ok, openingOf({ status: 404 }).ok, openingOf({ status: 500 }).ok], [1, 1, 0, 0]);
+  for (const status of [401, 403, 429, 307]) assert.deepEqual(openingOf({ status }), { ok: null, reason: "site_blocks_probe" });
+  for (const name of ["x-vercel-mitigated", "cf-mitigated", "x-amzn-waf-action"]) assert.equal(openingOf({ status: 200, headers: { [name]: "challenge" } }).ok, null);
+  assert.deepEqual([openingOf({ status: 204 }).ok, openingOf({ status: 304 }).ok, openingOf({ status: 404 }).ok, openingOf({ status: 500 }).ok], [1, 1, 0, 0]);
   assert.deepEqual(openingOf({ status: 200, hasKeyword: false }), { ok: 0, failure: "keyword" });
   const { moments } = play(blocked(steadyWorld(), ["IN-1"], "site_blocks_probe"), 0, 60);
   assert.deepEqual([calmAt(moments), told(moments)], [[], []]);
@@ -612,7 +612,7 @@ test("9-3 답한 장애가 이어지는 동안 요청이 적어 모르겠다고 
 });
 
 test("1-5 요청이 적어도 열리지 않는 사이트를 먼저 말한다", () => {
-  const { moments } = play(worldOf({ from: -240, to: 60, functions: traffic(3), api: traffic(3), isUp: (minute) => minute < 0 }), 0, 30, { rulesOff: ["in-1.site-down"] });
+  const { moments } = play(worldOf({ from: -240, to: 60, functions: traffic(3), api: traffic(3), isUp: (minute) => minute < 0 }), 0, 30, { rulesOff: ["in-1.site-down", "in-1.site-flapping"] });
   assert.equal(moments[20]!.headlineKey, "headline.site_failing");
 });
 
@@ -692,7 +692,7 @@ test("9-3 끈 규칙이 있는 노드는 문제 없다고 하지 않고, 감시�
 test("9-3 끈 규칙이 볼 장애가 나도 첫 문장이 괜찮다고 하지 않는다", () => {
   const broken = play(steadyWorld({ functions: traffic(720, { ratio: 1, from: 0 }) }), 0, 60, { rulesOff: ["a-10.failing-now", "a-10.errors-up"] }).moments;
   assertNeverFine(broken.slice(2), "functions");
-  const down = play(steadyWorld({ isUp: (minute) => minute < 0 }), 0, 60, { rulesOff: ["in-1.site-down"] }).moments;
+  const down = play(steadyWorld({ isUp: (minute) => minute < 0 }), 0, 60, { rulesOff: ["in-1.site-down", "in-1.site-flapping"] }).moments;
   assert.deepEqual(calmAt(down.slice(3)), []);
   assert.equal(stateOf(down.at(-1)!, NODE.site).summary.key, "summary.site_failing");
 });

@@ -404,6 +404,20 @@ pub fn add_test_service(store: &Store, id: &str) {
     take_in_tests::add_service(store, id);
 }
 
+/// To see what is in the file without a question of the app in between.
+#[cfg(test)]
+pub fn read_test_sql(store: &Store, sql: &str, mut each: impl FnMut(&rusqlite::Row<'_>)) {
+    let read = store.with(|connection| {
+        let mut query = connection.prepare(sql)?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            each(row);
+        }
+        Ok(())
+    });
+    read.unwrap();
+}
+
 /// Connects a project such as `supabase@r2`. Nothing is read of it.
 #[cfg(test)]
 pub fn connect_test_project(store: &Store, service: &str, id: &str) {

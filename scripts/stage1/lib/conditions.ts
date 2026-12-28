@@ -222,6 +222,12 @@ function namesFrom({ values }: Rule, conditions: Condition[]): Set<string> {
   return new Set(conditions.flatMap(namesIn).flatMap(withSources));
 }
 
+/** Whether the rule applies is asked of facts alone, like a plan or a setting. Then "no" means that there is nothing to watch any more, not that some time has passed. */
+export function appliesByFacts(rule: Rule): boolean {
+  const names = rule.appliesWhen ? [...namesFrom(rule, [rule.appliesWhen])] : [];
+  return names.length > 0 && names.every((name) => rule.values[name] !== undefined && "fact" in rule.values[name]);
+}
+
 /** 값을 모르는 까닭 하나. 자료는 오고 있는데 구간을 다 채우지 못했으면 "모으는 중"이다. */
 export function whyUnknown(context: RuleContext): StatusReason {
   const judged = judgedBy(context.rule);

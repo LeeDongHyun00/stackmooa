@@ -478,7 +478,7 @@ fn a_site_without_functions_is_read_and_looks_healthy() {
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.state(ItemId::Op1), READ);
     assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::NotApplicable, Some(StatusReason::NoFunctions)));
-    assert_eq!(world.coverage(ItemId::In1).capability, Capability::Unsupported, "nobody has opened the site yet");
+    assert_eq!(world.state(ItemId::In1).1, Some(StatusReason::NotCheckedYet), "nobody has opened the site yet");
     assert_eq!((world.count("vercel.deployment_detail"), world.count("vercel.runtime_logs"), world.count("vercel.projects")), (1, 0, 0));
     assert!(!world.asked.iter().any(|(id, _, _)| id.contains("supabase")));
 }
@@ -805,8 +805,10 @@ fn what_does_not_exist_yet_is_not_about_to_come() {
         is(order, "vercel.deployment_detail").then(|| say(&json!({"lambdas": [{"id": "l", "output": [{"type": "lambda", "path": "api"}]}]}))).flatten()
     });
     world.runs(MINUTE_MS);
-    for item in [ItemId::In1, ItemId::In3, ItemId::Se5, ItemId::Ap4] {
-        assert_eq!((world.coverage(item).capability, world.state(item)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))), "{item:?}");
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))));
+    // The look from outside has its own hour, and doesn't run here.
+    for item in [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5] {
+        assert_eq!(world.state(item), (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)), "{item:?}");
     }
     let told = serde_json::to_string(&picture_of(&world)).unwrap();
     assert!(!told.contains("warming_up"), "{told}");
@@ -823,7 +825,7 @@ fn every_item_has_a_row_before_anything_answered() {
         assert_eq!(rows().len(), known.len());
         for row in rows() {
             assert_ne!(row.reading, Some(Reading::Ok), "{row:?}");
-            assert!(row.since_ms.is_some() || row.reason == Some(StatusReason::NotBuilt), "how long it is unread is counted from here: {row:?}");
+            assert!(row.since_ms.is_some() || row.item_id == ItemId::Ap4, "how long it is unread is counted from here: {row:?}");
         }
     }
 }

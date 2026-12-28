@@ -9,7 +9,7 @@ import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { fold, keepAcks, tick, visibleFindings, type EngineState } from "./lib/engine.ts";
 import { besides } from "./lib/random-edges.ts";
 import { collectedAt, deploy, design, FUNCTIONS, http, play, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Row, type Traffic } from "./lib/scenes.ts";
-import { EMPTY, type World } from "./lib/world.ts";
+import { addItems, EMPTY, type World } from "./lib/world.ts";
 
 const steady = (more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), more });
 /** There is no rule about the requests to storage. What the numbers show is said all the same. */
@@ -63,6 +63,18 @@ test("where a value stands for half an hour, all of it is looked at", () => {
   assert.ok(isTold(moment), moment.headlineKey);
 });
 
+// ── Nothing to watch any more ────────────────────────────────────────
+
+test("a health path that was taken out ends its problem, and nobody claims that it got better", () => {
+  const id = `in-1.health-failing|${NODE.site}`;
+  const health: IngestItem = { type: "metric", metric: "probe.health_ok", target: NODE.site, start: stamp(-239), stepSec: 60, values: Array.from({ length: 250 }, () => 0), quality: "measured" };
+  const set = steady([fact("probe.has_health_url", NODE.site, true, timeOf(-240)), health]);
+  const { state, log } = play(set, 0, 10);
+  assert.equal(state[id]!.finding?.status, "open");
+  const after = play(addItems(set, [fact("probe.has_health_url", NODE.site, false, timeOf(11))]), 11, 11, { before: state, log }).state[id]!;
+  assert.deepEqual([after.verdict, after.finding?.status, after.finding?.recovery], ["not_applicable", "resolved", null]);
+});
+
 // ── Several projects ────────────────────────────────────────────────
 
 const inSecond = (id: string): string => id.replace("@r1", "@s1").replace("@r2", "@s2");
@@ -97,7 +109,7 @@ test("an answered outage of one site is no answer to the new failures of another
   const site = (isUp: (minute: number) => boolean, more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), isUp, more });
   const { moments } = play(besides(site(isDown), site((minute) => minute < 60 || minute % 3 !== 0, health)), 0, 100, { acknowledgeAt: 20 });
   assert.equal(moments[50]!.headlineKey, "headline.acknowledged");
-  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["headline.site_failing"]);
+  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["rule.in-1.site-flapping.title"]);
 });
 
 // ── Nobody can tell ──────────────────────────────────────────────────
@@ -119,6 +131,28 @@ test("whatever keeps the app from reading is told after half an hour", () => {
     const unread: World = { ...world, coverage: world.coverage.map((row) => (row.itemId === "SB-4" ? { ...row, reading: "unavailable", reason, since: stamp(0), lastSuccessAt: stamp(-1), lastAttemptAt: stamp(0) } : row)) };
     assert.ok(play(unread, 25, 40).moments.at(-1)!.open.includes("a-6.no-data"), reason);
   }
+});
+
+test("a failed deployment that was seen is told although the deployments can't be read any more", () => {
+  const FAILURE = `op-1.deploy-failed|${NODE.site}`;
+  const failure: IngestItem = { ...deploy(0), id: "deployment.failed:f1", kind: "deployment.failed", severity: "warning", message: { key: "event.deployment.failed" } } as IngestItem;
+  const unread = (world: World): World => ({ ...world, coverage: world.coverage.map((row) => (row.itemId === "OP-1" ? { ...row, reading: "unavailable", reason: "timeout" } : row)) });
+  const after = (world: World, minute: number, before?: EngineState) => play(world, minute, minute, before ? { before } : {}).state;
+
+  const told = after(unread(steady([failure])), 1);
+  assert.deepEqual([told[FAILURE]!.verdict, told[FAILURE]!.finding?.status, told[FAILURE]!.finding?.unconfirmedSince], ["firing", "open", null]);
+  // It happened, but nobody can say how it stands now.
+  const later = after(unread(steady([failure])), 2, told)[FAILURE]!;
+  assert.deepEqual([later.verdict, later.reason, later.finding?.status, later.finding?.unconfirmedSince], ["unavailable", "timeout", "open", stamp(1)]);
+
+  // Nothing seen is still nothing known, and one that worked out doesn't make it fine.
+  for (const more of [[], [deploy(0)]]) assert.equal(after(unread(steady(more)), 1)[FAILURE]!.verdict, "unavailable");
+  // Numbers that stopped coming are no event.
+  const failingWorld = worldOf({ from: -240, to: 120, functions: traffic(720, { ratio: 0.5, from: -5 }) });
+  const failing = `a-10.failing-now|${FUNCTIONS}`;
+  assert.equal(after(failingWorld, 1)[failing]!.verdict, "firing");
+  const blind: World = { ...failingWorld, coverage: failingWorld.coverage.map((row) => ({ ...row, reading: "unavailable", reason: "timeout" })) };
+  assert.equal(after(blind, 1)[failing]!.verdict, "unavailable");
 });
 
 // ── Right on the second ─────────────────────────────────────────────

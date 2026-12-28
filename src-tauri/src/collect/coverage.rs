@@ -19,8 +19,8 @@ const ENOUGH_FAILURES: u32 = 2;
 const SHORTEST_READING_MS: i64 = 10 * MINUTE_MS;
 /// The live log. It is a piece of its own, and until it exists waiting for it leads nowhere.
 const NOT_BUILT: &str = "vercel.runtime_logs";
-/// What a look from outside tells, noted beside the project of the site. That look doesn't exist yet either.
-const NOT_BUILT_ITEMS: [ItemId; 4] = [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5];
+/// What `probe` finds out from outside. It says itself how its looks went, and only the first row, before any look, comes from here.
+const FROM_OUTSIDE: [ItemId; 4] = [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5];
 const SITE_PROJECT: &str = "vercel.project";
 
 /// How the last looks of one collector went
@@ -106,12 +106,6 @@ pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, St
         let Some(update) = update_of(*item, &parts, absent.get(item).copied(), now_ms)? else { continue };
         items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
     }
-    if changed.id == SITE_PROJECT {
-        for item in NOT_BUILT_ITEMS {
-            let Some((_, place)) = place_of(item) else { continue };
-            items.push(IngestItem::Coverage(not_built(item, TargetId(format!("{place}@{alias}")))));
-        }
-    }
     Ok(items)
 }
 
@@ -125,7 +119,8 @@ pub fn unlisted(
 ) -> Result<Vec<IngestItem>, StoreError> {
     let mut items = BTreeMap::new();
     for (collector, _) in all {
-        for item in after(collector, all, absent, alias, now_ms)? {
+        let from_outside = if collector.id == SITE_PROJECT { nobody_looked(alias, now_ms)? } else { Vec::new() };
+        for item in after(collector, all, absent, alias, now_ms)?.into_iter().chain(from_outside) {
             let IngestItem::Coverage(update) = &item else { continue };
             let key = (update.item_id, update.target.0.clone());
             if !listed.contains(&key) {
@@ -134,6 +129,16 @@ pub fn unlisted(
         }
     }
     Ok(items.into_values().collect())
+}
+
+fn nobody_looked(alias: &str, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
+    let mut items = Vec::new();
+    for item in FROM_OUTSIDE {
+        let Some((_, place)) = place_of(item) else { continue };
+        let Some(update) = update_of(item, &[], None, now_ms)? else { continue };
+        items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
+    }
+    Ok(items)
 }
 
 fn not_built(item_id: ItemId, target: TargetId) -> CoverageUpdate {

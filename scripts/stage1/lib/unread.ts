@@ -60,8 +60,8 @@ function readSpans(input: ReadInput, metric: string, target: string, longest = I
   return spans;
 }
 
-/** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. */
-function readUpTo(input: ReadInput, metric: string, target: string): number {
+/** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. -Infinity if there is none. */
+export function readUpTo(input: ReadInput, metric: string, target: string): number {
   const { world, vocabulary, now } = input;
   const isCount = vocabulary.metrics.find((one) => one.name === metric)!.kind === "count";
   const ends = world.series.filter((one) => one.metric === metric && one.target === target && speaksForAll(input, one)).map(({ start, stepSec, values }) => {
@@ -81,7 +81,8 @@ const CUT_SEC = 300;
 /** The time a sum over a span was made of. A longer cell that sticks out is not in the sum, so it was not read either. */
 const readIn = (input: ReadInput, metric: string, target: string, span: Span): number => Math.max(
   readKnown(input.world, input.vocabulary, { metric, target }, span.from, span.to).knownSec,
-  lengthIn(readSpans(input, metric, target, CUT_SEC), span),
+  // A minute that is not over yet was not read, though its value stands here already.
+  lengthIn(readSpans(input, metric, target, CUT_SEC), { from: span.from, to: Math.min(span.to, readUpTo(input, metric, target)) }),
 );
 
 /** How much of the last hour was read, counted back from the newest value. isPart: too little to say "in the last hour". */

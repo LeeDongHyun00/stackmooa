@@ -93,6 +93,13 @@ fn judged_by(rule: &Rule) -> BTreeSet<&str> {
     names_from(rule, conditions)
 }
 
+/// Whether the rule applies is asked of facts alone, like a plan or a setting. Then "no" means that there is nothing to watch any more, not that
+/// some time has passed.
+pub fn applies_by_facts(rule: &Rule) -> bool {
+    let names = names_from(rule, rule.applies_when.iter());
+    !names.is_empty() && names.into_iter().all(|name| matches!(rule.values.get(name), Some(ValueDef::Fact { .. })))
+}
+
 /// The values these conditions ask for, and those they are worked out from.
 fn names_from<'r>(rule: &'r Rule, conditions: impl Iterator<Item = &'r Condition>) -> BTreeSet<&'r str> {
     let mut open: Vec<&str> = conditions.flat_map(names_in).collect();

@@ -113,6 +113,11 @@ impl Connections {
         Ok(vault)
     }
 
+    /// The limits of the whole app, for whoever asks something else than a provider.
+    pub fn gate(&self, store: &Arc<Store>) -> Result<Arc<Gate>, AppError> {
+        Ok(self.way_out(store)?.gate)
+    }
+
     fn way_out(&self, store: &Arc<Store>) -> Result<WayOut, AppError> {
         let mut slot = locked(&self.way_out);
         if let Some(way) = &*slot {

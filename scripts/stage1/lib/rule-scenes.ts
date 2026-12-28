@@ -38,7 +38,7 @@ const steady = (perMinute: number): Traffic => (minute) => ({ requests: minute <
 const past: IngestItem = { type: "metric", metric: "http.requests", target: NODE.api, start: stamp(FROM - 9 * 1440), stepSec: 1800, values: Array.from({ length: 9 * 48 }, () => 600), quality: "measured" };
 
 type Scene = Pick<Setup, "functions" | "api" | "isUp" | "more">;
-const DOWN: Scene["isUp"] = (minute) => minute < SCENE_AT;
+const DOWN = (minute: number): boolean => minute < SCENE_AT;
 
 export const RULE_SCENES: Record<string, Scene> = {
   "pc-5.duplicate-requests": { more: [...databaseErrors("23505", 2), turns("repeat.same_posts", NODE.api, 1), turns("repeat.after_timeout", NODE.functions, 0)] },
@@ -60,6 +60,8 @@ export const RULE_SCENES: Record<string, Scene> = {
   "db-7.connections": { more: [turns("db.connection_ratio", NODE.database, 0.85, 0.2)] },
   "in-1.site-down": { isUp: DOWN },
   "in-1.health-failing": { more: [becomes("probe.has_health_url", NODE.site, true), turns("probe.health_ok", NODE.site, 0, 1)] },
+  "in-1.site-flapping": { isUp: (minute) => DOWN(minute) || minute % 2 === 0 },
+  "in-1.health-flapping": { more: [becomes("probe.has_health_url", NODE.site, true), count("probe.health_ok", NODE.site, FROM + 1, Array.from({ length: TO - FROM }, (_, i) => Number(DOWN(FROM + i) || (FROM + i) % 2 === 0)))] },
   "in-1.wrong-content": { isUp: DOWN, more: [becomes("probe.failure", NODE.site, "keyword")] },
   "in-1.slow": { more: [turns("probe.total_ms", NODE.site, 6000, 130)] },
   "in-2.cert-expiring": { more: [turns("tls.days_left", NODE.site, 10, 60)] },
@@ -109,7 +111,7 @@ export function sceneWorld(scene: Scene = {}): World {
 /** 그 일이 시작된 뒤 몇 분 안에 열려야 하는가. 적지 않은 규칙은 5분이다. 자료가 늦게 오는 만큼은 뺀 값이고 모두 가정이다. 5xx 규칙의 목표는 lib/timing.ts에 따로 있다. */
 export const OPENS_WITHIN: Record<string, number> = {
   "a-6.no-data": 35, "a-10.errors-up": 45, "a-10.failing-now": 15, "db-7.cpu": 10, "db-7.memory": 10, "db-7.io": 15, "db-7.connections": 10,
-  "in-1.slow": 20, "in-3.dns-problem": 10, "sb-4.slow": 15, "sb-4.traffic-up": 30, "sb-4.traffic-down": 30, "sb-1.service-down": 15,
+  "in-1.slow": 20, "in-1.site-flapping": 8, "in-1.health-flapping": 8, "in-3.dns-problem": 10, "sb-4.slow": 15, "sb-4.traffic-up": 30, "sb-4.traffic-down": 30, "sb-1.service-down": 15,
   "sb-5.login-failures": 10, "sb-5.refresh-storm": 10, "sb-6.boot-errors": 10, "ap-4.timeouts": 10,
 };
 export const DEFAULT_WITHIN = 5;

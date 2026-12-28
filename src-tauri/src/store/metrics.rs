@@ -150,6 +150,14 @@ impl Snapshot<'_> {
         Ok(KnownSum { sum: sum_of(&cells), known_ms: length(&cells) })
     }
 
+    /// The same for several spans of one length, one after the other. Reads only once.
+    pub fn known_sums(&self, service: &str, query: &MetricQuery, start: i64, step: i64, count: i64) -> Result<Vec<KnownSum>, StoreError> {
+        let cells = self.known_between(service, query, start, start + count * step)?;
+        let inside = |from: i64| cells.iter().filter(move |cell| cell.from >= from && cell.to <= from + step);
+        let sum = |from: i64| KnownSum { sum: inside(from).fold(0.0, |sum, cell| sum + cell.value), known_ms: inside(from).map(|cell| cell.known).sum() };
+        Ok((0..count).map(|index| sum(start + index * step)).collect())
+    }
+
     /// The sum of one part, for example of one caller, in what was read.
     pub fn known_part(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<f64, StoreError> {
         let (all, kind) = self.asked(service, &query.metric, &query.target)?;
@@ -296,8 +304,12 @@ fn aggregate(cells: &[Cell], agg: Aggregation, is_count: bool) -> Answer {
         Aggregation::Min if cells.iter().any(|cell| cell.peak.is_some_and(|peak| is_count || peak > cell.value)) => return Answer::Unknown(Why::TooCoarse),
         Aggregation::Min => values.fold(f64::INFINITY, f64::min),
         Aggregation::Last => cells.last().map_or(0.0, |cell| cell.value),
-        Aggregation::Minutes if cells.iter().any(|cell| cell.step > MINUTE) => return Answer::Unknown(Why::TooCoarse),
+        Aggregation::Minutes | Aggregation::Checks | Aggregation::Misses if cells.iter().any(|cell| cell.step > MINUTE) => {
+            return Answer::Unknown(Why::TooCoarse);
+        }
         Aggregation::Minutes => values.filter(|value| *value > 0.0).map(|_| 1.0).sum(),
+        Aggregation::Checks => values.map(|_| 1.0).sum(),
+        Aggregation::Misses => values.filter(|value| *value == 0.0).map(|_| 1.0).sum(),
     })
 }
 

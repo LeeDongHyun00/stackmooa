@@ -18,7 +18,7 @@ export type TargetKind = NodeKind | GroupKind;
 /** 값을 어디에서 읽을지. 생략하면 규칙이 보고 있는 대상(self) */
 export type TargetRef = "self" | { kind: TargetKind };
 
-export const AGGREGATIONS = ["sum", "avg", "max", "min", "last", "minutes"] as const;
+export const AGGREGATIONS = ["sum", "avg", "max", "min", "last", "minutes", "checks", "misses"] as const;
 export type Aggregation = (typeof AGGREGATIONS)[number];
 
 export type SplitSide = "before" | "after";
@@ -43,6 +43,7 @@ export type CoverageRead = "count" | "ageSec" | "readAgain";
  *   구간의 80% 이상(minKnown으로 바꾼다)에 값이 있어야 계산하고, 읽은 끝이 10분(또는 칸 길이의 3배)보다 오래되면 "모름"이다.
  *   minutes는 값이 0보다 큰 칸의 수다. 1분 칸이면 분의 수와 같다. 1분보다 긴 칸(지난 기록을 채운 것)이 섞이면 어느 분인지 몰라 "모름"이다.
  *   한 사람이 이어서 실패한 것과 여럿이 실패한 것을 가르는 데 쓴다.
+ *   checks는 값이 있는 칸의 수, misses는 값이 0인 칸의 수다. 1분마다 되는지 안 되는지 재는 지표에서 "10번 중 4번"을 센다. 긴 칸이 섞이면 minutes처럼 "모름"이다.
  *   last는 구간 안의 마지막 값이다. 하루 한 번 오는 값은 last와 긴 windowSec을 쓴다.
  * - usual: 이름 붙은 지표 값의 "평소"(A-10). 같은 시간대의 30분 값 최근 7개의 중앙값이다. 7일치가 안 되면 "배우는 중"이다.
  *   pick: 구간이 두 칸에 걸칠 때 큰 쪽(늘었는지 볼 때)과 작은 쪽(줄었는지 볼 때)
