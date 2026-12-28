@@ -5,10 +5,10 @@ use std::f32::consts::TAU;
 use ab_glyph::{Font, FontRef, Glyph, PxScale, ScaleFont, point};
 
 use super::place::px;
-use super::truth::State;
 use super::values::{
     BAND, BESIDE_RING, BROKEN, Color, DOT, DOTS, EDGE, HAND, HOLLOW, LETTERS, LIFT, LINE_HEIGHT, MARGIN, PAD, POINT, Paints, RING, SENTENCE, SIGN, bad, paints,
 };
+use crate::home::now::State;
 
 /// One weight and only the usual letters (font/make.py). It stays in the file of the app; Windows brings in only the parts that are read.
 static LETTER_FILE: &[u8] = include_bytes!("font/WantedSans-edge.ttf");

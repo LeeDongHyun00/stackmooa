@@ -1,4 +1,4 @@
-//! What the small window may say. It repeats the headline of the home screen, and it takes "fine" back as soon as nobody can know it any more.
+//! What may be said about right now, wherever it is said: in the small window, and later in the tray. It repeats the headline of the home screen, and it takes "fine" back as soon as nobody can know it any more.
 
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;

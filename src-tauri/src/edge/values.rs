@@ -2,7 +2,7 @@
 //! Sizes are those at 100 %.
 
 use super::place::Measures;
-use super::truth::State;
+use crate::home::now::State;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color(pub u8, pub u8, pub u8, pub f32);

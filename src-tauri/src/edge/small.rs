@@ -3,11 +3,11 @@
 use super::draw::{Growth, Pen, Picture, Shown};
 use super::place::{Area, Front, Screen, Spot, held_at, is_full, place, screen_of, spot_at};
 use super::size::{Happened, Size, Sizes};
-use super::truth::{Moment, Seen, State, Truth, judge};
 use super::values::{GROW_MS, JUMP, MEASURES};
 use crate::contracts::common::{Message, MessageParam};
 use crate::contracts::ipc::Locale;
 use crate::contracts::screen::{HeadlineLink, HomeSnapshot};
+use crate::home::now::{Moment, Seen, State, Truth, judge};
 use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.

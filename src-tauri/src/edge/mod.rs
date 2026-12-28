@@ -1,6 +1,6 @@
 //! The small window at the edge of the screen. It is drawn here and has no web page, so that it costs next to nothing and never takes the keyboard.
 //!
-//! `truth` says how it is, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
+//! `home::now` says how it is, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
 //! `native` is the window, and this file joins it to the app.
 #![cfg(windows)]
 
@@ -9,7 +9,6 @@ mod native;
 mod place;
 mod size;
 mod small;
-mod truth;
 mod values;
 mod voice;
 mod wishes;
