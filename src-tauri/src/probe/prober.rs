@@ -1,12 +1,13 @@
 //! Carries the looks out: keeps to the limits, tries again, follows redirects, and finds out whose fault it is if nothing opens.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::control::Control;
 use super::domains::Domains;
 use super::files::{self, FILES, File, MOST_BYTES};
-use super::site::{self, Failure, Next, Opening, Seen};
+use super::site::{self, Failure, Leads, Next, Opening, Seen};
 use super::wire::{Look, Phases, Reply, Stop, Target, Wire};
 use super::{NoProbe, SITE};
 use crate::budget::{Gate, Moment, Owner, Pass, Place, Share};
@@ -15,12 +16,14 @@ use crate::contracts::common::StatusReason;
 const LIMIT: Duration = Duration::from_secs(10);
 const TRIES: u32 = 3;
 const PAUSE_MS: i64 = 1000;
-/// No new try after this long: the next minute has a look of its own.
-const TRY_UNTIL_MS: i64 = 20_000;
+/// No new try after this long: the next minute has a look of its own. Three that run into the time limit fit.
+const TRY_UNTIL_MS: i64 = 25_000;
 /// A place among the requests that isn't free by then is left to the next minute.
 const WAIT_MS: i64 = 15_000;
 /// The files need more requests than a minute has places for them.
 const FILES_WAIT_MS: i64 = 5 * 60_000;
+/// Whoever asks for more is asked again after an hour all the same.
+const LONGEST_REST_MS: i64 = 3_600_000;
 const MOST_REDIRECTS: usize = 3;
 const MOST_PAGE_BYTES: usize = 1024 * 1024;
 
@@ -28,6 +31,9 @@ const MOST_PAGE_BYTES: usize = 1024 * 1024;
 pub struct Tools {
     wire: Wire,
     control: Control,
+    /// Until when a host wants to be left alone. What it says about a file counts for its files only: they must not blind the look
+    /// at the site, and one domain not that at another.
+    resting: Mutex<BTreeMap<(String, bool), i64>>,
 }
 
 impl Tools {
@@ -36,7 +42,7 @@ impl Tools {
     }
 
     pub fn with(wire: Wire) -> Self {
-        Self { wire, control: Control::default() }
+        Self { wire, control: Control::default(), resting: Mutex::default() }
     }
 }
 
@@ -77,10 +83,11 @@ impl Prober {
         self.tools.control.works(&self.tools.wire, &self.gate, since, hour.at(self.now())).await
     }
 
-    /// Opens the first page of a domain. None if there was no place among the requests.
+    /// Opens the first page of a domain. None if there was no place among the requests. A site is only called down after three
+    /// failures. If there was no time for them, or this PC slept meanwhile, nobody can tell.
     pub async fn look(&self, domains: &Domains, host: &str, keyword: Option<&str>, share: Share, hour: Hour) -> Option<Seen> {
         let start_ms = self.now().mono_ms;
-        let mut last = None;
+        let (mut last, mut failures) = (None, 0);
         for number in 0..TRIES {
             if number > 0 {
                 self.gate.clock().sleep(PAUSE_MS).await;
@@ -89,11 +96,13 @@ impl Prober {
             // A page without the text will not have it a second later.
             let is_final = !matches!(seen.opening, Opening::Down(failure) if failure != Failure::Keyword);
             last = Some(seen);
+            failures += u32::from(!is_final);
             if is_final || self.now().mono_ms.saturating_sub(start_ms) > TRY_UNTIL_MS {
                 break;
             }
         }
-        last
+        let is_unsure = (1..TRIES).contains(&failures);
+        last.map(|seen| if is_unsure && matches!(seen.opening, Opening::Down(_)) { unsure(seen) } else { seen })
     }
 
     async fn walk(&self, domains: &Domains, host: &str, keyword: Option<&str>, share: Share, hour: Hour) -> Option<Seen> {
@@ -113,15 +122,19 @@ impl Prober {
                 Next::Follow { host, path } => {
                     let look = self.get(&Target { host: &host, path: &path }, most, (share, WAIT_MS), hour).await?;
                     seen.phases = sum(seen.phases, look.phases);
+                    if matches!(look.end, Err(Stop::Tls)) {
+                        // The one that keeps visitors out
+                        seen.shown = look.shown.or(seen.shown);
+                    }
                     (end, at) = (look.end, (host, path));
                 }
-                next => return Some(Seen { opening: at_the_border(&next, keyword), ..seen }),
+                // What is there is none of our business. It may be a login wall or a page of somebody else.
+                Next::Elsewhere | Next::Lost | Next::Login => return Some(Seen { opening: Opening::Unknown(StatusReason::SiteBlocksProbe), ..seen }),
             }
         }
         seen.opening = match &end {
             Err(stop) => site::opening_without_answer(*stop),
-            // Still sent on. Without a cookie this can go on for ever, where a browser arrives.
-            Ok(reply) if site::is_redirect(reply) && !site::is_blocked(reply) => Opening::Unknown(StatusReason::SiteBlocksProbe),
+            // If it is still sent on: without a cookie this can go on for ever, where a browser arrives.
             Ok(reply) => site::opening_of(reply, keyword),
         };
         Some(seen)
@@ -163,24 +176,39 @@ impl Prober {
 
     /// None if no place among the requests became free in time.
     async fn get(&self, target: &Target<'_>, most: usize, (share, wait_ms): (Share, i64), hour: Hour) -> Option<Look> {
+        let who = (target.host.to_owned(), most == MOST_BYTES);
+        let is_resting = |now: Moment| self.resting().get(&who).is_some_and(|until| now.mono_ms < *until);
+        if is_resting(self.now()) {
+            return None;
+        }
         let place = Place { budget: SITE.to_owned(), owner: Owner::App };
         let pass = self.gate.pass(&place, share, Some(self.now().mono_ms.saturating_add(wait_ms))).await.ok()?;
         let look = self.tools.wire.get(target, most, LIMIT, hour.at(self.now())).await;
-        self.tell(&place, pass, &look);
+        self.tell(who, (&place, pass), &look);
         Some(look)
     }
 
-    /// A site that says "too many" is asked less often, like a provider.
-    fn tell(&self, place: &Place, pass: Pass, look: &Look) {
-        if let Ok(reply) = &look.end {
-            self.gate.heard(place, pass, &reply.heard());
+    /// A site that says how long to wait is left alone for so long. All domains share the places of one budget, so the budget only
+    /// hears of answers that are no refusal.
+    fn tell(&self, who: (String, bool), (place, pass): (&Place, Pass), look: &Look) {
+        let Ok(reply) = &look.end else { return };
+        let (heard, now) = (reply.heard(), self.now());
+        if ![429, 503].contains(&reply.status) {
+            return self.gate.heard(place, pass, &heard);
         }
+        if let Some(rest_ms) = heard.retry_after_ms(now.wall_ms).filter(|rest_ms| *rest_ms > 0) {
+            self.resting().insert(who, now.mono_ms.saturating_add(rest_ms.min(LONGEST_REST_MS)));
+        }
+    }
+
+    fn resting(&self) -> MutexGuard<'_, BTreeMap<(String, bool), i64>> {
+        self.tools.resting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The way leads out of the user's own domains. The site answered, and what is there is none of our business.
-fn at_the_border(next: &Next, keyword: Option<&str>) -> Opening {
-    if [Next::Login, Next::Lost].contains(next) || keyword.is_some() { Opening::Unknown(StatusReason::SiteBlocksProbe) } else { Opening::Up }
+fn unsure(seen: Seen) -> Seen {
+    let leads = seen.leads.and_then(|leads| if leads == Leads::Nowhere { Err(StatusReason::Timeout) } else { Ok(leads) });
+    Seen { opening: Opening::Unknown(StatusReason::Timeout), leads, ..seen }
 }
 
 fn sum(one: Phases, other: Phases) -> Phases {

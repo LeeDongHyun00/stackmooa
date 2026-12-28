@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, date_time_ymd};
@@ -253,8 +253,10 @@ fn a_redirect_out_of_the_own_domains_is_not_followed() {
     let mut net = Net::new();
     let other = net.site("other.example", always(500, ""));
     net.site(SHOP, always(307, "location: https://other.example/\r\nserver: Vercel\r\n\r\n"));
-    assert_eq!(look_at(&net, None).opening, Opening::Up);
-    assert_eq!(look_at(&net, Some("Cart")).opening, Opening::Unknown(StatusReason::SiteBlocksProbe), "nobody saw the page");
+    for keyword in [None, Some("Cart")] {
+        let seen = look_at(&net, keyword);
+        assert_eq!((seen.opening, seen.is_answered), (Opening::Unknown(StatusReason::SiteBlocksProbe), true), "nobody saw the page");
+    }
     assert_eq!(other.count(), 0);
 }
 
@@ -287,6 +289,83 @@ fn a_failure_is_tried_three_times_and_one_that_passes_is_none() {
     };
     let server = net.site(SHOP, Arc::new(first_fails));
     assert_eq!((look_at(&net, None).opening, server.count()), (Opening::Up, 2));
+}
+
+/// The clock goes on by `ms` with each question, and then the server hangs up.
+fn look_at_a_slow_one(ms: i64) -> (Seen, usize) {
+    let mut net = Net::new();
+    let clock: Arc<OnceLock<Arc<FakeClock>>> = Arc::default();
+    let hand = Arc::clone(&clock);
+    let hangs_up = move |_: &str| {
+        hand.get().unwrap().advance(ms);
+        Vec::new()
+    };
+    let server = net.site(SHOP, Arc::new(hangs_up));
+    let (prober, fake) = net.prober();
+    let _ = clock.set(Arc::clone(&fake));
+    let seen = block_on(prober.look(&domains(&[SHOP]), SHOP, None, Share::Detail, Hour(fake.now()))).unwrap();
+    (seen, server.count())
+}
+
+#[test]
+fn a_site_is_not_called_down_after_fewer_than_three_failures() {
+    let (seen, asked) = look_at_a_slow_one(10_000);
+    assert_eq!((seen.opening, asked), (Opening::Down(Failure::Connect), 3), "three that run into the time limit fit");
+    // This PC slept.
+    let (seen, asked) = look_at_a_slow_one(3_600_000);
+    assert_eq!((seen.opening, asked), (Opening::Unknown(StatusReason::Timeout), 1));
+}
+
+#[test]
+fn a_riddle_of_a_firewall_is_neither_open_nor_down_whatever_its_status() {
+    for (status, head) in
+        [(405, "x-amzn-waf-action: captcha"), (202, "x-amzn-waf-action: challenge"), (403, "cf-mitigated: challenge"), (503, "cf-mitigated: challenge")]
+    {
+        let mut net = Net::new();
+        net.site(SHOP, always(status, &format!("{head}\r\n\r\n")));
+        assert_eq!(look_at(&net, None).opening, Opening::Unknown(StatusReason::SiteBlocksProbe), "{status} {head}");
+    }
+    let riddle = |path: &str| if path == "/.env" { says(403, "cf-mitigated: challenge\r\n\r\n") } else { says(404, "") };
+    let found = files_of(Arc::new(riddle)).0.unwrap();
+    assert_eq!((found.open.len(), found.but), (0, Some(StatusReason::SiteBlocksProbe)), "a browser may get the file");
+}
+
+#[test]
+fn the_certificate_that_keeps_visitors_out_is_shown_also_behind_a_redirect() {
+    let mut net = Net::new();
+    net.site(SHOP, always(307, "location: https://www.shop.example/\r\nserver: Vercel\r\n\r\n"));
+    net.shows(WWW, WWW, (2026, 12), always(200, ""));
+    let seen = look_at(&net, None);
+    assert_eq!((seen.opening, seen.shown.unwrap().flaw), (Opening::Down(Failure::Tls), Some(Flaw::Expired)));
+}
+
+/// Each says it for itself, and what is said about a file counts for files only.
+#[test]
+fn one_refusal_blinds_no_other_look() {
+    let mut net = Net::new();
+    let refuses = "server: Vercel\r\nretry-after: 540\r\n\r\n";
+    let shop = net.site(
+        SHOP,
+        Arc::new(move |path| {
+            if path == "/.env" {
+                says(429, refuses)
+            } else if path == "/" {
+                says(200, "")
+            } else {
+                says(404, "")
+            }
+        }),
+    );
+    let www = net.site(WWW, always(429, refuses));
+    let (prober, clock) = net.prober();
+    let (all, hour) = (domains(&[SHOP, WWW]), Hour(clock.now()));
+    let look = |host| block_on(prober.look(&all, host, None, Share::Detail, hour)).map(|seen| seen.opening);
+    assert_eq!(block_on(prober.files(SHOP, "/nowhere", hour)).unwrap().but, Some(StatusReason::NotCheckedYet));
+    assert_eq!((look(SHOP), shop.count()), (Some(Opening::Up), 3), "its files are left alone and not its first page");
+    assert_eq!((look(WWW), look(WWW), www.count()), (Some(Opening::Unknown(StatusReason::SiteBlocksProbe)), None, 1));
+    assert_eq!(look(SHOP), Some(Opening::Up), "another domain");
+    clock.advance(541_000);
+    assert_eq!((look(WWW).is_some(), www.count()), (true, 2), "after its time it is asked again");
 }
 
 #[test]
@@ -430,6 +509,17 @@ fn two_pages_decide_whether_there_is_internet() {
     assert_eq!(block_on(prober.is_online(start, Hour(start))), Some(true));
     assert_eq!(block_on(prober.is_online(start, Hour(start))), Some(true));
     assert_eq!(pages.iter().map(Server::count).sum::<usize>(), 1, "one answer is enough for everybody who asks at that time");
+    for page in PAGES {
+        let mut net = Net::new();
+        net.leads(page, "0.0.0.0", pages[0].at);
+        assert_eq!(works(&net), None, "one silent page is not enough: {page}");
+        let mut net = Net::new();
+        net.shows(page, "wifi.example", (2027, 3), always(200, ""));
+        assert_eq!(works(&net), None, "somebody else answered for {page}");
+        let mut net = Net::new();
+        net.site(page, Arc::new(|_| b"220 mail.example ready\r\n\r\n".to_vec()));
+        assert_eq!(works(&net), None, "{page}");
+    }
     let mut net = Net::new();
     for page in PAGES {
         net.leads(page, "0.0.0.0", pages[0].at);

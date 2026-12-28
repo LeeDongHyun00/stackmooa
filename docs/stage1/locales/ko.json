@@ -747,7 +747,7 @@
   "reason.requests_stopped": "요청이 갑자기 끊겼어요",
   "reason.retention_expired": "보관 기간이 지나 기록이 없어요",
   "reason.rule_off": "알림을 꺼 두었어요",
-  "reason.site_blocks_probe": "사이트가 앱의 확인 요청을 막고 있어요",
+  "reason.site_blocks_probe": "손님에게 보이는 화면을 앱은 볼 수 없어요",
   "reason.stream_gap": "로그 연결이 끊긴 동안이에요",
   "reason.timeout": "답이 오지 않았어요",
   "reason.token_expired": "토큰이 만료됐어요",

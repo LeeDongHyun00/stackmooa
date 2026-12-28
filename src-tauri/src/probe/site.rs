@@ -96,7 +96,8 @@ pub fn is_redirect(reply: &Reply) -> bool {
 
 /// What the last page on the way says. `keyword`: the text that has to be on it, if somebody set one
 pub fn opening_of(reply: &Reply, keyword: Option<&str>) -> Opening {
-    if is_blocked(reply) {
+    // Who is only sent on has not seen the page yet.
+    if is_blocked(reply) || is_redirect(reply) {
         return Opening::Unknown(StatusReason::SiteBlocksProbe);
     }
     if !(200..400).contains(&reply.status) {
@@ -227,7 +228,10 @@ mod tests {
             assert_eq!(opening_of(&reply(status, ""), None), BLOCKED, "{status}");
         }
         assert_eq!(opening_of(&Reply { is_mitigated: true, ..reply(200, "") }, None), BLOCKED);
-        for status in [200, 204, 304, 307] {
+        for status in [301, 302, 303, 307, 308] {
+            assert_eq!(opening_of(&reply(status, ""), None), BLOCKED, "nobody saw the page it leads to: {status}");
+        }
+        for status in [200, 204, 304] {
             assert_eq!(opening_of(&reply(status, ""), None), Opening::Up, "{status}");
         }
         for status in [400, 404, 500, 503] {

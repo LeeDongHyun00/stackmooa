@@ -3752,8 +3752,8 @@ dependencies = [
  "ts-rs",
  "windows-native-keyring-store",
  "windows-registry 0.6.1",
- "x509-parser",
  "winsafe",
+ "x509-parser",
 ]
 
 [[package]]

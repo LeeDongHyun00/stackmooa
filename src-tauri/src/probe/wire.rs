@@ -33,6 +33,8 @@ const AGENT: &str = concat!("StackMooa/", env!("CARGO_PKG_VERSION"));
 const PROXY_HEADERS: [&str; 8] = ["via", "cf-ray", "x-amz-cf-id", "x-served-by", "x-cache", "x-akamai-transformed", "x-sucuri-id", "x-iinfo"];
 const PROXY_SERVERS: [&str; 6] = ["cloudflare", "cloudfront", "akamai", "bunnycdn", "sucuri", "imperva"];
 const MITIGATED: &str = "x-vercel-mitigated";
+/// Others who stand in front of a site and put a riddle before it. They say so whatever the status is.
+const RIDDLES: [&str; 2] = ["cf-mitigated", "x-amzn-waf-action"];
 const HTTPS: u16 = 443;
 /// One address that doesn't answer must not use up the time of the others.
 const ONE_ADDRESS: Duration = Duration::from_secs(3);
@@ -269,7 +271,7 @@ async fn read(response: Response<Incoming>, most: usize, until: tokio::time::Ins
     let (body, is_whole) = if most == 0 { (Zeroizing::default(), false) } else { begin(incoming, most, until).await };
     Reply {
         status: head.status.as_u16(),
-        is_mitigated: head.headers.contains_key(MITIGATED),
+        is_mitigated: head.headers.contains_key(MITIGATED) || RIDDLES.iter().any(|name| head.headers.contains_key(*name)),
         is_denied: text(HeaderName::from_static(MITIGATED)).is_some_and(|how| how.eq_ignore_ascii_case("deny")),
         is_from_vercel: is_from_vercel(&head.headers),
         is_from_proxy: is_from_proxy(&head.headers),
