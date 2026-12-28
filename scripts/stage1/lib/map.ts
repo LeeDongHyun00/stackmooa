@@ -2,8 +2,9 @@
 // The result depends only on the set of messages. Parts, late messages, repeats and any order give the same map.
 
 import type { IsoTime, Label, NodeId } from "../../../docs/stage1/contracts/common.ts";
-import type { Caller, FlowEdge, FlowGroup, FlowNode, NodeKind, Presence, Provider, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
+import type { Caller, FlowEdge, FlowGroup, FlowNode, MonitorEvent, NodeKind, Presence, Provider, TopologyUpdate } from "../../../docs/stage1/contracts/ingest.ts";
 import type { PlaceEntry, RoadEntry, RoadRegistry } from "../../../docs/stage1/contracts/registry.ts";
+import { TOLERATED_SEC } from "./clock.ts";
 import { readJson } from "./load.ts";
 
 export const ROADS: RoadRegistry = readJson("registry/roads.json");
@@ -31,6 +32,8 @@ export interface FlowMap { groups: FlowGroup[]; nodes: FlowNode[]; edges: FlowEd
 const CLIENT: NodeKind = "client";
 /** A log that is a little behind the counts is not missing. It will answer in a moment. */
 const LOG_LATE_MS = 3600 * 1000;
+/** So long after a deployment the look at it may take. Until then the answer from before it stays. */
+const LOOK_SEC = 600;
 const PROVIDERS: Provider[] = ["vercel", "supabase"];
 
 // ── Merging messages ────────────────────────────────────────────────
@@ -75,13 +78,19 @@ function seenSpan({ places, calls }: GroupMemory, kind: NodeKind): SeenSpan | un
 }
 
 /** now in seconds. "Not in use" is an answer from the past: if nobody could look again for too long, it is not known any more. */
-function presenceOf(group: GroupMemory, place: PlaceEntry, now: number | null): Presence {
+function presenceOf(group: GroupMemory, place: PlaceEntry, now: number | null, events: MonitorEvent[]): Presence {
   const found = presenceSeen(group, place);
-  return found === "absent" && now !== null && isTooOld(group, place, now) ? "unknown" : found;
+  return found === "absent" && now !== null && isTooOld(group, place, now, events) ? "unknown" : found;
 }
 
-const isTooOld = ({ reads }: GroupMemory, { collectors, absentForSec }: PlaceEntry, now: number): boolean =>
-  absentForSec !== null && collectors.some((one) => reads[one] !== undefined && now - Date.parse(reads[one].newest) / 1000 > absentForSec);
+const aliasOf = (id: string): string | undefined => id.split("@").at(-1);
+
+/** What was read of a deployment says nothing about the next one. If nobody could look at that one, it is not known what it has. */
+function isTooOld({ id, reads }: GroupMemory, { collectors, absentForSec, absentUntil }: PlaceEntry, now: number, events: MonitorEvent[]): boolean {
+  const newest = collectors.flatMap((one) => (reads[one] ? [Date.parse(reads[one].newest) / 1000] : []));
+  const changes = events.filter((one) => one.kind === absentUntil && aliasOf(one.target) === aliasOf(id)).map((one) => Date.parse(one.at) / 1000);
+  return newest.some((read) => (absentForSec !== null && now - read > absentForSec) || changes.some((at) => at - read > TOLERATED_SEC && now - at > LOOK_SEC));
+}
 
 function presenceSeen(group: GroupMemory, { kind, decidedBy, collectors }: PlaceEntry): Presence {
   if (decidedBy === "always" || decidedBy === "project") return "present";
@@ -96,10 +105,10 @@ function presenceSeen(group: GroupMemory, { kind, decidedBy, collectors }: Place
 /** "vercel@r1" and "supabase.data_api" give "data_api@r1". */
 const idOf = (kind: NodeKind, groupId: string): NodeId => `${kind.split(".").at(-1)}@${groupId.split("@").at(-1)}`;
 
-function nodeOf(group: GroupMemory, place: PlaceEntry, now: number | null): FlowNode {
+function nodeOf(group: GroupMemory, place: PlaceEntry, now: number | null, events: MonitorEvent[]): FlowNode {
   const seen = seenSpan(group, place.kind);
   return {
-    id: idOf(place.kind, group.id), kind: place.kind, groupId: group.id, label: { key: `node.${place.kind}` }, presence: presenceOf(group, place, now),
+    id: idOf(place.kind, group.id), kind: place.kind, groupId: group.id, label: { key: `node.${place.kind}` }, presence: presenceOf(group, place, now, events),
     ...(seen ? { firstSeenAt: seen.first, lastSeenAt: seen.last } : {}),
   };
 }
@@ -177,14 +186,14 @@ function edgeOf(memory: MapMemory, nodes: FlowNode[], road: RoadEntry, from: Flo
 }
 
 /** Has any "not in use" become too old at this time? */
-export const isMapOld = (memory: MapMemory, now: number): boolean =>
-  Object.values(memory).some((group) => ROADS.places.some((place) => place.provider === group.provider && isTooOld(group, place, now)));
+export const isMapOld = (memory: MapMemory, now: number, events: MonitorEvent[]): boolean =>
+  Object.values(memory).some((group) => ROADS.places.some((place) => place.provider === group.provider && isTooOld(group, place, now, events)));
 
 /** now: the time of the screen, in seconds. Without it "not in use" is taken as it was read. */
-export function mapOf(memory: MapMemory, now: number | null = null): FlowMap {
+export function mapOf(memory: MapMemory, now: number | null = null, events: MonitorEvent[] = []): FlowMap {
   const groups = Object.values(memory).toSorted((a, b) => PROVIDERS.indexOf(a.provider) - PROVIDERS.indexOf(b.provider) || (a.id < b.id ? -1 : 1));
   const client: FlowNode = { id: CLIENT, kind: CLIENT, groupId: null, label: { key: `node.${CLIENT}` }, presence: "present" };
-  const nodes = [client, ...groups.flatMap((group) => ROADS.places.filter((place) => place.provider === group.provider).map((place) => nodeOf(group, place, now)))];
+  const nodes = [client, ...groups.flatMap((group) => ROADS.places.filter((place) => place.provider === group.provider).map((place) => nodeOf(group, place, now, events)))];
   const shown = nodes.filter(isOnMap);
   const edges = ROADS.roads.flatMap((road) => shown.filter((one) => one.kind === road.from).flatMap((from) =>
     shown.filter((one) => one.kind === road.to && canMeet(from, one)).flatMap((to) => edgeOf(memory, nodes, road, from, to))));

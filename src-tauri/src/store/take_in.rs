@@ -12,7 +12,7 @@ use super::objects::write_objects;
 use super::vocabulary::{is_fact, kind_of};
 use super::{Store, StoreError};
 use crate::contracts::common::{Capability, IsoTime, Reading};
-use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind};
+use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind, TopologyUpdate};
 
 /// The lengths of a cell the table knows, in seconds.
 const STEPS: [u32; 5] = [60, 300, 1800, 3600, 86400];
@@ -105,6 +105,12 @@ impl Store {
     }
 }
 
+fn newest_of(seen: &TopologyUpdate) -> Result<i64, TakeInError> {
+    let places = seen.places.iter().flat_map(|one| [&one.first_seen_at, &one.last_seen_at]);
+    let calls = seen.calls.iter().flat_map(|one| [&one.first_seen_at, &one.last_seen_at]);
+    places.chain(calls).try_fold(time_of(&seen.as_of)?, |newest, time| Ok(newest.max(time_of(time)?)))
+}
+
 /// Refuses what would stay wrong for a long time without anybody noticing.
 fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
     for item in &batch.items {
@@ -113,6 +119,8 @@ fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
             IngestItem::Fact(fact) if time_of(&fact.at)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
             // Lists too, and a complete one would also call everything gone that the right ones name.
             IngestItem::Objects(list) if time_of(&list.as_of)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
+            // The map keeps the first and the last time of everything for good, and the newest complete read decides what is gone.
+            IngestItem::Topology(seen) if newest_of(seen)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
             // Without an end the place would look fine for ever once the collector stops.
             IngestItem::Coverage(CoverageUpdate { capability: Capability::On, reading: Some(Reading::Ok), stale_after: None, .. }) => {
                 return Err(TakeInError::Invalid("a reading that never runs out"));

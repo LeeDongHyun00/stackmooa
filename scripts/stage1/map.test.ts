@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
-import type { Caller, FlowEdge, IngestItem, MetricSeries, NodeKind, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
+import type { Caller, FlowEdge, IngestItem, MetricSeries, MonitorEvent, NodeKind, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
 import type { EdgeFlow, TargetState } from "../../docs/stage1/contracts/screen.ts";
 import { baseline, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { cardNotes } from "./lib/card.ts";
@@ -119,6 +119,41 @@ test("not in use is an answer from the past, and is not believed for ever", () =
   assert.deepEqual([API, AUTH, STORAGE, REALTIME, EDGE].map((id) => presence(at9(partly), id)), Array(5).fill("unknown"));
   assert.deepEqual([API, REALTIME, EDGE].map((id) => presence(at9([functionList(T + 8 * DAY, false), usage(T + 8 * DAY), logs(T + 8 * DAY)]), id)), Array(3).fill("absent"));
   assert.equal(presence(at9([]), FUNCTIONS), "absent", "a deployment does not change until the next one");
+});
+
+test("no functions is only true until the next deployment", () => {
+  const live = (time: number, target: string): MonitorEvent => ({
+    type: "event", id: `deployment.live:${target}:${time}`, kind: "deployment.live", sourceId: "d2", at: at(time), endAt: at(time), target, itemId: null, severity: "info", confidence: "confirmed", message: { key: "event.deployment.live" },
+  });
+  const world = addItems(EMPTY, [...projects(T), deployment(T, false), live(T - 60, SITE)]);
+  const after = (items: IngestItem[], now: number) => presence(expireCoverage(addItems(world, items), now).topology, FUNCTIONS);
+  assert.equal(after([], T + 30 * DAY), "absent", "the deployment that was looked at is still the one that runs");
+  assert.equal(after([live(T + DAY, SITE)], T + DAY + 300), "absent", "the look at the new one takes a moment");
+  assert.equal(after([live(T + DAY, SITE)], T + DAY + 900), "unknown", "nobody could look at the new one");
+  assert.equal(after([live(T + DAY, SITE), deployment(T + DAY + 30, false)], T + 9 * DAY), "absent", "it was looked at");
+  assert.equal(after([live(T + DAY, "site@r9")], T + 9 * DAY), "absent", "a deployment of another project");
+});
+
+test("one function that could not be read leaves no sum behind", () => {
+  const one = { requests: [5, 5, 5, 5], serverErrors: [0, 0, 0, 0], clientErrors: [0, 0, 0, 0], averageMs: [100, 100, 100, 100] };
+  const span = { from: T, stepSec: 60, steps: 4 };
+  const valuesOf = (answers: (typeof one | null)[]) => fromFunctionStats(supabase, T + 240, span, answers).flatMap((item) => (item.type === "metric" && item.metric !== "http.latency_ms" ? [item.values] : []));
+  assert.deepEqual(valuesOf([one, one])[0], [10, 10, 10, 10]);
+  assert.deepEqual(valuesOf([one, null]), Array(3).fill([null, null, null, null]));
+  assert.deepEqual(valuesOf([]), Array(3).fill([0, 0, 0, 0]), "a project without calls was read");
+  const seen = fromFunctionStats(supabase, T + 240, span, [one, null]).find((item) => item.type === "topology");
+  assert.equal(seen?.places.length, 1, "what was seen was seen");
+});
+
+test("a step that is not over yet is not counted", () => {
+  const span = { from: T, stepSec: 3600, steps: 2 };
+  const stats = fromFunctionStats(supabase, T + 3600 + 900, span, [{ requests: [60, 9], serverErrors: [3, 1], clientErrors: [0, 0], averageMs: [100, 100] }]);
+  assert.deepEqual(stats.flatMap((item) => (item.type === "metric" ? [item.values] : [])), [[60, null], [3, null], [0, null], [100, null]]);
+  const minutes = { from: T, stepSec: 60, steps: 2 };
+  const requests = (items: IngestItem[]) => items.flatMap((item) => (item.type === "metric" && item.metric === "http.requests" && !item.dims && item.target === API ? [item.values] : []));
+  const rows = [0, 1].map((step): GatewayRow => ({ step, place: "supabase.data_api", caller: "browser", requests: 4 }));
+  assert.deepEqual(requests(fromGatewayLog({ group: supabase, asOf: T + 90, span: minutes, rows, healthChecks: [], complete: true })), [[4, null]]);
+  assert.deepEqual(requests(fromUsage("supabase.usage_recent", { group: supabase, asOf: T + 90, span: minutes, rows: { "supabase.data_api": [4, 4] }, healthChecks: [], complete: true })), [[4, null]]);
 });
 
 test("silence takes no place and no road away", () => {

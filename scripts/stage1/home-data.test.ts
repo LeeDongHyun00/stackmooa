@@ -12,14 +12,18 @@ import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
-import { checkCollectors, placesFor } from "./lib/cross.ts";
+import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
 import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
+import { listed } from "./lib/from-provider.ts";
 import { glanceOf } from "./lib/glance.ts";
+import { statesOf } from "./lib/home.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
+import { readingOf, type Answer } from "./lib/reading.ts";
 import { replay } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
-import { addItems, readMetric, seconds, type World } from "./lib/world.ts";
+import { seen } from "./lib/seen.ts";
+import { addItems, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
 
 const REALTIME = NODE.realtime;
 const steady = (setup: Partial<Setup> = {}): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), ...setup });
@@ -404,4 +408,189 @@ test("nothing is as usual where usually nobody comes", () => {
   const never: IngestItem = { type: "metric", metric: "http.requests", target: DATA_API, start: stamp(-DAYS * 24 * 60), stepSec: 1800, quality: "measured", values: Array.from({ length: DAYS * 48 }, () => 0) };
   const hour = glanceAt(steady({ api: (minute) => traffic(minute >= 0 ? 5040 : 0)(minute), more: [never] }), 60, []).hour!;
   assert.deepEqual([hour.usualPerMinute, hour.isAsUsual], [0, false]);
+});
+
+// ── Reading what was collected ──────────────────────────────────────
+
+const longer = (metric: string, target: string, from: number, stepSec: number, values: (number | null)[], dims?: Record<string, string>): IngestItem =>
+  ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: stamp(from), stepSec, values, quality: "measured" });
+const holding = (...items: IngestItem[]): World => addItems(EMPTY, items);
+const each = (length: number, value: number): number[] => Array.from({ length }, () => value);
+const requestsIn = (world: World, minute: number, windowSec: number, agg: "sum" | "avg" | "max" = "sum", metric = "http.requests") =>
+  readMetric(world, design.vocabulary, { metric, target: DATA_API }, { agg, windowSec, offsetSec: 0, now: timeOf(minute) });
+
+test("a few minutes seen live do not hide the hour they are part of", () => {
+  const hour = longer("http.requests", DATA_API, 0, 3600, [600]);
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 50, each(10, 10))), 60, 3600), 600, "ten minutes");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 0, each(57, 11))), 60, 3600), 627, "57 of 60 minutes count themselves");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 12, each(48, 13))), 60, 3600), 624, "80 % are enough if the hour knows of nothing more");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 13, each(47, 13))), 60, 3600), 600, "a minute less is not");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 1, each(59, 10))), 60, 3600), 600, "the hour knows what came in the minute that is missing");
+  assert.equal(requestsIn(holding(hour, count("http.requests", DATA_API, 0, each(60, 9))), 60, 3600), 540, "nothing is missing in the minutes");
+  const cpu = [longer("host.cpu_ratio", DATA_API, 0, 3600, [0.9]), count("host.cpu_ratio", DATA_API, 12, each(48, 0.5))];
+  assert.equal(requestsIn(holding(...cpu), 60, 3600, "max", "host.cpu_ratio"), 0.5, "a measurement is not a sum: the finer ones say more");
+});
+
+test("an hour that sticks out of the time asked about takes nothing away from the minutes inside it", () => {
+  const world = holding(longer("http.requests", DATA_API, 0, 3600, [600]), count("http.requests", DATA_API, 55, each(10, 1)));
+  assert.equal(requestsIn(world, 65, 600), 10);
+  assert.equal(requestsIn(world, 60, 300), 5, "not even in the moment the hour is over");
+});
+
+test("half hours are a copy for the usual value and never hide an hour or the minutes", () => {
+  const halves = longer("http.requests", DATA_API, 0, 1800, [1, 1]);
+  assert.equal(requestsIn(holding(halves, longer("http.requests", DATA_API, 0, 3600, [600])), 60, 3600), 600);
+  assert.equal(requestsIn(holding(halves, count("http.requests", DATA_API, 0, each(60, 5))), 60, 3600), 300);
+  assert.equal(requestsIn(holding(halves), 60, 3600), 2);
+});
+
+test("a day gives way to its hours only when most of them were read", () => {
+  const day = longer("http.requests", DATA_API, -360, 86400, [1000]);
+  assert.equal(requestsIn(holding(day, longer("http.requests", DATA_API, -360, 3600, each(5, 1))), 1080, 86400), 1000);
+  assert.equal(requestsIn(holding(day, longer("http.requests", DATA_API, -360, 3600, each(24, 1))), 1080, 86400), 24);
+});
+
+test("in an average an hour weighs more than a minute", () => {
+  const world = holding(longer("host.cpu_ratio", DATA_API, 0, 3600, [0.2]), count("host.cpu_ratio", DATA_API, 1, each(60, 0.8)));
+  assert.equal(Math.round(Number(requestsIn(world, 60, 7200, "avg", "host.cpu_ratio")) * 100), 50);
+});
+
+const shareBefore = (world: World, minute: number, atLeast = 100) => readShareBefore(world, design.vocabulary,
+  { part: "http.server_errors", whole: "http.requests", target: DATA_API, beforeSec: 600, atLeast, withinSec: 86400, now: timeOf(minute) });
+
+test("a share before is not known where nobody read the failures", () => {
+  const requests = count("http.requests", DATA_API, 0, each(60, 10));
+  assert.equal(shareBefore(holding(requests), 60), undefined);
+  assert.equal(shareBefore(holding(requests, count("http.server_errors", DATA_API, 0, each(60, 0))), 60), 0);
+  assert.equal(shareBefore(holding(requests, count("http.server_errors", DATA_API, 0, each(60, 1))), 60), 0.1);
+  assert.equal(shareBefore(holding(requests, count("http.server_errors", DATA_API, 45, each(15, 0))), 60), undefined, "read for half of the time");
+  assert.equal(shareBefore(holding(count("http.requests", DATA_API, 0, each(60, 0)), count("http.server_errors", DATA_API, 0, each(60, 0))), 60, 0), undefined, "no request has no share");
+});
+
+test("a list that was read to its end long ago can't say any more that nothing is there", () => {
+  const list = (minute: number, complete: boolean, keys: string[]): IngestItem => ({
+    type: "objects", set: "advisor.security", target: SUPABASE, asOf: stamp(minute), complete, objects: keys.map((key) => ({ key, groupKey: "g", level: "WARN", label: key })),
+  });
+  const world = holding(list(0, true, ["a"]), list(1440, false, ["b"]), list(3000, false, []));
+  const at = (minute: number) => { const found = readObjects(world, "advisor.security", SUPABASE, timeOf(minute)); return found && [found.complete, found.objects.map((one) => one.key)]; };
+  assert.deepEqual(at(2880), [true, ["a", "b"]], "two days");
+  assert.deepEqual(at(3000), [false, ["a", "b"]], "longer");
+});
+
+const EDGE = NODE.edgeFunctions;
+/** Edge Functions as a provider tells of them that gives one value an hour. */
+const hourly = (from: number, requests: number[], failed: number[]): World => worldOf({ from: -240, to: 240, functions: traffic(720), api: traffic(1080), more: [
+  listed("supabase.functions", { id: SUPABASE, provider: "supabase" }, timeOf(-240), ["supabase.edge_functions"]),
+  { type: "coverage", itemId: "SB-6", target: EDGE, capability: "on", reading: "ok", reason: null, lastSuccessAt: stamp(0), lastAttemptAt: stamp(0), staleAfter: null },
+  ...[["http.requests", requests], ["http.server_errors", failed], ["http.client_errors", requests.map(() => 0)]].map(([metric, values]) => longer(String(metric), EDGE, from, 3600, values as number[])),
+] });
+
+test("failures that come as one value an hour are seen at any minute of the next one", () => {
+  const world = hourly(-240, each(4, 120), [0, 0, 0, 30]);
+  for (const minute of [1, 15, 45, 59]) {
+    const moment = play(world, minute, minute + 1).moments.at(-1)!;
+    const state = moment.states.find((one) => one.target === EDGE)!;
+    assert.notEqual(state.health, "ok", `minute ${minute}`);
+    assert.deepEqual([state.summary.key, Object.values(state.summary.params ?? {}).map((one) => one.value)], ["summary.failed", [120, 30]], `minute ${minute}`);
+  }
+});
+
+/** An hour that came as one value, or was partly seen live as well, and twenty good minutes after it. */
+const EDGE_METRICS = ["http.requests", "http.server_errors", "http.client_errors"];
+const cardAfter = (hours: number[], live: { from: number; values: number[][] }, minute: number, byHour = EDGE_METRICS) => {
+  const world = addItems(hourly(-60, [], []), [
+    ...EDGE_METRICS.flatMap((metric, i) => (byHour.includes(metric) ? [longer(metric, EDGE, 0, 3600, [hours[i]!])] : [count(metric, EDGE, 0, each(60, hours[i]! / 60))])),
+    ...EDGE_METRICS.flatMap((metric, i) => (byHour.includes(metric) || live.from >= 60 ? [count(metric, EDGE, live.from, live.values[i]!)] : [])),
+  ]);
+  const { summary, health, verdict } = play(world, minute, minute + 1).moments.at(-1)!.states.find((one) => one.target === EDGE)!;
+  return { key: summary.key, values: Object.values(summary.params ?? {}).map((one) => one.value), health, verdict };
+};
+const TWENTY_GOOD = { from: 60, values: [each(20, 20), each(20, 0), each(20, 0)] };
+
+test("an hour in one value that sticks out of the last hour is not counted as read", () => {
+  for (const failed of [30, 100]) {
+    const card = cardAfter([120, failed, 0], TWENTY_GOOD, 80);
+    assert.deepEqual([card.key, card.values], ["summary.requests_part", [1200, 400]], `${failed} failed`);
+  }
+});
+
+test("failures of an hour are told although most of its minutes were read and show none", () => {
+  const card = cardAfter([120, 30, 0], { from: 12, values: [each(48, 2), each(48, 0), each(48, 0)] }, 60);
+  assert.deepEqual([card.key, card.values], ["summary.failed", [120, 30]]);
+  assert.notEqual(card.health, "ok");
+});
+
+test("requests are not said to be fine while their failures come only by the hour", () => {
+  const card = cardAfter([120, 100, 0], { from: 60, values: [each(20, 20), [], each(20, 0)] }, 80, ["http.server_errors"]);
+  assert.deepEqual([card.key, card.health, card.verdict], ["summary.unavailable", "unknown", "unavailable"]);
+});
+
+test("five minutes of a place that gives one value an hour hold that value, not nothing", () => {
+  const world = hourly(-240, each(4, 120), [0, 0, 0, 30]);
+  const { requests, serverErrors } = seen({ world, vocabulary: design.vocabulary, now: timeOf(15) }, EDGE, 300);
+  assert.deepEqual([requests, serverErrors], [120, 30]);
+});
+
+test("a place that gives one value an hour is not told to be quiet between two of them", () => {
+  const state = play(hourly(-240, each(4, 120), each(4, 0)), 30, 31).moments.at(-1)!.states.find((one) => one.target === EDGE)!;
+  assert.ok(!["summary.quiet", "summary.unavailable"].includes(state.summary.key), state.summary.key);
+});
+
+test("database errors that were read twice are counted once", () => {
+  const twice = [0, 1].flatMap(() => [count("db.errors", DATABASE, 0, each(60, 6)), count("db.errors", DATABASE, 0, each(60, 6), { sqlstate: "23505" }), count("db.errors", DATABASE, 0, each(60, 0), { sqlstate: "42501" })]);
+  const others = [count("db.errors", DATABASE, 0, each(60, 6)), count("db.errors", DATABASE, 0, each(60, 6), { sqlstate: "42501" }), count("db.errors", DATABASE, 0, each(60, 0), { sqlstate: "23505" })];
+  const reasonOf = (more: IngestItem[]) => stateOf(last(steady({ more })), DATABASE)[3];
+  assert.equal(reasonOf(others), "no_rule");
+  assert.equal(reasonOf(twice), null);
+  // Half of the errors are duplicates. Counting those twice would hide the other half.
+  const mixed = [count("db.errors", DATABASE, 0, each(60, 12)), ...[0, 1].map(() => count("db.errors", DATABASE, 0, each(60, 6), { sqlstate: "23505" }))];
+  assert.equal(reasonOf(mixed), "no_rule");
+});
+
+test("a place first used today tells its one failure", () => {
+  const once: Traffic = (minute) => ({ requests: minute >= 0 && minute < 50 ? 1 : 0, errors: minute === 20 ? 1 : 0 });
+  const world = worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: once });
+  const news: IngestItem = { type: "event", id: "place.first_seen:x", kind: "place.first_seen", sourceId: "x", at: stamp(0), endAt: stamp(0), target: NODE.auth, itemId: null, severity: "info", confidence: "confirmed", message: { key: "event.place.first_seen" } };
+  const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: addItems(world, [news]), now: timeOf(60), dayStart: timeOf(-60) };
+  const state = statesOf(input, [], {}).find((one) => one.target === NODE.auth)!;
+  assert.deepEqual([state.summary.key, Object.values(state.summary.params ?? {}).map((one) => one.value)], ["summary.requests_failed", [50, 1]]);
+});
+
+// ── Several collectors, one item ────────────────────────────
+
+const itemOf = (id: string) => design.registry.items.find((one) => one.id === id)!;
+const answered = (minute: number, more: Partial<Answer> = {}): Answer =>
+  ({ capability: "on", reading: "ok", reason: null, lastSuccessAt: stamp(minute), lastAttemptAt: stamp(minute), staleAfter: stamp(minute + 10), ...more });
+const failed = (reason: Answer["reason"]): Answer => answered(5, { reading: "unavailable", reason, lastSuccessAt: stamp(0) });
+
+test("only the collectors that decide can make an item unread", () => {
+  const api = (answers: Record<string, Answer>) => readingOf(itemOf("SB-4"), DATA_API, answers);
+  const others = { "supabase.logs.repeats": failed("timeout"), "supabase.usage_recent": failed("rate_limited") };
+  assert.equal(api({ "supabase.logs.edge": answered(5), ...others }).reading, "ok");
+  const lost = api({ "supabase.logs.edge": failed("timeout"), "supabase.logs.repeats": answered(5), "supabase.usage_recent": answered(5) });
+  assert.deepEqual([lost.reading, lost.reason], ["unavailable", "timeout"], "the counts say nothing about failures");
+});
+
+test("an item that needs two collectors is as good as the worse of them", () => {
+  const disk = (answers: Record<string, Answer>) => readingOf(itemOf("DB-6"), DATA_API, answers);
+  assert.deepEqual([disk({ "supabase.disk": answered(5) }).reading, disk({ "supabase.disk": answered(5) }).reason], ["unavailable", "not_checked_yet"]);
+  const half = disk({ "supabase.disk": answered(5), "supabase.readonly": failed("provider_error") });
+  assert.deepEqual([half.reading, half.reason], ["unavailable", "provider_error"]);
+  const both = disk({ "supabase.disk": answered(2), "supabase.readonly": answered(7) });
+  assert.deepEqual([both.reading, both.lastSuccessAt, both.lastAttemptAt, both.staleAfter], ["ok", stamp(2), stamp(7), stamp(12)], "as old as the older one");
+  const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Read-only mode"], lastSuccessAt: null });
+  const locked = disk({ "supabase.disk": answered(5), "supabase.readonly": denied });
+  assert.deepEqual([locked.capability, locked.reading, locked.missingPermissions, locked.lastSuccessAt], ["needs_setup", null, ["Read-only mode"], null]);
+});
+
+test("an item that does not apply is not called unread", () => {
+  const free = answered(5, { capability: "not_applicable", reading: null, reason: "plan_free", staleAfter: null });
+  const backups = readingOf(itemOf("OP-4"), DATA_API, { "supabase.organization": free, "supabase.backups": failed("provider_error") });
+  assert.deepEqual([backups.capability, backups.reason], ["not_applicable", "plan_free"]);
+});
+
+test("an old answer cannot hide behind a collector that does not decide", () => {
+  const without = (id: string, readBy: string[]) => checkRegistry({ ...design, registry: { ...design.registry, items: design.registry.items.map((one) => (one.id === id ? { ...one, readBy } : one)) } });
+  assert.deepEqual(checkRegistry(design), []);
+  for (const [id, readBy] of [["DB-6", ["supabase.disk"]], ["OP-1", ["vercel.project"]], ["SB-4", []], ["SB-4", ["supabase.metrics"]]] as const) assert.notDeepEqual(without(id, [...readBy]), [], id);
 });

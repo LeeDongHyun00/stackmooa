@@ -74,13 +74,27 @@ impl Folded {
         Ok(progress(connection, series)?.map_or(Self::NOTHING, |progress| Self::at(progress.folded)))
     }
 
-    /// Whether a longer cell counts although there are finer ones inside it that know this much.
+    /// Whether a longer cell counts although there are finer ones inside it.
     ///
-    /// Usually the finer ones win. But where they were folded, or if the cell has gaps, which only condensing makes, they are late ones.
-    pub fn outknows(&self, long: &Cell, finer_known: i64) -> bool {
-        let until = if long.step == FIVE_MINUTES { self.minutes } else { self.five_minutes };
-        long.known > finer_known && (long.known < long.step || long.to <= until)
+    /// It does if they know less than 80 % of it: a few minutes seen live must not hide the hour they are part of.
+    /// It also does if they miss anything at all and the longer one counted more: what they don't have may be the failures.
+    pub fn outknows(&self, long: &Cell, finer: &Finer, is_count: bool) -> bool {
+        let is_missing_some = finer.known < long.known;
+        finer.known * 5 < long.known * 4 || is_missing_some && (self.was_made_of_finer(long) || is_count && long.value > finer.sum)
     }
+
+    /// Where the finer cells were folded, or if the cell has gaps, which only condensing makes, those that are there now came late.
+    fn was_made_of_finer(&self, long: &Cell) -> bool {
+        long.known < long.step || long.to <= if long.step == FIVE_MINUTES { self.minutes } else { self.five_minutes }
+    }
+}
+
+/// What the cells inside a longer one know together.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Finer {
+    pub known: i64,
+    /// Means something only for a count.
+    pub sum: f64,
 }
 
 /// None if it was never condensed.
@@ -204,11 +218,14 @@ impl Condensing<'_> {
         if from >= to {
             return Ok(());
         }
+        let folded = Folded::of(self.connection, self.series)?;
         let mut around = Vec::new();
         for step in [MINUTE, FIVE_MINUTES, HOUR] {
             around.extend(self.cells(step, slot(from, HOUR), slot(to - 1, HOUR) + HOUR)?);
         }
-        let finer = survivors(around, &Folded::of(self.connection, self.series)?).into_iter();
+        // An hour the provider told doesn't take away the half that was read minute by minute.
+        around.retain(|cell| cell.step < HOUR || folded.was_made_of_finer(cell));
+        let finer = survivors(around, &folded, self.is_count).into_iter();
         let finer: Vec<Cell> = finer.filter(|cell| cell.step < USUAL_STEP && (from..to).contains(&cell.from)).collect();
         for (start, sum) in self.sums(&finer, USUAL_STEP) {
             let known = self.cells(USUAL_STEP, start, start + 1)?.first().map_or(0, |half| half.known);
@@ -230,7 +247,8 @@ impl Condensing<'_> {
         }
         let mut kept = 0;
         for (start, sum) in self.sums(&cells, into) {
-            if self.cells(into, start, start + into)?.iter().any(|long| done.outknows(long, sum.known.min(into))) {
+            let finer = Finer { known: sum.known.min(into), sum: sum.total };
+            if self.cells(into, start, start + into)?.iter().any(|long| done.outknows(long, &finer, self.is_count)) {
                 kept += 1;
             } else {
                 self.write(start, into, &sum)?;
