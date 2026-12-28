@@ -53,6 +53,8 @@ interface Watch {
   missed: number;
   /** The newest question that a picture came back for */
   heard: number;
+  /** Rust has no picture of the own service yet. That is only told once it lasts. */
+  none: AppError | null;
   /** The newest picture and when it came */
   newest: Newest | null;
   /** 보일 화면 없이 실패했다. 뒤늦게 와도 받지 않는다. */
@@ -89,7 +91,7 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
   }, []);
 
   useEffect(() => {
-    watch.current = { asked: 0, picture: 0, missed: 0, heard: 0, newest: null, isOver: false };
+    watch.current = { asked: 0, picture: 0, missed: 0, heard: 0, none: null, newest: null, isOver: false };
     return () => {
       watch.current = null;
       setIsLate(false);
@@ -108,11 +110,13 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
       // 보이는 화면이 있으면 그대로 두고 계속 묻는다.
       if (!isOn() || number !== mine.asked || mine.picture > 0) return;
       mine.isOver = !isOnItsOwn;
-      // Why Rust said no tells more than that nothing came.
       const error = toAppError(reason);
+      if (isOnItsOwn && error.code === "not_found") mine.none = error;
+      if (mine.none === error && mine.missed < GIVE_UP_AFTER) return;
+      // Why Rust said no tells more than that nothing came.
       setLatest((last) => (reason === null && last.serviceId === serviceId && last.state.error ? last : { serviceId, state: { update: null, error } }));
     };
-    if (mine.missed >= GIVE_UP_AFTER) fail(null);
+    if (mine.missed >= GIVE_UP_AFTER) fail(mine.none);
     if (!isOn()) return;
     // 어느 채널로 오든 더 새로운 화면만 받는다.
     const updates = channelTo<HomeUpdate>((next) => {

@@ -243,9 +243,17 @@ describe("a service that is watched", () => {
   const watched: Answers = { app_start: () => ({ ...START, open: "home", service: SHOP }), home_subscribe: () => { throw refusal("error.not_found", { code: "not_found" }); } };
 
   test("without a picture nothing is called fine", async () => {
-    const { headline } = open(watched);
-    await headline("내 흐름도를 아직 보여 줄 수 없어요");
-    expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const { headline } = open(watched);
+      await headline("첫 값을 기다리고 있어요");
+      expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+      for (let turn = 0; turn < 3; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(2600); });
+      await headline("내 흐름도를 아직 보여 줄 수 없어요");
+      expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("once no new picture comes, nothing in the window says that it is fine", async () => {
@@ -311,7 +319,7 @@ describe("a service that is watched", () => {
     await paste();
     await user.click(await screen.findByRole("radio", { name: "90일" }));
     await press("저장하고 계속하기");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
     expect(asked.find((one) => one.name === "connection_replace")?.args).toMatchObject({ connectionId: "k-supabase", checkId: "c1" });
   });
 
@@ -328,7 +336,7 @@ describe("a service that is watched", () => {
     await headline("이 프로젝트를 지켜볼까요?");
     expect(screen.getAllByRole("radio")).toHaveLength(1);
     await press("네, 지켜봐 주세요");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
     expect(asked.find((one) => one.name === "service_add")?.args).toEqual({ serviceId: "s", choiceId: "v1" });
   });
 
@@ -379,7 +387,7 @@ describe("a service that is watched", () => {
     await press("Supabase 프로젝트 고르기");
     await headline("이 프로젝트를 지켜볼까요?");
     await press("네, 지켜봐 주세요");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
   });
 
   test("a removal that has begun can't be waved away, and what went wrong is said", async () => {
