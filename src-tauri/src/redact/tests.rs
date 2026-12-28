@@ -888,7 +888,7 @@ fn masks_phone_numbers() {
         ("010 1234 5678, 010 - 1234 - 5678".into(), "[전화번호], [전화번호]"),
         ("06 12 34 56 78 and (555) 123-4567".into(), "[전화번호] and [전화번호]"),
     ]);
-    assert_eq!(redact("010-1234-5678", Purpose::Store, &[]).masked, [MaskCount { kind: MaskKind::Token, count: 1 }]);
+    assert_eq!(redact("010-1234-5678", Purpose::Store, &[]).masked, [MaskCount { kind: MaskKind::Phone, count: 1 }]);
 }
 
 #[test]

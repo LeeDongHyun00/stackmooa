@@ -5,8 +5,9 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::tokens::replace;
+use super::tokens::replace_kind;
 use super::{Counts, pattern};
+use crate::contracts::ipc::MaskKind;
 
 pub const PHONE: &str = "[전화번호]";
 
@@ -46,9 +47,9 @@ static DIGITS: LazyLock<Regex> = LazyLock::new(|| pattern("[0-9]+"));
 static DATE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:19|20)[0-9]{2}([-.]?)(?:0[1-9]|1[0-2])[-.]?(?:0[1-9]|[12][0-9]|3[01])(?:[^0-9]|$)"));
 
 pub fn phones(text: &str, counts: &mut Counts) -> String {
-    let text = replace(&INTERNATIONAL, text, counts, |found| mask_international(text, found));
-    let text = replace(&NATIONAL, &text, counts, |found| mask_national(&text, found));
-    replace(&NAMED, &text, counts, |found| mask_named(&text, found))
+    let text = replace_kind(&INTERNATIONAL, text, MaskKind::Phone, counts, |found| mask_international(text, found));
+    let text = replace_kind(&NATIONAL, &text, MaskKind::Phone, counts, |found| mask_national(&text, found));
+    replace_kind(&NAMED, &text, MaskKind::Phone, counts, |found| mask_named(&text, found))
 }
 
 fn mask_international(text: &str, found: &Captures<'_>) -> Option<String> {
