@@ -49,6 +49,11 @@ fn is_same(one: &Unread, other: &Unread) -> bool {
         }
 }
 
+/// Whether a hole in the data is about the same time as an outage that ended
+fn overlaps(hole: &Unread, ended: &Unread, now: i64) -> bool {
+    hole.target == ended.target && ended.to.is_some_and(|to| hole.from < to) && hole.to.unwrap_or(now) > ended.from
+}
+
 /// Those that stopped and came back together stand together.
 fn by_outage(all: impl IntoIterator<Item = Unread>) -> Vec<Vec<Unread>> {
     all.into_iter().fold(Vec::new(), |mut groups: Vec<Vec<Unread>>, one| {
@@ -98,7 +103,11 @@ impl Home<'_> {
     fn holes_of(&self, node: &FlowNode, metric: &str) -> Result<Vec<Unread>, StoreError> {
         let now = self.world.now;
         let target = node.id.0.as_str();
-        let spans = self.world.view.read_spans(self.world.service, &query(metric, target, None), i64::MAX, now - DAY, now)?;
+        let (view, service, asked) = (self.world.view, self.world.service, query(metric, target, None));
+        // An hour that is not over yet was not read, even if its value is stored: the clock may have been set back into it.
+        let Some(end) = view.last_end(service, &asked, now)? else { return Ok(Vec::new()) };
+        let spans = view.read_spans(service, &asked, i64::MAX, now - DAY, now)?;
+        let spans: Vec<Stretch> = spans.into_iter().filter(|span| span.0 < end).map(|span| (span.0, span.1.min(end))).collect();
         let hole = |from: i64, to: Option<i64>| Unread { target: target.to_owned(), from, to };
         let between = spans.windows(2).filter_map(|pair| if let [one, next] = pair { Some(hole(one.1, Some(next.0))) } else { None });
         // A late log is not an outage. Only an item that says it can't be read leaves an open end.
@@ -122,13 +131,16 @@ impl Home<'_> {
     }
 
     /// Logs can be read again later, and then the data no longer shows that anything was missing. The app keeps what it said at the
-    /// time, so the timeline can tell what was filled in afterwards.
+    /// time, so the timeline can tell what was filled in afterwards. That includes an outage first seen when it was over.
     pub fn remember_unread(&self, before: &[Unread]) -> Result<Vec<Unread>, StoreError> {
         let now = self.world.now;
-        let open: Vec<Unread> = self.unread_times()?.iter().filter(|one| one.to.is_none()).cloned().collect();
-        let goes_on = |one: &Unread| open.iter().any(|new| new.target == one.target && (one.to.is_none() || new.from == one.from));
+        let found = self.unread_times()?;
+        let goes_on = |one: &Unread| found.iter().any(|new| new.to.is_none() && new.target == one.target && (one.to.is_none() || new.from == one.from));
         let past = before.iter().filter(|one| one.to.unwrap_or(now) > now - DAY && !goes_on(one));
-        Ok(past.map(|one| Unread { to: Some(one.to.unwrap_or(now)), ..one.clone() }).chain(open.iter().cloned()).collect())
+        let kept: Vec<Unread> = past.map(|one| Unread { to: Some(one.to.unwrap_or(now)), ..one.clone() }).collect();
+        let is_known = |hole: &Unread| kept.iter().any(|one| overlaps(hole, one, now));
+        let new: Vec<Unread> = found.iter().filter(|one| one.to.is_none() || !is_known(one)).cloned().collect();
+        Ok(kept.into_iter().chain(new).collect())
     }
 
     /// The time the place could not be read has values now.
@@ -196,10 +208,9 @@ impl Home<'_> {
         };
         let found = self.unread_times()?;
         let is_on_map = |target: &str| self.roads.node(target).is_some_and(|node| node.presence == Presence::Present);
-        let overlaps = |hole: &Unread, one: &Unread| hole.target == one.target && one.to.is_some_and(|to| hole.from < to) && hole.to.unwrap_or(now) > one.from;
         let (mut filled, mut open) = (Vec::new(), found.to_vec());
         for one in before.iter().filter(|one| one.to.is_some() && is_on_map(&one.target) && !is_told(one)) {
-            if found.iter().any(|hole| overlaps(hole, one)) {
+            if found.iter().any(|hole| overlaps(hole, one, now)) {
                 continue;
             }
             // It may answer again before a value has come. Then the data shows no hole between two readings yet.

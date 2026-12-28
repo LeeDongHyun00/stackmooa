@@ -275,24 +275,23 @@ function speaksOfFailure(rules: Rule[], { ruleId, severity }: Finding, metrics =
   return severity === "critical" && rules.some((one) => rule.covers?.includes(one.id) && readsFailure(one));
 }
 
-/** 실패에 답한 문제가 걸린 곳들. 프로젝트의 문제에 답했으면, 그 문제가 덮는 규칙으로 보는 안쪽의 곳도 넣는다. */
-function answeredPlaces(input: HomeInput, open: Finding[]): Set<string> {
-  const answered = open.filter((finding) => finding.acknowledgedAt !== null && finding.nature === "incident");
-  return new Set(answered.flatMap((finding) => {
+/** The places whose failures, as these metrics show them, the user answered. With the problem of a project come the places inside it that are judged by the rules it covers. */
+function answeredPlaces(input: HomeInput, answered: Finding[], metrics = FAILURE_METRICS): Set<string> {
+  return new Set(answered.filter((finding) => finding.acknowledgedAt !== null).flatMap((finding) => {
     const self = finding.id.split("|")[1]!;
     const mine = input.rules.find((rule) => rule.id === finding.ruleId);
-    if (!mine || !speaksOfFailure(input.rules, finding)) return [];
+    if (!mine || !speaksOfFailure(input.rules, finding, metrics)) return [];
     const covers = mine.covers ?? [];
     const kinds = input.rules.filter((rule) => rule.decides && covers.includes(rule.id)).flatMap((rule) => rule.decides as string[]);
     return [self, ...input.world.topology.nodes.filter((one) => one.groupId === self && kinds.includes(one.kind)).map((one) => one.id)];
   }));
 }
 
-/** 앱이 직접 연 주소의 실패 가운데 아직 답하지 않은 것. 헬스 주소에 답했어도 첫 화면의 실패는 새 일이다. */
+/** 앱이 직접 연 주소의 실패 가운데 아직 답하지 않은 것. 헬스 주소에 답했어도 첫 화면의 실패는 새 일이다. 다른 사이트에 답한 것은 이 사이트의 답이 아니다. */
 function newProbeTrouble(input: HomeInput, states: TargetState[], open: Finding[], answered: Set<string>): "site" | "health" | null {
-  const isSiteKnown = open.some((finding) => finding.acknowledgedAt !== null && speaksOfFailure(input.rules, finding, ["probe.ok"]));
+  const knownSites = answeredPlaces(input, open, ["probe.ok"]);
   const found = states.map((state) => ({ target: state.target, trouble: probeTrouble(input, state.target) }));
-  return found.find((one) => one.trouble && (!answered.has(one.target) || (one.trouble === "site" && !isSiteKnown)))?.trouble ?? null;
+  return found.find((one) => one.trouble && (!answered.has(one.target) || (one.trouble === "site" && !knownSites.has(one.target))))?.trouble ?? null;
 }
 
 /**
@@ -300,7 +299,7 @@ function newProbeTrouble(input: HomeInput, states: TargetState[], open: Finding[
  * 끈 규칙이 볼 문제나 규칙이 없는 곳의 실패도 마찬가지라, 판단이 무엇이든 숫자를 본다.
  */
 function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline | null {
-  const answered = answeredPlaces(input, open);
+  const answered = answeredPlaces(input, open.filter((finding) => finding.nature === "incident"));
   const others = states.filter((state) => !answered.has(state.target));
   const fewFailing = fewFailingHeadline(input, others);
   if (fewFailing) return fewFailing;

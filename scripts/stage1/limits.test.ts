@@ -102,6 +102,37 @@ test("an item nobody said anything about is not fine, and another project's read
   assert.equal(deployments(besides(start, silent), inSecond(NODE.site)).verdict, "unavailable");
 });
 
+test("an answered outage of one site is no answer to the new failures of another", () => {
+  const isDown = (minute: number) => minute < 0;
+  const health = [fact("probe.has_health_url", NODE.site, true, timeOf(-240)),
+    { type: "metric", metric: "probe.health_ok", target: NODE.site, start: stamp(-239), stepSec: 60, values: Array.from({ length: 359 }, (_, i) => (i - 239 >= 0 ? 0 : 1)), quality: "measured" } as IngestItem];
+  const site = (isUp: (minute: number) => boolean, more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), isUp, more });
+  const { moments } = play(besides(site(isDown), site((minute) => minute < 60 || minute % 3 !== 0, health)), 0, 100, { acknowledgeAt: 20 });
+  assert.equal(moments[50]!.headlineKey, "headline.acknowledged");
+  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["headline.site_failing"]);
+});
+
+// ── Nobody can tell ──────────────────────────────────────────────────
+
+test("without a request that could show the end, a problem is called unconfirmed once the time is up, however little was read", () => {
+  // The failures end at minute 0, then nobody asks any more, and the last values that were read are of minute 35.
+  const auth: Traffic = (minute) => (minute >= 35 ? null : minute < 0 ? { requests: 12, errors: 6 } : { requests: 0, errors: 0 });
+  const { moments } = play(worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth }), -30, 45);
+  const found = moments.map((one) => ({ minute: one.minute, finding: one.findings.find(({ id }) => id === `a-10.failing-now|${NODE.auth}`) }));
+  const first = found.find((one) => one.finding?.unconfirmedSince);
+  const quiet = found.filter((one) => one.finding).map((one) => [one.minute, one.finding!.status, one.finding!.unconfirmedSince]);
+  assert.ok(first, JSON.stringify(quiet));
+  assert.equal(timeOf(first.minute) - Date.parse(first.finding!.unconfirmedSince!) / 1000, design.rules.find((one) => one.id === "a-10.failing-now")!.recoverSec);
+});
+
+test("whatever keeps the app from reading is told after half an hour", () => {
+  for (const reason of ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way", "no_new_data"] as const) {
+    const world = steady();
+    const unread: World = { ...world, coverage: world.coverage.map((row) => (row.itemId === "SB-4" ? { ...row, reading: "unavailable", reason, since: stamp(0), lastSuccessAt: stamp(-1), lastAttemptAt: stamp(0) } : row)) };
+    assert.ok(play(unread, 25, 40).moments.at(-1)!.open.includes("a-6.no-data"), reason);
+  }
+});
+
 // ── Right on the second ─────────────────────────────────────────────
 
 test("an outage of a provider that ends now has ended", () => {
@@ -214,20 +245,21 @@ test("a site that answers with the wrong page is not told as loading again", () 
 
 test("a clock that is set back keeps no problem open and holds none back", () => {
   const DAY = 1440;
-  const quietRule = "sb-1.project-stopped";
-  const id = `${quietRule}|${SUPABASE}`;
+  // Its worst level waits two minutes, and so does its end.
+  const slowRule = "sb-1.project-unhealthy";
+  const id = `${slowRule}|${SUPABASE}`;
   const status = (value: string, minute: number): IngestItem => fact("supabase.project_status", SUPABASE, value, timeOf(minute));
-  const only = { rules: design.rules.filter((rule) => rule.id === quietRule) };
-  const late = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("INACTIVE", DAY)] }), DAY, DAY + 10, only).state;
-  assert.equal(late[id]!.finding!.status, "open");
-  // The project is back, and right after that so is the clock, by a day.
+  const only = { rules: design.rules.filter((rule) => rule.id === slowRule) };
+  const begun = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 1, only).state;
+  assert.equal(begun[id]!.finding!.severity, "info");
+  // The clock goes back by a day. What waits for its two minutes waits two minutes, and not a day longer.
+  const opened = play(worldOf({ from: -60, to: 60, more: [status("RESTORE_FAILED", -1)] }), 0, 3, { ...only, before: begun }).state;
+  assert.equal(opened[id]!.finding!.severity, "critical");
+
+  const late = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 10, only).state;
+  // The project is back, and right after that so is the clock.
   const settled = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("ACTIVE_HEALTHY", DAY + 11)] }), DAY + 11, DAY + 11, { ...only, before: late }).state;
+  assert.equal(settled[id]!.finding!.status, "open");
   const back = play(worldOf({ from: -60, to: 60, more: [status("ACTIVE_HEALTHY", -1)] }), 0, 10, { ...only, before: settled }).state;
   assert.equal(back[id]!.finding!.status, "resolved");
-
-  // What waits for its two minutes waits two minutes, and not a day longer.
-  const waiting = { rules: design.rules.filter((rule) => rule.id === "sb-1.project-unhealthy") };
-  const begun = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 1, waiting).state;
-  const opened = play(worldOf({ from: -60, to: 60, more: [status("RESTORE_FAILED", -1)] }), 0, 3, { ...waiting, before: begun }).state;
-  assert.equal(opened[`sb-1.project-unhealthy|${SUPABASE}`]!.finding?.status, "open");
 });

@@ -336,11 +336,11 @@ const second = { id: "vercel@r9", provider: "vercel" } as const;
 test("the number of a site's visitors is never another project's", () => {
   const busy = http("functions@r9", 0, 60, traffic(1200, { ratio: 0.5, from: 0 }));
   const world = withCalls(false, false, [], [listed("vercel.projects", second, T, []), listed("vercel.deployment_detail", second, T, ["vercel.functions"]), ...busy]);
-  const flows = flowsOf(world);
-  assert.deepEqual([flow(flows, CLIENT, SITE).perMinute, flow(flows, CLIENT, SITE).failing], [null, false]);
-  assert.equal(flow(flows, CLIENT, "site@r9").perMinute, null, "only the functions of the first project were read");
+  assert.equal(flow(flowsOf(world), CLIENT, "site@r9").perMinute, null, "only the functions of the first project were read");
   const own = world.coverage.filter((row) => row.itemId === "AP-4").map(({ since: _, ...row }): IngestItem => ({ ...row, target: "functions@r9" }));
-  assert.equal(flow(flowsOf(addItems(world, own)), CLIENT, "site@r9").perMinute, 20);
+  const flows = flowsOf(addItems(world, own));
+  assert.equal(flow(flows, CLIENT, "site@r9").perMinute, 20);
+  assert.deepEqual([flow(flows, CLIENT, SITE).perMinute, flow(flows, CLIENT, SITE).failing], [null, false]);
 });
 
 test("two projects with functions: the log does not say which of them asked", () => {

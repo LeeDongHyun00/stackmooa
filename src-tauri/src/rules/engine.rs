@@ -208,8 +208,9 @@ impl<'a> Context<'a> {
         let seen = if rule.recover_sec == 0 { now } else { self.seen_until()?.map_or(now, |until| until.min(now)) };
         let has_lasted = rule.recover_sec == 0 || seen - clear_since >= i64::from(rule.recover_sec) * 1000;
         if rule.recovered_by_success == Some(true) && !self.world.has_succeeded(self.target, clear_since)? {
-            // No request comes that could show it. If that lasts, nobody says any more that it happens "now".
-            let finding = if has_lasted { unconfirmed(open, clear_since)? } else { open };
+            // No request comes that could show it. If that lasts, nobody says any more that it happens "now", however little of that time was read.
+            let is_long_ago = now - clear_since >= i64::from(rule.recover_sec) * 1000;
+            let finding = if is_long_ago { unconfirmed(open, clear_since)? } else { open };
             let entry = self.noted(judged, Some(clear_since), Some(finding));
             return Ok(Entry { verdict: Verdict::Insufficient, reason: Some(StatusReason::LowTraffic), ..entry });
         }

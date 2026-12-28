@@ -189,8 +189,30 @@ fn a_health_path_that_was_taken_out_ends_its_problem() {
         let found = screen(&store, now).findings.into_iter().filter(|one| one.rule_id == "in-1.health-failing");
         found.map(|one| (one.status, one.recovery)).collect()
     };
-    let open = (0..=5).map(|minute| told(NOON + minute * MINUTE)).last().unwrap();
-    assert_eq!(open, [(FindingStatus::Open, None)]);
+    for minute in 0..5 {
+        told(NOON + minute * MINUTE);
+    }
+    assert_eq!(told(NOON + 5 * MINUTE), [(FindingStatus::Open, None)]);
     take(&store, NOON + 6 * MINUTE, json!([is_set(NOON + 6 * MINUTE, false)]));
     assert_eq!(told(NOON + 6 * MINUTE), [(FindingStatus::Resolved, None)], "it is closed, and nobody says that it got better");
+}
+
+/// The hour was read before the clock was set back into it. It must not hide that nothing can be read now.
+#[test]
+fn an_hour_that_is_not_over_yet_hides_no_outage() {
+    let dir = TempDir::new();
+    let store = open(&dir);
+    let stopped = NOON + 10 * MINUTE;
+    let [all, failed] = requests(stopped, 0.0);
+    take(&store, stopped, json!([project(stopped), read(stopped), all, failed]));
+    let hour = json!({ "type": "metric", "metric": "http.requests", "target": FUNCTIONS, "start": iso(NOON).unwrap(), "stepSec": 3600, "values": [1200.0], "quality": "measured" });
+    take(&store, NOON + 60 * MINUTE, json!([hour]));
+    let unread = json!({ "type": "coverage", "itemId": "AP-4", "target": FUNCTIONS, "capability": "on", "reading": "unavailable", "reason": "timeout",
+        "lastSuccessAt": iso(stopped).unwrap(), "lastAttemptAt": iso(stopped).unwrap(), "staleAfter": null });
+    take(&store, NOON + 60 * MINUTE, json!([unread]));
+    let told = |now| -> Vec<_> {
+        let entries = screen(&store, now).timeline.into_iter().filter(|one| one.id.starts_with("unread:"));
+        entries.map(|one| (one.at, one.end_at)).collect()
+    };
+    assert_eq!(told(NOON + 30 * MINUTE), [(iso(stopped).unwrap(), None)]);
 }
