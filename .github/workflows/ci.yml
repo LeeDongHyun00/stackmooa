@@ -97,7 +97,7 @@ jobs:
         os: [windows-latest]
         part:
           - { name: 형식과 문구, run: node validate.ts && node --test selftest.ts }
-          - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts map.test.ts home-data.test.ts }
+          - { name: 장면, run: node --test scenes.test.ts scenes-review.test.ts map.test.ts home-data.test.ts read-again.test.ts limits.test.ts }
           - { name: 시간, run: ls timing-*.test.ts && node --test "timing-*.test.ts" }
           - { name: 무작위, run: ls random-*.test.ts && node --test "random-*.test.ts" }
     runs-on: ${{ matrix.os }}

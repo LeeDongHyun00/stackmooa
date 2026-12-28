@@ -4,10 +4,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::budget::{Moment, Share};
+use crate::connect::{Permissions, known_items, note_permissions, place_of};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
 use crate::contracts::rules::Aggregation;
+use crate::contracts::screen::FindingStatus;
 use crate::store::{Answer, CoverageNow, Labels, MetricQuery, NewProject, Span, StoredConnection};
 use crate::testing::TempDir;
 
@@ -135,6 +137,19 @@ impl World {
 
     pub(super) fn passes(&mut self, ms: i64) {
         self.now = Moment { wall_ms: self.now.wall_ms + ms, mono_ms: self.now.mono_ms + ms };
+    }
+
+    /// Nobody answers. After a while the clock of the PC has to do, and only then is anything noted or judged.
+    fn waits_for_the_time(&mut self) {
+        for _ in 0..600 {
+            self.watch.due(self.now, true);
+            if self.watch.knows_the_time(self.now) {
+                self.watch.due(self.now, true);
+                return;
+            }
+            self.passes(1000);
+        }
+        panic!("the time is never known");
     }
 
     /// The app is closed and opened again.
@@ -271,7 +286,7 @@ fn what_an_old_key_could_read_says_nothing_about_the_new_one() {
     world.asked.clear();
     world.runs(MINUTE_MS);
     assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 1), "nothing rests on what the old one read");
-    assert_eq!((world.coverage(ItemId::Sb3).capability, world.state(ItemId::Sb1)), (Capability::NeedsSetup, READ));
+    assert_eq!((world.state(ItemId::Sb3), world.state(ItemId::Sb1)), ((Some(Reading::Unavailable), Some(StatusReason::MissingPermission)), READ));
 }
 
 #[test]
@@ -463,8 +478,7 @@ fn a_site_without_functions_is_read_and_looks_healthy() {
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.state(ItemId::Op1), READ);
     assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::NotApplicable, Some(StatusReason::NoFunctions)));
-    let all = world.store.read(|view| view.coverage(SERVICE, world.now.wall_ms)).unwrap();
-    assert!(!all.iter().any(|one| one.item_id == ItemId::In1), "nobody has opened the site yet");
+    assert_eq!(world.coverage(ItemId::In1).capability, Capability::Unsupported, "nobody has opened the site yet");
     assert_eq!((world.count("vercel.deployment_detail"), world.count("vercel.runtime_logs"), world.count("vercel.projects")), (1, 0, 0));
     assert!(!world.asked.iter().any(|(id, _, _)| id.contains("supabase")));
 }
@@ -489,7 +503,7 @@ fn a_new_deployment_is_looked_at_and_its_functions_are_not_called_well() {
     world.runs(12 * MINUTE_MS);
     assert_eq!(world.count("vercel.deployment_detail"), 2);
     let functions = world.coverage(ItemId::Ap4);
-    assert_eq!((functions.capability, functions.reading, functions.reason), (Capability::On, Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)));
+    assert_eq!((functions.capability, functions.reading, functions.reason), (Capability::Unsupported, None, Some(StatusReason::NotBuilt)));
 }
 
 #[test]
@@ -517,10 +531,7 @@ fn a_new_deployment_nobody_could_look_at_is_not_one_without_functions() {
     assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
     world.restart();
     world.runs(10 * MINUTE_MS);
-    assert_eq!(
-        (world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)),
-        (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::ProviderError)))
-    );
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))));
 }
 
 #[test]
@@ -552,10 +563,9 @@ fn what_does_not_apply_ends_with_the_answer_it_rests_on() {
             world.passes(24 * HOUR_MS);
             world.runs(10 * MINUTE_MS);
         }
-        for item in [ItemId::Sb6, ItemId::Op4] {
-            let now = world.coverage(item);
-            assert_eq!((now.capability, now.reason), (Capability::NeedsSetup, Some(StatusReason::MissingPermission)), "{item:?}, swapped: {is_swapped}");
-        }
+        let now = [ItemId::Sb6, ItemId::Op4].map(|item| world.coverage(item)).map(|row| (row.capability, row.reason));
+        // The log decides about functions, and it still answers.
+        assert_eq!(now, [(Capability::On, None), (Capability::On, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
     }
 }
 
@@ -567,7 +577,7 @@ fn one_missed_answer_does_not_bring_back_what_does_not_apply() {
     world.runs(4 * MINUTE_MS + 15_000);
     assert_eq!((world.count("supabase.functions"), world.coverage(ItemId::Sb6).capability), (2, Capability::NotApplicable));
     world.runs(5 * MINUTE_MS);
-    assert_eq!(world.state(ItemId::Sb6), (Some(Reading::Unavailable), Some(StatusReason::Timeout)));
+    assert_eq!(world.state(ItemId::Sb6), (Some(Reading::Ok), None), "the log says how functions do, whether or not there is a list");
 }
 
 /// An Edge Function that is called once a minute and always fails
@@ -731,6 +741,157 @@ fn an_outage_is_noted_at_the_right_time_also_if_nobody_else_answers_well() {
 }
 
 #[test]
+fn errors_alone_put_a_clock_right_that_is_wrong_by_hours_but_make_nothing_sure() {
+    for (reason, is_heard) in [(StatusReason::ProviderError, true), (StatusReason::BlockedOnTheWay, false)] {
+        let mut world = World::new(move |_, _| miss(reason, Some(403)));
+        (world.now.wall_ms, world.ahead_ms) = (START + 2 * HOUR_MS, Some(2 * HOUR_MS));
+        world.runs(30_000);
+        assert_eq!((world.time() == world.now.wall_ms - 2 * HOUR_MS, world.watch.is_sure_of_the_time(world.now)), (is_heard, false), "{reason:?}");
+    }
+    let mut world = World::new(|_, _| Some(Ok(vec![b" <html>Sign in to the network</html>".to_vec()])));
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.runs(30_000);
+    assert!(!world.watch.is_sure_of_the_time(world.now) && world.time() == world.now.wall_ms, "a page is not from the provider");
+    let mut world = World::new(|_, _| say(&json!({"error": "blocked"})));
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.now.wall_ms += 2 * HOUR_MS;
+    world.runs(30_000);
+    assert!(!world.watch.is_sure_of_the_time(world.now), "nor is something that means nothing here");
+}
+
+/// The picture at this moment, after the app has noted that it is on
+fn picture_of(world: &World) -> crate::contracts::screen::HomeSnapshot {
+    world.store.alive(world.time()).unwrap();
+    picture::make(&world.store, SERVICE, Known { ahead_ms: 0, is_starting: false }, world.now.wall_ms).unwrap().home
+}
+
+#[test]
+fn taking_the_connection_away_is_no_recovery() {
+    for (reason, status, rule) in [(StatusReason::ProviderError, 503, "a-6.no-data"), (StatusReason::TokenInvalid, 401, "a-6.reconnect")] {
+        let mut world = World::new(|_, _| None);
+        world.runs(5 * MINUTE_MS);
+        picture_of(&world);
+        world.answers = Box::new(move |_, _| miss(reason, Some(status)));
+        let each_minute = |world: &mut World, minutes: i64| (0..minutes).map(|_| (world.runs(MINUTE_MS), picture_of(world)).1).last().unwrap();
+        let told = serde_json::to_string(&each_minute(&mut world, 45)).unwrap();
+        assert!(told.contains(&format!("rule.{rule}.title")), "{told}");
+        world.store.remove_connection("key").unwrap();
+        let told = serde_json::to_string(&each_minute(&mut world, 15)).unwrap();
+        assert!(!told.contains(&format!("rule.{rule}.resolved")), "{told}");
+        assert!(!told.contains("warming_up_where"), "nobody collects anything: {told}");
+        let records = rusqlite::Connection::open(world.dir.path().join("a.db")).unwrap();
+        let is_no_recovery = "SELECT count(*) FROM finding WHERE rule_id = ?1 AND body_json ->> '$.recovery' IS NULL";
+        let ended: i64 = records.query_row(is_no_recovery, [rule], |row| row.get(0)).unwrap();
+        assert_eq!(ended, 1, "it may end, but nobody says that all is well");
+    }
+}
+
+#[test]
+fn a_connection_taken_away_just_before_the_end_is_noted_at_the_next_start() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.store.remove_connection("key").unwrap();
+    world.restart();
+    assert!(world.watch.due(world.now, true).is_empty());
+    assert_eq!(world.state(ItemId::Sb3), (Some(Reading::Unavailable), Some(StatusReason::NotConnected)));
+    assert!(world.watch.has_changed() && !world.watch.can_ask(), "the picture is made anew, and nobody waits for the time");
+    world.watch.due(world.now, true);
+    assert!(!world.watch.has_changed(), "once is enough");
+}
+
+#[test]
+fn what_does_not_exist_yet_is_not_about_to_come() {
+    let mut world = World::of(Provider::Vercel, |order, _| {
+        is(order, "vercel.deployment_detail").then(|| say(&json!({"lambdas": [{"id": "l", "output": [{"type": "lambda", "path": "api"}]}]}))).flatten()
+    });
+    world.runs(MINUTE_MS);
+    for item in [ItemId::In1, ItemId::In3, ItemId::Se5, ItemId::Ap4] {
+        assert_eq!((world.coverage(item).capability, world.state(item)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))), "{item:?}");
+    }
+    let told = serde_json::to_string(&picture_of(&world)).unwrap();
+    assert!(!told.contains("warming_up"), "{told}");
+}
+
+#[test]
+fn every_item_has_a_row_before_anything_answered() {
+    for provider in [Provider::Supabase, Provider::Vercel] {
+        let mut world = World::of(provider, |_, _| None);
+        world.waits_for_the_time();
+        let rows = || world.store.read(|view| view.coverage(SERVICE, world.time())).unwrap();
+        let known: Vec<ItemId> = known_items().into_iter().filter(|item| place_of(*item).unwrap().0 == provider).collect();
+        assert_eq!(known.iter().filter(|item| !rows().iter().any(|row| row.item_id == **item)).count(), 0, "{:?}", rows());
+        assert_eq!(rows().len(), known.len());
+        for row in rows() {
+            assert_ne!(row.reading, Some(Reading::Ok), "{row:?}");
+            assert!(row.since_ms.is_some() || row.reason == Some(StatusReason::NotBuilt), "how long it is unread is counted from here: {row:?}");
+        }
+    }
+}
+
+#[test]
+fn what_was_read_before_a_start_stays_and_a_row_that_is_missing_is_added() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.sql("DELETE FROM coverage WHERE item_id = 'SB-4'; UPDATE coverage SET reading = 'unavailable', reason = 'timeout' WHERE item_id = 'SB-1'");
+    world.restart();
+    world.waits_for_the_time();
+    assert_eq!(world.state(ItemId::Sb1), (Some(Reading::Unavailable), Some(StatusReason::Timeout)), "a row that is there is left alone");
+    assert_eq!(world.state(ItemId::Sb4), READ, "it is still known how the last look went");
+}
+
+#[test]
+fn a_refusal_is_noted_once() {
+    let mut world = World::new(|_, _| miss(StatusReason::TokenInvalid, Some(401)));
+    world.sql(
+        "CREATE TABLE writes (n); CREATE TRIGGER counts AFTER INSERT ON coverage WHEN NEW.item_id = 'SB-4' BEGIN INSERT INTO writes VALUES (1); END;
+        CREATE TRIGGER counts_again AFTER UPDATE ON coverage WHEN NEW.item_id = 'SB-4' BEGIN INSERT INTO writes VALUES (1); END;",
+    );
+    world.runs(MINUTE_MS);
+    let records = rusqlite::Connection::open(world.dir.path().join("a.db")).unwrap();
+    assert_eq!(records.query_row("SELECT count(*) FROM writes", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+}
+
+#[test]
+fn an_old_date_of_a_cached_page_moves_no_incident() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|order, _| {
+        let is_down = json!({"components": [{"name": "eu-west-1", "status": "major_outage"}]});
+        if is(order, "status.supabase_components") { say(&is_down) } else { miss(StatusReason::Timeout, None) }
+    });
+    world.ahead_ms = Some(10 * MINUTE_MS);
+    world.runs(6 * MINUTE_MS);
+    let told = world.store.read(|view| view.events_between(SERVICE, START - DAY_MS, START + DAY_MS)).unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(crate::store::millis(&told[0].at).unwrap() >= START + MINUTE_MS, "it can't have begun before it was seen: {:?}", told[0].at);
+}
+
+#[test]
+fn that_nobody_reads_any_more_is_noted_again_until_the_records_take_it() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.store.remove_connection("key").unwrap();
+    world.sql("CREATE TRIGGER full BEFORE UPDATE ON coverage BEGIN SELECT RAISE(ABORT, 'full'); END;");
+    world.runs(5000);
+    assert_eq!(world.state(ItemId::Sb4), READ);
+    world.sql("DROP TRIGGER full;");
+    world.runs(15_000);
+    assert_eq!(world.state(ItemId::Sb4).1, Some(StatusReason::NotConnected));
+}
+
+#[test]
+fn nothing_counts_as_read_once_the_connection_is_gone() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let items = [ItemId::Sb1, ItemId::Sb3, ItemId::Sb4, ItemId::Sb7, ItemId::Db6];
+    assert_eq!(items.map(|item| world.state(item)), [READ; 5]);
+    world.store.remove_connection("key").unwrap();
+    world.runs(5000);
+    assert_eq!(items.map(|item| world.state(item)), [(Some(Reading::Unavailable), Some(StatusReason::NotConnected)); 5]);
+    assert_eq!(world.coverage(ItemId::Op4).capability, Capability::On, "what plan it is is not known either");
+}
+
+#[test]
 fn what_is_read_seldom_is_read_in_time_whatever_the_clock_says_at_the_start() {
     for ahead in [0, 5 * HOUR_MS, -5 * HOUR_MS, 40 * DAY_MS, -40 * DAY_MS] {
         let mut world = World::new(|_, _| None);
@@ -757,6 +918,104 @@ fn a_function_deployed_while_the_app_was_closed_is_looked_into_at_once() {
     world.restart();
     world.runs(MINUTE_MS);
     assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 0));
+}
+
+#[test]
+fn the_first_screen_waits_until_everything_it_needs_has_answered_or_failed() {
+    let mut world = World::new(|order, _| if is(order, "supabase.health") { miss(StatusReason::Timeout, None) } else { None });
+    let mut orders = world.watch.due(world.now, true);
+    assert!(world.watch.is_starting(world.now));
+    let last = orders.pop().unwrap();
+    world.answer(orders);
+    assert!(world.watch.is_starting(world.now), "one is missing");
+    let late = Moment { mono_ms: world.now.mono_ms + 2 * MINUTE_MS, ..world.now };
+    assert!(!world.watch.is_starting(late), "nobody waits for ever");
+    world.answer(vec![last]);
+    assert!(!world.watch.is_starting(world.now), "a failure is an answer too");
+    world.restart();
+    world.runs(5000);
+    assert!(!world.watch.is_starting(world.now));
+}
+
+#[test]
+fn what_was_read_becomes_the_picture_of_the_own_service() {
+    let mut world = World::new(busy);
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.now.wall_ms += 2 * HOUR_MS;
+    world.answers = Box::new(|order, now| busy(order, now - 2 * HOUR_MS));
+    world.runs(20 * MINUTE_MS);
+    world.store.alive(world.time()).unwrap();
+    let known = Known { ahead_ms: world.now.wall_ms - world.time(), is_starting: world.watch.is_starting(world.now) };
+    let picture = picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap().home;
+    assert_eq!((crate::store::millis(&picture.as_of), picture.monitor.clock_skew_sec), (Some(world.time()), Some(7200)));
+    assert!(picture.nodes.iter().any(|node| node.id.0 == "data_api@r1"), "{:?}", picture.nodes);
+    let ago = picture.monitor.last_checked_at.map(|at| world.time() - crate::store::millis(&at).unwrap());
+    assert!(ago.is_some_and(|ago| ago <= 5 * MINUTE_MS), "as old as what is asked the least often: {ago:?}");
+    assert!(picture::make(&world.store, "another", known, world.now.wall_ms).is_err());
+}
+
+#[test]
+fn a_stored_problem_that_can_not_be_read_is_left_out_and_told() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let known = Known { ahead_ms: 0, is_starting: false };
+    let make = |world: &World| picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap();
+    assert!(make(&world).not_understood.is_empty());
+    world.sql("UPDATE rule_state SET about_json = '{}'");
+    assert!(!make(&world).not_understood.is_empty());
+}
+
+#[test]
+fn the_list_of_what_is_watched_goes_by_the_clock_it_was_written_with() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let app = tauri::test::mock_app();
+    app.manage(AppState::new(world.dir.path().join("a.db")));
+    app.manage(RightNow::default());
+    let reading = || {
+        let rows = crate::commands::coverage::coverage_list(app.state(), app.state(), SERVICE.to_owned());
+        tauri::async_runtime::block_on(rows).unwrap().into_iter().find(|row| row.item_id == ItemId::Sb4).unwrap().reading
+    };
+    assert_eq!(reading(), Some(Reading::Unavailable), "by the clock of this PC it is long over");
+    app.state::<RightNow>().set(Known { ahead_ms: crate::state::now_ms() - world.time(), is_starting: false });
+    assert_eq!(reading(), Some(Reading::Ok));
+}
+
+/// One turn of the loop, and the one after it, which finds the picture finished
+fn makes(picture: &mut Picture, app: &tauri::AppHandle<tauri::test::MockRuntime>, world: &World) {
+    tauri::async_runtime::block_on(async {
+        picture.keep_up(app, &world.store, world.now).await;
+        picture.settle().await;
+    });
+}
+
+#[test]
+fn the_own_picture_waits_behind_a_demo_and_is_there_again_right_after_it() {
+    let app = tauri::test::mock_app();
+    app.manage(crate::home::Feed::default());
+    app.manage(crate::demo::Demo::default());
+    app.manage(crate::window::Visits::default());
+    app.manage(RightNow::default());
+    let app = app.handle();
+    let is_shown = || app.state::<crate::home::Feed>().subscribe(SERVICE, tauri::ipc::Channel::new(|_| Ok(()))).is_ok();
+    let mut world = World::new(busy);
+    world.runs(MINUTE_MS);
+    world.store.alive(world.time()).unwrap();
+    let mut picture = Picture::default();
+    makes(&mut picture, app, &world);
+    assert!(is_shown());
+    let demo = crate::demo::list().unwrap().remove(0).id;
+    crate::demo::start(app, &demo, false).unwrap();
+    picture.changed();
+    makes(&mut picture, app, &world);
+    assert!(!is_shown(), "the window belongs to the demo");
+    crate::demo::stop(app);
+    makes(&mut picture, app, &world);
+    assert!(is_shown(), "nothing new came in, and nobody has to wait for the next minute");
+    crate::demo::start(app, &demo, false).unwrap();
+    crate::demo::stop(app);
+    makes(&mut picture, app, &world);
+    assert!(is_shown(), "also if the demo was over before anybody looked");
 }
 
 #[test]
@@ -818,7 +1077,7 @@ fn a_site_is_without_functions_only_as_long_as_its_project_can_be_read() {
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
     world.runs(5 * MINUTE_MS);
-    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).0), (Capability::On, Some(Reading::Unavailable)));
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::Unsupported, Some(StatusReason::NotBuilt)));
 }
 
 #[test]
@@ -835,7 +1094,7 @@ fn a_project_whose_live_deployment_went_missing_is_not_called_read() {
     let before = lives(&world);
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.state(ItemId::Op1), (Some(Reading::Unavailable), Some(StatusReason::FormatChanged)));
-    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::On);
+    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::Unsupported);
     world.runs(10 * MINUTE_MS);
     assert_eq!((world.state(ItemId::Op1), lives(&world)), (READ, before), "the same one is not told as new");
 }
@@ -850,7 +1109,7 @@ fn of_a_project_that_was_never_live_nobody_knows_whether_it_has_functions() {
             },
         );
     world.runs(5 * MINUTE_MS);
-    assert_eq!((world.state(ItemId::Op1), world.state(ItemId::Ap4)), (READ, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
+    assert_eq!((world.state(ItemId::Op1), world.state(ItemId::Ap4)), (READ, (None, Some(StatusReason::NotBuilt))));
 }
 
 #[test]
@@ -879,4 +1138,178 @@ fn a_look_that_had_to_be_repeated_is_no_visitor_either() {
     world.tries = 3;
     world.runs(4 * MINUTE_MS);
     assert_eq!(world.sum("http.requests", "auth@r1", 30 * MINUTE_MS), Some(0.0), "all three came from the app");
+}
+
+#[test]
+fn a_token_that_is_about_to_run_out_is_said_for_both_providers() {
+    for (provider, group) in [(Provider::Supabase, "supabase@r1"), (Provider::Vercel, "vercel@r1")] {
+        let mut world = World::of(provider, |_, _| None);
+        world.passes(28 * 24 * HOUR_MS);
+        world.runs(10 * MINUTE_MS);
+        let expiring: Vec<_> =
+            picture_of(&world).findings.into_iter().filter(|one| one.rule_id == "a-6.token-expiring").map(|one| one.targets[0].0.clone()).collect();
+        assert_eq!(expiring, [group]);
+    }
+}
+
+#[test]
+fn a_permission_that_was_lost_is_a_problem_and_one_that_was_never_there_is_not() {
+    let lost = |world: &World| picture_of(world).findings.into_iter().filter(|one| one.rule_id == "a-6.permission-lost").count();
+    let no = |order: &Order, _: i64| if is(order, "supabase.logs.edge") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(no);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.coverage(ItemId::Sb4).capability, lost(&world)), (Capability::NeedsSetup, 0));
+
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    world.answers = Box::new(no);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.state(ItemId::Sb4), lost(&world)), ((Some(Reading::Unavailable), Some(StatusReason::MissingPermission)), 1));
+}
+
+#[test]
+fn a_past_the_log_dropped_while_the_question_waited_is_no_silence() {
+    let mut world = World::new(|_, _| None);
+    // The plain counts know the last hour, so it is about an older part.
+    let is_past = |order: &Order| is(order, "supabase.logs.edge") && order.is_past && order.question.span.is_some_and(|span| span.end_ms <= START - HOUR_MS);
+    let mut waiting = None;
+    while waiting.is_none() {
+        let (past, other): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(is_past);
+        world.answer(other);
+        world.passes(5000);
+        waiting = past.into_iter().next();
+    }
+    world.passes(24 * HOUR_MS);
+    let order = waiting.unwrap();
+    let span = order.question.span.unwrap();
+    world.answer(vec![order]);
+    let query = MetricQuery { metric: "http.requests".to_owned(), target: "data_api@r1".to_owned(), dims: Labels::new() };
+    assert_eq!(world.store.read(|view| view.known_sum(SERVICE, &query, span.start_ms, span.end_ms)).unwrap().known_ms, 0);
+}
+
+/// What the timeline says about reading again
+fn said_again(world: &World) -> Vec<String> {
+    let keys = picture_of(world).timeline.into_iter().map(|one| one.message.key);
+    keys.filter(|key| key.starts_with("rule.a-6") && key.ends_with(".resolved")).collect()
+}
+
+#[test]
+fn a_new_token_that_still_lacks_it_reads_nothing_again() {
+    let no =
+        |order: &Order, _: i64| if order.question.collector.id.starts_with("supabase.logs.") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    // A lost permission, a refused key and a provider that is down: each time the new token lacks the logs.
+    for (reason, status, rule) in [
+        (StatusReason::MissingPermission, 403, "a-6.permission-lost"),
+        (StatusReason::TokenInvalid, 401, "a-6.reconnect"),
+        (StatusReason::ProviderError, 503, "a-6.no-data"),
+    ] {
+        let mut world = World::new(|_, _| None);
+        world.runs(5 * MINUTE_MS);
+        world.answers = Box::new(move |order, now| if reason == StatusReason::MissingPermission { no(order, now) } else { miss(reason, Some(status)) });
+        judged(&mut world, 45);
+        assert!(picture_of(&world).findings.iter().any(|one| one.rule_id == rule), "{rule}");
+        world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+        world.answers = Box::new(no);
+        judged(&mut world, 30);
+        assert_eq!((said_again(&world), world.state(ItemId::Sb4).1), (vec![], Some(StatusReason::MissingPermission)), "{rule}");
+        world.answers = Box::new(|_, _| None);
+        judged(&mut world, 30);
+        assert!(!said_again(&world).is_empty() && world.state(ItemId::Sb4) == READ, "once it was read it is said: {rule}");
+    }
+}
+
+#[test]
+fn a_lost_permission_is_told_as_back_only_once_it_was_read_again() {
+    let no = |order: &Order, _: i64| if is(order, "supabase.logs.edge") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    world.answers = Box::new(no);
+    judged(&mut world, 2);
+    let is_warned = |world: &World| {
+        let mut open = picture_of(world).findings.into_iter().filter(|one| one.rule_id == "a-6.permission-lost" && one.status == FindingStatus::Open);
+        open.next().is_some() && said_again(world).is_empty()
+    };
+    assert!(is_warned(&world));
+
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+    let note = |world: &World, missing: &[&str], given: &[&str], is_new_key| {
+        let names = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect();
+        let found = Permissions { missing: names(missing), given: names(given), is_new_key };
+        note_permissions(&world.store, SERVICE, Provider::Supabase, &found, world.now.wall_ms).unwrap();
+        assert!(is_warned(world), "missing {missing:?}, given {given:?}, new {is_new_key}");
+    };
+    note(&world, &["Logs"], &[], true);
+    judged(&mut world, 12);
+    assert!(is_warned(&world), "a new token without the permission");
+    for _ in 0..2 {
+        note(&world, &["Logs"], &[], false);
+        judged(&mut world, 2);
+        assert!(is_warned(&world), "\"Look again\" with the same token");
+    }
+
+    note(&world, &[], &["Logs"], false);
+    world.answers = Box::new(|_, _| None);
+    world.watch.try_what_is_missing(world.now);
+    judged(&mut world, 1);
+    assert_eq!((said_again(&world), world.state(ItemId::Sb4)), (vec!["rule.a-6.permission-lost.resolved".to_owned()], READ));
+}
+
+/// The app runs for so many minutes. In the first one it looks at the rules after every answer, for that is when a token was swapped.
+fn judged(world: &mut World, minutes: usize) {
+    for step in std::iter::repeat_n(5000, 12).chain(std::iter::repeat_n(MINUTE_MS, minutes)) {
+        world.runs(step);
+        picture_of(world);
+    }
+}
+
+#[test]
+fn a_permission_that_was_given_is_tried_at_once() {
+    let no = |order: &Order, _: i64| if is(order, "supabase.advisors") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(no);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    assert_eq!(world.coverage(ItemId::Sb3).capability, Capability::NeedsSetup);
+    world.watch.try_what_is_missing(world.now);
+    world.runs(5000);
+    assert_eq!(world.state(ItemId::Sb3), READ);
+
+    // The no to an older question comes back only after the permission was given.
+    let mut world = World::new(no);
+    world.runs(MINUTE_MS);
+    world.passes(10 * MINUTE_MS);
+    let (late, others): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(|order| is(order, "supabase.advisors"));
+    assert_eq!(late.len(), 1);
+    world.answer(others);
+    world.watch.try_what_is_missing(world.now);
+    world.answer(late);
+    assert_eq!(world.state(ItemId::Sb3).1, Some(StatusReason::MissingPermission));
+    world.answers = Box::new(|_, _| None);
+    world.runs(10_000);
+    assert_eq!(world.state(ItemId::Sb3), READ);
+}
+
+#[test]
+fn a_part_that_no_token_ever_read_ends_no_problem_either() {
+    let no = |ids: &'static [&'static str]| {
+        move |order: &Order, _: i64| if ids.iter().any(|id| is(order, id)) { miss(StatusReason::MissingPermission, Some(403)) } else { None }
+    };
+    let mut world = World::new(no(&["supabase.disk"]));
+    world.runs(5 * MINUTE_MS);
+    let both = &["supabase.disk", "supabase.readonly"];
+    world.answers = Box::new(no(both));
+    judged(&mut world, 45);
+    assert!(picture_of(&world).findings.iter().any(|one| one.rule_id == "a-6.permission-lost"));
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+    // What was read before answers first, and the other one only later.
+    let orders = world.watch.due(world.now, true);
+    world.answer(orders);
+    world.passes(5000);
+    let (slow, fast): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(|order| is(order, "supabase.disk"));
+    assert!(!slow.is_empty() && fast.iter().any(|order| is(order, "supabase.readonly")));
+    world.answer(fast);
+    assert_eq!((said_again(&world), world.state(ItemId::Db6).1), (vec![], Some(StatusReason::MissingPermission)));
+    world.answer(slow);
+    judged(&mut world, 5);
+    assert_eq!(said_again(&world), Vec::<String>::new());
 }

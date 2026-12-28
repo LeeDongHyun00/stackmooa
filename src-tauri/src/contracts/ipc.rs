@@ -420,6 +420,8 @@ pub struct StillOpen {}
 pub struct HomeUpdate {
     pub picture: u32,
     pub snapshot: HomeSnapshot,
+    /// Some of what was stored could not be read, now or within the last day. It was left out, and everything else was judged.
+    pub has_unreadable: bool,
 }
 
 // ── What people did today ───────────────────────────────────
