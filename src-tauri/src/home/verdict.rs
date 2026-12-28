@@ -136,7 +136,7 @@ impl Home<'_> {
     }
 
     /// A place that a request decides is looked for in the same log as the Data API. If that can't be read, this is why nobody knows.
-    fn why_unknown_place(&self, target: &str, kind: TargetKind) -> StatusReason {
+    pub(super) fn why_unknown_place(&self, target: &str, kind: TargetKind) -> StatusReason {
         let by_request = self.roads.register.places.iter().any(|place| TargetKind::Node(place.kind) == kind && place.decided_by == DecidedBy::Request);
         let log = || self.unreadable(target, TargetKind::Node(NodeKind::SupabaseDataApi)).filter(|_| by_request);
         self.unreadable(target, kind).or_else(log).unwrap_or(StatusReason::NotCheckedYet)

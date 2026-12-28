@@ -21,7 +21,7 @@ use crate::contracts::common::{IsoTime, Severity, TargetId};
 use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSource, ObjectLevel, SourceKind};
 use crate::contracts::rules::Rule;
 use crate::contracts::screen::Answer;
-use crate::home::{ALL_OF_IT, Moment, look};
+use crate::home::{ALL_OF_IT, Moment, details, look};
 use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Lost, Remembered, States, Store, connect_test_project, iso, millis};
 use crate::testing::TempDir;
 
@@ -74,6 +74,8 @@ struct Step {
     visible: Vec<String>,
     /// The parts of the home screen that changed.
     home: BTreeMap<String, Value>,
+    /// The opened places, in some of the steps.
+    cards: Option<Vec<Value>>,
 }
 
 struct Case {
@@ -258,7 +260,7 @@ fn fill(store: &Store) {
 }
 
 /// Plays one case. Returns how many steps there were.
-fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String> {
+fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<(usize, usize), String> {
     let mut file = File::open(&model.file).unwrap();
     let dir = TempDir::new();
     let path = dir.path().join("model.db");
@@ -273,6 +275,7 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
     let mut told_home: BTreeMap<String, Value> = BTreeMap::new();
     // What the store should have. If it lost them, the judgement below notices.
     let mut last_acks = Acks::new();
+    let mut places = 0;
     let middle = case.steps.len() / 2;
     let change_at = if halfway == Halfway::Full { middle.max(case.steps.len().saturating_sub(STEPS_IN_MEMORY)) } else { middle };
     for (index, place) in case.steps.iter().enumerate() {
@@ -304,9 +307,11 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
             let moment = Moment { now, day_start: day_start_of(now), starting: false };
             let (home, judged) = look(&input, &states, before, moment, ALL_OF_IT)?;
             let kept = judged.acks.clone();
-            Ok((judged, (states, kept, shown, home)))
+            let targets: Vec<&str> = step.cards.iter().flatten().filter_map(|card| card["target"].as_str()).collect();
+            let cards = if targets.is_empty() { Vec::new() } else { details(&input, &states, &before.steps, moment, &targets)? };
+            Ok((judged, (states, kept, shown, home, cards)))
         });
-        let ((states, kept, shown, home), given_up) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
+        let ((states, kept, shown, home, cards), given_up) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
         assert_eq!(given_up, [], "what the store threw away can't be compared");
         for (id, entry) in &step.states {
             match entry {
@@ -346,9 +351,21 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
                 return wrong(format!("{part}{difference}\n    here {}\n    model {told}", home[part.as_str()]));
             }
         }
+        for told in step.cards.iter().flatten() {
+            places += 1;
+            let Some(card) = cards.iter().find(|card| told["target"] == json!(card.target)) else {
+                return wrong(format!("{} can't be opened", told["target"]));
+            };
+            let card = serde_json::to_value(card).unwrap();
+            for part in ["label", "trends", "facts", "lists", "coverage", "notes"] {
+                if let Some(difference) = difference(&card[part], &told[part], "") {
+                    return wrong(format!("{} {part}{difference}\n    here {}\n    model {}", told["target"], card[part], told[part]));
+                }
+            }
+        }
         last_acks = kept;
     }
-    Ok(case.steps.len())
+    Ok((case.steps.len(), places))
 }
 
 fn compare(source: &str, least: usize) {
@@ -367,14 +384,15 @@ fn compare(source: &str, least: usize) {
             results.push(play(&answers, case, halfway));
         }
     };
-    let results: Vec<Result<usize, String>> = std::thread::scope(|scope| {
+    let results: Vec<Result<(usize, usize), String>> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..THREADS).map(|_| scope.spawn(work)).collect();
         threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
     });
     let wrong: Vec<&String> = results.iter().filter_map(|result| result.as_ref().err()).collect();
     let shown: Vec<String> = wrong.iter().take(8).map(|text| text.chars().take(3000).collect()).collect();
     assert!(wrong.is_empty(), "{source}: {} of {} cases differ\n{}", wrong.len(), cases.len(), shown.join("\n"));
-    let steps: usize = results.iter().flatten().sum();
+    let (steps, places) = results.iter().flatten().fold((0, 0), |(steps, places), one| (steps + one.0, places + one.1));
+    assert!(places > 0, "no opened place was compared");
     assert!(steps >= least, "only {steps} steps were compared");
 }
 

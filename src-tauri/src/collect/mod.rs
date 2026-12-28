@@ -11,6 +11,7 @@ pub mod life;
 #[cfg(test)]
 mod life_tests;
 mod picture;
+mod press;
 pub mod read;
 mod sooner;
 mod spans;
@@ -37,6 +38,7 @@ use picture::{Known, Picture};
 use watch::{Order, Watch};
 
 pub use picture::RightNow;
+pub use press::{answer, detail, fold};
 
 const EVERY: Duration = Duration::from_secs(1);
 const OPEN_AGAIN: Duration = Duration::from_secs(5);

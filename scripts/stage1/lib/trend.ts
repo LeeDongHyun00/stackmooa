@@ -68,8 +68,11 @@ function valueAt(cells: Cell[], from: number, step: number, kind: MetricEntry["k
   return inside.findLast((cell) => cell.step === step)?.value ?? null;
 }
 
+/** The cells of a longer series can come last in the list and still be older. Of two that end together the finer one says more. */
+const newestOf = (cells: Cell[]): Cell => cells.reduce((a, b) => (b.from + b.step - (a.from + a.step) || a.step - b.step) >= 0 ? b : a);
+
 function drawn(cells: Cell[], { name, kind }: MetricEntry, now: number): { start: number; stepSec: number; values: (number | null)[] } {
-  const newest = cells.reduce((a, b) => (b.from + b.step >= a.from + a.step ? b : a));
+  const newest = newestOf(cells);
   const stepSec = BY_MINUTE.includes(name) ? MINUTE : Math.max(newest.step, FIVE_MINUTES);
   // 자료가 끊겼으면 끝이 빈칸으로 보이도록 지금까지 그린다. 하루에 몇 번 읽는 값은 마지막으로 읽은 때까지다.
   const end = stepSec > FIVE_MINUTES ? newest.from + newest.step : Math.floor(now / stepSec) * stepSec;
@@ -138,7 +141,7 @@ export function trendOf(input: TrendInput, name: string, target: string, isRead 
   const series = seriesOf(input, entry, target);
   const cells = cellsOf(series, entry.kind, input.now);
   if (!cells.length) return null;
-  const step = cells.at(-1)!.step;
+  const { step } = newestOf(cells);
   const { start, stepSec, values } = drawn(cells, entry, input.now);
   const now = currentOf(input, entry, target, step);
   const { value, windowSec } = isRead ? { ...now, windowSec: told?.windowSec ?? now.windowSec } : { ...now, value: null };

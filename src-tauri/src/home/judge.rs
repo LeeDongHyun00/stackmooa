@@ -50,7 +50,7 @@ pub struct Judgement {
     pub not_understood: NotUnderstood,
 }
 
-fn registry() -> Result<&'static ItemRegistry, StoreError> {
+pub(super) fn registry() -> Result<&'static ItemRegistry, StoreError> {
     static READ: OnceLock<Option<ItemRegistry>> = OnceLock::new();
     let read = || serde_json::from_str(ITEMS).map_err(|error| log::error!("the list of items can't be read: {error}")).ok();
     READ.get_or_init(read).as_ref().ok_or_else(|| StoreError::Other("the list of items can't be read".to_owned()))

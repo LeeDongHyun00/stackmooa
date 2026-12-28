@@ -12,7 +12,7 @@ import { coverageRows, type MonitorInput } from "./monitor.ts";
 import { seen, type Seen } from "./seen.ts";
 import { trendOf } from "./trend.ts";
 import { whyUnknownPlace } from "./verdict.ts";
-import { byText, expireCoverage, nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
+import { byText, expireCoverage, nearest, newestFact, readObjects, targetsOf, type World } from "./world.ts";
 
 export interface CardInput { world: World; vocabulary: Vocabulary; registry: ItemRegistry; texts: Texts; now: number }
 
@@ -54,12 +54,12 @@ export function cardFacts(input: CardInput, target: string): CardFact[] {
     const entry = input.vocabulary.facts.find((one) => one.name === name);
     if (!entry) return [];
     const source = sourceOf(input, entry.on, target);
-    const value = source ? readFact(input.world, name, source, input.now) : undefined;
+    const newest = source ? newestFact(input.world, name, source, input.now) : undefined;
+    const value = newest?.value;
     // 없다는 것을 아는 값(백업이 없는 플랜의 마지막 백업)은 "모름"으로 보이지 않게 줄을 두지 않는다.
     if (value === null) return [];
-    const at = input.world.facts.filter((one) => one.fact === name && one.target === source && !one.domain && seconds(one.at) <= input.now).at(-1)?.at ?? null;
     const isKnown = source !== undefined && isReadNow(input, name, source) && (typeof value === "string" || typeof value === "boolean");
-    return [{ fact: name, label: { key: `fact.${name}` }, value: isKnown ? termOf(value, input.texts) : null, at }];
+    return [{ fact: name, label: { key: `fact.${name}` }, value: isKnown ? termOf(value, input.texts) : null, at: newest?.at ?? null }];
   });
 }
 
@@ -77,9 +77,10 @@ export function cardLists(input: CardInput, target: string): CardList[] {
     const found = source ? readObjects(input.world, name, source, input.now) : undefined;
     const label = { key: `set.${name}` };
     if (!found) return [{ set: name, label, groups: null, at: null }];
-    if (!isReadNow(input, name, source!)) return [{ set: name, label, groups: null, at: found.asOf }];
+    // An empty list that was only read in part doesn't say that there is nothing.
+    if (!isReadNow(input, name, source!) || (!found.complete && !found.objects.length)) return [{ set: name, label, groups: null, at: found.asOf }];
     const groups = [...new Set(found.objects.map((one) => one.groupKey))].map((groupKey) => {
-      const mine = found.objects.filter((one) => one.groupKey === groupKey);
+      const mine = found.objects.filter((one) => one.groupKey === groupKey).toSorted((a, b) => byText(a.key, b.key));
       const level = mine.map((one) => one.level).toSorted((a, b) => LEVELS[b] - LEVELS[a])[0]!;
       return { groupKey, title: titleOf(name, groupKey, mine, input.texts), level, subjects: mine.map((one) => one.label) };
     });

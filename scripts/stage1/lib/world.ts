@@ -450,9 +450,12 @@ function usualAt(slots: Cell[], time: number): number | null {
 // ── 그 밖의 값 ─────────────────────────────────────────────
 
 /** 운영 도메인의 사실만 읽는다. 다른 도메인의 것(domain이 있음)은 카드에서만 본다. */
-export function readFact(world: World, fact: string, target: string, now: number): Value {
+export const readFact = (world: World, fact: string, target: string, now: number): Value => newestFact(world, fact, target, now)?.value;
+
+/** The one that was seen last. An older one can arrive after it. */
+export function newestFact(world: World, fact: string, target: string, now: number): FactUpdate | undefined {
   return world.facts.filter((item) => item.fact === fact && item.target === target && !item.domain && seconds(item.at) <= now)
-    .toSorted((a, b) => seconds(a.at) - seconds(b.at)).at(-1)?.value;
+    .toSorted((a, b) => seconds(a.at) - seconds(b.at)).at(-1);
 }
 
 export function readEvents(world: World, kind: string, target: string, withinSec: number, now: number): MonitorEvent[] {

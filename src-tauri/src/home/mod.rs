@@ -2,6 +2,7 @@
 //!
 //! The model of what is said is scripts/stage1/lib/home.ts and what it uses. `rules/model.rs` compares the two after every step.
 
+mod card;
 mod feed;
 mod flow;
 mod glance;
@@ -16,12 +17,16 @@ mod steps;
 #[cfg(test)]
 mod tests;
 mod timeline;
+mod trend;
 mod unread;
 mod verdict;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+pub use card::details;
+pub use card::{open, set_of};
 pub use feed::Feed;
 #[cfg(test)]
 pub use judge::ALL_OF_IT;

@@ -261,7 +261,7 @@ mod tests {
     /// An async command would answer from another thread, and two of them could overtake each other: a late stop would end a newer demo.
     #[test]
     fn starting_stopping_and_listening_happen_in_the_order_of_the_calls() {
-        let (_app, window) = opened();
+        let (app, window) = opened();
         for (command, args) in [
             ("demo_start", json!({ "scenarioId": "normal", "recording": false })),
             ("home_subscribe", json!({ "serviceId": "demo", "updates": "__CHANNEL__:7" })),
@@ -272,12 +272,17 @@ mod tests {
             assert!(answer.is_ok(), "{command}: {answer:?}");
             assert_eq!(thread, current().id(), "{command} ran somewhere else and has no fixed order");
         }
-        // Nothing plays any more, so these refuse. Where they ran is what counts.
-        let press = json!({ "serviceId": "demo", "findingId": "a", "openedAt": "2026-01-01T00:00:00Z", "folded": true, "subjectKeys": ["a"], "answer": null });
-        for command in ["finding_fold", "intent_answer"] {
-            let (answer, thread) = send(&window, command, press.clone()).recv().unwrap();
-            assert_eq!((code(&answer), thread), ("not_found", current().id()), "{command}");
+        // Nothing plays any more and there is no such service, so these refuse. Where they ran is what counts.
+        let dir = TempDir::new();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        for (command, service) in [("finding_fold", "demo"), ("intent_answer", "demo"), ("finding_fold", "s"), ("intent_answer", "s")] {
+            let press =
+                json!({ "serviceId": service, "findingId": "a", "openedAt": "2026-01-01T00:00:00Z", "folded": true, "subjectKeys": ["a"], "answer": null });
+            let (answer, thread) = send(&window, command, press).recv().unwrap();
+            assert_eq!((code(&answer), thread), ("not_found", current().id()), "{command} {service}");
         }
+        assert_eq!(code(&call(&window, "target_detail", json!({ "serviceId": "s", "target": "a@r1" }))), "not_found");
+        app.state::<AppState>().close();
     }
 
     #[test]

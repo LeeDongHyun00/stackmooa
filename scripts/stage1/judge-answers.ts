@@ -6,6 +6,7 @@
 import { closeSync, openSync, writeSync } from "node:fs";
 import type { CoverageUpdate, IngestItem, MetricSeries, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
+import { cardOf } from "./lib/card.ts";
 import { keepAcks, visibleFindings, watching, type EngineInput, type EngineState, type Entry } from "./lib/engine.ts";
 import { flowOf } from "./lib/flow.ts";
 import { glanceOf } from "./lib/glance.ts";
@@ -279,6 +280,17 @@ function homeOf(mine: Case, given: EngineInput, state: EngineState, now: number)
   return Object.fromEntries(changed);
 }
 
+/** The opened places of this step, all of them. Every step of a demo has them, of the many others one in eleven. */
+const CARDS_EVERY = source === "demos" ? 1 : 11;
+let stepCount = 0;
+function cardsOf(given: EngineInput, state: EngineState, now: number): object[] | null {
+  stepCount += 1;
+  if (stepCount % CARDS_EVERY) return null;
+  const world = expireCoverage(given.world, now);
+  const input = { ...given, world, registry: design.registry, now };
+  return [...world.topology.groups, ...world.topology.nodes].filter((place) => !("presence" in place) || place.presence !== "absent").map(({ id }) => cardOf(input, state, id));
+}
+
 watching.onTick = (given: EngineInput, before: EngineState, now: number, after: EngineState): void => {
   if (!same(mapOf(given.world.memory, now, given.world.events), expireCoverage(given.world, now).topology)) throw new Error(`${whereFrom()}: a map that no message leads to`);
   if (Object.values(after).some((entry) => entry.at !== now)) throw new Error("an entry that was not looked at");
@@ -298,7 +310,7 @@ watching.onTick = (given: EngineInput, before: EngineState, now: number, after: 
     kind: "step", case: mine.id, now, ...news, rules: given.rules.map(ruleIndex), rulesOff: given.rulesOff ?? [], answers: given.answers ?? {}, acks,
     runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now, given.world),
     visible: visibleFindings({ ...given, world: expireCoverage(given.world, now) }, after).map((one) => one.id),
-    home: homeOf(mine, given, after, now),
+    home: homeOf(mine, given, after, now), cards: cardsOf(given, after, now),
   });
 };
 

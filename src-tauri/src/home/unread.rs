@@ -74,7 +74,7 @@ pub struct LastHour {
 
 impl Home<'_> {
     /// The time a sum over a span was made of. A longer cell that sticks out is not in the sum, so it was not read either.
-    fn read_in(&self, metric: &str, target: &str, (from, to): Stretch) -> Result<i64, StoreError> {
+    pub(super) fn read_in(&self, metric: &str, target: &str, (from, to): Stretch) -> Result<i64, StoreError> {
         let (view, service, asked) = (self.world.view, self.world.service, query(metric, target, None));
         let in_the_sum = view.known_sum(service, &asked, from, to)?.known_ms;
         Ok(in_the_sum.max(length_in(&view.read_spans(service, &asked, CUT, from, to)?, (from, to))))

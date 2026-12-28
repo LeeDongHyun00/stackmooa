@@ -6,7 +6,7 @@ import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { objectsDef } from "./conditions.ts";
 import { visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
-import { expireCoverage, lastCheckedAt, nearest, readObjects, related, rowsNear, seconds, targetsOf, USUAL_STEP_SEC, type CoverageState, type World } from "./world.ts";
+import { byText, expireCoverage, lastCheckedAt, nearest, readObjects, related, rowsNear, seconds, targetsOf, USUAL_STEP_SEC, type CoverageState, type World } from "./world.ts";
 
 const DAY = 86400;
 /** 같은 시간대의 값이 이만큼 쌓이면 평소를 안다(A-10). world.ts의 readUsual과 같다. selftest.ts가 둘을 견준다. */
@@ -77,11 +77,11 @@ function judges(input: MonitorInput, rule: Rule, item: ItemRegistry["items"][num
   return rule.requires.includes(item.id) && usesValueOf(input, rule, item.coverageOn);
 }
 
-/** 묶음마다 보는 규칙은 목록이 비면 돌린 흔적이 없다. 목록을 읽었으면 이상 없음이고, 읽은 적이 없으면 모름이다. */
+/** 묶음마다 보는 규칙은 목록이 비면 돌린 흔적이 없다. 목록을 다 읽었으면 이상 없음이고, 읽은 적이 없거나 일부만 읽었으면 모름이다. */
 function emptyListVerdict({ world, now }: MonitorInput, rule: Rule, place: string): Verdicts[] {
   const set = rule.groupBy && objectsDef(rule)?.objects;
   if (!set) return [];
-  const isRead = world.objects.some((one) => one.set === set && related(world, one.target, place) && readObjects(world, set, one.target, now));
+  const isRead = world.objects.some((one) => one.set === set && related(world, one.target, place) && readObjects(world, set, one.target, now)?.complete);
   return [isRead ? { verdict: "clear", reason: null } : { verdict: "unavailable", reason: "not_checked_yet" }];
 }
 
@@ -100,7 +100,11 @@ function verdictOf(input: MonitorInput, state: EngineState, item: Item, row: Cov
   const mine = input.rules.filter((rule) => judges(input, rule, item));
   if (!mine.length) return { verdict: "not_applicable", reason: "no_rule" };
   const judgedOn = (place: string) => mine.flatMap((rule) => {
-    const run: Verdicts[] = Object.entries(state).filter(([id]) => id.split("|")[0] === rule.id && speaksOf(input, rule, id.split("|")[1]!, place)).map(([, entry]) => entry);
+    const run: Verdicts[] = Object.entries(state).filter(([id]) => id.split("|")[0] === rule.id && speaksOf(input, rule, id.split("|")[1]!, place))
+      // Two that say the same can have two reasons. Which one is told must not depend on what was looked at first.
+      .toSorted(([a], [b]) => byText(a, b)).map(([, { verdict, reason, finding }]) =>
+        // While a problem is ending its rule finds nothing any more. As long as it is open the item must not say "no problem" beside it.
+        (verdict === "clear" && finding?.status === "open" ? { verdict: "firing", reason: null } : { verdict, reason }));
     return (run.length ? run : emptyListVerdict(input, rule, place)).map(({ verdict, reason }) => ({ rule, verdict, reason }));
   });
   const near = judgedOn(target);
