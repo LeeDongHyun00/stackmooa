@@ -41,23 +41,30 @@ function runsOf({ start, stepSec, values }: MetricSeries, isCount: boolean): Spa
 /** The same series are asked for every minute. A change of data makes a new array, which starts afresh. */
 const remembered = new WeakMap<MetricSeries[], Map<string, Span[]>>();
 
-function readSpans({ world, vocabulary }: ReadInput, metric: string, target: string, longest = Infinity): Span[] {
+/** A series that is the whole of its metric, not a part split off by a label. */
+function speaksForAll({ vocabulary }: ReadInput, { metric, dims = {} }: MetricSeries): boolean {
+  const { kind, splits = [] } = vocabulary.metrics.find((one) => one.name === metric)!;
+  return kind === "count" ? !Object.keys(dims).length : splits.every((name) => dims[name] === undefined);
+}
+
+function readSpans(input: ReadInput, metric: string, target: string, longest = Infinity): Span[] {
+  const { world, vocabulary } = input;
   const mine = remembered.get(world.series) ?? new Map<string, Span[]>();
   remembered.set(world.series, mine);
   const key = `${metric}|${target}|${longest}`;
   const found = mine.get(key);
   if (found) return found;
-  const { kind, splits = [] } = vocabulary.metrics.find((one) => one.name === metric)!;
-  const speaksForAll = ({ dims = {} }: MetricSeries): boolean => (kind === "count" ? !Object.keys(dims).length : splits.every((name) => dims[name] === undefined));
-  const spans = merged(world.series.filter((one) => one.metric === metric && one.target === target && one.stepSec <= longest && speaksForAll(one)).flatMap((one) => runsOf(one, kind === "count")));
+  const { kind } = vocabulary.metrics.find((one) => one.name === metric)!;
+  const spans = merged(world.series.filter((one) => one.metric === metric && one.target === target && one.stepSec <= longest && speaksForAll(input, one)).flatMap((one) => runsOf(one, kind === "count")));
   mine.set(key, spans);
   return spans;
 }
 
 /** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. */
-function readUpTo({ world, vocabulary, now }: ReadInput, metric: string, target: string): number {
+function readUpTo(input: ReadInput, metric: string, target: string): number {
+  const { world, vocabulary, now } = input;
   const isCount = vocabulary.metrics.find((one) => one.name === metric)!.kind === "count";
-  const ends = world.series.filter((one) => one.metric === metric && one.target === target).map(({ start, stepSec, values }) => {
+  const ends = world.series.filter((one) => one.metric === metric && one.target === target && speaksForAll(input, one)).map(({ start, stepSec, values }) => {
     const first = seconds(start) + (isCount ? stepSec : 0);
     let last = Math.min(values.length - 1, Math.floor((now - first) / stepSec));
     while (last >= 0 && values[last] === null) last -= 1;
@@ -116,12 +123,15 @@ export function unreadTimes(input: VerdictInput): Unread[] {
 
 /**
  * Logs can be read again later, and then the data no longer shows that anything was missing. The app keeps what it said at the time,
- * so the timeline can tell what was filled in afterwards. Call after every tick.
+ * so the timeline can tell what was filled in afterwards. That includes an outage first seen when it was over. Call after every tick.
  */
 export function rememberUnread(outages: Unread[], input: VerdictInput): Unread[] {
-  const open = unreadTimes(input).filter((one) => one.to === null);
+  const found = unreadTimes(input);
+  const open = found.filter((one) => one.to === null);
   const past = outages.filter((one) => (one.to ?? input.now) > input.now - DAY && !open.some(({ target, from }) => target === one.target && (one.to === null || from === one.from)));
-  return [...past.map((one) => ({ ...one, to: one.to ?? input.now })), ...open];
+  const kept = past.map((one) => ({ ...one, to: one.to ?? input.now }));
+  const isKnown = (hole: Unread): boolean => kept.some((one) => one.target === hole.target && hole.from < one.to && (hole.to ?? input.now) > one.from);
+  return [...kept, ...found.filter((one) => one.to === null || !isKnown(one))];
 }
 
 /** The time the place could not be read has values now. */
