@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use super::Home;
-use super::judge::{Moment, registry};
+use super::judge::{JudgeError, Moment, registry};
 use super::roads::Roads;
 use super::say::{count, how_many, plain, with};
 use super::seen::HOUR;
@@ -18,8 +18,8 @@ use crate::contracts::ingest::{FlowNode, InventoryObject, NodeKind, ObjectLevel,
 use crate::contracts::registry::{ItemEntry, Vocabulary};
 use crate::contracts::rules::{GroupKind, Rule, RuleSource, SourceId, TargetKind, TargetRef, ValueDef};
 use crate::contracts::screen::{CardFact, CardGroup, CardList, CoverageRow, Evidence, Finding, TargetDetail, Trend};
-use crate::rules::{Input, target_of, text_of, visible};
-use crate::store::{CoverageNow, States, Steps, StoreError, iso, name_of, parts_of};
+use crate::rules::{Input, World, target_of, text_of, visible};
+use crate::store::{CoverageNow, States, Steps, Store, StoreError, iso, name_of, parts_of};
 use crate::texts;
 
 const VOCABULARY: &str = include_str!("../../../docs/stage1/registry/vocabulary.json");
@@ -74,6 +74,21 @@ pub fn details(input: &Input<'_>, states: &States, steps: &Steps, moment: Moment
         });
     }
     Ok(all)
+}
+
+/// One opened place of the service as the last picture shows it, which was judged by these rules. None if there is no such place.
+/// It writes nothing.
+pub fn open(store: &Store, service: &str, rules: &[&Rule], moment: Moment, target: &str) -> Result<Option<TargetDetail>, JudgeError> {
+    if store.service()?.is_none_or(|one| one.id != service) {
+        return Err(JudgeError::UnknownService);
+    }
+    let found = store.read(|view| {
+        let before = view.remembered(service)?;
+        let world = World::read(view, service, moment.now, view.running_since(moment.now)?)?;
+        let input = Input { world: &world, rules, rules_off: &before.rules_off, answers: &before.answers, acks: &before.acks };
+        details(&input, &before.states, &before.steps, moment, &[target])
+    })?;
+    Ok(found.into_iter().next())
 }
 
 /// The set of the list a rule is about.

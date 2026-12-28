@@ -79,7 +79,7 @@ export function cardLists(input: CardInput, target: string): CardList[] {
     if (!found) return [{ set: name, label, groups: null, at: null }];
     if (!isReadNow(input, name, source!)) return [{ set: name, label, groups: null, at: found.asOf }];
     const groups = [...new Set(found.objects.map((one) => one.groupKey))].map((groupKey) => {
-      const mine = found.objects.filter((one) => one.groupKey === groupKey);
+      const mine = found.objects.filter((one) => one.groupKey === groupKey).toSorted((a, b) => byText(a.key, b.key));
       const level = mine.map((one) => one.level).toSorted((a, b) => LEVELS[b] - LEVELS[a])[0]!;
       return { groupKey, title: titleOf(name, groupKey, mine, input.texts), level, subjects: mine.map((one) => one.label) };
     });

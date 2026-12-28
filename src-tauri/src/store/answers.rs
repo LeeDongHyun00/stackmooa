@@ -18,17 +18,11 @@ pub struct Subject {
 }
 
 impl Store {
-    /// All of them or none. No answer takes an earlier one back. Works while the disk is full too.
-    pub fn answer(&self, service: &str, subjects: &[Subject], answer: Option<Answer>, now: i64) -> Result<Vec<GivenUp>, StoreError> {
+    /// All of them or none. Works while the disk is full too.
+    pub fn answer(&self, service: &str, subjects: &[Subject], answer: Answer, now: i64) -> Result<Vec<GivenUp>, StoreError> {
         self.write_or_note(now, |connection| {
             let transaction = connection.unchecked_transaction()?;
             for Subject { set, key, level } in subjects {
-                let Some(answer) = answer else {
-                    transaction
-                        .prepare_cached("DELETE FROM intent_answer WHERE service_id = ?1 AND set_name = ?2 AND object_key = ?3")?
-                        .execute([service, set, key])?;
-                    continue;
-                };
                 transaction
                     .prepare_cached(
                         "INSERT INTO intent_answer (service_id, set_name, object_key, answer, level_then, answered_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -36,6 +30,20 @@ impl Store {
                              SET answer = excluded.answer, level_then = excluded.level_then, answered_ms = excluded.answered_ms",
                     )?
                     .execute(params![service, set, key, name_of(&answer)?, name_of(level)?, now])?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// The question is open again. What was asked about may have left the list since.
+    pub fn take_answers_back(&self, service: &str, set: &str, keys: &[String], now: i64) -> Result<Vec<GivenUp>, StoreError> {
+        self.write_or_note(now, |connection| {
+            let transaction = connection.unchecked_transaction()?;
+            for key in keys {
+                transaction
+                    .prepare_cached("DELETE FROM intent_answer WHERE service_id = ?1 AND set_name = ?2 AND object_key = ?3")?
+                    .execute([service, set, key])?;
             }
             transaction.commit()?;
             Ok(())
@@ -64,12 +72,12 @@ mod tests {
             }
             let known = || store.read(|view| Ok(view.remembered(SERVICE)?.answers)).unwrap();
             let both = [subject("a", ObjectLevel::Error), subject("b", ObjectLevel::Warn)];
-            store.answer(SERVICE, &both, Some(Answer::Unsure), NOON).unwrap();
-            store.answer(SERVICE, &both[..1], Some(Answer::Intended), NOON + 1).unwrap();
+            store.answer(SERVICE, &both, Answer::Unsure, NOON).unwrap();
+            store.answer(SERVICE, &both[..1], Answer::Intended, NOON + 1).unwrap();
             let key = |name: &str| ("advisor.security".to_owned(), name.to_owned());
             assert_eq!(known()[&key("a")], IntentAnswer { answer: Answer::Intended, level: ObjectLevel::Error, at: NOON + 1 });
             assert_eq!(known()[&key("b")], IntentAnswer { answer: Answer::Unsure, level: ObjectLevel::Warn, at: NOON });
-            store.answer(SERVICE, &both, None, NOON + 2).unwrap();
+            store.take_answers_back(SERVICE, "advisor.security", &["a".to_owned(), "b".to_owned()], NOON + 2).unwrap();
             assert!(known().is_empty(), "full: {is_full}");
         }
     }

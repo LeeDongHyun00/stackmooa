@@ -1,6 +1,6 @@
 //! The picture of the own service: when a new one is made, and for which moment. What is in it is worked out by `home::judge`.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager, Runtime};
@@ -11,7 +11,7 @@ use crate::contracts::screen::HomeSnapshot;
 use crate::demo;
 use crate::home::{self, Feed, JudgeError};
 use crate::state::now_ms;
-use crate::store::Store;
+use crate::store::{GivenUp, Store};
 
 /// The window calls a picture old that stays the same for three minutes. This leaves room for one that takes long.
 const EVERY_MS: i64 = 50_000;
@@ -23,7 +23,11 @@ const DAY_MS: i64 = 24 * 60 * 60_000;
 
 /// What the loop knows about now. Whoever judges the own service has to ask here, for the clock of the PC can be wrong.
 #[derive(Clone, Default)]
-pub struct RightNow(Arc<Mutex<Known>>);
+pub struct RightNow {
+    known: Arc<Mutex<Known>>,
+    /// Held while a picture is made and shown. Otherwise one that was begun before a press could be shown after it.
+    turn: Arc<Mutex<()>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Known {
@@ -41,11 +45,15 @@ impl Default for Known {
 
 impl RightNow {
     pub fn set(&self, known: Known) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = known;
+        *self.known.lock().unwrap_or_else(PoisonError::into_inner) = known;
     }
 
     pub fn known(&self) -> Known {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Now, on the clock of the provider. Whoever asks the records what is still good has to ask with this one, for they were written by it.
@@ -56,7 +64,7 @@ impl RightNow {
 
 impl Known {
     /// `wall_ms`: now, on the clock of this PC
-    fn moment(self, wall_ms: i64) -> home::Moment {
+    pub(super) fn moment(self, wall_ms: i64) -> home::Moment {
         let now = wall_ms.saturating_sub(self.ahead_ms);
         home::Moment { now, day_start: midnight_before(now, offset_ms), starting: self.is_starting }
     }
@@ -82,12 +90,17 @@ fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
 /// Works out one picture and stores what has to be remembered of it. Not for the async threads.
 pub fn make(store: &Store, service_id: &str, known: Known, wall_ms: i64) -> Result<HomeSnapshot, JudgeError> {
     let judged = home::judge(store, service_id, known.moment(wall_ms))?;
-    if !judged.given_up.is_empty() {
-        log::warn!("the disk stayed full: {} batches were given up", judged.given_up.len());
-    }
+    note(&judged.given_up);
     let mut picture = judged.home;
     picture.monitor.clock_skew_sec = known.clock_skew_sec();
+    picture.findings = super::press::with_answers(store, service_id, picture.findings)?;
     Ok(picture)
+}
+
+pub(super) fn note(given_up: &[GivenUp]) {
+    if !given_up.is_empty() {
+        log::warn!("the disk stayed full: {} batches were given up", given_up.len());
+    }
 }
 
 /// Whose picture is shown, and when it was last made
@@ -166,7 +179,9 @@ impl Picture {
 }
 
 fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms: i64) -> bool {
-    let picture = match make(store, service_id, app.state::<RightNow>().known(), wall_ms) {
+    let right_now = app.state::<RightNow>();
+    let _turn = right_now.turn();
+    let picture = match make(store, service_id, right_now.known(), wall_ms) {
         Ok(picture) => picture,
         Err(JudgeError::UnknownService) => {
             app.state::<Feed>().forget(service_id);
@@ -177,13 +192,18 @@ fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms
             return false;
         }
     };
+    publish(app, store, service_id, |feed| feed.publish(service_id, picture));
+    true
+}
+
+/// While a demo is shown the window belongs to it.
+pub(super) fn publish<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, send: impl FnOnce(&Feed) -> u32) {
     let feed = app.state::<Feed>();
-    demo::unless_open(app, || feed.publish(service_id, picture));
+    demo::unless_open(app, || send(&feed));
     // Removed while it was judged: whoever removed it may have been faster.
     if store.service().is_ok_and(|service| service.is_none_or(|one| one.id != service_id)) {
         feed.forget(service_id);
     }
-    true
 }
 
 #[cfg(test)]

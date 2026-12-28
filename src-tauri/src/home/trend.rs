@@ -204,7 +204,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "the same digits are wanted")]
     fn numbers_are_rounded_as_in_the_model() {
         let four = [(0.031_25, 0.0313), (-0.031_25, -0.0313), (1.000_05, 1.0001), (0.123_449, 0.1234), (3.0, 3.0)];
         assert_eq!(four.map(|(value, _)| to_four(value)), four.map(|(_, wanted)| wanted));

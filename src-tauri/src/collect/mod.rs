@@ -6,6 +6,7 @@
 mod coverage;
 mod hands;
 mod picture;
+mod press;
 pub mod read;
 mod spans;
 #[cfg(test)]
@@ -31,6 +32,7 @@ use picture::{Known, Picture};
 use watch::{Order, Watch};
 
 pub use picture::RightNow;
+pub use press::{answer, detail, fold};
 
 const EVERY: Duration = Duration::from_secs(1);
 const OPEN_AGAIN: Duration = Duration::from_secs(5);

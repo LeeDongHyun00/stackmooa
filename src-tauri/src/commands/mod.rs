@@ -15,6 +15,17 @@ pub mod updates;
 #[cfg(test)]
 mod contract;
 
+use crate::contracts::ipc::AppError;
+use crate::errors;
+
+/// For work that reads much from the records: neither the window nor the network waits for it.
+async fn aside<T: Send + 'static>(work: impl FnOnce() -> Result<T, AppError> + Send + 'static) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(work).await.unwrap_or_else(|error| {
+        log::error!("a command broke off: {error}");
+        Err(errors::internal())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

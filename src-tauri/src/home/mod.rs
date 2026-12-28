@@ -24,7 +24,9 @@ mod verdict;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
-pub use card::{details, set_of};
+#[cfg(test)]
+pub use card::details;
+pub use card::{open, set_of};
 pub use feed::Feed;
 #[cfg(test)]
 pub use judge::ALL_OF_IT;
