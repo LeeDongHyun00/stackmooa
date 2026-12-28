@@ -5,6 +5,8 @@ use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 use crate::collect::{RightNow, keep_reading};
 use crate::connect::{Connections, keep_house};
 use crate::demo::Demo;
+#[cfg(windows)]
+use crate::edge;
 use crate::home::Feed;
 use crate::state::{AppState, system_locale};
 use crate::updates::Updates;
@@ -61,6 +63,7 @@ fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::demo::demo_control,
             commands::demo::demo_stop,
             commands::home::home_subscribe,
+            commands::life::life_today,
             commands::home::target_detail,
             commands::findings::finding_fold,
             commands::findings::intent_answer,
@@ -119,6 +122,8 @@ fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
     #[cfg(windows)]
     tauri::async_runtime::spawn(tray::follow_taskbar(app.clone()));
+    #[cfg(windows)]
+    edge::start(app);
     let updated = app.state::<AppState>().store().is_ok_and(|store| updates::take_show_after_update(&store));
     let starts_hidden = !updated && is_hidden(&std::env::args().collect::<Vec<_>>());
     if starts_hidden {

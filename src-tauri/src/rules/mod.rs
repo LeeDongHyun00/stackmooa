@@ -79,6 +79,7 @@ pub fn in_use() -> Result<Vec<&'static Rule>, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contracts::registry::ItemRegistry;
 
     #[test]
     fn every_rule_in_use_is_a_rule_there_is() {
@@ -86,5 +87,16 @@ mod tests {
         for id in IN_USE {
             assert_eq!(known.iter().filter(|one| **one == id).count(), 1, "{id}");
         }
+    }
+
+    /// A rule that is switched on leaves its line, and a new one that is off needs one.
+    #[test]
+    fn what_a_rule_that_is_off_would_see_is_told_as_not_seen() {
+        let items: ItemRegistry = serde_json::from_str(include_str!("../../../docs/stage1/registry/items.json")).unwrap();
+        let mut listed: Vec<&str> = items.blind_spots.iter().flat_map(|spot| &spot.rules).map(String::as_str).collect();
+        let mut off: Vec<&str> = all().unwrap().iter().filter(|rule| !is_in_use(rule)).map(|rule| rule.id.as_str()).collect();
+        off.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(listed, off);
     }
 }

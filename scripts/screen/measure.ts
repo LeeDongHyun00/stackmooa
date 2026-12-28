@@ -86,6 +86,11 @@ export function measure(): string[] {
     for (const inner of all("span", one)) if (inner.scrollWidth > inner.clientWidth + 1 && inner.clientWidth > 0) faults.push(`map: ${nameOf(one)} is shortened`);
   });
 
+  // Bars to scroll with are only for a map that is larger than its room, not for the shadow of a thing at its edge.
+  const map = document.querySelector<HTMLElement>(".flow-map");
+  const room = map?.parentElement;
+  if (map && room && (room.scrollWidth > Math.max(map.offsetWidth, room.clientWidth) + 1 || room.scrollHeight > Math.max(map.offsetHeight, room.clientHeight) + 1)) faults.push("map: something sticks out of it");
+
   // What is opened: over the last line lies nothing
   const sheet = document.querySelector<HTMLElement>(".sheet");
   const scroll = document.querySelector<HTMLElement>(".sheet-scroll");

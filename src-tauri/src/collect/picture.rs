@@ -51,6 +51,12 @@ impl RightNow {
     pub fn time_ms(&self) -> i64 {
         now_ms().saturating_sub(self.known().ahead_ms)
     }
+
+    /// Now, and when today began where the PC is, both on the clock of the provider
+    pub fn today(&self) -> (i64, i64) {
+        let now = self.time_ms();
+        (now, midnight_before(now, offset_ms))
+    }
 }
 
 impl Known {
@@ -72,7 +78,7 @@ fn offset_ms(at_ms: i64) -> i64 {
 }
 
 /// When the day began where the PC is. On the day the clocks change, midnight had another offset than now.
-fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
+pub(super) fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
     let day = (now_ms + offset_at(now_ms)).div_euclid(DAY_MS) * DAY_MS;
     let near = day - offset_at(now_ms);
     day - offset_at(near)

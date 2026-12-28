@@ -3,10 +3,10 @@
 
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type {
-  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet,
+  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet, Provider,
 } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Aggregation, TargetKind } from "../../../docs/stage1/contracts/rules.ts";
-import { isMapOld, mapOf, remembered as rememberedSeen, type FlowMap, type MapMemory } from "./map.ts";
+import { isMapOld, mapOf, remembered as rememberedSeen, withProject, type FlowMap, type MapMemory } from "./map.ts";
 import { placeEvents } from "./place-events.ts";
 
 export const MIN_KNOWN_RATIO = 0.8;
@@ -78,6 +78,12 @@ function withSince(old: CoverageState[], rows: CoverageUpdate[]): CoverageState[
     const isSame = before?.capability === row.capability && before.reading === row.reading;
     return { ...row, since: isSame ? before.since : row.lastAttemptAt };
   });
+}
+
+/** The user connected this project. Nothing was read of it. */
+export function connected(world: World, id: string, provider: Provider): World {
+  const memory = withProject(world.memory, id, provider);
+  return { ...world, memory, topology: mapOf(memory) };
 }
 
 export function addItems(world: World, items: IngestItem[]): World {

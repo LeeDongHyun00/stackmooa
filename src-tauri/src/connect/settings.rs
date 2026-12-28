@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use tauri::Url;
 
 use super::locked;
+use crate::collect::read::life::is_name;
 use crate::contracts::ipc::{AppError, ServiceSettings, ServiceSettingsChange};
 use crate::errors;
 use crate::redact::clean;
@@ -26,6 +27,7 @@ pub fn set(store: &Store, service_id: &str, change: ServiceSettingsChange) -> Re
         site_keyword: changed(change.site_keyword, old.site_keyword, word)?,
         health_path: changed(change.health_path, old.health_path, path)?,
         main_domain: changed(change.main_domain, old.main_domain, domain)?,
+        saves_table: changed(change.saves_table, old.saves_table, table)?,
     };
     if store.save_service_settings(service_id, &new)? { Ok(new) } else { Err(errors::not_found()) }
 }
@@ -49,6 +51,10 @@ fn path(text: &str) -> Option<String> {
     let url = base.join(text).ok()?;
     let is_path = text.starts_with('/') && text.len() <= LONGEST_PATH && url.query().is_none() && url.fragment().is_none();
     (is_path && url.origin() == base.origin() && url.path() == text).then(|| text.to_owned())
+}
+
+fn table(text: &str) -> Option<String> {
+    is_name(text).then(|| text.to_owned())
 }
 
 /// The name of a host in the letters of the internet. Whether its address is a public one is looked at before every request.
@@ -90,11 +96,17 @@ mod tests {
         let service = crate::contracts::ipc::ServiceSummary { id: "s".to_owned(), name: "Shop".to_owned() };
         store.create_service(&service, &[], 1).unwrap();
         let send = |text: &str| set(&store, "s", serde_json::from_str(text).unwrap());
-        send(r#"{"siteKeyword":" Cart ","mainDomain":"shop.example"}"#).unwrap();
+        send(r#"{"siteKeyword":" Cart ","mainDomain":"shop.example","savesTable":"주문"}"#).unwrap();
         let now = send(r#"{"siteKeyword":null,"healthPath":"/up"}"#).unwrap();
-        let wanted = ServiceSettings { site_keyword: None, health_path: Some("/up".to_owned()), main_domain: Some("shop.example".to_owned()) };
+        let wanted = ServiceSettings {
+            site_keyword: None,
+            health_path: Some("/up".to_owned()),
+            main_domain: Some("shop.example".to_owned()),
+            saves_table: Some("주문".to_owned()),
+        };
         assert_eq!((&now, &get(&store, "s").unwrap()), (&wanted, &wanted));
         assert!(send(r#"{"siteKeyword":"","healthPath":null}"#).is_err());
+        assert!(send(r#"{"savesTable":"kim@shop.example"}"#).is_err() && send(r#"{"savesTable":"(other)"}"#).is_err());
         assert_eq!(get(&store, "s").unwrap(), wanted, "all or nothing");
         assert!(get(&store, "t").is_err());
     }

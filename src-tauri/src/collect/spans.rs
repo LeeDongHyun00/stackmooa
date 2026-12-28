@@ -48,6 +48,8 @@ impl Part {
 #[serde(rename_all = "camelCase", default)]
 pub struct Reach {
     up_to_ms: Option<i64>,
+    /// What lies before this was too long ago to be asked for when it was missing.
+    from_ms: Option<i64>,
     /// The last one is asked for next: the newest, unless it failed.
     missing: Vec<Part>,
     /// Smaller than usual after an answer was cut off
@@ -85,12 +87,21 @@ impl Reach {
     #[must_use]
     pub fn read_recent(&self, cells: Cells, now_ms: i64, plan: Option<&BackfillDef>) -> Self {
         let up_to = self.up_to_ms.map_or(cells.to_ms(), |old| old.max(cells.to_ms()));
-        let missing = plan.map(|plan| {
+        let kept = plan.map(|plan| {
             let oldest = oldest(now_ms, plan);
-            let all = self.missing.iter().copied().chain(self.gap_before(cells, oldest));
-            all.filter_map(|part| part.since(oldest)).collect()
+            let all = self.missing.iter().copied().chain(self.gap_before(cells, oldest)).collect();
+            // An older version didn't note since when it reads. What it left out within the look back is in `missing`.
+            Self { from_ms: self.from_ms.or(Some(oldest)), ..self.clone() }.only_since(oldest, all)
         });
-        Self { up_to_ms: Some(up_to), missing: missing.unwrap_or_default(), recent_at_most: None, ..self.clone() }
+        let kept = kept.unwrap_or_else(|| Self { missing: Vec::new(), ..self.clone() });
+        Self { up_to_ms: Some(up_to), recent_at_most: None, ..kept }
+    }
+
+    /// Leaves out what the log no longer keeps. From then on nothing before that moment counts as read.
+    fn only_since(self, oldest: i64, missing: Vec<Part>) -> Self {
+        let is_lost = missing.iter().any(|part| part.from_ms < oldest);
+        let missing = missing.into_iter().filter_map(|part| part.since(oldest)).collect();
+        Self { missing, from_ms: if is_lost { Some(oldest) } else { self.from_ms }, ..self }
     }
 
     /// Whether anything was read yet
@@ -121,8 +132,8 @@ impl Reach {
 
     #[must_use]
     pub fn read_past(&self, cells: Cells, now_ms: i64, plan: Option<&BackfillDef>) -> Self {
-        let since = plan.map_or(i64::MIN, |plan| oldest(now_ms, plan));
-        Self { missing: self.missing_without(cells).into_iter().filter_map(|part| part.since(since)).collect(), past_at_most: None, ..self.clone() }
+        let left = Self { past_at_most: None, ..self.clone() };
+        left.only_since(plan.map_or(i64::MIN, |plan| oldest(now_ms, plan)), self.missing_without(cells))
     }
 
     fn missing_without(&self, cells: Cells) -> Vec<Part> {
@@ -146,9 +157,42 @@ impl Reach {
         Self { missing, past_at_most: None, past_not_before_ms: now_ms + PAUSE_MS, ..self.clone() }
     }
 
+    /// As after any failure, but the next question is half as long.
+    #[must_use]
+    pub fn past_was_slow(&self, cells: Cells, now_ms: i64) -> Self {
+        Self { past_at_most: Some((cells.count / 2).max(1)), ..self.past_failed(cells, now_ms) }
+    }
+
     /// Much more than the next minute is still to be read, so nobody waits for the next regular look.
     pub fn is_behind(&self, now_ms: i64) -> bool {
         self.recent(now_ms).is_some_and(|cells| cells.count > fewest_minutes() + 1)
+    }
+
+    /// Up to when it was read
+    pub fn up_to_ms(&self) -> Option<i64> {
+        self.up_to_ms
+    }
+
+    /// Since when everything was read, without a gap
+    pub fn whole_since_ms(&self) -> Option<i64> {
+        self.missing.iter().map(|part| part.to_ms).chain(self.from_ms).max().filter(|_| self.from_ms.is_some())
+    }
+
+    /// Whether everything from then on was read
+    pub fn is_whole_since(&self, from_ms: i64) -> bool {
+        self.whole_since_ms().is_some_and(|since| since <= from_ms) && self.up_to_ms.is_some_and(|up_to| up_to > from_ms)
+    }
+
+    /// What will be asked about, also what is asked about again. The minutes in it can still change one by one.
+    pub fn open(&self) -> Vec<(i64, i64)> {
+        let newest = self.up_to_ms.map(|up_to| (up_to - AGAIN_MS, i64::MAX));
+        self.missing.iter().map(|part| (part.from_ms, part.to_ms)).chain(newest).collect()
+    }
+
+    /// Whether all of this stretch was read
+    pub fn has(&self, from_ms: i64, to_ms: i64) -> bool {
+        let is_within = self.from_ms.is_some_and(|from| from <= from_ms) && self.up_to_ms.is_some_and(|up_to| up_to >= to_ms);
+        is_within && self.missing.iter().all(|part| part.to_ms <= from_ms || part.from_ms >= to_ms)
     }
 
     /// The whole look back was read without a gap.
@@ -335,5 +379,40 @@ mod tests {
         let earlier = reach.recent(NOW - 20 * MINUTE_MS).unwrap();
         assert_eq!(earlier.count, 5);
         assert_eq!(reach.read_recent(earlier, NOW, Some(&PLAN)).up_to_ms, reach.up_to_ms);
+    }
+
+    #[test]
+    fn a_day_that_began_before_the_look_back_is_not_whole() {
+        let first = Reach::default().read_recent(Reach::default().recent(NOW).unwrap(), NOW, Some(&PLAN));
+        assert!(!first.is_whole_since(NOW - HOUR));
+        let (whole, _) = all_of_the_past(first, NOW);
+        assert!(whole.is_whole_since(NOW - 23 * HOUR) && !whole.is_whole_since(NOW - 24 * HOUR), "nobody asked about the first minutes");
+        assert!(whole.has(NOW - 3 * HOUR, NOW - 2 * HOUR) && !whole.has(NOW - 25 * HOUR, NOW - 2 * HOUR) && !whole.has(NOW - HOUR, NOW));
+        let next = whole.read_recent(whole.recent(NOW + MINUTE_MS).unwrap(), NOW + MINUTE_MS, Some(&PLAN));
+        assert!(next.is_whole_since(NOW - 23 * HOUR), "what was read stays read");
+        let slept = NOW + 30 * HOUR;
+        let (slept, _) = all_of_the_past(next.read_recent(next.recent(slept).unwrap(), slept, Some(&PLAN)), slept);
+        assert!(slept.is_whole_since(NOW + 7 * HOUR) && !slept.is_whole_since(NOW), "the night was longer than the look back");
+    }
+
+    #[test]
+    fn what_an_older_version_wrote_counts_from_the_look_back_on() {
+        let (reach, _) = after_first(NOW);
+        let (reach, _) = all_of_the_past(reach, NOW);
+        let mut old = serde_json::to_value(&reach).unwrap();
+        old.as_object_mut().unwrap().remove("fromMs");
+        let old: Reach = serde_json::from_value(old).unwrap();
+        assert!(!old.has(NOW - 3 * HOUR, NOW - 2 * HOUR), "until something is read nobody knows");
+        let next = old.read_recent(old.recent(NOW + MINUTE_MS).unwrap(), NOW + MINUTE_MS, Some(&PLAN));
+        assert!(next.has(NOW - 3 * HOUR, NOW - 2 * HOUR) && !next.has(NOW - 25 * HOUR, NOW - 2 * HOUR));
+    }
+
+    #[test]
+    fn a_slow_part_of_the_past_is_asked_for_in_halves() {
+        let reach = Reach::default().read_recent(Reach::default().recent(NOW).unwrap(), NOW, Some(&PLAN));
+        let cells = reach.past(NOW, &PLAN).unwrap();
+        let slow = reach.past_was_slow(cells, NOW);
+        assert_eq!(slow.past(NOW, &PLAN), None);
+        assert_eq!(slow.past(NOW + PAUSE_MS, &PLAN).unwrap().count, cells.count / 2);
     }
 }

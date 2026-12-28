@@ -8,6 +8,13 @@
         "id": {
           "type": "string"
         },
+        "rules": {
+          "description": "켜면 이것을 보게 되는 규칙. 앱이 아직 켜지 않은 규칙은 모두 어느 줄엔가 있다.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "until": {
           "description": "언제 보기 시작하는가",
           "type": "string"
@@ -15,7 +22,8 @@
       },
       "required": [
         "id",
-        "until"
+        "until",
+        "rules"
       ],
       "type": "object"
     },

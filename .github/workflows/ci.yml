@@ -42,11 +42,38 @@ jobs:
         working-directory: src-tauri
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: src-tauri
-      # 계약 파일이 Rust 타입과 다르면 여기서 떨어진다.
-      - run: cargo test --locked
+      # 계약 파일이 Rust 타입과 다르면 여기서 떨어진다. 모델과의 비교는 아래 model이 맡는다.
+      - run: cargo test --locked -- --skip rules::model
         working-directory: src-tauri
       - name: 설치 파일 (Windows)
         run: npm run tauri -- build --bundles nsis
+
+  model:
+    name: 모델과 Rust (${{ matrix.part.name }})
+    # 모든 장면을 모델과 Rust로 판단해 답이 같은지 본다. 오래 걸려서 app과 나누고 다시 둘로 나눴다.
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: 장면, run: "cargo test --locked --lib rules::model::the_scenes" }
+          - { name: 나머지, run: "cargo test --locked --lib rules::model -- --skip rules::model::the_scenes" }
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      # tauri의 매크로가 dist를 읽으므로 Rust보다 먼저 만든다.
+      - run: npm run build
+      # src-tauri/rust-toolchain.toml에 적은 판을 깐다.
+      - run: rustup toolchain install
+        working-directory: src-tauri
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: src-tauri }
+      - run: ${{ matrix.part.run }}
+        working-directory: src-tauri
 
   screen:
     name: 화면 재기

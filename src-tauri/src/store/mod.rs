@@ -404,6 +404,20 @@ pub fn add_test_service(store: &Store, id: &str) {
     take_in_tests::add_service(store, id);
 }
 
+/// Connects a project such as `supabase@r2`. Nothing is read of it.
+#[cfg(test)]
+pub fn connect_test_project(store: &Store, service: &str, id: &str) {
+    let (provider, alias) = id.split_once('@').unwrap();
+    run_test_sql(
+        store,
+        &format!(
+            "INSERT OR IGNORE INTO connection (id, provider, auth_kind, secret_ref, status, created_ms) VALUES ('c-{id}', '{provider}', 'token', 'made-up-{id}', 'ok', 0);
+             INSERT OR IGNORE INTO resource (id, service_id, connection_id, provider, alias, provider_id, name)
+             VALUES ('p-{id}', '{service}', 'c-{id}', '{provider}', '{alias}', 'made-up-{id}', 'made up')"
+        ),
+    );
+}
+
 /// To put something into the file that no code writes, or not yet.
 #[cfg(test)]
 pub fn run_test_sql(store: &Store, sql: &str) {

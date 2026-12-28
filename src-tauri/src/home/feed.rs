@@ -109,6 +109,15 @@ impl Feed {
         line.screen.take_if(|screen| screen.service_id == service_id);
     }
 
+    /// The number of the last screen, without copying it. None if there is no screen.
+    pub fn picture(&self) -> Option<u32> {
+        self.line().screen.as_ref().map(|screen| screen.last.picture)
+    }
+
+    pub fn newest(&self) -> Option<HomeUpdate> {
+        self.line().screen.as_ref().map(|screen| screen.last.clone())
+    }
+
     fn line(&self) -> MutexGuard<'_, Line> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -356,6 +365,17 @@ mod tests {
         assert!(!line.is_left_out("shop", false, start) && line.is_left_out("shop", true, start));
         assert!(!line.is_left_out("blog", false, start), "another service");
         assert_eq!([TOLD_FOR / 2, TOLD_FOR].map(|later| line.is_left_out("shop", false, start + later)), [true, false]);
+    }
+
+    #[test]
+    fn tells_the_newest_screen_to_somebody_who_asks() {
+        let feed = Feed::default();
+        assert_eq!((feed.picture(), feed.newest()), (None, None));
+        feed.publish("demo", at(1));
+        let number = feed.publish("demo", at(2));
+        assert_eq!((feed.picture(), feed.newest()), (Some(number), Some(HomeUpdate { picture: number, snapshot: at(2), has_unreadable: false })));
+        feed.forget("demo");
+        assert_eq!((feed.picture(), feed.newest()), (None, None));
     }
 
     #[test]
