@@ -80,7 +80,7 @@ fn pressed(
     }
     write(known.moment(wall_ms).now)?;
     let written = with_answers(store, &which.service_id, vec![remembered(store, which)?])?;
-    let picture = picture::make(store, &which.service_id, known, wall_ms).map_err(told)?;
+    let picture = picture::make(store, &which.service_id, known, wall_ms).map_err(told)?.home;
     let shown = picture.findings.iter().find(|finding| is_it(finding, which)).cloned();
     // It may be gone from the picture in this very moment, for example behind another one. The press was written all the same.
     let finding = shown.or_else(|| written.into_iter().next()).ok_or_else(errors::internal)?;
@@ -110,8 +110,8 @@ fn write_fold(store: &Store, which: &FindingRef, is_folded: bool, now: i64) -> R
                 states => (states, Ok(())),
             },
         };
-        let Remembered { states: same, acks, steps, unread, .. } = before.clone();
-        Ok((Judged { states: states.unwrap_or(same), acks, steps, unread }, outcome))
+        let Remembered { states: same, acks, steps, shown, unread, not_understood, .. } = before.clone();
+        Ok((Judged { states: states.unwrap_or(same), acks, steps, shown, unread, not_understood }, outcome))
     })?;
     picture::note(&given_up);
     outcome
@@ -415,7 +415,7 @@ mod tests {
         app.manage(Demo::default());
         app.manage(RightNow::default());
         app.state::<RightNow>().set(Known { ahead_ms: now_ms() - now, is_starting: false });
-        let picture = picture::make(&store, SERVICE, app.state::<RightNow>().known(), now_ms()).unwrap();
+        let picture = picture::make(&store, SERVICE, app.state::<RightNow>().known(), now_ms()).unwrap().home;
         let finding = picture.findings.iter().find(|finding| finding.rule_id == "a-6.token-expiring").unwrap();
         let which = FindingRef { service_id: SERVICE.to_owned(), finding_id: finding.id.clone(), opened_at: finding.started_at.clone() };
 

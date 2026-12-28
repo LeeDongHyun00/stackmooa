@@ -104,9 +104,9 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     let after = contents(&path);
     // Of the map only what the user set stays. The rest is made anew from what was read, and so are the states of the rules.
     let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
-    // A problem also got a list of its steps, which is empty.
+    // A problem also got a list of its steps, which is empty, and whether it was on the screen, which nobody knows.
     let before: Vec<String> =
-        before.into_iter().map(|row| if row.starts_with("finding: ") { row.replace("Null]", "Null, Text(\"[]\")]") } else { row }).collect();
+        before.into_iter().map(|row| if row.starts_with("finding: ") { row.replace("Null]", "Null, Text(\"[]\"), Integer(0)]") } else { row }).collect();
     let lost: Vec<_> =
         before.iter().filter(|row| !is_map(row) && !row.starts_with("resource:") && !row.starts_with("rule_state:") && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");

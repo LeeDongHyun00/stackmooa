@@ -3,11 +3,13 @@
 //! `read` turns answers into messages of the contract, `watch` knows what is due and stores what came, and the loop below
 //! carries the questions out. A project is read by this one loop only, so nothing here needs a lock.
 
+mod counts;
 mod coverage;
 mod hands;
 mod picture;
 mod press;
 pub mod read;
+mod sooner;
 mod spans;
 #[cfg(test)]
 mod tests;

@@ -10,10 +10,10 @@
       "requires": [],
       "values": {
         "items": { "coverage": ["token_invalid", "token_expired"], "read": "count" },
-        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "blocked_on_the_way", "no_new_data", "not_connected"], "read": "count" }
+        "readAgain": { "coverage": ["token_invalid", "token_expired"], "read": "readAgain", "elsewhere": ["missing_permission", "rate_limited", "quota_exceeded", "format_changed"] }
       },
       "levels": [{"severity": "warning", "when": {"value": "items", "gte": 1}, "forSec": 0}],
-      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoveredWhen": {"value": "readAgain", "gte": 1},
       "recoverSec": 0,
       "covers": ["a-6.no-data"],
       "title": { "key": "rule.a-6.reconnect.title", "params": {"node": {"type": "node", "value": "$self"}} },
@@ -37,12 +37,12 @@
       "values": {
         "since": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way", "no_new_data"], "read": "ageSec" },
         "items": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way", "no_new_data"], "read": "count" },
-        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "blocked_on_the_way", "no_new_data", "not_connected"], "read": "count" }
+        "readAgain": { "coverage": ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way", "no_new_data"], "read": "readAgain", "elsewhere": ["missing_permission", "token_expired", "token_invalid"] }
       },
       "levels": [{"severity": "info", "when": {"value": "since", "gte": 1800}, "forSec": 0}],
       "holdWhen": {"value": "items", "gte": 1},
       "began": "since",
-      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoveredWhen": {"value": "readAgain", "gte": 1},
       "recoverSec": 300,
       "title": { "key": "rule.a-6.no-data.title", "params": {"node": {"type": "node", "value": "$self"}} },
       "impact": { "key": "rule.a-6.no-data.impact" },
@@ -67,10 +67,10 @@
       "requires": [],
       "values": {
         "items": { "coverage": ["missing_permission"], "read": "count" },
-        "blocked": { "coverage": ["missing_permission", "token_expired", "token_invalid", "rate_limited", "quota_exceeded", "provider_error", "timeout", "network_down", "format_changed", "blocked_on_the_way", "no_new_data", "not_connected"], "read": "count" }
+        "readAgain": { "coverage": ["missing_permission"], "read": "readAgain" }
       },
       "levels": [{"severity": "warning", "when": {"value": "items", "gte": 1}, "forSec": 0}],
-      "recoveredWhen": {"value": "blocked", "eq": 0},
+      "recoveredWhen": {"value": "readAgain", "gte": 1},
       "recoverSec": 0,
       "covers": ["a-6.no-data"],
       "title": { "key": "rule.a-6.permission-lost.title", "params": {"node": {"type": "node", "value": "$self"}} },

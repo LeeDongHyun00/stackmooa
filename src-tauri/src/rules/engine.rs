@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::about::about_of;
 use super::acks::ack_for;
 use super::conditions::{Values, evaluate};
 use super::finding::Opening;
@@ -58,18 +59,18 @@ fn blocked_by(context: &Context<'_>) -> Result<Option<(Verdict, StatusReason)>, 
         }
     }
     let world = context.world;
-    let rows = needed.iter().flat_map(|item| {
-        let all = world.coverage.iter().filter(|row| row.item_id == *item);
-        let near = world.nearest(context.target, all.clone().map(|row| row.target.0.as_str()).collect());
-        all.filter(move |row| near.contains(&row.target.0.as_str()))
-    });
-    let rows: Vec<_> = rows.collect();
+    let near: Vec<_> = needed.iter().map(|item| world.rows_near(*item, context.target)).collect();
+    let rows: Vec<_> = near.iter().flatten().collect();
     let reason = |reason: Option<StatusReason>| reason.unwrap_or(StatusReason::NotCheckedYet);
     if let Some(row) = rows.iter().find(|row| row.capability == Capability::NotApplicable) {
         return Ok(Some((Verdict::NotApplicable, reason(row.reason))));
     }
     let unread = rows.iter().find(|row| row.capability != Capability::On || row.reading == Some(Reading::Unavailable));
-    Ok(unread.map(|row| (Verdict::Unavailable, reason(row.reason))))
+    if let Some(row) = unread {
+        return Ok(Some((Verdict::Unavailable, reason(row.reason))));
+    }
+    // Nobody said anything about an item: it was not read. That is no reason to call it fine.
+    Ok(near.iter().any(Vec::is_empty).then_some((Verdict::Unavailable, StatusReason::NotCheckedYet)))
 }
 
 /// The verdict and the levels whose condition is true, from the values alone.
@@ -157,7 +158,8 @@ fn unconfirmed(finding: Finding, since: i64) -> Result<Finding, StoreError> {
 
 /// After a break an open problem is one "from before the app was off", and every length of time is counted anew.
 fn resumed(entry: Entry, now: i64) -> Result<Entry, StoreError> {
-    if now - entry.at <= PAUSED {
+    // A clock that was set back is a break too: what lies ahead of now has not lasted for any time.
+    if (now - entry.at).abs() <= PAUSED {
         return Ok(entry);
     }
     let finding = entry.finding.map(|finding| unconfirmed(finding, entry.at)).transpose()?;
@@ -182,6 +184,7 @@ impl<'a> Context<'a> {
             clear_since,
             finding,
             led_over: BTreeSet::new(),
+            about: Vec::new(),
         }
     }
 
@@ -195,7 +198,9 @@ impl<'a> Context<'a> {
     fn settle(&self, before: Option<Entry>, judged: &Judgement<'_>) -> Result<Entry, StoreError> {
         let (rule, now) = (self.rule, self.world.now);
         let clear_since = before.as_ref().and_then(|entry| entry.clear_since).unwrap_or(now);
-        let has_lasted = now - clear_since >= i64::from(rule.recover_sec) * 1000;
+        // Quiet is only what was read. After one good answer and then none at all, nobody knows whether it lasted.
+        let seen = if rule.recover_sec == 0 { now } else { self.seen_until()?.map_or(now, |until| until.min(now)) };
+        let has_lasted = rule.recover_sec == 0 || seen - clear_since >= i64::from(rule.recover_sec) * 1000;
         let finding = before.and_then(|entry| entry.finding);
         let Some(open) = finding.clone().filter(is_open) else { return Ok(self.noted(judged, Some(clear_since), finding)) };
         if rule.recovered_by_success == Some(true) && !self.world.has_succeeded(self.target, clear_since)? {
@@ -215,7 +220,16 @@ impl<'a> Context<'a> {
         Ok(self.noted(judged, Some(clear_since), Some(closed(open, status, now, recovery)?)))
     }
 
-    fn advance(&self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
+    fn advance(self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
+        let open = before.as_ref().filter(|entry| entry.finding.as_ref().is_some_and(is_open));
+        let about = about_of(self.world, self.rule, self.target, open.map_or(&[], |entry| &entry.about));
+        let context = Context { about, ..self };
+        let after = context.advanced(before, ack)?;
+        let is_open = after.finding.as_ref().is_some_and(is_open);
+        Ok(Entry { about: if is_open { context.about } else { Vec::new() }, ..after })
+    }
+
+    fn advanced(&self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
         let now = self.world.now;
         let before = before.map(|entry| resumed(entry, now)).transpose()?;
         let known = before.as_ref().and_then(|entry| entry.finding.as_ref());
@@ -256,7 +270,7 @@ fn contexts_for<'a>(input: &Input<'a>, rule: &'a Rule, before: &States) -> Resul
     let mut all = Vec::new();
     for kind in &rule.scope.kinds {
         for target in input.world.targets_of(*kind) {
-            let base = Context { world: input.world, rule, kind: *kind, target, group: None, answers: input.answers };
+            let base = Context { world: input.world, rule, kind: *kind, target, group: None, answers: input.answers, about: Vec::new() };
             let Some(def) = list_def(rule).filter(|_| rule.group_by.is_some()) else {
                 all.push(base);
                 continue;
@@ -283,6 +297,7 @@ fn left_over(entry: &Entry, now: i64) -> Result<Option<Entry>, StoreError> {
         at: now,
         pending: BTreeMap::new(),
         finding: Some(finding),
+        about: Vec::new(),
         ..entry.clone()
     };
     Ok(ended.is_some_and(|ended| now - ended <= KEEP_CLOSED).then_some(kept))
@@ -335,4 +350,61 @@ pub fn fold(states: &States, id: &str, is_folded: bool, now: i64) -> Result<Opti
     let folded_at = is_folded.then(|| iso(now)).transpose()?;
     let folded = Entry { finding: Some(Finding { folded_at, ..finding.clone() }), ..entry.clone() };
     Ok(Some(states.iter().map(|(id, entry)| (id.clone(), entry.clone())).chain([(id.to_owned(), folded)]).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const NOW: i64 = 1_797_314_400_000;
+
+    fn states(changes: Value) -> States {
+        let at = iso(NOW - 60_000).unwrap();
+        let mut finding = json!({ "id": "a|b", "ruleId": "a", "source": "AP-4", "nature": "preventive", "severity": "warning", "peakSeverity": "warning",
+            "confidence": "confirmed", "status": "open", "targets": ["b"], "title": { "key": "t" }, "recovery": null, "impact": { "key": "t" }, "doubt": null,
+            "evidence": [], "docs": [], "question": null, "relatedEventIds": [], "startedAt": at, "beganAt": null, "updatedAt": at, "resolvedAt": null,
+            "foldedAt": null, "unconfirmedSince": null, "acknowledgedAt": null, "reopened": 0 });
+        finding.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        let entry = Entry {
+            verdict: Verdict::Firing,
+            reason: None,
+            at: NOW,
+            measure: None,
+            pending: BTreeMap::new(),
+            clear_since: None,
+            finding: Some(serde_json::from_value(finding).unwrap()),
+            led_over: BTreeSet::new(),
+            about: Vec::new(),
+        };
+        States::from([("a|b".to_owned(), entry)])
+    }
+
+    #[test]
+    fn what_can_wait_is_folded_away_and_taken_out_again() {
+        let folded = fold(&states(json!({})), "a|b", true, NOW).unwrap().unwrap();
+        assert_eq!(folded["a|b"].finding.as_ref().unwrap().folded_at, Some(iso(NOW).unwrap()));
+        assert_eq!(fold(&folded, "a|b", false, NOW + 1).unwrap().unwrap(), states(json!({})));
+    }
+
+    #[test]
+    fn nothing_urgent_and_nothing_that_ended_is_folded_away() {
+        for changes in [
+            json!({ "nature": "incident" }),
+            json!({ "severity": "critical" }),
+            json!({ "status": "resolved" }),
+            json!({ "question": { "mode": "group", "prompt": { "key": "q" }, "subjects": [] } }),
+        ] {
+            assert_eq!(fold(&states(changes.clone()), "a|b", true, NOW).unwrap(), None, "{changes}");
+        }
+        assert_eq!(fold(&states(json!({})), "a|c", true, NOW).unwrap(), None);
+    }
+
+    #[test]
+    fn a_problem_is_the_same_one_going_on_up_to_an_hour_after_its_end() {
+        let ended = |ago: i64| states(json!({ "status": "resolved", "recovery": { "key": "t" }, "resolvedAt": iso(NOW - ago).unwrap() }));
+        let is_same = |ago: i64| recently_closed(ended(ago)["a|b"].finding.as_ref(), NOW).unwrap().is_some();
+        assert_eq!([is_same(0), is_same(REOPEN), is_same(REOPEN + 1)], [true, true, false]);
+    }
 }

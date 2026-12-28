@@ -363,9 +363,7 @@ impl Home<'_> {
     }
 
     fn row_for(&self, item: &ItemEntry, target: &str) -> Result<Option<CoverageRow>, StoreError> {
-        let rows = || self.world.coverage.iter().filter(|row| row.item_id == item.id);
-        let near = self.world.nearest(target, rows().map(|row| row.target.0.as_str()).collect());
-        let Some(row) = rows().find(|row| near.first() == Some(&row.target.0.as_str())) else { return Ok(None) };
+        let Some(row) = self.world.rows_near(item.id, target).into_iter().next() else { return Ok(None) };
         let (verdict, verdict_reason) = self.verdict_at(item, row, target)?;
         Ok(Some(CoverageRow {
             item_id: item.id,

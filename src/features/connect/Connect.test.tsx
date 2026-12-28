@@ -328,6 +328,18 @@ describe("a service that is watched", () => {
     }
   });
 
+  test("stored records that couldn't be read are told as long as Rust says so", async () => {
+    const feed = homeFeed();
+    const { headline } = open({ ...watched, ...feed.answers });
+    const picture = liveNow(stepOf("normal", 0));
+    await feed.send("s", picture, 1, true);
+    await headline("지금은 괜찮아요");
+    const told = () => screen.queryByRole("heading", { name: "저장된 기록 가운데 읽지 못한 것이 있어요" });
+    expect(told()).toBeTruthy();
+    await feed.send("s", picture, 2);
+    expect(told()).toBeNull();
+  });
+
   test("a problem that was there when it was last seen is still named", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {

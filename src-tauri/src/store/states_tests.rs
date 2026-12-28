@@ -8,9 +8,10 @@ use serde_json::json;
 use super::convert::{DAY, HOUR, MINUTE, iso};
 use super::take_in_tests::{NOON, SERVICE, add_service, batch, count, new_store, query, requests};
 use super::trouble_tests::{make_room, many};
-use super::{Ack, Entry, Judged, Remembered, Step, Store, StoreError, Told, Unread};
-use crate::contracts::common::{Message, Severity, StatusReason, Verdict};
-use crate::contracts::screen::Finding;
+use super::{Ack, Entry, IntentAnswer, Judged, Lost, Remembered, Step, Store, StoreError, Told, Unread};
+use crate::contracts::common::{ItemId, Message, Severity, StatusReason, TargetId, Verdict};
+use crate::contracts::ingest::ObjectLevel;
+use crate::contracts::screen::{Answer, Finding};
 use crate::testing::TempDir;
 
 const LOST: &str = "a-6.no-data|vercel@r1";
@@ -28,6 +29,7 @@ fn entry(at: i64) -> Entry {
         clear_since: None,
         finding: None,
         led_over: BTreeSet::from([LOST.to_owned()]),
+        about: vec![Lost { item_id: ItemId::Db5, target: TargetId("database".to_owned()), since: Some(at - MINUTE), failed_at: None }],
     }
 }
 
@@ -113,6 +115,15 @@ fn step(at: i64) -> Step {
     Step { at: iso(at).unwrap(), severity: Severity::Warning, title: title.clone(), worst: Told { title, evidence: Vec::new() } }
 }
 
+fn finding(opened: i64) -> Finding {
+    let (time, plain) = (iso(opened).unwrap(), json!({ "key": "rule.a.title" }));
+    let value = json!({ "id": FAILING, "ruleId": "a-10.failing-now", "source": "AP-4", "nature": "incident", "severity": "warning", "peakSeverity": "warning",
+        "confidence": "confirmed", "status": "open", "targets": ["functions@r1"], "title": plain, "recovery": null, "impact": plain, "doubt": null, "evidence": [],
+        "docs": [], "question": null, "relatedEventIds": [], "startedAt": time, "beganAt": null, "updatedAt": time, "resolvedAt": null, "foldedAt": null,
+        "unconfirmedSince": null, "acknowledgedAt": null, "reopened": 0 });
+    serde_json::from_value(value).unwrap()
+}
+
 fn unread(from: i64, to: Option<i64>) -> Unread {
     Unread { target: "functions@r1".to_owned(), from, to }
 }
@@ -134,14 +145,6 @@ fn times_nobody_could_read_are_replaced_and_belong_to_one_service() {
 fn the_steps_of_a_problem_are_kept_with_the_problem_they_belong_to() {
     let dir = TempDir::new();
     let store = new_store(&dir);
-    let finding = |opened: i64| {
-        let (time, plain) = (iso(opened).unwrap(), json!({ "key": "rule.a.title" }));
-        let value = json!({ "id": FAILING, "ruleId": "a-10.failing-now", "source": "AP-4", "nature": "incident", "severity": "warning", "peakSeverity": "warning",
-            "confidence": "confirmed", "status": "open", "targets": ["functions@r1"], "title": plain, "recovery": null, "impact": plain, "doubt": null, "evidence": [],
-            "docs": [], "question": null, "relatedEventIds": [], "startedAt": time, "beganAt": null, "updatedAt": time, "resolvedAt": null, "foldedAt": null,
-            "unconfirmedSince": null, "acknowledgedAt": null, "reopened": 0 });
-        serde_json::from_value::<Finding>(value).unwrap()
-    };
     let write = |opened: i64, steps: Vec<Step>| {
         let states = BTreeMap::from([(FAILING.to_owned(), Entry { finding: Some(finding(opened)), ..entry(opened) })]);
         let after = Judged { states, steps: BTreeMap::from([((FAILING.to_owned(), opened), steps)]), ..Judged::default() };
@@ -192,4 +195,82 @@ fn only_earlier_days_with_this_half_hour_count_as_seen() {
     assert_eq!(days(NOON), 2);
     assert_eq!(days(NOON - 6 * HOUR), 1);
     assert_eq!(days(NOON + 5 * HOUR), 0);
+}
+
+const ANSWERED: &str =
+    "INSERT INTO intent_answer (service_id, set_name, object_key, answer, level_then, answered_ms) VALUES ('service-1', 'list', 'one', 'intended', 'WARN', 5)";
+const OFF: &str = "INSERT INTO rule_off (service_id, rule_id, off_ms) VALUES ('service-1', 'db-1.slow', 5)";
+
+/// All that is remembered about a problem, what the user meant to be so, and what they switched off.
+fn check_all(store: &Store, opened: i64) {
+    let Remembered { states, steps, shown, answers, rules_off, not_understood, .. } = known(store, SERVICE);
+    let key = (FAILING.to_owned(), opened);
+    assert_eq!(states[FAILING].finding, Some(finding(opened)));
+    assert_eq!((steps, shown), (BTreeMap::from([(key.clone(), vec![step(opened)])]), BTreeSet::from([key])));
+    let answer = IntentAnswer { answer: Answer::Intended, level: ObjectLevel::Warn, at: 5 };
+    assert_eq!(answers, BTreeMap::from([(("list".to_owned(), "one".to_owned()), answer)]));
+    assert_eq!(rules_off, BTreeSet::from(["db-1.slow".to_owned()]));
+    assert!(not_understood.is_empty());
+}
+
+#[test]
+fn problems_answers_and_switched_off_rules_survive_a_full_disk() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    store.fill_up();
+    assert!(store.take_in(many(NOON, 1.0), NOON).unwrap().is_waiting);
+    let key = (FAILING.to_owned(), NOON);
+    let states = BTreeMap::from([(FAILING.to_owned(), Entry { finding: Some(finding(NOON)), ..entry(NOON) })]);
+    let after = Judged { states, steps: BTreeMap::from([(key.clone(), vec![step(NOON)])]), shown: BTreeSet::from([key]), ..Judged::default() };
+    store.judge(SERVICE, NOON, |_, _| Ok((after, ()))).unwrap();
+    store.write_or_note(NOON, |connection| Ok(connection.execute_batch(&format!("{ANSWERED}; {OFF}"))?)).unwrap();
+    check_all(&store, NOON);
+
+    make_room(&store);
+    store.alive(NOON + 5 * MINUTE).unwrap();
+    assert_eq!(store.waiting_since(), None);
+    drop(store);
+
+    check_all(&Store::open(&dir.path().join("stackmooa.db")).unwrap(), NOON);
+}
+
+/// Everything else is judged on, and what was left out is named. A state that can't be read goes once it was judged anew.
+#[test]
+fn rows_that_cannot_be_read_are_left_out_and_named() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    remember(&store, SERVICE, NOON, &[LOST, GROUPED], &[LOST, GROUPED]);
+    let sql = format!(
+        "UPDATE rule_state SET pending_json = '7' WHERE rule_id = 'a-6.no-data'; UPDATE finding_ack SET finding_id = 'kept' WHERE finding_id = '{GROUPED}';
+         PRAGMA ignore_check_constraints = ON; UPDATE finding_ack SET severity_then = 'terrible' WHERE finding_id = '{LOST}'; {ANSWERED};
+         UPDATE intent_answer SET answer = 'perhaps'; PRAGMA ignore_check_constraints = OFF;"
+    );
+    super::run_test_sql(&store, &sql);
+
+    let found = known(&store, SERVICE);
+
+    assert_eq!(found.states.keys().collect::<Vec<_>>(), [GROUPED]);
+    assert_eq!(found.acks.keys().collect::<Vec<_>>(), ["kept"]);
+    assert!(found.answers.is_empty());
+    let named = [("rule_state", LOST), ("finding_ack", LOST), ("intent_answer", "list|one")];
+    assert_eq!(found.not_understood, named.map(|(table, id)| (table, id.to_owned())).into());
+    remember(&store, SERVICE, NOON + MINUTE, &[GROUPED], &[]);
+    assert_eq!(count(&store, "rule_state"), 1);
+}
+
+#[test]
+fn earlier_problems_that_cannot_be_read_are_named_too() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    for opened in [NOON, NOON + HOUR] {
+        let states = BTreeMap::from([(FAILING.to_owned(), Entry { finding: Some(finding(opened)), ..entry(opened) })]);
+        store.judge(SERVICE, opened, |_, _| Ok((Judged { states, ..Judged::default() }, ()))).unwrap();
+    }
+    super::run_test_sql(
+        &store,
+        &format!("UPDATE finding SET was_shown = 1, resolved_ms = {NOON}; UPDATE finding SET body_json = '{{}}' WHERE opened_ms = {NOON}"),
+    );
+    let (past, left_out) = store.read(|view| view.past_findings(SERVICE, NOON, |_| false)).unwrap();
+    assert_eq!(past.into_iter().map(|one| one.finding).collect::<Vec<_>>(), [finding(NOON + HOUR)]);
+    assert_eq!(left_out, BTreeSet::from([("finding", FAILING.to_owned())]));
 }

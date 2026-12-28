@@ -7,9 +7,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::budget::Moment;
-use crate::contracts::screen::HomeSnapshot;
 use crate::demo;
-use crate::home::{self, Feed, JudgeError};
+use crate::home::{self, Feed, JudgeError, Judgement};
 use crate::state::now_ms;
 use crate::store::{GivenUp, Store};
 
@@ -88,13 +87,12 @@ fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
 }
 
 /// Works out one picture and stores what has to be remembered of it. Not for the async threads.
-pub fn make(store: &Store, service_id: &str, known: Known, wall_ms: i64) -> Result<HomeSnapshot, JudgeError> {
-    let judged = home::judge(store, service_id, known.moment(wall_ms))?;
+pub fn make(store: &Store, service_id: &str, known: Known, wall_ms: i64) -> Result<Judgement, JudgeError> {
+    let mut judged = home::judge(store, service_id, known.moment(wall_ms))?;
     note(&judged.given_up);
-    let mut picture = judged.home;
-    picture.monitor.clock_skew_sec = known.clock_skew_sec();
-    picture.findings = super::press::with_answers(store, service_id, picture.findings)?;
-    Ok(picture)
+    judged.home.monitor.clock_skew_sec = known.clock_skew_sec();
+    judged.home.findings = super::press::with_answers(store, service_id, judged.home.findings)?;
+    Ok(judged)
 }
 
 pub(super) fn note(given_up: &[GivenUp]) {
@@ -181,8 +179,8 @@ impl Picture {
 fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms: i64) -> bool {
     let right_now = app.state::<RightNow>();
     let _turn = right_now.turn();
-    let picture = match make(store, service_id, right_now.known(), wall_ms) {
-        Ok(picture) => picture,
+    let judged = match make(store, service_id, right_now.known(), wall_ms) {
+        Ok(judged) => judged,
         Err(JudgeError::UnknownService) => {
             app.state::<Feed>().forget(service_id);
             return true;
@@ -192,7 +190,7 @@ fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms
             return false;
         }
     };
-    publish(app, store, service_id, |feed| feed.publish(service_id, picture));
+    publish(app, store, service_id, |feed| feed.publish_own(service_id, judged.home, !judged.not_understood.is_empty()));
     true
 }
 

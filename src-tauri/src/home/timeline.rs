@@ -4,11 +4,11 @@
 use std::cmp::Reverse;
 
 use super::say::{plain, with};
-use super::steps::key_of;
+use super::steps::{at_its_worst, key_of};
 use crate::contracts::common::{Message, MessageParam, Severity};
 use crate::contracts::ingest::{EventKind, MonitorEvent};
 use crate::contracts::screen::{Finding, FindingEventKind, FindingStatus, TimelineEntry, TimelineKind};
-use crate::store::{Step, Steps, StoreError, Told, name_of, time};
+use crate::store::{PastFinding, Step, Steps, StoreError, Told, name_of, time};
 
 /// A deployment that was live before and is live again, with another one in between, was rolled back.
 /// `all`: the oldest first.
@@ -76,12 +76,13 @@ fn from_finding(finding: &Finding, steps: &Steps) -> Result<Vec<TimelineEntry>, 
     Ok(lines)
 }
 
-/// `events`: all of them up to now, the oldest first. `from`: what began earlier is left out.
+/// `events`: all of them up to now, the oldest first. `past`: problems no state points to any more. `from`: what began earlier is left out.
 pub fn timeline_of(
     events: Vec<MonitorEvent>,
     unread: Vec<TimelineEntry>,
     findings: &[Finding],
     steps: &Steps,
+    past: &[PastFinding],
     from: i64,
 ) -> Result<Vec<TimelineEntry>, StoreError> {
     let events = events.into_iter().map(|event| Ok((time(&event.at)?, event))).collect::<Result<Vec<_>, StoreError>>()?;
@@ -89,6 +90,10 @@ pub fn timeline_of(
     entries.extend(unread);
     for finding in findings {
         entries.extend(from_finding(finding, steps)?);
+    }
+    for PastFinding { finding, steps } in past {
+        let steps = Steps::from([(key_of(finding)?, steps.clone())]);
+        entries.extend(from_finding(&at_its_worst(finding.clone(), &steps)?, &steps)?);
     }
     let mut dated = entries.into_iter().map(|entry| Ok((time(&entry.at)?, entry))).collect::<Result<Vec<_>, StoreError>>()?;
     dated.retain(|(at, _)| *at >= from);

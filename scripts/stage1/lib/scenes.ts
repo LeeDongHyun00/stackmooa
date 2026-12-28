@@ -152,7 +152,7 @@ export function play(world: World, from: number, to: number, options: Play = {})
     if (minute === acknowledgeAt) acks = answered(state, now);
     const engine = { vocabulary: design.vocabulary, texts: design.texts.ko, rules, rulesOff, acks, runningSince, world: collectedAt(world, Math.min(minute, stopsAt)) };
     state = tick(engine, state, now);
-    acks = keepAcks(acks, state, now);
+    acks = keepAcks(acks, state, now, engine.world);
     const findings = visibleFindings(engine, state);
     const told = notices(rules, state, findings, log, now);
     log = told.log;

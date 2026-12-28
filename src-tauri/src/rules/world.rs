@@ -1,6 +1,6 @@
 //! One service at one moment, as the rules see it: the map, what could be read, and every question about what was measured.
 
-use crate::contracts::common::Capability;
+use crate::contracts::common::{Capability, ItemId};
 use crate::contracts::ingest::{Presence, Provider};
 use crate::contracts::rules::{GroupKind, TargetKind};
 use crate::store::{CoverageNow, FlowMap, Snapshot, StoreError};
@@ -52,6 +52,24 @@ impl<'a> World<'a> {
         let mine = home(from);
         let near: Vec<&str> = candidates.iter().copied().filter(|one| home(one) == mine).collect();
         if near.is_empty() { candidates } else { near }
+    }
+
+    /// The rows about one item that count for this place: of its own project, or, if the item belongs to another provider, all of that one's projects.
+    /// What was read of a second project of the same provider says nothing about this one.
+    pub fn rows_near(&self, item: ItemId, target: &str) -> Vec<&CoverageNow> {
+        let home = |id: &str| self.group_of(id).unwrap_or(id).to_owned();
+        let provider = |id: &str| {
+            let home = home(id);
+            self.map.groups.iter().find(|group| group.id.0 == home).map(|group| group.provider)
+        };
+        let all = || self.coverage.iter().filter(|row| row.item_id == item);
+        let place = home(target);
+        let own: Vec<_> = all().filter(|row| home(&row.target.0) == place).collect();
+        if !own.is_empty() {
+            return own;
+        }
+        let mine = provider(target);
+        all().filter(|row| mine.is_none() || provider(&row.target.0) != mine).collect()
     }
 
     pub fn is_watched(row: &CoverageNow) -> bool {

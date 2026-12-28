@@ -123,6 +123,20 @@ export function nearest(world: World, from: string, candidates: string[]): strin
   return near.length ? near : candidates;
 }
 
+/**
+ * The rows about one item that count for this place: of its own project, or, if the item belongs to another provider, all of that one's projects.
+ * What was read of a second project of the same provider says nothing about this one.
+ */
+export function rowsNear(world: World, itemId: string, target: string): CoverageState[] {
+  const groupOf = (id: string) => world.topology.nodes.find((node) => node.id === id)?.groupId ?? id;
+  const providerOf = (id: string) => world.topology.groups.find((group) => group.id === groupOf(id))?.provider;
+  const all = world.coverage.filter((row) => row.itemId === itemId);
+  const own = all.filter((row) => groupOf(row.target) === groupOf(target));
+  if (own.length) return own;
+  const mine = providerOf(target);
+  return all.filter((row) => mine === undefined || providerOf(row.target) !== mine);
+}
+
 // ── 지표 ─────────────────────────────────────────────────
 
 interface Cell { from: number; to: number; at: number; value: number | null; step: number; dims: string }

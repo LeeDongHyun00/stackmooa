@@ -56,6 +56,7 @@ mod tests {
     use super::*;
     use crate::store::IntentAnswer;
     use crate::store::take_in_tests::{NOON, SERVICE, new_store};
+    use crate::store::trouble_tests::make_room;
     use crate::testing::TempDir;
 
     fn subject(key: &str, level: ObjectLevel) -> Subject {
@@ -80,5 +81,27 @@ mod tests {
             store.take_answers_back(SERVICE, "advisor.security", &["a".to_owned(), "b".to_owned()], NOON + 2).unwrap();
             assert!(known().is_empty(), "full: {is_full}");
         }
+    }
+
+    #[test]
+    fn an_answer_given_while_the_disk_was_full_is_still_there_after_a_restart() {
+        let dir = TempDir::new();
+        let store = new_store(&dir).without_waiting_for_the_disk();
+        store.answer(SERVICE, &[subject("old", ObjectLevel::Warn)], Answer::Intended, NOON).unwrap();
+        store.fill_up();
+        let keys: Vec<String> = (0..200).map(|index| format!("{index}-{}", "k".repeat(100))).collect();
+        let many: Vec<Subject> = keys.iter().map(|key| subject(key, ObjectLevel::Error)).collect();
+        store.answer(SERVICE, &many, Answer::Intended, NOON + 1).unwrap();
+        store.take_answers_back(SERVICE, "advisor.security", &["old".to_owned()], NOON + 2).unwrap();
+        assert!(store.waiting_since().is_some(), "it has to wait in memory");
+
+        make_room(&store);
+        store.alive(NOON + 60 * 60_000).unwrap();
+        assert_eq!(store.waiting_since(), None);
+        let path = dir.path().join("stackmooa.db");
+        drop(store);
+        let answers = Store::open(&path).unwrap().read(|view| Ok(view.remembered(SERVICE)?.answers)).unwrap();
+        assert_eq!(answers.len(), 200, "all of them, and the one that was taken back is gone");
+        assert!(answers.values().all(|one| *one == IntentAnswer { answer: Answer::Intended, level: ObjectLevel::Error, at: NOON + 1 }));
     }
 }
