@@ -10,6 +10,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "demo_control",
     "demo_stop",
     "home_subscribe",
+    "life_today",
     "target_detail",
     "finding_fold",
     "intent_answer",
