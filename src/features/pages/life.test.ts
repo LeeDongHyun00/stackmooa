@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { LifeAct, SavesToday, SignsOfLife } from "../../../docs/stage1/contracts/ipc.ts";
+import type { LifeAct, SavesToday, SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import { speechFor } from "../../i18n/texts.ts";
 import { lifeRows } from "./life.ts";
 

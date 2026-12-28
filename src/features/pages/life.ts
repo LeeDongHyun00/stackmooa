@@ -1,6 +1,6 @@
 // What people did today, in rows (signs of life). Never "0 saved", and never a server's work as something people did.
 
-import type { LifeAct, LifeKind, SignsOfLife } from "../../../docs/stage1/contracts/ipc.ts";
+import type { LifeAct, LifeKind, SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import type { MessageParam } from "../../../docs/stage1/contracts/common.ts";
 import type { Speech, TextKey } from "../../i18n/texts.ts";
 import { ago } from "../node/stamp.ts";

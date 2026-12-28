@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DEMO_SERVICE_ID, type DemoStep } from "../../docs/stage1/contracts/demo.ts";
-import type { SignsOfLife } from "../../docs/stage1/contracts/ipc.ts";
+import type { SignsOfLife } from "../../docs/stage1/contracts/life.ts";
 import type { Finding } from "../../docs/stage1/contracts/screen.ts";
 import { Window } from "../features/bar/Window.tsx";
 import { homeOf, liveNow } from "../test/home.ts";

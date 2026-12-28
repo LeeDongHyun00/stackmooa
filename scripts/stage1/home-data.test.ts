@@ -14,11 +14,14 @@ import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
 import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
 import { baseline, fact, NODE, SUPABASE } from "./lib/demo-data.ts";
+import { tick } from "./lib/engine.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
-import { glanceOf } from "./lib/glance.ts";
+import { glanceOf, unreadPlaces } from "./lib/glance.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
+import { mapOf } from "./lib/map.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
+import { monitorOf } from "./lib/monitor.ts";
 import { readingOf, type Answer } from "./lib/reading.ts";
 import { momentsOf, replay, shownAt } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
@@ -183,7 +186,8 @@ test("a suspicion says what is suspected, and only a suspicion does", () => {
 
 const glanceAt = (world: World, minute = 60, told?: Finding[]): Glance => {
   const { states, findings } = play(world, minute - 60, minute).moments.at(-1)!;
-  return glanceOf({ vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) }, states, told ?? findings);
+  const input = { vocabulary: design.vocabulary, texts: design.texts.ko, rules: design.rules, registry: design.registry, world: collectedAt(world, minute), now: timeOf(minute) };
+  return glanceOf(input, states, told ?? findings, headlineOf(input, told ?? findings, states));
 };
 
 const DAYS = 9;
@@ -235,10 +239,90 @@ test("nobody came is a zero and no share", () => {
   for (const { name, expected } of steps) for (const one of expected.flows) assert.ok(one.errorRatio === null || one.counts!.of > 0, name);
 });
 
+// ── The hour of every place ─────────────────────────────────────────
+
+const hourAt = (world: World, place: string, minute = 60) => glanceAt(world, minute).hours.find((one) => one.place === place)!;
+const without = (load: Traffic, isOut: (minute: number) => boolean): Traffic => (minute) => (isOut(minute) ? null : load(minute));
+
+test("every place with counts has an hour of its own up to now, and no other place has one", () => {
+  const { on } = design.vocabulary.metrics.find((one) => one.name === "http.requests")!;
+  for (const { name, asOf, expected: { glance, nodes } } of steps) {
+    assert.deepEqual(glance.hours.map((one) => one.place), nodes.filter((node) => node.presence === "present" && on.includes(node.kind)).map((node) => node.id), name);
+    for (const { start, stepSec, requests, failed } of glance.hours) {
+      const end = seconds(start) + stepSec * requests.length;
+      assert.ok(end >= seconds(asOf) && end - stepSec < seconds(asOf), name);
+      assert.equal(failed.length, requests.length, name);
+      assert.ok(failed.every((one, i) => one === null || (requests[i] !== null && one <= requests[i]!)), name);
+    }
+  }
+});
+
+test("a minute nobody read, a minute that is not read yet and a minute without a visit are three things", () => {
+  const { requests, readTo } = hourAt(steady({ api: without(quiet, (minute) => (minute >= 20 && minute < 30) || minute >= 55) }), DATA_API);
+  assert.equal(readTo, stamp(55));
+  assert.deepEqual([requests.length, requests.slice(0, 20), requests.slice(20, 30), requests.slice(30, 55)], [60, Array(20).fill(0), Array(10).fill(null), Array(25).fill(0)]);
+  assert.deepEqual(requests.slice(55), Array(5).fill(null), "after readTo nothing is made up");
+});
+
+test("while a place stays unread, the last time it was read stays where it was", () => {
+  const stopped = steady({ api: without(traffic(1080), (minute) => minute >= 0) });
+  const { requests, readTo } = hourAt(stopped, DATA_API, 90);
+  assert.deepEqual([readTo, requests.every((one) => one === null)], [stamp(0), true]);
+});
+
+test("failures that were not read together with the requests are null and no zero", () => {
+  const failures = Array.from({ length: 180 }, (_, i) => (i >= 90 ? null : 0));
+  const world = steady();
+  const series = world.series.map((one) => (one.metric === "http.server_errors" && one.target === DATA_API && !one.dims ? { ...one, start: stamp(-60), values: failures } : one));
+  const { requests, failed } = hourAt({ ...world, series }, DATA_API);
+  assert.deepEqual([requests.includes(null), failed.slice(0, 30), failed.slice(30)], [false, Array(30).fill(0), Array(30).fill(null)]);
+  const asked = world.series.map((one) => (one.metric === "http.requests" && one.target === DATA_API && !one.dims ? { ...one, start: stamp(-60), values: failures.map((_, i) => (i === 70 ? null : 5)) } : one));
+  const holed = hourAt({ ...world, series: asked }, DATA_API);
+  assert.deepEqual([holed.requests[10], holed.failed[10], holed.failed[11]], [null, null, 0], "failures alone tell nothing");
+});
+
+test("values that come once an hour give the last whole hour and the running one", () => {
+  const world = steady();
+  const kept = world.series.filter((one) => one.target !== DATA_API);
+  const hourly = (metric: string, value: number): IngestItem => ({ type: "metric", metric, target: DATA_API, start: stamp(-240), stepSec: 3600, values: Array(5).fill(value), quality: "measured" });
+  const coarse = addItems({ ...world, series: kept }, [hourly("http.requests", 700), hourly("http.server_errors", 7)]);
+  const { start, stepSec, requests, failed, readTo } = hourAt(coarse, DATA_API, 60);
+  assert.deepEqual([start, stepSec, requests, failed, readTo], [stamp(-60), 3600, [700, 700], [7, 7], stamp(60)]);
+});
+
+test("the ring shows the place the headline speaks of", () => {
+  for (const { name, expected: { headline, findings, glance } } of steps) {
+    const places = glance.hours.map((one) => one.place);
+    assert.ok(places.length === 0 ? glance.ring === null : places.includes(glance.ring!), name);
+    const { link } = headline;
+    const about = link?.kind === "finding" ? findings.find((one) => one.id === link.id)!.targets.filter((one) => places.includes(one)) : [];
+    if (about.length) assert.equal(glance.ring, about[0], name);
+  }
+  const { ring } = glanceAt(steady({ functions: traffic(720, { ratio: 0.5, from: 40 }) }));
+  assert.equal(ring, FUNCTIONS);
+  assert.equal(glanceAt(steady()).ring, DATA_API);
+});
+
+test("an unread place says since when nothing is known of it, and a provider when it last answered", () => {
+  const { expected: { glance, monitor } } = steps.find(({ name }) => name === "lost-connection 2")!;
+  assert.deepEqual(glance.unread.map((one) => one.since), Array(4).fill("2026-12-16T09:59:50Z"));
+  assert.deepEqual(monitor.providers, [{ provider: "vercel", lastCheckedAt: "2026-12-16T10:04:50Z" }, { provider: "supabase", lastCheckedAt: "2026-12-16T09:59:50Z" }]);
+  const never = readJson<DemoScenario>("fixtures/map/logs-unread.json").steps[0]!.expected.glance.unread;
+  assert.ok(never.length > 0 && never.every((one) => one.since === null), "never read");
+
+  const world = collectedAt(steady(), 60);
+  const input = { ...design, texts: design.texts.ko, world, now: timeOf(60) };
+  const state = { ...last(steady()).states.find((one) => one.target === DATA_API)!, health: "unknown", verdict: "unavailable", reason: "timeout" } as const;
+  assert.deepEqual(unreadPlaces(input, [state]), [{ place: DATA_API, reason: "timeout", since: null }], "its log is read, something else is missing");
+  const looked = { ...world, coverage: world.coverage.map((row) => (row.itemId === "IN-1" ? { ...row, lastSuccessAt: stamp(-200) } : row)) };
+  assert.ok(world.coverage.some((row) => row.itemId === "IN-1" && row.capability === "on"));
+  assert.deepEqual(monitorOf({ ...input, world: looked }).providers, monitorOf(input).providers, "the app's own look at the site is no answer of Vercel");
+});
+
 // ── Partly read, still working ──────────────────────────────────────
 
 test("if one part can't be read and the rest is fine, the headline says so and names the place and the reason", () => {
-  const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.partly_fine");
+  const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.some_unread");
   assert.ok(steps4.length >= 3);
   for (const { name, expected: { headline, glance } } of steps4) {
     assert.equal(headline.tone, "unknown", name);
@@ -246,6 +330,28 @@ test("if one part can't be read and the rest is fine, the headline says so and n
     assert.deepEqual([node!.value, (reason!.value as { key: string }).key], [glance.unread[0]!.place, `reason.${glance.unread[0]!.reason}`], name);
     assert.equal(more?.value ?? 0, glance.unread.length - 1, name);
   }
+});
+
+test("the title says how many places can't be read, out of how many", () => {
+  const without = (world: World, isLost: (target: string) => boolean): World =>
+    ({ ...world, coverage: world.coverage.map((row) => (row.capability === "on" && isLost(row.target) ? { ...row, reading: "unavailable", reason: "timeout", lastAttemptAt: stamp(0) } : row)) });
+  const said = (world: World) => {
+    const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world, now: timeOf(5) };
+    const { message } = headlineOf(input, [], statesOf(input, [], tick(input, {}, timeOf(5))));
+    return [message.key, message.params ?? null];
+  };
+  const some = (unread: number, all: number) => ["headline.some_unread", { count: { type: "count", value: all }, unread: { type: "count", value: unread } }];
+  const none = ["headline.unknown", null];
+  const both = steady();
+  assert.deepEqual(said(without(both, (target) => target === NODE.auth)), some(1, 6));
+  assert.deepEqual(said(without(both, (target) => target.endsWith("@r2"))), some(4, 6), "every place of one provider");
+  assert.deepEqual(said(without(both, () => true)), none, "nothing was read, so there is nothing to compare with");
+  // A project without functions, and nothing of Supabase
+  const own = Object.values(both.memory).find((one) => one.provider === "vercel")!;
+  const memory = { [own.id]: { ...own, calls: {}, places: Object.fromEntries(Object.entries(own.places).filter(([kind]) => kind !== "vercel.functions")) } };
+  const siteOnly = { ...both, memory, topology: mapOf(memory, timeOf(5), both.events) };
+  assert.deepEqual(siteOnly.topology.nodes.filter((one) => one.presence !== "absent" && one.kind !== "client").map((one) => one.id), [NODE.site]);
+  assert.deepEqual(said(without(siteOnly, () => true)), none, "a site alone");
 });
 
 test("the site only opens while requests to it fail behind it, and is fine again afterwards", () => {
@@ -385,10 +491,10 @@ test("what could be checked is not called fine while a problem is open, seen by 
   for (const acknowledgeAt of [undefined, 20]) {
     const { moments } = play(world, 0, 60, { acknowledgeAt });
     assert.ok(moments.at(-1)!.open.includes("sb-7.provider-incident"));
-    assert.deepEqual(moments.filter((one) => one.open.includes("sb-7.provider-incident") && one.headlineKey === "headline.partly_fine").map((one) => one.minute), []);
+    assert.deepEqual(moments.filter((one) => one.open.includes("sb-7.provider-incident") && one.headlineKey === "headline.some_unread").map((one) => one.minute), []);
   }
   const alone = play(allUnread(steady(), "provider_error", 0, ["SB-1"]), 0, 60).moments.at(-1)!;
-  assert.equal(alone.headlineKey, "headline.partly_fine", "the lost read itself is what the sentence says");
+  assert.equal(alone.headlineKey, "headline.some_unread", "the lost read itself is what the sentence says");
 });
 
 test("a problem that comes back names the deploy it came back with", () => {

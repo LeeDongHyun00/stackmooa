@@ -266,8 +266,9 @@ function homeOf(mine: Case, given: EngineInput, state: EngineState, now: number)
   const findings = visible.map((finding) => atItsWorst(finding, mine.steps));
   const states = statesOf(input, findings, state);
   const { groups, nodes, edges } = world.topology;
+  const headline = headlineOf(input, findings, states);
   const home = {
-    headline: headlineOf(input, findings, states), groups, nodes, edges, states, findings, glance: glanceOf(input, states, findings),
+    headline, groups, nodes, edges, states, findings, glance: glanceOf(input, states, findings, headline),
     flows: edges.map((edge) => flowOf(input, edge, states, findings)), monitor: monitorOf(input),
     timeline: timelineOf(world, findings, now, { steps: mine.steps, past: mine.past, unread: unreadEntries(input, mine.outages) }),
   };

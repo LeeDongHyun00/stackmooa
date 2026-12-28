@@ -104,6 +104,17 @@
           "$ref": "screen.schema.json#/$defs/Headline",
           "description": "여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다."
         },
+        "life": {
+          "anyOf": [
+            {
+              "$ref": "life.schema.json#/$defs/SignsOfLife"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What people did today, as `life_today` answers it. null if the scene tells nothing of it."
+        },
         "monitor": {
           "$ref": "screen.schema.json#/$defs/MonitorStatus"
         },
@@ -140,6 +151,7 @@
         "edges",
         "flows",
         "monitor",
+        "life",
         "headline",
         "states",
         "findings",

@@ -1,7 +1,7 @@
 import "./look.css";
 import "./window.css";
 import { type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import type { SignsOfLife } from "../../../docs/stage1/contracts/ipc.ts";
+import type { SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import type { Finding, HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { DemoBadge } from "../../components/DemoBadge.tsx";
 import { Symbol } from "../../design/Logo.tsx";

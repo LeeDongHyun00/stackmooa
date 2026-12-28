@@ -81,16 +81,17 @@ pub fn look(input: &Input<'_>, states: &States, before: &Remembered, moment: Mom
     let decided = Decided { states: &places, findings: &findings };
     let events = world.view.events_between(world.service, i64::MIN, now)?;
     let entries = home.unread_entries(&events, &unread)?;
+    let headline = home.headline_of(&findings, &places)?;
     let snapshot = HomeSnapshot {
         schema_version: Default::default(),
         mode: SourceKind::Live,
         as_of: iso(now)?,
-        headline: home.headline_of(&findings, &places)?,
         groups: world.map.groups.clone(),
         nodes: world.map.nodes.clone(),
         edges: world.map.edges.clone(),
         flows: world.map.edges.iter().map(|edge| home.flow_of(edge, decided)).collect::<Result<_, _>>()?,
-        glance: home.glance_of(decided)?,
+        glance: home.glance_of(decided, &headline)?,
+        headline,
         timeline: timeline_of(events, entries, &findings, &steps, &past, from)?,
         monitor: home.monitor_of()?,
         states: places,

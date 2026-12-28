@@ -76,14 +76,22 @@ function hasStopped(input: VerdictInput, target: string): boolean {
   });
 }
 
+const mainOf = (input: VerdictInput, kind: string) => input.registry.items.find((item) => item.mainFor.includes(kind));
+
 /** 이 대상의 대표 항목을 지금 읽고 있는가. 읽지 못하면 까닭을 돌려준다. */
 export function unreadable(input: VerdictInput, target: string, kind: string): StatusReason | null {
-  const main = input.registry.items.find((item) => item.mainFor.includes(kind));
+  const main = mainOf(input, kind);
   if (!main) return null;
   const [row] = rowsNear(input.world, main.id, target);
   if (!row) return "not_checked_yet";
   const isFine = row.capability === "on" ? row.reading === "ok" : row.capability === "not_applicable";
   return isFine ? null : (row.reason ?? "not_checked_yet");
+}
+
+/** When the item that speaks for a place was last read, if it can't be read now. Null if it never was, or if that item is not what is missing. */
+export function unreadSince(input: VerdictInput, target: string, kind: string): string | null {
+  const main = mainOf(input, kind);
+  return main && unreadable(input, target, kind) ? rowsNear(input.world, main.id, target)[0]?.lastSuccessAt ?? null : null;
 }
 
 /** Nobody could tell yet whether this place exists. */

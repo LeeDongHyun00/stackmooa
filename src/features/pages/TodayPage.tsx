@@ -1,4 +1,4 @@
-import type { SignsOfLife } from "../../../docs/stage1/contracts/ipc.ts";
+import type { SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import type { Finding, HomeSnapshot, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
 import { keyOf, sortFindings } from "../lead/findings.ts";

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { SignsOfLife } from "../../docs/stage1/contracts/ipc.ts";
+import type { SignsOfLife } from "../../docs/stage1/contracts/life.ts";
 import { answer } from "../test/rust.ts";
 import { useLife } from "./useLife.ts";
 

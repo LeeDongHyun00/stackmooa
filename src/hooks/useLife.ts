@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SignsOfLife } from "../../docs/stage1/contracts/ipc.ts";
+import type { SignsOfLife } from "../../docs/stage1/contracts/life.ts";
 import { call } from "../ipc/client.ts";
 
 /** What people did today on the own service, asked again with every new picture. Null while nobody can say: then nothing is said about it. */
