@@ -37,7 +37,7 @@ test("the reader starts at the top of every page", () => {
 });
 
 test("different troubles have different words, and none but a refusal blames the token", () => {
-  const troubles = ["paste-refused", "paste-no-list", "paste-offline", "paste-no-answer", "paste-limit", "paste-other", "paste-secret", "answer-vault"];
+  const troubles = ["paste-refused", "paste-no-list", "paste-offline", "paste-no-answer", "paste-limit", "paste-nobody-knows", "paste-other", "paste-secret", "answer-vault"];
   const titles = troubles.map((state) => {
     const { container, unmount } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
     const notice = container.querySelector(".notice")!;
@@ -46,7 +46,8 @@ test("different troubles have different words, and none but a refusal blames the
     return words;
   });
   expect(new Set(titles.map((one) => one.title)).size).toBe(troubles.length);
-  for (const one of [2, 3, 4]) expect(titles[one]!.body).toContain("토큰이 틀렸다는 뜻은 아니에요");
+  for (const one of [2, 3, 4, 5]) expect(titles[one]!.body).toContain("토큰이 틀렸다는 뜻은 아니에요");
+  expect(titles[5]!.title).toMatch(/인터넷 때문인지 .* 때문인지는 몰라요/);
 });
 
 test("a Vercel token is not made before it was said that it can do more", () => {
@@ -85,6 +86,18 @@ test("missing and could not be checked are two things, each with what it means",
   ]);
 });
 
+test("a list that was not read to its end is not an empty one", () => {
+  const page = (allProjects: boolean): string => {
+    const { container, unmount } = render(<SpeechContext value={speechFor("ko")}><AnswerPage check={{ ...CHECK, projects: [], allProjects }} error={null} isBusy={false} tools={null} onSave={nothing} onAgain={nothing} /></SpeechContext>);
+    const text = container.textContent!;
+    unmount();
+    return text;
+  };
+  expect(page(true)).toContain("볼 수 있는 프로젝트가 없어요");
+  expect(page(false)).toMatch(/끝까지 읽지 못했어요.*아직 몰라요/);
+  expect(page(false)).not.toContain("볼 수 있는 프로젝트가 없어요");
+});
+
 describe("the day a token runs out", () => {
   const now = new Date("2026-12-27T10:00:00").getTime();
 
@@ -117,7 +130,7 @@ describe("the day a token runs out", () => {
 describe("choosing the project", () => {
   test("what fits is chosen already, but somebody says yes", async () => {
     const onPick = vi.fn<(picked: unknown) => void>();
-    render(<PickPage candidates={PAIR} error={null} isBusy={false} tools={null} renew={() => null} onPick={onPick} onAgain={nothing} onBack={nothing} />);
+    render(<PickPage candidates={PAIR} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={onPick} onAgain={nothing} onBack={nothing} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("이 프로젝트를 지켜볼까요?");
     expect(onPick).not.toHaveBeenCalled();
     await userEvent.setup().click(screen.getByRole("button", { name: "네, 지켜봐 주세요" }));
@@ -136,8 +149,50 @@ describe("choosing the project", () => {
   test("an empty list and an unread one are not the same", () => {
     expect(show("pick-none")).toContain("볼 수 있는 프로젝트가 없어요");
     document.body.innerHTML = "";
-    render(<PickPage candidates={{ vercel: [], supabase: [], incomplete: ["vercel"], suggestion: null }} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+    render(<PickPage candidates={{ vercel: [], supabase: [], incomplete: ["vercel"], suggestion: null }} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
     expect(document.body.textContent).not.toContain("볼 수 있는 프로젝트가 없어요");
     expect(document.body.textContent).toContain("Vercel 목록을 끝까지 읽지 못했어요");
   });
+
+  test("a provider whose token sees no project is not left out in silence", () => {
+    const page = (incomplete: ("vercel" | "supabase")[]): string => {
+      const { container, unmount } = render(<PickPage candidates={{ ...PAIR, supabase: [], incomplete, suggestion: null }} connected={["vercel", "supabase"]} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+      const text = container.textContent!;
+      unmount();
+      return text;
+    };
+    expect(page([])).toMatch(/Supabase 토큰으로 볼 수 있는 프로젝트가 없어요. 이대로 시작하면 Supabase 쪽은 지켜보지 않아요/);
+    expect(page(["supabase"])).toMatch(/Supabase 목록을 끝까지 읽지 못했어요.*Supabase 쪽은 지켜보지 않아요/);
+    expect(page(["supabase"])).not.toContain("볼 수 있는 프로젝트가 없어요");
+  });
+});
+
+test("whoever misses a project at Vercel hears which token shows it, and at Supabase nobody does", () => {
+  const hint = "찾는 프로젝트가 없다면, 그 프로젝트 하나만 골라 만든 Vercel 토큰으로 볼 수 있어요.";
+  const count = (vercel: typeof PAIR.vercel, supabase: typeof PAIR.supabase, connected: ("vercel" | "supabase")[]) => {
+    const { container, unmount } = render(<PickPage candidates={{ vercel, supabase, incomplete: [], suggestion: null }} connected={connected} error={null} isBusy={false} tools={null} renew={() => null} onPick={nothing} onAgain={nothing} onBack={nothing} />);
+    const text = container.textContent!;
+    unmount();
+    return text.split(hint).length - 1;
+  };
+  expect(count(PAIR.vercel, PAIR.supabase, ["vercel", "supabase"])).toBe(1);
+  expect(count([], PAIR.supabase, ["vercel", "supabase"])).toBe(1);
+  expect(count([], [], ["vercel"])).toBe(1);
+  expect(count([], PAIR.supabase, ["supabase"])).toBe(0);
+});
+
+test.each([
+  ["answer", "저장하고 계속하기"], ["answer-missing", "저장하고 계속하기"], ["answer-empty", "토큰 다시 만들기"], ["answer-legacy", "토큰 다시 만들기"],
+  ["pick", "네, 지켜봐 주세요"], ["pick-one-side", "다시 시도하기"], ["pick-none", "다시 시도하기"],
+])("on %s the main button leads on: %s", (state, name) => {
+  const { container } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
+  expect(container.querySelector(".button.main")?.textContent).toBe(name);
+});
+
+test.each([
+  ["paste-no-list", "토큰을 새로 만들어야 해요"], ["paste-other", "Supabase 토큰을 붙여 넣어 주세요"], ["paste-limit", "잠시 뒤에 다시 해 주세요"],
+  ["answer-vault", "PC를 다시 시작해 주세요"], ["pick-none", "토큰을 새로 만들어 주세요"],
+])("%s also says what to do", (state, text) => {
+  const { container } = render(<SpeechContext value={speechFor("ko")}>{STATES[state]!({ tools: null })}</SpeechContext>);
+  expect(container.textContent).toContain(text);
 });

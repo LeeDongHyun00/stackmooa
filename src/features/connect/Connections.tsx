@@ -13,7 +13,7 @@ import { dayText, nameOf, named, type Provider, PROVIDERS } from "./providers.ts
 import { useConnections } from "./useConnections.ts";
 
 /** Asks once more, with everything that is lost, before anything is deleted. The careful answer has the focus. */
-function Sure({ title, body, yes, work, onDone, onClose }: { title: string; body: string; yes: string; work: () => Promise<unknown>; onDone: () => void; onClose: () => void }) {
+function Sure({ title, body, yes, failed, work, onDone, onClose }: { title: string; body: string; yes: string; failed: string; work: () => Promise<unknown>; onDone: () => void; onClose: () => void }) {
   const { t, say } = useSpeech();
   const dialog = useRef<HTMLDialogElement>(null);
   const { error, isBusy, run } = useCommand();
@@ -41,7 +41,7 @@ function Sure({ title, body, yes, work, onDone, onClose }: { title: string; body
     >
       <h2 id={id} className="title">{title}</h2>
       <p id={`${id}-body`}>{body}</p>
-      {error && <p className="connect-missing" role="alert">{say(error.message)}</p>}
+      {error && <div className="connect-missing" role="alert"><p>{say(error.message)}</p><p>{failed}</p></div>}
       <div className="row"><Button onPress={keep}>{t("connections.keep")}</Button><Button isBusy={isBusy} onPress={go}>{yes}</Button></div>
     </dialog>
   );
@@ -119,12 +119,12 @@ export function Connections({ service, onConnect, onGone }: { service: ServiceSu
       {opened?.kind === "coverage" && <Coverage service={service} onClose={close} />}
       {opened?.kind === "token" && (
         <Sure title={t("connections.remove.title", named(opened.connection.provider))} body={t("connections.remove.body", named(opened.connection.provider))} yes={t("connections.remove", named(opened.connection.provider))}
-          work={() => call("connection_remove", { connectionId: opened.connection.id })} onDone={refresh} onClose={close}
+          failed={t("connections.remove.failed", named(opened.connection.provider))} work={() => call("connection_remove", { connectionId: opened.connection.id })} onDone={refresh} onClose={close}
         />
       )}
       {opened?.kind === "service" && (
         <Sure title={t("connections.remove_all.title", { name: { type: "text", value: service.name } })} body={t("connections.remove_all.body")} yes={t("connections.remove_all")}
-          work={() => call("service_remove", { serviceId: service.id })} onDone={onGone} onClose={closeAndRefresh}
+          failed={t("connections.remove_all.failed")} work={() => call("service_remove", { serviceId: service.id })} onDone={onGone} onClose={closeAndRefresh}
         />
       )}
     </section>

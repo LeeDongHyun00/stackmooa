@@ -32,6 +32,8 @@ export function PastePage({ provider, refused, error, isBusy, tools, onCheck, on
     onCheck(value);
   };
   const problem = error ? problemOf(error, provider, false, speech) : refused && refusalOf(refused, speech);
+  // A token that lacks something, or that is for another service, is no better the second time.
+  const canTryAgain = error ? error.code !== "wrong_provider" : refused?.reason !== "missing_permission";
   return (
     <Page
       headline={t("connect.paste.title")} detail={t("connect.paste.hidden")} tools={tools}
@@ -44,7 +46,7 @@ export function PastePage({ provider, refused, error, isBusy, tools, onCheck, on
       </form>
       <div aria-live="polite">
         {isBusy && <p className="small">{t("connect.paste.busy", named(provider))}</p>}
-        {problem && <Notice tone="warning" title={problem.title}><p>{problem.body}</p><p>{t("connect.problem.paste_again")}</p></Notice>}
+        {problem && <Notice tone="warning" title={problem.title}><p>{problem.body}</p>{canTryAgain && <p>{t("connect.problem.paste_again")}</p>}</Notice>}
       </div>
     </Page>
   );

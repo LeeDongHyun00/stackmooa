@@ -37,7 +37,7 @@ export function Expiry({ chosen, onChange, isMissing }: { chosen: Chosen; onChan
         <div className="connect-field"><label htmlFor={id}>{t("connect.expiry.date")}</label><input id={id} type="date" value={chosen.date} onChange={(event) => onChange({ ...chosen, date: event.target.value })} /></div>
       )}
       <p className="small">{t(chosen.kind === "unknown" ? "connect.expiry.unknown_note" : "connect.expiry.known")}</p>
-      <div aria-live="polite">{isMissing && <p className="connect-missing small">{t("connect.expiry.missing")}</p>}</div>
+      <div aria-live="polite">{isMissing && <p className="connect-missing small">{t(chosen.kind === "other" ? "connect.expiry.past" : "connect.expiry.missing")}</p>}</div>
     </div>
   );
 }
