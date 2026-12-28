@@ -281,6 +281,15 @@ const MUTANTS: Mutant[] = [
   { name: "how often functions are called is not read", file: `${LIB}from-provider.ts`, from: ".map((one) => one.kind), FUNCTIONS];", to: ".map((one) => one.kind)];" },
   { name: "an hour that is not over is sent", file: `${LIB}from-provider.ts`, from: "> asOf ? null : value", to: "> asOf + stepSec ? null : value" },
   { name: "one collector that was read is enough", file: `${LIB}reading.ts`, from: "asked.find((one) => !isRead(one)) ?? asked[0]!", to: "asked.find(isRead) ?? asked[0]!" },
+  { name: "a missing permission hides behind another reason", file: `${LIB}reading.ts`, from: 'unread.find((one) => one.reason === "missing_permission") ?? ', to: "" },
+  { name: "an old success proves that it is read again", file: `${LIB}conditions.ts`, from: 'seconds(row.lastAttemptAt) > seconds(failedAt) ? "read" : "unread"', to: 'seconds(row.lastAttemptAt) >= seconds(failedAt) ? "read" : "unread"' },
+  { name: "whatever else an item says counts as read again", file: `${LIB}conditions.ts`, from: 'row.reading !== "ok" || row.lastAttemptAt === null) return "unread";', to: 'row.reading !== "ok" || row.lastAttemptAt === null) return "read";' },
+  { name: "a connection that was taken away is read again", file: `${LIB}conditions.ts`, from: 'all.some((one) => one.fate === "left") ? 0 : ', to: "" },
+  { name: "an open problem forgets what it was about", file: `${LIB}engine.ts`, from: "(last.about ?? {}) : {}", to: "{} : {}" },
+  { name: "a problem that comes back wipes out its earlier time", file: `${LIB}past.ts`, from: "if (!gone.length) return", to: "if (gone.length >= 0) return" },
+  { name: "what stood behind another problem is told once it is past", file: `${LIB}replay.ts`, from: "rememberPast(past, steps, state, visibleFindings({ ...engine, world: expireCoverage(engine.world, time) }, state))", to: "rememberPast(past, steps, state, Object.values(state).flatMap((one) => (one.finding ? [one.finding] : [])))" },
+  { name: "what is not built yet is told as a failed reading", file: `${LIB}home.ts`, from: 'blind.reason === "not_built" || ', to: "" },
+  { name: "the project is blamed for a place in it", file: `${LIB}home.ts`, from: "!isOnlyInside(input, state, unjudged)", to: "(!isOnlyInside(input, state, unjudged) || true)" },
   { name: "a collector nobody asked yet is left out", file: `${LIB}reading.ts`, from: "answers[collector] ?? NEVER_ASKED", to: "answers[collector] ?? { ...NEVER_ASKED, reading: \"ok\" as const, reason: null }" },
   { name: "an item is as new as its newest part", file: `${LIB}reading.ts`, from: "successes[0]! : null", to: "successes.at(-1)! : null" },
   { name: "a fact stays after its collector failed and nobody notices", file: `${LIB}cross.ts`, from: ".filter((name) => !sends(name)).map(", to: ".filter((name) => !sends(name) && !name).map(" },
@@ -289,7 +298,7 @@ const MUTANTS: Mutant[] = [
 /** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts", "home-data.test.ts"],
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts", "home-data.test.ts", "read-again.test.ts"],
       { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
     let line = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => {

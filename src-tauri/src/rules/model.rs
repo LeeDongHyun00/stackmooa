@@ -17,12 +17,12 @@ use serde_json::{Value, json};
 use super::engine::{Input, tick};
 use super::visible::visible;
 use super::world::World;
-use crate::contracts::common::{IsoTime, Severity};
+use crate::contracts::common::{IsoTime, Severity, TargetId};
 use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSource, ObjectLevel, SourceKind};
 use crate::contracts::rules::Rule;
 use crate::contracts::screen::Answer;
 use crate::home::{ALL_OF_IT, Moment, look};
-use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Remembered, States, Store, iso, millis};
+use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Lost, Remembered, States, Store, iso, millis};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
@@ -110,12 +110,25 @@ fn answers_of(told: &BTreeMap<String, ToldAnswer>) -> IntentAnswers {
     told.iter().map(answer).collect()
 }
 
+/// The model names an item and its place in one key.
+fn lost_of(key: &str, told: &Value) -> Lost {
+    let (item, target) = key.split_once('|').unwrap();
+    let time = |name: &str| told[name].as_str().map(|at| millis(&IsoTime(at.to_owned())).unwrap());
+    Lost { item_id: serde_json::from_value(json!(item)).unwrap(), target: TargetId(target.to_owned()), since: time("since"), failed_at: time("failedAt") }
+}
+
+fn told_of(lost: &Lost) -> (String, Value) {
+    let time = |at: Option<i64>| at.map(|at| iso(at).unwrap());
+    let item = serde_json::to_value(lost.item_id).unwrap();
+    (format!("{}|{}", item.as_str().unwrap(), lost.target.0), json!({ "since": time(lost.since), "failedAt": time(lost.failed_at) }))
+}
+
 /// An entry as the model writes it.
 fn told_by(entry: &Entry) -> Value {
     json!({
         "verdict": entry.verdict, "reason": entry.reason, "measure": entry.measure,
         "pending": entry.pending.iter().map(|(severity, at)| (serde_json::to_value(severity).unwrap().as_str().unwrap().to_owned(), json!(sec(*at)))).collect::<serde_json::Map<_, _>>(),
-        "clearSince": entry.clear_since.map(sec), "finding": entry.finding, "ledOver": entry.led_over,
+        "clearSince": entry.clear_since.map(sec), "finding": entry.finding, "ledOver": entry.led_over, "about": entry.about.iter().map(told_of).collect::<serde_json::Map<_, _>>(),
     })
 }
 
@@ -134,6 +147,7 @@ fn entry_of(told: &Value) -> Entry {
         clear_since: time(&told["clearSince"]),
         finding: serde_json::from_value(told["finding"].clone()).unwrap(),
         led_over: serde_json::from_value(told["ledOver"].clone()).unwrap(),
+        about: serde_json::from_value::<BTreeMap<String, Value>>(told["about"].clone()).unwrap().iter().map(|(key, lost)| lost_of(key, lost)).collect(),
     }
 }
 
@@ -217,8 +231,8 @@ fn give(store: &Store, items: &[IngestItem], now: i64) {
 fn remember(store: &Store, change: impl FnOnce(Judged) -> Judged) {
     store
         .judge(SERVICE, NEVER, |_, before| {
-            let Remembered { states, acks, steps, unread, .. } = before.clone();
-            Ok((change(Judged { states, acks, steps, unread }), ()))
+            let Remembered { states, acks, steps, shown, unread, .. } = before.clone();
+            Ok((change(Judged { states, acks, steps, shown, unread }), ()))
         })
         .unwrap();
 }
@@ -374,6 +388,7 @@ fn the_tests_of_the_rules_are_judged_like_in_the_model() {
 #[test]
 fn the_tests_of_the_home_screen_are_judged_like_in_the_model() {
     compare("home-data.test", 2800);
+    compare("read-again.test", 17_000);
     compare("map.test", 450);
 }
 

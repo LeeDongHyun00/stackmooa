@@ -12,13 +12,15 @@ const byTime = (times: (IsoTime | null)[]): IsoTime[] => times.filter((one) => o
 const NEVER_ASKED: Answer = { capability: "on", reading: "unavailable", reason: "not_checked_yet", lastSuccessAt: null, lastAttemptAt: null, staleAfter: null };
 
 /**
- * An item was read only if every collector that decides was read. Otherwise the first that was not says why.
+ * An item was read only if every collector that decides was read. Otherwise the first that was not says why. A missing permission
+ * speaks before the others: only the user can do something about it, and they may never hear of it if it stands behind another reason.
  * The others do not count: if one of them fails, only its own values become unknown, and the rules that need them say so.
  */
 export function readingOf(item: Pick<ItemEntry, "id" | "readBy">, target: string, answers: Record<string, Answer>): CoverageUpdate {
   const asked = item.readBy.map((collector) => answers[collector] ?? NEVER_ASKED);
   const isRead = (one: Answer) => one.capability === "on" && one.reading === "ok";
-  const said = asked.find((one) => one.capability === "not_applicable") ?? asked.find((one) => !isRead(one)) ?? asked[0]!;
+  const unread = asked.filter((one) => !isRead(one));
+  const said = asked.find((one) => one.capability === "not_applicable") ?? unread.find((one) => one.reason === "missing_permission") ?? unread[0] ?? asked[0]!;
   const missing = [...new Set(asked.flatMap((one) => one.missingPermissions ?? []))];
   const successes = byTime(asked.map((one) => one.lastSuccessAt));
   return {

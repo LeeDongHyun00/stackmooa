@@ -54,7 +54,9 @@ pub use samples::LogSample;
 pub use settings::Stored;
 pub use setup::{NewProject, StoredConnection, StoredProject};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
-pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, Step, Steps, Told, Unread, id_of, parts_of, time};
+pub use states::{
+    Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Lost, PastFinding, Remembered, States, Step, Steps, Told, Unread, id_of, parts_of, time,
+};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
 use std::fs;

@@ -11,7 +11,7 @@ use super::convert::{from_json, from_name, json_of, millis, name_of};
 use super::full::GivenUp;
 use super::snapshot::Snapshot;
 use super::{Store, StoreError, locked};
-use crate::contracts::common::{IsoTime, Message, Severity, StatusReason, Verdict};
+use crate::contracts::common::{IsoTime, ItemId, Message, Severity, StatusReason, TargetId, Verdict};
 use crate::contracts::ingest::ObjectLevel;
 use crate::contracts::screen;
 
@@ -31,6 +31,20 @@ pub struct Entry {
     pub finding: Option<screen::Finding>,
     /// Problems that would cover this one, but that it once stood before because it was worse.
     pub led_over: BTreeSet<String>,
+    /// What an open problem about lost reads is about.
+    pub about: Vec<Lost>,
+}
+
+/// An item that could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lost {
+    pub item_id: ItemId,
+    pub target: TargetId,
+    /// Since when, at the first such moment.
+    pub since: Option<i64>,
+    /// The last try that is known to have failed. Only a later one can show that it is read again.
+    pub failed_at: Option<i64>,
 }
 
 /// By the id of the finding: rule, place and group with `|` between them.
@@ -79,6 +93,16 @@ pub struct Step {
 /// By the id of the finding and when it first opened: the same problem can come back later.
 pub type Steps = BTreeMap<(String, i64), Vec<Step>>;
 
+/// The problems that were on the screen, and not behind another one. Named like `Steps`.
+pub type Shown = BTreeSet<(String, i64)>;
+
+/// A problem that no state points to any more: it came back later as a new one, or its place is gone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastFinding {
+    pub finding: screen::Finding,
+    pub steps: Vec<Step>,
+}
+
 /// A time in which one place could not be read. `to` is None while it still can't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
@@ -93,6 +117,7 @@ pub struct Remembered {
     pub states: States,
     pub acks: Acks,
     pub steps: Steps,
+    pub shown: Shown,
     pub unread: Vec<Unread>,
     pub answers: IntentAnswers,
     pub rules_off: BTreeSet<String>,
@@ -104,6 +129,7 @@ pub struct Judged {
     pub states: States,
     pub acks: Acks,
     pub steps: Steps,
+    pub shown: Shown,
     pub unread: Vec<Unread>,
 }
 
@@ -131,14 +157,31 @@ impl Store {
 impl Snapshot<'_> {
     pub fn remembered(&self, service: &str) -> Result<Remembered, StoreError> {
         let connection = self.small();
+        let (steps, shown) = read_steps(connection, service)?;
         Ok(Remembered {
             states: read_states(connection, service)?,
             acks: read_acks(connection, service)?,
-            steps: read_steps(connection, service)?,
+            steps,
+            shown,
             unread: read_unread(connection, service)?,
             answers: read_answers(connection, service)?,
             rules_off: read_rules_off(connection, service)?,
         })
+    }
+
+    /// The problems that ended since `from` as they were last shown, without those that a state still points to.
+    pub fn past_findings(&self, service: &str, from: i64, is_known: impl Fn(&(String, i64)) -> bool) -> Result<Vec<PastFinding>, StoreError> {
+        let mut query = self.small().prepare_cached(
+            "SELECT id, opened_ms, body_json, steps_json FROM finding WHERE service_id = ?1 AND was_shown = 1 AND resolved_ms >= ?2 ORDER BY opened_ms, id",
+        )?;
+        let mut rows = query.query(params![service, from])?;
+        let mut past = Vec::new();
+        while let Some(row) = rows.next()? {
+            if !is_known(&(row.get(0)?, row.get(1)?)) {
+                past.push(PastFinding { finding: from_json(&row.get::<_, String>(2)?)?, steps: from_json(&row.get::<_, String>(3)?)? });
+            }
+        }
+        Ok(past)
     }
 }
 
@@ -147,7 +190,7 @@ const ITS_FINDING: &str = "f.service_id = s.service_id AND f.opened_ms = s.opene
 
 fn read_states(connection: &Connection, service: &str) -> Result<States, StoreError> {
     let mut query = connection.prepare_cached(&format!(
-        "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json
+        "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json, s.about_json
          FROM rule_state s LEFT JOIN finding f ON {ITS_FINDING}
          WHERE s.service_id = ?1"
     ))?;
@@ -164,6 +207,7 @@ fn read_states(connection: &Connection, service: &str) -> Result<States, StoreEr
             clear_since: row.get(8)?,
             led_over: from_json(&row.get::<_, String>(9)?)?,
             finding: row.get::<_, Option<String>>(10)?.map(|body| from_json(&body)).transpose()?,
+            about: from_json(&row.get::<_, String>(11)?)?,
         };
         states.insert(id, entry);
     }
@@ -181,17 +225,24 @@ fn read_acks(connection: &Connection, service: &str) -> Result<Acks, StoreError>
 }
 
 /// Only of the problems that a state points to. Those of older ones stay in the table for the history.
-fn read_steps(connection: &Connection, service: &str) -> Result<Steps, StoreError> {
+fn read_steps(connection: &Connection, service: &str) -> Result<(Steps, Shown), StoreError> {
     let mut query = connection.prepare_cached(&format!(
-        "SELECT f.id, f.opened_ms, f.steps_json FROM rule_state s JOIN finding f ON {ITS_FINDING}
-         WHERE s.service_id = ?1 AND f.steps_json <> '[]'"
+        "SELECT f.id, f.opened_ms, f.steps_json, f.was_shown FROM rule_state s JOIN finding f ON {ITS_FINDING}
+         WHERE s.service_id = ?1"
     ))?;
     let mut rows = query.query([service])?;
-    let mut steps = Steps::new();
+    let (mut steps, mut shown) = (Steps::new(), Shown::new());
     while let Some(row) = rows.next()? {
-        steps.insert((row.get(0)?, row.get(1)?), from_json(&row.get::<_, String>(2)?)?);
+        let key: (String, i64) = (row.get(0)?, row.get(1)?);
+        if row.get(3)? {
+            shown.insert(key.clone());
+        }
+        let told: Vec<Step> = from_json(&row.get::<_, String>(2)?)?;
+        if !told.is_empty() {
+            steps.insert(key, told);
+        }
     }
-    Ok(steps)
+    Ok((steps, shown))
 }
 
 fn read_unread(connection: &Connection, service: &str) -> Result<Vec<Unread>, StoreError> {
@@ -281,6 +332,16 @@ fn write_judged(connection: &Connection, service: &str, before: &Remembered, aft
             ])?;
         }
     }
+    // Of a problem that no state points to any more it stays as it was.
+    for finding in after.states.values().filter_map(|entry| entry.finding.as_ref()) {
+        let key = (finding.id.clone(), time(&finding.started_at)?);
+        let is_shown = after.shown.contains(&key);
+        if is_shown != before.shown.contains(&key) {
+            transaction
+                .prepare_cached("UPDATE finding SET was_shown = ?4 WHERE service_id = ?1 AND id = ?2 AND opened_ms = ?3")?
+                .execute(params![service, key.0, key.1, is_shown])?;
+        }
+    }
     write_unread(&transaction, service, &before.unread, &after.unread)?;
     Ok(transaction.commit()?)
 }
@@ -310,11 +371,12 @@ fn write_state(connection: &Connection, service: &str, id: &str, entry: &Entry) 
     let opened = entry.finding.as_ref().map(|finding| time(&finding.started_at)).transpose()?;
     connection
         .prepare_cached(
-            "INSERT INTO rule_state (service_id, rule_id, target_id, group_key, verdict, reason, judged_ms, measure, pending_json, clear_ms, led_over_json, opened_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO rule_state (service_id, rule_id, target_id, group_key, verdict, reason, judged_ms, measure, pending_json, clear_ms, led_over_json, opened_ms, about_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (service_id, rule_id, target_id, group_key) DO UPDATE SET
                  verdict = excluded.verdict, reason = excluded.reason, judged_ms = excluded.judged_ms, measure = excluded.measure,
-                 pending_json = excluded.pending_json, clear_ms = excluded.clear_ms, led_over_json = excluded.led_over_json, opened_ms = excluded.opened_ms",
+                 pending_json = excluded.pending_json, clear_ms = excluded.clear_ms, led_over_json = excluded.led_over_json, opened_ms = excluded.opened_ms,
+                 about_json = excluded.about_json",
         )?
         .execute(params![
             service,
@@ -328,7 +390,8 @@ fn write_state(connection: &Connection, service: &str, id: &str, entry: &Entry) 
             json_of(&entry.pending)?,
             entry.clear_since,
             json_of(&entry.led_over)?,
-            opened
+            opened,
+            json_of(&entry.about)?
         ])?;
     Ok(())
 }

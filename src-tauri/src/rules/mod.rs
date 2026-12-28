@@ -2,6 +2,7 @@
 //!
 //! The model is scripts/stage1/lib/engine.ts with conditions.ts and seen.ts. `model.rs` compares the two after every single step.
 
+mod about;
 mod acks;
 mod conditions;
 mod engine;

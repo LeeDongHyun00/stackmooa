@@ -8,8 +8,8 @@ use serde_json::json;
 use super::convert::{DAY, HOUR, MINUTE, iso};
 use super::take_in_tests::{NOON, SERVICE, add_service, batch, count, new_store, query, requests};
 use super::trouble_tests::{make_room, many};
-use super::{Ack, Entry, Judged, Remembered, Step, Store, StoreError, Told, Unread};
-use crate::contracts::common::{Message, Severity, StatusReason, Verdict};
+use super::{Ack, Entry, Judged, Lost, Remembered, Step, Store, StoreError, Told, Unread};
+use crate::contracts::common::{ItemId, Message, Severity, StatusReason, TargetId, Verdict};
 use crate::contracts::screen::Finding;
 use crate::testing::TempDir;
 
@@ -28,6 +28,7 @@ fn entry(at: i64) -> Entry {
         clear_since: None,
         finding: None,
         led_over: BTreeSet::from([LOST.to_owned()]),
+        about: vec![Lost { item_id: ItemId::Db5, target: TargetId("database".to_owned()), since: Some(at - MINUTE), failed_at: None }],
     }
 }
 

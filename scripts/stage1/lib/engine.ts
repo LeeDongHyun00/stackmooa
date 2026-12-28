@@ -6,7 +6,7 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { MessageDef, ParamDef, Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Counts, Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
 import {
-  answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type Answers, type RuleContext, type Values,
+  aboutOf, answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type About, type Answers, type RuleContext, type Values,
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
@@ -44,6 +44,8 @@ export interface Entry {
   finding: Finding | null;
   /** 더 심해서 앞에 선 적이 있는, 이 문제를 덮던 문제들의 id. 닫힐 때까지 남는다. */
   ledOver?: string[];
+  /** The items an open problem about lost reads is about. */
+  about?: About;
 }
 export type EngineState = Record<string, Entry>;
 /** "확인했어요"(9-3). 열쇠는 Finding.id다. 문제가 닫혔다 다시 열려도 남는다. schema.sql의 finding_ack와 같다. */
@@ -390,7 +392,14 @@ function resumed(entry: Entry | undefined, now: number): Entry | undefined {
 /** 접어 둔 문제가 해결됐다가 다시 생기면 편 채로 보인다(A-15). */
 const unfolded = (finding: Finding | null): Finding | null => finding && { ...finding, foldedAt: null };
 
-function advance(context: RuleContext, last: Entry | undefined): Entry {
+function advance(given: RuleContext, last: Entry | undefined): Entry {
+  const before = last?.finding?.status === "open" ? (last.about ?? {}) : {};
+  const context = { ...given, about: aboutOf(given, before) };
+  const after = advanced(context, last);
+  return after.finding?.status === "open" && Object.keys(context.about).length ? { ...after, about: context.about } : after;
+}
+
+function advanced(context: RuleContext, last: Entry | undefined): Entry {
   const { now } = context;
   const entry = resumed(last, now);
   const open = entry?.finding?.status === "open" ? entry.finding : null;
@@ -437,7 +446,7 @@ function leftOver(state: EngineState, evaluated: Set<string>, now: number): Engi
     const isOpen = entry.finding.status === "open";
     const finding = isOpen ? closed(entry.finding, "resolved", now) : entry.finding;
     const isRecent = now - seconds(finding.resolvedAt!) <= KEEP_CLOSED_SEC;
-    return isRecent ? [[key, { ...entry, verdict: "not_applicable", reason: "not_checked_yet", at: now, pending: {}, finding }]] : [];
+    return isRecent ? [[key, { ...entry, verdict: "not_applicable", reason: "not_checked_yet", at: now, pending: {}, finding, about: {} }]] : [];
   });
   return Object.fromEntries(kept);
 }

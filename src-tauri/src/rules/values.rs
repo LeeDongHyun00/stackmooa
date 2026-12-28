@@ -2,13 +2,14 @@
 
 use std::collections::BTreeSet;
 
+use super::about;
 use super::conditions::{Value, Values, names_in};
 use super::world::World;
-use crate::contracts::common::{Reading, StatusReason};
+use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::{InventoryObject, ObjectLevel, Scalar};
-use crate::contracts::rules::{Aggregation, CoverageRead, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
+use crate::contracts::rules::{Aggregation, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
 use crate::contracts::screen;
-use crate::store::{Answer, IntentAnswer, IntentAnswers, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, StoreError, Why, millis};
+use crate::store::{Answer, IntentAnswer, IntentAnswers, Labels, Lost, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, StoreError, Why, millis};
 
 const SECOND: i64 = 1000;
 
@@ -22,6 +23,8 @@ pub struct Context<'a> {
     /// Set if every group of a list is judged by itself.
     pub group: Option<String>,
     pub answers: &'a IntentAnswers,
+    /// What the rule can't read now, and what its open problem was about before. Only for rules about lost reads.
+    pub about: Vec<Lost>,
 }
 
 /// The list a rule is about, if it has one.
@@ -165,7 +168,7 @@ impl<'a> Context<'a> {
             ValueDef::Divide { divide: [part, whole] } => arithmetic(of(part), of(whole), |part, whole| (whole != 0.0).then(|| part / whole)),
             ValueDef::Multiply { multiply: (name, times) } => arithmetic(of(name), &Value::from(*times), |value, times| Some(value * times)),
             ValueDef::Least { least: [left, right] } => least(of(left), of(right)),
-            ValueDef::Coverage { coverage, read } => self.unread(coverage, *read),
+            ValueDef::Coverage { read, .. } => about::value_of(self.world, self.rule, &self.about, *read),
             ValueDef::Objects { .. } => {
                 let counted = as_list(def).map_or(Ok(None), |list| self.objects(list))?;
                 #[expect(clippy::cast_precision_loss, reason = "a list has far less than 2^53 objects")]
@@ -240,21 +243,6 @@ impl<'a> Context<'a> {
         let Some(target) = self.target_for(*on) else { return Ok(None) };
         let World { view, service, now, .. } = *self.world;
         view.usual(service, &query(metric, target, dims.as_ref()), window(*window_sec), now, pick.unwrap_or(UsualPick::Max))
-    }
-
-    fn unread(&self, reasons: &[StatusReason], read: CoverageRead) -> Value {
-        let stuck = self.world.coverage.iter().filter(|row| {
-            World::is_watched(row)
-                && row.reading == Some(Reading::Unavailable)
-                && row.reason.is_some_and(|reason| reasons.contains(&reason))
-                && self.world.is_related(&row.target.0, self.target)
-        });
-        let since = |at: i64| seconds(self.world.now - at.max(self.world.running_since.unwrap_or(i64::MIN)));
-        #[expect(clippy::cast_precision_loss, reason = "far less than 2^53 rows")]
-        match read {
-            CoverageRead::Count => Value::from(stuck.count() as f64),
-            CoverageRead::AgeSec => stuck.filter_map(|row| row.since_ms).map(since).reduce(f64::max).into(),
-        }
     }
 
     /// The objects the rule is about, those the user meant to be so included. None if the list was not read, or only in part and nothing was found.

@@ -1,13 +1,13 @@
 //! One judgement of a service: runs the rules on what was stored, and makes the home screen out of it.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use super::Home;
 use super::flow::Decided;
 use super::roads::Roads;
-use super::steps::{at_its_worst, remember};
+use super::steps::{at_its_worst, key_of, remember};
 use super::timeline::timeline_of;
 use crate::contracts::ingest::SourceKind;
 use crate::contracts::registry::ItemRegistry;
@@ -72,6 +72,9 @@ pub fn look(input: &Input<'_>, states: &States, before: &Remembered, moment: Mom
     let steps = remember(&before.steps, states)?;
     let unread = home.remember_unread(&before.unread)?;
     let findings = visible(input, states)?.into_iter().map(|finding| at_its_worst(finding, &steps)).collect::<Result<Vec<_>, _>>()?;
+    let shown = findings.iter().map(key_of).collect::<Result<BTreeSet<_>, _>>()?;
+    let from = now.saturating_sub(back);
+    let past = world.view.past_findings(world.service, from, |key| steps.contains_key(key))?;
     let places = home.states_of(&findings)?;
     let decided = Decided { states: &places, findings: &findings };
     let events = world.view.events_between(world.service, i64::MIN, now)?;
@@ -86,13 +89,13 @@ pub fn look(input: &Input<'_>, states: &States, before: &Remembered, moment: Mom
         edges: world.map.edges.clone(),
         flows: world.map.edges.iter().map(|edge| home.flow_of(edge, decided)).collect::<Result<_, _>>()?,
         glance: home.glance_of(decided)?,
-        timeline: timeline_of(events, entries, &findings, &steps, now.saturating_sub(back))?,
+        timeline: timeline_of(events, entries, &findings, &steps, &past, from)?,
         monitor: home.monitor_of()?,
         states: places,
         findings,
     };
     let acks = keep(&before.acks, states, now)?;
-    Ok((snapshot, Judged { states: states.clone(), acks, steps, unread }))
+    Ok((snapshot, Judged { states: states.clone(), acks, steps, shown, unread }))
 }
 
 /// To be called once a minute, and after something new was stored.

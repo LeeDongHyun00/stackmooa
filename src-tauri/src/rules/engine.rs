@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::about::about_of;
 use super::acks::ack_for;
 use super::conditions::{Values, evaluate};
 use super::finding::Opening;
@@ -182,6 +183,7 @@ impl<'a> Context<'a> {
             clear_since,
             finding,
             led_over: BTreeSet::new(),
+            about: Vec::new(),
         }
     }
 
@@ -215,7 +217,16 @@ impl<'a> Context<'a> {
         Ok(self.noted(judged, Some(clear_since), Some(closed(open, status, now, recovery)?)))
     }
 
-    fn advance(&self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
+    fn advance(self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
+        let open = before.as_ref().filter(|entry| entry.finding.as_ref().is_some_and(is_open));
+        let about = about_of(self.world, self.rule, self.target, open.map_or(&[], |entry| &entry.about));
+        let context = Context { about, ..self };
+        let after = context.advanced(before, ack)?;
+        let is_open = after.finding.as_ref().is_some_and(is_open);
+        Ok(Entry { about: if is_open { context.about } else { Vec::new() }, ..after })
+    }
+
+    fn advanced(&self, before: Option<Entry>, ack: Option<Ack>) -> Result<Entry, StoreError> {
         let now = self.world.now;
         let before = before.map(|entry| resumed(entry, now)).transpose()?;
         let known = before.as_ref().and_then(|entry| entry.finding.as_ref());
@@ -256,7 +267,7 @@ fn contexts_for<'a>(input: &Input<'a>, rule: &'a Rule, before: &States) -> Resul
     let mut all = Vec::new();
     for kind in &rule.scope.kinds {
         for target in input.world.targets_of(*kind) {
-            let base = Context { world: input.world, rule, kind: *kind, target, group: None, answers: input.answers };
+            let base = Context { world: input.world, rule, kind: *kind, target, group: None, answers: input.answers, about: Vec::new() };
             let Some(def) = list_def(rule).filter(|_| rule.group_by.is_some()) else {
                 all.push(base);
                 continue;
@@ -283,6 +294,7 @@ fn left_over(entry: &Entry, now: i64) -> Result<Option<Entry>, StoreError> {
         at: now,
         pending: BTreeMap::new(),
         finding: Some(finding),
+        about: Vec::new(),
         ..entry.clone()
     };
     Ok(ended.is_some_and(|ended| now - ended <= KEEP_CLOSED).then_some(kept))

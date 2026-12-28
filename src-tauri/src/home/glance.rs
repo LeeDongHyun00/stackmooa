@@ -68,7 +68,15 @@ impl Home<'_> {
         };
         for id in USUAL_RULES {
             let Some(rule) = self.input.rules.iter().find(|rule| rule.id == id) else { return Ok(false) };
-            let context = Context { world: &world, rule, kind: TargetKind::Node(node.kind), target: &node.id.0, group: None, answers: self.input.answers };
+            let context = Context {
+                world: &world,
+                rule,
+                kind: TargetKind::Node(node.kind),
+                target: &node.id.0,
+                group: None,
+                answers: self.input.answers,
+                about: Vec::new(),
+            };
             let read = context.values()?;
             let is_enough = |name: &str| read.values.get(name).and_then(Value::number).is_some_and(|value| value >= ENOUGH_TO_COMPARE);
             let is_within = rule.levels.iter().all(|level| evaluate(&level.when, &read.values) == Some(false));

@@ -105,6 +105,7 @@ pub enum EventRead {
 pub enum CoverageRead {
     Count,
     AgeSec,
+    ReadAgain,
 }
 
 /// 이름 붙은 값 하나를 어떻게 구하는지. 모양마다의 뜻은 아래와 같다.
@@ -121,7 +122,9 @@ pub enum CoverageRead {
 /// - divide: 뒤의 값이 0이면 null(없다는 것을 앎)이다. 모름이 섞이면 모름이다.
 /// - least: 둘 가운데 작은 수. 한쪽이 null이면 다른 쪽이다.
 /// - objects: "의도했어요"라고 답한 대상은 빼고 센다.
-/// - coverage: 이 이유로 못 읽고 있는 항목 수, 또는 가장 오래된 것이 못 읽게 된 뒤 지난 시간
+/// - coverage: 이 이유로 못 읽게 된 항목. 열린 문제는 끝날 때까지 그 항목들을 기억하고, 다시 읽었다는 증거가 있어야 읽은 것으로 센다. 마지막으로 실패한 뒤에 다시 물어서 성공한 것만 증거다.
+///   count는 아직 못 읽는 항목 수, ageSec은 가장 오래된 것이 못 읽게 된 뒤 지난 시간, readAgain은 다시 읽은 항목 수다. 읽지 못한 채 놓은 항목(연결을 끊음, 더는 읽지 않음, elsewhere)이 하나라도 있으면 readAgain은 0이다. 해당 없게 된 항목은 세지 않는다.
+///   elsewhere: 이 이유로 바뀐 항목은 다른 규칙이 말하므로 더 세지 않는다. 한 규칙의 coverage 값들은 이 목록들을 함께 쓴다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ValueDef {
@@ -196,6 +199,9 @@ pub enum ValueDef {
     Coverage {
         coverage: Vec<StatusReason>,
         read: CoverageRead,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        elsewhere: Option<Vec<StatusReason>>,
     },
 }
 
