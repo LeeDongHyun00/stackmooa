@@ -65,8 +65,8 @@ impl Service {
                 *cell = json!(cell.as_u64().unwrap() + 1);
                 all
             });
-            let last = iso(*times.iter().max().unwrap()).unwrap().0;
-            json!({"kind": kind, "name": name, "total": times.len(), "last": last, "people": 1, "by_person": times.len(), "by_visitor": 0, "by_server": 0, "cells": cells})
+            let last = *times.iter().max().unwrap();
+            json!({"kind": kind, "name": name, "total": times.len(), "last": iso(last).unwrap(), "people": 1, "people_last": last / 1000, "cells": cells})
         };
         names.into_iter().map(row).collect()
     }
