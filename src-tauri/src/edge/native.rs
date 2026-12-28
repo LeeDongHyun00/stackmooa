@@ -63,6 +63,8 @@ const LOOK_MS: u32 = 1000;
 const FRAME_MS: u32 = 15;
 /// A hand that trembles still presses.
 const DRAG_FROM: i32 = 5;
+/// The desktop, the taskbar, the start menu with its search, and the pictures of Alt+Tab. Some of them fill the screen, and none is a film.
+const SHELL: [&str; 6] = ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"];
 /// MA_NOACTIVATE
 const STAY_BEHIND: isize = 3;
 
@@ -268,7 +270,7 @@ pub fn front() -> Option<Front> {
     Some(Front {
         area,
         is_ours: process == w::GetCurrentProcessId(),
-        is_desktop: front.GetClassName().is_ok_and(|class| matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")),
+        is_desktop: front.GetClassName().is_ok_and(|class| SHELL.contains(&class.as_str())),
         is_maximized: front.IsZoomed(),
         has_title: front.style().has(co::WS::CAPTION),
     })
