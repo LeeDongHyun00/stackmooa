@@ -1,7 +1,7 @@
 /* The new window: colours, buttons and the frame. Colours come from the draft that won, and every pair of ink and ground reaches 4.5:1. */
 .nw {
   --body: #fdfdfd; --well: #f1f3f3; --well-hover: #e3e4e4; --ink: #121719; --edge: rgb(18 23 25 / .12); --hair: rgb(18 23 25 / .1);
-  --accent: #00736d; --on-accent: #ffffff; --accent-hover: #026863; --tint: #dff1ef; --ring: #007d77; --bad: #dd3f22; --slow: #7a4d00; --hollow: #727d81;
+  --accent: #00736d; --on-accent: #ffffff; --accent-hover: #026863; --tint: #dff1ef; --ring: #007d77; --bad: #dd3f22; --slow: #7a4d00; --hollow: #6d777b;
   --ground: #e2eeec; --soft: #4a5559; --bad-text: #b92e14; --road: #fdfefd;
   --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s6: 1.5rem; --gutter: clamp(1.25rem, .5rem + 2vw, 2.5rem); --tap: 2.75rem; --radius: .75rem;
 }
