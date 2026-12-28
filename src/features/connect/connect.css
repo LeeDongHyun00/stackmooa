@@ -1,0 +1,73 @@
+/* The way to the own service. The left column asks, the right side shows. */
+.connect { height: 100%; }
+.connect .headline { font: var(--font-sentence) var(--font-family); letter-spacing: var(--tracking-title); }
+.connect .lead { display: flex; flex-direction: column; padding-bottom: 0; }
+.connect-body { display: grid; align-content: start; gap: var(--space-4); margin-top: var(--space-4); }
+/* The buttons stay in sight, however long the text above them is. */
+.connect-actions { position: sticky; bottom: 0; flex: none; margin-top: auto !important; padding-block: var(--space-4); background: var(--field); }
+.connect-aside { z-index: 1; grid-area: 2 / 4; display: grid; align-content: safe center; gap: var(--space-4); min-height: 0; margin: 0 -6px; padding: 6px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
+:where(.connect, .connections) :where(ul, ol), .connect-spots { margin: 0; padding: 0; list-style: none; }
+
+.connect-facts { display: grid; gap: var(--space-3); }
+.connect-facts li { padding-left: 18px; text-indent: -18px; text-wrap: pretty; }
+.connect-facts li::before { content: "·"; display: inline-block; width: 18px; font-weight: 800; text-indent: 0; }
+.connect-cards { display: grid; gap: var(--space-4); }
+.connect-cards li, .connect-promise { display: grid; gap: var(--space-2); max-width: 560px; padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.connect-promise { gap: var(--space-4); }
+.connect-done { color: var(--ok); }
+
+.connect-steps { display: grid; gap: var(--space-3); counter-reset: step; }
+.connect-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; counter-increment: step; text-wrap: pretty; }
+.connect-steps li::before { content: counter(step); }
+.connect-steps li::before, .paper-number { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: var(--on-brand); font: var(--font-label) var(--font-family); }
+.connect-url { user-select: text; }
+
+/* Our own drawing, not a picture of their page */
+.paper { display: grid; gap: 10px; max-width: 640px; padding: var(--space-3) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.paper-field { display: grid; grid-template-columns: 24px 88px minmax(0, 1fr); align-items: start; gap: var(--space-3); }
+.paper-label { font: var(--font-label) var(--font-family); line-height: 24px; }
+.paper-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
+.paper-box, .paper-press { min-height: 24px; padding: 2px 10px; border: 1px solid var(--edge); border-radius: 6px; font: var(--font-small) var(--font-family); }
+.paper-press { background: var(--ink); color: var(--sheet); }
+.paper-names { width: 100%; }
+.paper-names h2 { margin: 0 0 4px; }
+.paper-names ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 2px var(--space-4); }
+.paper-names li { display: flex; justify-content: space-between; gap: var(--space-2); font: var(--font-small) var(--font-family); }
+.paper-names b { white-space: nowrap; }
+.paper-names[data-stands-out="true"] { padding: 8px 10px; border: 1px solid var(--edge-warning); border-radius: 8px; background: var(--card-warning); }
+
+.connect-field { display: grid; gap: var(--space-2); }
+.connect-field label { font: var(--font-label) var(--font-family); }
+.connect-field input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: var(--font-body) var(--font-family); }
+/* The browser's own button would show the token. */
+.connect-field input::-ms-reveal { display: none; }
+.connect-expiry { display: grid; gap: var(--space-3); }
+/* Five answers don't fit into one row in every language, so each stands for itself. */
+.connect-expiry .choice-options { flex-wrap: wrap; gap: var(--space-2); border: 0; background: none; }
+.connect-expiry .choice label { flex: 0 0 auto; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); }
+.connect-expiry .choice label span { border-radius: 9px; white-space: nowrap; }
+.connect-missing { color: var(--critical); }
+.connect-gaps { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.connect-gaps li { display: grid; }
+
+.connect-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; gap: var(--space-4); }
+.connect-projects { display: grid; gap: var(--space-2); }
+.connect-projects legend { margin-bottom: var(--space-2); }
+.connect-projects label { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: var(--space-3); min-height: 56px; padding: 10px 16px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); cursor: pointer; }
+.connect-projects label:has(input:checked) { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.connect-projects input { width: 20px; height: 20px; margin: 0; accent-color: var(--brand); }
+.connect-projects label > span { display: grid; }
+
+.connect-spots { display: grid; gap: var(--space-3); }
+.connect-spots li { padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.connections { display: grid; gap: var(--space-4); padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.connections h3 { margin: 0; }
+.connections ul { display: grid; gap: var(--space-4); }
+.connections li { display: grid; gap: var(--space-2); }
+.connections li[data-broken="true"] p { color: var(--critical); }
+.connect-coverage { display: grid; gap: var(--space-3); margin: 0; }
+.connect-coverage dt { font: var(--font-label) var(--font-family); }
+.connect-coverage dd { margin: 0; }
+.connect-sure { max-width: 440px; padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--ink); }
+.connect-sure[open] { display: grid; gap: var(--space-4); }
+.connect-sure::backdrop { background: rgb(8 24 24 / .42); }

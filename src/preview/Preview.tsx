@@ -1,5 +1,7 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { DEMO_SERVICE_ID } from "../../docs/stage1/contracts/demo.ts";
+import { Button } from "../components/Button.tsx";
+import { STATES } from "../features/connect/states.tsx";
 import { useLook } from "../hooks/useLook.ts";
 import { SpeechContext, speechFor } from "../i18n/texts.ts";
 import { Home } from "../screens/Home.tsx";
@@ -25,6 +27,7 @@ export function Preview() {
   const step = stepOf(view.demo, view.step - 1);
   const service = TESTED.find((one) => one.id === view.demo)?.service;
   const snapshot = useMemo(() => homeOf(step), [step]);
+  const page = STATES[view.connect];
   useLook(view);
   const change = (part: Partial<Record<keyof View, string>>): void => {
     const next = readView(writeView({ ...view, ...part } as View));
@@ -35,12 +38,15 @@ export function Preview() {
   return (
     <div className="preview">
       <SpeechContext value={speech}>
-        {view.bar === "play"
+        {page
+          ? <Fragment key={view.connect}>{page({ tools: <Button onPress={() => undefined}>{speech.t("action.settings")}</Button> })}</Fragment>
+          : view.bar === "play"
           ? <Played demo={view.demo} step={view.step - 1} snapshot={snapshot} />
           : <Home key={view.demo} serviceId={DEMO_SERVICE_ID} snapshot={snapshot} name={service && speech.say(service)} />}
       </SpeechContext>
       {view.bar === "on" && (
         <nav className="preview-bar" aria-label="미리보기">
+          <Pick label="연결" value={view.connect} values={CHOICES.connect} onPick={(connect) => change({ connect })} />
           <Pick label="장면" value={view.demo} values={TESTED.map((one) => one.id)} onPick={(demo) => change({ demo, step: "1" })} />
           <Pick label="단계" value={String(view.step)} values={steps} onPick={(one) => change({ step: one })} />
           <Pick label="언어" value={view.locale} values={CHOICES.locale} onPick={(locale) => change({ locale })} />
