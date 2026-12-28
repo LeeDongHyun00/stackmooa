@@ -263,7 +263,19 @@ def live():
     b = p.cpu_times(); cost = (b.user + b.system - a.user - a.system) / (time.time() - t) * 100
     check("LIVE the ring changes with each minute and stands in between", 3 <= len(looks) <= 12, len(looks)); check("LIVE cost with a picture every second, % of a core", cost < 0.5, round(cost, 3)); print("memory", p.memory_info().private / 1e6)
     flag.write_text("critical"); check("LIVE a trouble opens the line by itself", until(lambda: rect(h)[2] - rect(h)[0] > 100, 5)); time.sleep(1); small("10-trouble.png")
-    r = rect(h); mouse(r[2] - 28, r[3] - 28); time.sleep(.5); mouse(500, 10); check("LIVE read once it closes", until(lambda: rect(h)[2] - rect(h)[0] < 100, 3))
+    # Ten times: a new trouble, the mouse on it, the mouse away. What lay under the mouse tells a fault of the window from a mouse that never came.
+    def wide(): return rect(h)[2] - rect(h)[0] > 100
+    rounds = []
+    for n in range(10):
+        if n: flag.write_text("calm"); until(lambda: not wide(), 4); time.sleep(1.2); flag.write_text("critical"); until(wide, 4); time.sleep(.6)
+        r = rect(h); mouse(r[2] - 28, r[3] - 28); seen = []
+        for _ in range(5):
+            time.sleep(.1); at = W.POINT(); u.GetCursorPos(ctypes.byref(at)); under = u.GetAncestor(W.HWND(u.WindowFromPoint(at)), 2)
+            name = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(under), name, 200); seen.append((name.value, at.x, at.y))
+        mouse(500, 10); closed = until(lambda: not wide(), 3); rounds.append((closed, all(one == ("stackmooa-edge", r[2] - 28, r[3] - 28) for one in seen), sorted(set(seen)), front()[0]))
+    print("rounds:", rounds)
+    check("LIVE read once it closes, whenever the mouse was really on it", all(closed for closed, was_on, *_ in rounds if was_on) and sum(one[1] for one in rounds) >= 5, [one[:2] for one in rounds])
+    if wide(): r = rect(h); mouse(r[2] - 28, r[3] - 28); time.sleep(.5); mouse(500, 10); until(lambda: not wide(), 3)
     time.sleep(3); check("LIVE and stays closed", rect(h)[2] - rect(h)[0] < 100)
     ImageGrab.grab(bbox=rect(h)).save(OUT / "10-trouble-ring.png"); flag.unlink(); t = time.time()
     lost = until(lambda: rect(h)[2] - rect(h)[0] > 100, 270); said = ascii(words()); small("11-lost.png")
