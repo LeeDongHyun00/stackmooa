@@ -40,6 +40,15 @@ export function homeOf({ asOf, expected }: DemoStep): HomeSnapshot {
   return { schemaVersion: 1, mode: "demo", asOf, ...shown };
 }
 
+/** The same picture as if Rust had made it now for the own service. An old one would not count as known. */
+export function liveNow(step: DemoStep): HomeSnapshot {
+  const picture = homeOf(step);
+  const { monitor } = picture;
+  const now = Date.now();
+  const lastCheckedAt = monitor.lastCheckedAt && new Date(now - Date.parse(picture.asOf) + Date.parse(monitor.lastCheckedAt)).toISOString();
+  return { ...picture, mode: "live", asOf: new Date(now).toISOString(), monitor: { ...monitor, lastCheckedAt } };
+}
+
 /** 데모에 아직 자료가 없는 돌은 undefined */
 export function detailOf({ expected }: DemoStep, target: string): TargetDetail | undefined {
   const detail = expected.details.find((one) => one.target === target);

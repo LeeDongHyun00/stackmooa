@@ -20,8 +20,9 @@ export function Drawer({ title, onClose, children }: DrawerProps) {
     // 창이 작아 스크롤되면 브라우저가 이름 없는 스크롤 상자에 초점을 준다.
     dialog.current?.querySelector("button")?.focus();
   }, []);
+  // A drawer can stand in another one. React hands its end on to the outer one, which has to stay.
   return (
-    <dialog ref={dialog} className="drawer" aria-labelledby={titleId} onClose={onClose}>
+    <dialog ref={dialog} className="drawer" aria-labelledby={titleId} onClose={(event) => { event.stopPropagation(); onClose(); }}>
       <div className="drawer-body">
         <header>
           <h2 id={titleId} className="title">{title}</h2>

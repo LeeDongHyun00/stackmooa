@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { Settings } from "../../docs/stage1/contracts/ipc.ts";
 import { Button } from "../components/Button.tsx";
 import { Choice } from "../components/Choice.tsx";
@@ -13,10 +13,12 @@ interface SettingsDrawerProps {
   version: string;
   control: SettingsControl;
   updates: UpdateControl;
+  /** The connections of the service that is watched */
+  connections: ReactNode;
   onClose: () => void;
 }
 
-export function SettingsDrawer({ version, control, updates, onClose }: SettingsDrawerProps) {
+export function SettingsDrawer({ version, control, updates, connections, onClose }: SettingsDrawerProps) {
   const { t } = useSpeech();
   const { settings, change, refresh } = control;
   // 자동 실행은 작업 관리자에서도 끌 수 있다. 열 때와 창으로 돌아올 때 다시 읽는다.
@@ -27,6 +29,7 @@ export function SettingsDrawer({ version, control, updates, onClose }: SettingsD
   }, [refresh]);
   return (
     <Drawer title={t("settings.title")} onClose={onClose}>
+      {connections}
       <Choice
         label={t("settings.language")} value={settings.locale} onChange={(value) => change("locale", value)}
         options={[{ value: "ko", label: t("settings.language.ko"), lang: "ko" }, { value: "en", label: t("settings.language.en"), lang: "en" }]}
