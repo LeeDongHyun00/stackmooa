@@ -104,6 +104,8 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | **the first real picture** | the owner's own service in the app (chapter 7) | coordinator | | all above |
 | `own-site` | the site from outside: answer, certificate, name, files that should not be public | judge | high | |
 | `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
+| `signs-of-life` | what people did with the service: rows saved by table, sign-ins, new accounts, uploads, each with the time of the last one. Names of tables only, never a filter, an id or an address | connect | high | the measured facts |
+| `new-look` | the look the owner chose on 2026-12-28: a small ring at the edge of the screen that grows into a line, a card and the window, and in the window our map. First a draft, then cut into pieces for the app | a designer, then connect | visible | the owner's yes to the draft, a trial of the small window on Windows, `own-map`, `signs-of-life` |
 | `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
 
 "Needs" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict. A piece with more than about 1,500 changed lines of program, tests not counted, is cut in two: nobody reviews more than that well.
