@@ -5,6 +5,9 @@
 
 mod coverage;
 mod hands;
+pub mod life;
+#[cfg(test)]
+mod life_tests;
 pub mod read;
 mod spans;
 #[cfg(test)]

@@ -147,3 +147,10 @@ fn what_a_visitor_typed_is_never_the_name_of_a_constraint() {
     assert!(found.items.len() < 25, "a flood of names is no flood of records");
     assert_eq!(values(&found, "db.errors", "database@r2", &[]), some(&[500.0]));
 }
+
+/// Where people come in with Google, nobody types a password. A refused one has not been seen yet, so only the question can be held to it.
+#[test]
+fn every_way_to_sign_in_is_asked_about_when_sign_ins_are_refused() {
+    let question = serde_json::to_string(&collector("supabase.logs.auth").unwrap().request).unwrap();
+    assert!(question.contains("grant_type in ('password', 'id_token', 'pkce') and status between 400 and 499 and status != 429"), "{question}");
+}
