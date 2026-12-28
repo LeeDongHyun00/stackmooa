@@ -32,8 +32,16 @@ describe.each(["ko", "en"] as const)("in %s", (locale) => {
 });
 
 test("the reader starts at the top of every page", () => {
-  show("paste");
+  show("make-supabase");
   expect(document.activeElement?.tagName).toBe("MAIN");
+});
+
+test("the cursor stands in the field for the token, and a screen reader hears the title with it", () => {
+  show("paste");
+  expect(document.activeElement).toBe(screen.getByLabelText("Supabase 토큰"));
+  // happy-dom and the browsers build the name from these elements, in this order.
+  const named = document.activeElement!.getAttribute("aria-labelledby")!.split(" ").map((id) => document.getElementById(id)?.textContent);
+  expect(named).toEqual(["복사한 토큰을 붙여 넣어 주세요", "Supabase 토큰"]);
 });
 
 test("different troubles have different words, and none but a refusal blames the token", () => {

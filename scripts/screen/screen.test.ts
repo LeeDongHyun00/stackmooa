@@ -49,7 +49,7 @@ test("on every page of connecting nothing is wider than its place, and the butto
       await page.size(width, height);
       await settle();
       const found = await page.run(() => {
-        const wide = [...document.querySelectorAll<HTMLElement>(".connect *")].filter((one) => !(one instanceof SVGElement) && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" && !one.matches(".visually-hidden, .visually-hidden *, input")).map((one) => `wide ${one.tagName} ${one.className} ${one.textContent!.slice(0, 40)}`);
+        const wide = [...document.querySelectorAll<HTMLElement>(".connect *")].filter((one) => !(one instanceof SVGElement) && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" && !one.matches(".way-word, input")).map((one) => `wide ${one.tagName} ${one.className} ${one.textContent!.slice(0, 40)}`);
         const hidden = [...document.querySelectorAll<HTMLElement>(".connect-actions .button")].filter((one) => {
           const { left, top, right, bottom } = one.getBoundingClientRect();
           return left < 0 || top < 0 || right > innerWidth || bottom > innerHeight || !one.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
@@ -59,6 +59,27 @@ test("on every page of connecting nothing is wider than its place, and the butto
       faults.push(...found.map((one) => `${state} ${locale} ${width}x${height}: ${one}`));
     }
     faults.push(...page.errors().map((one) => `${state} ${locale}: ${one}`));
+  }
+  assert.deepEqual([...new Set(faults)], []);
+});
+
+test("on the pages of connecting text is large, what is pressed is easy to hit, and the steps for a token need no scrolling", async () => {
+  const faults: string[] = [];
+  await page.size(1280, 800);
+  await page.open("connect=start&bar=on");
+  const states = await page.run(() => [...document.querySelectorAll<HTMLSelectElement>(".preview-bar select")].map((one) => [...one.options].map((option) => option.value)).find((all) => all.includes("paste-busy"))!.filter((one) => one !== "none" && !one.startsWith("own-")));
+  for (const state of states) for (const locale of LOCALES) {
+    await page.open(`connect=${state}&locale=${locale}&bar=off`);
+    await settle();
+    const found = await page.run(() => {
+      const hasText = (one: Element): boolean => [...one.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "");
+      const small = [...document.querySelectorAll(".connect *")].filter((one) => hasText(one) && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => `small: ${one.textContent!.slice(0, 30)}`);
+      const low = [...document.querySelectorAll(".connect .button, .connect input:not([type=radio]), .connect label:has(input[type=radio])")].filter((one) => one.getBoundingClientRect().height < 44).map((one) => `low: ${one.textContent}`);
+      return [...small, ...low];
+    });
+    const isScrolled = state.startsWith("make-") && await page.run(() => [...document.querySelectorAll(".lead, .connect-aside")].some((one) => one.scrollHeight > one.clientHeight + 1));
+    if (state.startsWith("paste") && await page.run(() => document.activeElement?.tagName !== "INPUT")) found.push("the cursor is not in the field");
+    faults.push(...[...found, ...(isScrolled ? ["it has to be scrolled"] : [])].map((one) => `${state} ${locale}: ${one}`));
   }
   assert.deepEqual([...new Set(faults)], []);
 });
