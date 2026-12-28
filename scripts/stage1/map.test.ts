@@ -152,7 +152,7 @@ test("a step that is not over yet is not counted", () => {
   const minutes = { from: T, stepSec: 60, steps: 2 };
   const requests = (items: IngestItem[]) => items.flatMap((item) => (item.type === "metric" && item.metric === "http.requests" && !item.dims && item.target === API ? [item.values] : []));
   const rows = [0, 1].map((step): GatewayRow => ({ step, place: "supabase.data_api", caller: "browser", requests: 4 }));
-  assert.deepEqual(requests(fromGatewayLog({ group: supabase, asOf: T + 90, span: minutes, rows, healthChecks: [], complete: true })), [[4, null]]);
+  assert.deepEqual(requests(fromGatewayLog({ group: supabase, asOf: T + 90, span: minutes, rows, complete: true })), [[4, null]]);
   assert.deepEqual(requests(fromUsage("supabase.usage_recent", { group: supabase, asOf: T + 90, span: minutes, rows: { "supabase.data_api": [4, 4] }, healthChecks: [], complete: true })), [[4, null]]);
 });
 
