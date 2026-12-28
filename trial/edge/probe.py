@@ -156,8 +156,15 @@ def run():
     u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
 
     # Press
-    mouse(left[0] + 28, left[1] + 28); time.sleep(.5); down(); time.sleep(.05); up()
-    check("a press opens the large window", until(main_window, 30)); time.sleep(2); check("and the line is closed", rect(h)[2] - rect(h)[0] == 56, rect(h))
+    u.WindowFromPoint.argtypes = [W.POINT]; u.WindowFromPoint.restype = W.HWND; u.GetAncestor.restype = W.HWND; below = []
+    for _ in range(3):
+        mouse(left[0] + 28, left[1] + 28); time.sleep(.5); at = W.POINT(); u.GetCursorPos(ctypes.byref(at)); under = u.GetAncestor(W.HWND(u.WindowFromPoint(at)), 2)
+        name = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(under), name, 200); below.append((name.value, at.x, at.y, under == h, front()))
+        down(); time.sleep(.05); up()
+        if until(main_window, 10): break
+        mouse(500, 10); time.sleep(1)
+    print("under the mouse at each press:", below)
+    check("the first press that reaches the ring opens the large window", main_window() and all(not one[3] for one in below[:-1]) and below[-1][3], below); time.sleep(2); check("and the line is closed", rect(h)[2] - rect(h)[0] == 56, rect(h))
     ImageGrab.grab().save(OUT / "6-open.png"); mouse(500, 10)
     try:
         def words(): return uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).CurrentName
