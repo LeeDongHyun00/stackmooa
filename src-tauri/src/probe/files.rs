@@ -135,6 +135,8 @@ mod tests {
             is_packed: false,
             body,
             is_whole: true,
+            retry_after: None,
+            date: None,
         }
     }
 

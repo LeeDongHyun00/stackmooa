@@ -400,6 +400,19 @@ fn an_open_file_is_found_and_a_page_for_everything_is_not() {
     assert_eq!((found, asked), (Err(StatusReason::SiteBlocksProbe), 1));
 }
 
+/// Nine minutes are more than the files wait for a place, so the rest of them is left for another time.
+#[test]
+fn a_site_that_says_how_long_to_wait_is_left_alone_for_so_long() {
+    let refuses = |head: &'static str| move |path: &str| if path == "/.env" { says(429, &format!("{head}\r\n\r\n")) } else { says(404, "") };
+    let (found, asked) = files_of(Arc::new(refuses("server: Vercel")));
+    assert_eq!((found.unwrap().but, asked), (Some(StatusReason::SiteBlocksProbe), 8), "it did not say how long");
+    // The second one is a date nine minutes ahead of the clock of the server, which is years behind this one.
+    for head in ["retry-after: 540", "date: Sat, 24 Dec 2022 01:00:00 GMT\r\nretry-after: Sat, 24 Dec 2022 01:09:00 GMT"] {
+        let (found, asked) = files_of(Arc::new(refuses(head)));
+        assert_eq!((found.unwrap().but, asked), (Some(StatusReason::NotCheckedYet), 2), "{head}");
+    }
+}
+
 #[test]
 fn two_pages_decide_whether_there_is_internet() {
     let works = |net: &Net| {
