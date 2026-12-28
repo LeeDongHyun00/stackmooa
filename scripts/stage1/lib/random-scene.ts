@@ -43,7 +43,7 @@ export interface RandomScene {
   isLate: boolean;
 }
 
-const pick = <T>(random: Random, from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+export const pick = <T>(random: Random, from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
 
 function phasesOf(random: Random): Phase[] {
   const start = pick(random, [START, -30, 20, 60, 120, 200]) + Math.floor(random() * 15);

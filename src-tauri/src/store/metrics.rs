@@ -1,6 +1,7 @@
 //! Reading metrics. Every function means the same as its counterpart in scripts/stage1/lib/world.ts; model.rs compares the two.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::StoreError;
 use super::cells::{Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
@@ -200,7 +201,7 @@ impl Snapshot<'_> {
         Ok(Some(if kind.is_count { median * seconds(window) / seconds(USUAL_STEP) } else { median }))
     }
 
-    fn asked(&self, service: &str, metric: &str, target: &str) -> Result<(Vec<Series>, &'static Kind), StoreError> {
+    fn asked(&self, service: &str, metric: &str, target: &str) -> Result<(Rc<[Series]>, &'static Kind), StoreError> {
         let kind = kind_of(metric)?.ok_or_else(|| StoreError::Other("a metric that is not registered was asked for".to_owned()))?;
         Ok((self.series(service, metric, target)?, kind))
     }

@@ -1,7 +1,9 @@
 //! Finding the cells of a metric. One moment can be covered by several rows of different length; only the finest may count.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -32,10 +34,27 @@ pub struct Cell {
     pub known: i64,
 }
 
+/// Which file or memory, and the number of the series there.
+type Place = (usize, i64);
+/// Service, metric and target.
+type SeriesOf = (String, String, String);
+/// The series that are asked about, and the moment.
+type NewestAt = (Vec<Place>, i64);
+/// One series, the first and the number of the lengths, and the two moments.
+type RowsOf = (Vec<Place>, Option<i64>, usize, i64, i64);
+
 /// A series and its number in every place that has it. Later places win.
 pub struct Series {
     dims: Labels,
-    places: Vec<(usize, i64)>,
+    places: Vec<Place>,
+}
+
+/// What was asked before of the same snapshot. One judgement asks for the same few series hundreds of times, and a snapshot never changes.
+#[derive(Default)]
+pub struct Known {
+    series: RefCell<HashMap<SeriesOf, Rc<[Series]>>>,
+    newest: RefCell<HashMap<NewestAt, Option<Cell>>>,
+    rows: RefCell<HashMap<RowsOf, Rc<[Cell]>>>,
 }
 
 /// The series a question is about.
@@ -73,8 +92,18 @@ pub fn slot(time: i64, step: i64) -> i64 {
 }
 
 impl Snapshot<'_> {
-    pub(super) fn series(&self, service: &str, metric: &str, target: &str) -> Result<Vec<Series>, StoreError> {
-        let mut found: BTreeMap<String, Vec<(usize, i64)>> = BTreeMap::new();
+    pub(super) fn series(&self, service: &str, metric: &str, target: &str) -> Result<Rc<[Series]>, StoreError> {
+        let key = (service.to_owned(), metric.to_owned(), target.to_owned());
+        if let Some(known) = self.known.series.borrow().get(&key) {
+            return Ok(Rc::clone(known));
+        }
+        let found: Rc<[Series]> = self.find_series(service, metric, target)?.into();
+        self.known.series.borrow_mut().insert(key, Rc::clone(&found));
+        Ok(found)
+    }
+
+    fn find_series(&self, service: &str, metric: &str, target: &str) -> Result<Vec<Series>, StoreError> {
+        let mut found: BTreeMap<String, Vec<Place>> = BTreeMap::new();
         for (place, connection) in self.places().enumerate() {
             let mut query = connection.prepare_cached("SELECT dims_json, id FROM metric_series WHERE service_id = ?1 AND metric = ?2 AND target_id = ?3")?;
             let mut rows = query.query([service, metric, target])?;
@@ -87,6 +116,17 @@ impl Snapshot<'_> {
 
     /// The newest cell that ends no later than `now`. Of several that end together the finest: it says how finely was read.
     pub(super) fn newest(&self, asked: &Asked<'_>, now: i64) -> Result<Option<Cell>, StoreError> {
+        // The number of a series also says whether it is a count.
+        let key = (asked.series.iter().flat_map(|series| series.places.clone()).collect(), now);
+        if let Some(known) = self.known.newest.borrow().get(&key) {
+            return Ok(*known);
+        }
+        let found = self.find_newest(asked, now)?;
+        self.known.newest.borrow_mut().insert(key, found);
+        Ok(found)
+    }
+
+    fn find_newest(&self, asked: &Asked<'_>, now: i64) -> Result<Option<Cell>, StoreError> {
         let mut last: Option<(i64, Reverse<i64>)> = None;
         for (place, id) in asked.series.iter().flat_map(|series| &series.places) {
             for step in STEPS {
@@ -139,20 +179,32 @@ impl Snapshot<'_> {
     pub(super) fn rows(&self, asked: &Asked<'_>, steps: &[i64], from: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
         let mut result = Vec::new();
         for series in &asked.series {
-            let mut merged = BTreeMap::new();
-            for (place, id) in &series.places {
-                for step in steps {
-                    let (low, high) = if asked.is_count { (from, to.saturating_sub(*step)) } else { (from.saturating_add(*step), to) };
-                    read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
-                }
+            let key = (series.places.clone(), steps.first().copied(), steps.len(), from, to);
+            if let Some(known) = self.known.rows.borrow().get(&key) {
+                result.extend_from_slice(known);
+                continue;
             }
-            result.extend(merged.into_iter().map(|((step, at), Row { value, peak, known })| {
-                let from = if asked.is_count { at } else { at - step };
-                Cell { from, to: from + step, step, value, peak, known }
-            }));
+            let found = self.find_rows(series, asked.is_count, steps, (from, to))?;
+            result.extend_from_slice(&found);
+            self.known.rows.borrow_mut().insert(key, found.into());
         }
         result.sort_by_key(|cell| cell.to);
         Ok(result)
+    }
+
+    fn find_rows(&self, series: &Series, is_count: bool, steps: &[i64], (from, to): (i64, i64)) -> Result<Vec<Cell>, StoreError> {
+        let mut merged = BTreeMap::new();
+        for (place, id) in &series.places {
+            for step in steps {
+                let (low, high) = if is_count { (from, to.saturating_sub(*step)) } else { (from.saturating_add(*step), to) };
+                read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
+            }
+        }
+        let cell = |((step, at), Row { value, peak, known }): ((i64, i64), Row)| {
+            let from = if is_count { at } else { at - step };
+            Cell { from, to: from + step, step, value, peak, known }
+        };
+        Ok(merged.into_iter().map(cell).collect())
     }
 }
 

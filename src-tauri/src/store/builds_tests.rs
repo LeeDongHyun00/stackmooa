@@ -101,9 +101,10 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     drop(Store::open(&path).unwrap());
 
     let after = contents(&path);
-    // Of the map only what the user set stays. The rest is made anew from what was read.
+    // Of the map only what the user set stays. The rest is made anew from what was read, and so are the states of the rules.
     let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
-    let lost: Vec<_> = before.iter().filter(|row| !is_map(row) && !row.starts_with("resource:") && !after.contains(row)).collect();
+    let lost: Vec<_> =
+        before.iter().filter(|row| !is_map(row) && !row.starts_with("resource:") && !row.starts_with("rule_state:") && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");
     let map: Vec<_> = after.iter().filter(is_map).collect();
     assert_eq!(map, [r#"edge: [Text("s"), Text("client>site@r1"), Integer(1)]"#, r#"node: [Text("s"), Text("site@r1"), Real(1.0), Real(2.0)]"#]);

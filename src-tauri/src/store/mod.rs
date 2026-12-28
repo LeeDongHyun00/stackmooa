@@ -27,6 +27,9 @@ mod setup;
 mod setup_tests;
 mod shape;
 mod snapshot;
+pub mod states;
+#[cfg(test)]
+mod states_tests;
 mod take_in;
 #[cfg(test)]
 mod take_in_tests;
@@ -51,6 +54,7 @@ pub use samples::LogSample;
 pub use settings::Stored;
 pub use setup::{NewProject, StoredConnection, StoredProject};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
+pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, id_of, parts_of, time};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
 use std::fs;
@@ -68,10 +72,11 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
 const STATEMENTS: usize = 64;
 
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 4] = [
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_disconnected_projects.sql"),
     include_str!("../../migrations/0003_map.sql"),
+    include_str!("../../migrations/0004_judging.sql"),
 ];
 
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.
@@ -158,6 +163,8 @@ pub struct Store {
     reader: Mutex<Connection>,
     /// 쓰는 차례. "디스크가 가득 찼나"를 보고 쓰기까지 다른 쓰기가 끼어들지 못하게 한다. 읽는 쪽은 기다리지 않는다.
     writing: Mutex<()>,
+    /// 판단하는 차례. 읽고 판단하고 적는 동안 기억한 것이 바뀌지 않게 한다. 다른 모든 잠금보다 먼저 잡는다.
+    judging: Mutex<()>,
     /// 디스크가 가득 찬 동안에만 있다.
     held: Mutex<Option<full::Held>>,
     /// 앱이 켜져 있던 동안들. 적지 못한 것은 적을 수 있을 때까지 들고 있다.
@@ -193,12 +200,20 @@ impl Store {
             folder,
             reader: Mutex::new(reader),
             writing: Mutex::new(()),
+            judging: Mutex::new(()),
             held: Mutex::new(None),
             awake: Mutex::default(),
             given_up: Mutex::default(),
             connection: Mutex::new(connection),
             open: rescue::OpenMark::new(path),
         })
+    }
+
+    /// 디스크에 내려갈 때까지 기다리지 않는다. 견주기만 하고 버리는 파일을 위한 것이다. 다시 열면 원래대로다.
+    #[cfg(test)]
+    pub fn without_waiting_for_the_disk(self) -> Self {
+        self.with(|connection| Ok(connection.pragma_update(None, "synchronous", "OFF")?)).unwrap();
+        self
     }
 
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.
@@ -296,7 +311,7 @@ fn connect(path: &Path, migrations: &Migrations<'_>) -> Result<Option<Connection
     let mut connection = Connection::open(path)?;
     keep_wal(&connection, true)?;
     connection.busy_timeout(BUSY_WAIT)?;
-    connection.set_prepared_statement_cache_capacity(STATEMENTS);
+    keep_statements(&connection)?;
     let found = usize::try_from(connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?).unwrap_or(usize::MAX);
     let known = latest_version(migrations)?;
     if found > known {
@@ -325,16 +340,25 @@ fn keep_wal(connection: &Connection, keep: bool) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// SQLite would prepare a question about a range of times again for every new time, because it looks at the time to choose the
+/// way. All questions here have one good way, so it must not look.
+fn keep_statements(connection: &Connection) -> Result<(), StoreError> {
+    connection.set_prepared_statement_cache_capacity(STATEMENTS);
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    Ok(())
+}
+
 fn open_reader(path: &Path) -> Result<Connection, StoreError> {
     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     reader.busy_timeout(BUSY_WAIT)?;
-    reader.set_prepared_statement_cache_capacity(STATEMENTS);
+    keep_statements(&reader)?;
     Ok(reader)
 }
 
 /// 지금 판의 빈 DB. 디스크를 쓰지 않는다.
 fn in_memory() -> Result<Connection, StoreError> {
     let mut connection = Connection::open_in_memory()?;
+    keep_statements(&connection)?;
     migrations().to_latest(&mut connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
     Ok(connection)
@@ -369,4 +393,15 @@ fn check_head(connection: &Connection, path: &Path) -> Result<(), StoreError> {
 fn check(connection: &Connection) -> Result<(), StoreError> {
     let result: String = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
     if result == "ok" { Ok(()) } else { Err(StoreError::Corrupt(result)) }
+}
+
+#[cfg(test)]
+pub fn add_test_service(store: &Store, id: &str) {
+    take_in_tests::add_service(store, id);
+}
+
+/// More than fits into the pages that a file already has.
+#[cfg(test)]
+pub fn large_test_batch(service: &str) -> Incoming {
+    Incoming { service_id: service.to_owned(), ..trouble_tests::many(0, 1.0) }
 }

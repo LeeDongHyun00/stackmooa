@@ -1,5 +1,7 @@
 // 어느 주소를 보고, 어떤 응답을 "열린다"고 할지 정한다(10-3). 뜻은 docs/stage1/03-rules.md 9장에 있다.
 
+import { byText } from "./world.ts";
+
 export interface Domain { name: string; verified: boolean; redirect: string | null }
 
 const isWildcard = ({ name }: Domain): boolean => name.startsWith("*.");
@@ -14,7 +16,7 @@ export function watchable(domains: Domain[]): Domain[] {
 export function mainDomain(domains: Domain[], chosen: string | null = null): string | null {
   const all = watchable(domains);
   if (chosen && all.some((one) => one.name === chosen)) return chosen;
-  return all.toSorted((a, b) => Number(isVercelName(a)) - Number(isVercelName(b)) || a.name.length - b.name.length || a.name.localeCompare(b.name))[0]?.name ?? null;
+  return all.toSorted((a, b) => Number(isVercelName(a)) - Number(isVercelName(b)) || a.name.length - b.name.length || byText(a.name, b.name))[0]?.name ?? null;
 }
 
 export interface Answer { status: number; /** 응답 머리말. 이름은 소문자 */ headers?: Record<string, string>; hasKeyword?: boolean | null }

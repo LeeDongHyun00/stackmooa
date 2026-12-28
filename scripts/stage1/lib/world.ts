@@ -97,6 +97,9 @@ export function addItems(world: World, items: IngestItem[]): World {
   };
 }
 
+/** By the signs themselves. The order of a language (localeCompare) is another one on every PC, and the store has none. */
+export const byText = (a: string, b: string): number => Number(a > b) - Number(a < b);
+
 export const seconds = (time: string): number => Date.parse(time) / 1000;
 
 export function targetsOf(world: World, kind: TargetKind): string[] {
