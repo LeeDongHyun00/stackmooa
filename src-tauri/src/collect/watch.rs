@@ -406,6 +406,7 @@ impl Book {
         }
         if is_replaced && let Some(job) = self.jobs.get_mut(DEPLOYMENT) {
             job.timing = job.timing.at_once(now.mono_ms);
+            job.rests = None;
         }
         let counted_from_ms = self.jobs.get(RECENT_COUNTS).and_then(|job| job.kept.counted_from_ms);
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
@@ -528,6 +529,7 @@ impl Book {
         for id in ids {
             if let Some(job) = self.jobs.get_mut(id) {
                 job.timing = job.timing.sooner(now.mono_ms);
+                job.rests = None;
             }
         }
     }

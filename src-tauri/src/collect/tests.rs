@@ -748,6 +748,18 @@ fn what_is_read_seldom_is_read_in_time_whatever_the_clock_says_at_the_start() {
 }
 
 #[test]
+fn a_function_deployed_while_the_app_was_closed_is_looked_into_at_once() {
+    let version = |number: i64| json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": number, "updated_at": START}]);
+    let mut world = World::new(move |order, _| if is(order, "supabase.functions") { say(&version(1)) } else { None });
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(move |order, _| if is(order, "supabase.functions") { say(&version(2)) } else { None });
+    world.passes(HOUR_MS);
+    world.restart();
+    world.runs(MINUTE_MS);
+    assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 0));
+}
+
+#[test]
 fn what_was_to_wait_longer_than_it_ever_does_is_asked_at_once() {
     let mut world = World::new(|_, _| None);
     world.runs(MINUTE_MS);
