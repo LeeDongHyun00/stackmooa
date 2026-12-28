@@ -202,20 +202,21 @@ test("a site that answers with the wrong page is not told as loading again", () 
 
 test("a clock that is set back keeps no problem open and holds none back", () => {
   const DAY = 1440;
-  const quietRule = "sb-1.project-stopped";
-  const id = `${quietRule}|${SUPABASE}`;
+  // Its worst level waits two minutes, and so does its end.
+  const slowRule = "sb-1.project-unhealthy";
+  const id = `${slowRule}|${SUPABASE}`;
   const status = (value: string, minute: number): IngestItem => fact("supabase.project_status", SUPABASE, value, timeOf(minute));
-  const only = { rules: design.rules.filter((rule) => rule.id === quietRule) };
-  const late = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("INACTIVE", DAY)] }), DAY, DAY + 10, only).state;
-  assert.equal(late[id]!.finding!.status, "open");
-  // The project is back, and right after that so is the clock, by a day.
+  const only = { rules: design.rules.filter((rule) => rule.id === slowRule) };
+  const begun = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 1, only).state;
+  assert.equal(begun[id]!.finding!.severity, "info");
+  // The clock goes back by a day. What waits for its two minutes waits two minutes, and not a day longer.
+  const opened = play(worldOf({ from: -60, to: 60, more: [status("RESTORE_FAILED", -1)] }), 0, 3, { ...only, before: begun }).state;
+  assert.equal(opened[id]!.finding!.severity, "critical");
+
+  const late = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 10, only).state;
+  // The project is back, and right after that so is the clock.
   const settled = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("ACTIVE_HEALTHY", DAY + 11)] }), DAY + 11, DAY + 11, { ...only, before: late }).state;
+  assert.equal(settled[id]!.finding!.status, "open");
   const back = play(worldOf({ from: -60, to: 60, more: [status("ACTIVE_HEALTHY", -1)] }), 0, 10, { ...only, before: settled }).state;
   assert.equal(back[id]!.finding!.status, "resolved");
-
-  // What waits for its two minutes waits two minutes, and not a day longer.
-  const waiting = { rules: design.rules.filter((rule) => rule.id === "sb-1.project-unhealthy") };
-  const begun = play(worldOf({ from: DAY - 60, to: DAY + 60, more: [status("RESTORE_FAILED", DAY)] }), DAY, DAY + 1, waiting).state;
-  const opened = play(worldOf({ from: -60, to: 60, more: [status("RESTORE_FAILED", -1)] }), 0, 3, { ...waiting, before: begun }).state;
-  assert.equal(opened[`sb-1.project-unhealthy|${SUPABASE}`]!.finding?.status, "open");
 });
