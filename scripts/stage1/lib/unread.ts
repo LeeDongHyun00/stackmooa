@@ -54,6 +54,18 @@ function readSpans({ world, vocabulary }: ReadInput, metric: string, target: str
   return spans;
 }
 
+/** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. */
+function readUpTo({ world, vocabulary, now }: ReadInput, metric: string, target: string): number {
+  const isCount = vocabulary.metrics.find((one) => one.name === metric)!.kind === "count";
+  const ends = world.series.filter((one) => one.metric === metric && one.target === target).map(({ start, stepSec, values }) => {
+    const first = seconds(start) + (isCount ? stepSec : 0);
+    let last = Math.min(values.length - 1, Math.floor((now - first) / stepSec));
+    while (last >= 0 && values[last] === null) last -= 1;
+    return last < 0 ? -Infinity : first + last * stepSec;
+  });
+  return Math.max(-Infinity, ...ends);
+}
+
 const lengthIn = (spans: Span[], { from, to }: Span): number => spans.reduce((total, one) => total + Math.max(0, Math.min(one.to, to) - Math.max(one.from, from)), 0);
 
 /** At the edge of the hour a cell up to this long may be cut: a few minutes of a sum are not worth telling about. */
@@ -89,7 +101,8 @@ export interface Unread { target: string; from: number; to: number | null }
 /** Holes between two readings. Time before the first reading is not a hole: the app was not watching yet. */
 function holesOf(input: VerdictInput, { id, kind }: World["topology"]["nodes"][number]): Unread[] {
   const { now } = input;
-  const spans = readSpans(input, WATCHED[kind]!, id).filter((one) => one.from < now).map((one) => ({ from: one.from, to: Math.min(one.to, now) }));
+  const end = readUpTo(input, WATCHED[kind]!, id);
+  const spans = readSpans(input, WATCHED[kind]!, id).filter((one) => one.from < end).map((one) => ({ from: one.from, to: Math.min(one.to, end) }));
   const between = spans.slice(1).map((next, i): Unread => ({ target: id, from: spans[i]!.to, to: next.from }));
   const last = spans.at(-1);
   // A late log is not an outage. Only an item that says it cannot be read leaves an open end.

@@ -28,7 +28,9 @@ const TRY_AGAIN: i64 = MINUTE;
 const FROM_DISK: [&str; 9] =
     ["service", "event", "object_set", "inventory_object", "coverage", "collector_state", "topology_group", "topology_seen", "topology_read"];
 /// One row for each run and each fact. The memory knows the latest, also from batches that were given up.
-const FROM_MEMORY: [&str; 2] = ["monitor_run", "fact"];
+const FROM_MEMORY: [&str; 8] = ["monitor_run", "fact", "rule_state", "unread_time", "finding", "finding_ack", "intent_answer", "rule_off"];
+/// Those of them that go back whole. While the disk is full nobody else writes them, so the memory knows every change, also what was deleted.
+const JUDGED: [&str; 6] = ["rule_state", "unread_time", "finding", "finding_ack", "intent_answer", "rule_off"];
 
 /// What was thrown away for one service because the disk stayed full. That time counts as not read.
 ///
@@ -270,7 +272,8 @@ impl Store {
             self.in_held(|held| Ok::<_, StoreError>(held.queue.pop_front()))?;
         }
         let latest = self.in_held(|held| Latest::of(&held.memory))?;
-        match self.with(|disk| latest.write(disk)) {
+        // Small tables, so what waits may stay locked meanwhile.
+        match self.in_held(|held| self.with(|disk| latest.write(disk, &held.memory))) {
             Err(StoreError::Full) => return Ok(false),
             result => result?,
         }
@@ -342,7 +345,7 @@ impl Latest {
         Ok(Self { runs, facts })
     }
 
-    fn write(&self, disk: &mut Connection) -> Result<(), StoreError> {
+    fn write(&self, disk: &mut Connection, memory: &Connection) -> Result<(), StoreError> {
         let transaction = disk.transaction()?;
         for run in &self.runs {
             // Nothing else wrote runs meanwhile, so the numbers of the rows are the same in both.
@@ -362,6 +365,11 @@ impl Latest {
                      WHERE excluded.seen_ms >= seen_ms",
                 )?
                 .execute(params![service, fact, target, domain, value, changed, seen])?;
+        }
+        for table in JUDGED {
+            transaction.execute(&format!("DELETE FROM {table}"), [])?;
+            // A row that doesn't fit belongs to a service that was removed meanwhile.
+            copy_table(memory, &transaction, table)?;
         }
         Ok(transaction.commit()?)
     }

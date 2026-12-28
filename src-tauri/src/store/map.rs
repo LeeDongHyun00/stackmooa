@@ -21,7 +21,7 @@ const LOOK: i64 = 10 * MINUTE;
 /// A log that is a little behind the counts is not missing. It will answer in a moment.
 const LOG_LATE: i64 = HOUR;
 
-pub(super) fn roads() -> Result<&'static RoadRegistry, StoreError> {
+pub fn roads() -> Result<&'static RoadRegistry, StoreError> {
     static ROADS: OnceLock<Option<RoadRegistry>> = OnceLock::new();
     ROADS.get_or_init(|| serde_json::from_str(REGISTER).ok()).as_ref().ok_or_else(|| StoreError::Other("the register of roads can't be read".to_owned()))
 }

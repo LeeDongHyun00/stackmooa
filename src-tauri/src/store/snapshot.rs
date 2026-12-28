@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 use super::awake::Awake;
+use super::cells::Known;
 use super::convert::{from_json, from_name, iso};
 use super::take_in::Progress;
 use super::{Store, StoreError, locked};
@@ -16,6 +17,7 @@ pub struct Snapshot<'a> {
     memory: Option<&'a Connection>,
     /// What the app knows of the time it was on, oldest first. Not all of it may be written.
     pub(super) awake: Vec<Awake>,
+    pub(super) known: Known,
 }
 
 /// The latest value of a fact. A `value` of None is "known to be nothing".
@@ -57,10 +59,10 @@ impl Store {
         let disk = reader.transaction()?;
         let awake = locked(&self.awake).clone();
         if let Some(held) = &*held {
-            return questions(&Snapshot { disk: &disk, memory: Some(held.memory()), awake });
+            return questions(&Snapshot { disk: &disk, memory: Some(held.memory()), awake, known: Known::default() });
         }
         drop(held);
-        questions(&Snapshot { disk: &disk, memory: None, awake })
+        questions(&Snapshot { disk: &disk, memory: None, awake, known: Known::default() })
     }
 }
 

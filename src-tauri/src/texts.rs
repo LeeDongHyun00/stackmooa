@@ -27,6 +27,11 @@ fn texts_of(locale: Locale) -> &'static Texts {
     }
 }
 
+/// 이 키의 문장이 있는지. 두 언어의 키는 같다.
+pub fn has(key: &str) -> bool {
+    KO.contains_key(key)
+}
+
 /// 채울 자리가 없는 문장만 쓴다. 값을 채울 문장은 Speech가 만든다. 없는 키는 키를 그대로 보여 눈에 띄게 한다.
 pub fn text(locale: Locale, key: &'static str) -> &'static str {
     texts_of(locale).get(key).and_then(Value::as_str).unwrap_or(key)

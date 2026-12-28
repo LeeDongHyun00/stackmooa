@@ -1,7 +1,9 @@
 //! Finding the cells of a metric. One moment can be covered by several rows of different length; only the finest may count.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -14,7 +16,8 @@ use super::vocabulary::Kind;
 /// The cells the usual value is made of.
 pub const USUAL_STEP: i64 = 30 * MINUTE;
 pub const FIVE_MINUTES: i64 = 5 * MINUTE;
-const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, USUAL_STEP, HOUR, DAY];
+/// Every length a cell can have.
+pub const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, USUAL_STEP, HOUR, DAY];
 
 /// The labels that divide a metric, for example `sqlstate`.
 pub type Labels = BTreeMap<String, String>;
@@ -32,10 +35,24 @@ pub struct Cell {
     pub known: i64,
 }
 
+/// Which file or memory, and the number of the series there.
+type Place = (usize, i64);
+/// Service, metric and target.
+type SeriesOf = (String, String, String);
+/// The series that are asked about, and the moment.
+type NewestAt = (Vec<Place>, i64);
+
 /// A series and its number in every place that has it. Later places win.
 pub struct Series {
     dims: Labels,
-    places: Vec<(usize, i64)>,
+    places: Vec<Place>,
+}
+
+/// What was asked before of the same snapshot. One judgement asks for the same few series hundreds of times, and a snapshot never changes.
+#[derive(Default)]
+pub struct Known {
+    series: RefCell<HashMap<SeriesOf, Rc<[Series]>>>,
+    newest: RefCell<HashMap<NewestAt, Option<Cell>>>,
 }
 
 /// The series a question is about.
@@ -59,6 +76,10 @@ pub fn part<'a>(all: &'a [Series], kind: &Kind, dims: &Labels) -> Asked<'a> {
     Asked { series: all.iter().filter(|series| has_all(series) && has_no_split(series)).collect(), is_count: kind.is_count }
 }
 
+pub fn every<'a>(all: &'a [Series], kind: &Kind) -> Asked<'a> {
+    Asked { series: all.iter().collect(), is_count: kind.is_count }
+}
+
 pub fn labelled<'a>(all: &'a [Series], kind: &Kind, dims: &Labels) -> Asked<'a> {
     if dims.is_empty() { whole(all, kind, dims) } else { part(all, kind, dims) }
 }
@@ -73,8 +94,18 @@ pub fn slot(time: i64, step: i64) -> i64 {
 }
 
 impl Snapshot<'_> {
-    pub(super) fn series(&self, service: &str, metric: &str, target: &str) -> Result<Vec<Series>, StoreError> {
-        let mut found: BTreeMap<String, Vec<(usize, i64)>> = BTreeMap::new();
+    pub(super) fn series(&self, service: &str, metric: &str, target: &str) -> Result<Rc<[Series]>, StoreError> {
+        let key = (service.to_owned(), metric.to_owned(), target.to_owned());
+        if let Some(known) = self.known.series.borrow().get(&key) {
+            return Ok(Rc::clone(known));
+        }
+        let found: Rc<[Series]> = self.find_series(service, metric, target)?.into();
+        self.known.series.borrow_mut().insert(key, Rc::clone(&found));
+        Ok(found)
+    }
+
+    fn find_series(&self, service: &str, metric: &str, target: &str) -> Result<Vec<Series>, StoreError> {
+        let mut found: BTreeMap<String, Vec<Place>> = BTreeMap::new();
         for (place, connection) in self.places().enumerate() {
             let mut query = connection.prepare_cached("SELECT dims_json, id FROM metric_series WHERE service_id = ?1 AND metric = ?2 AND target_id = ?3")?;
             let mut rows = query.query([service, metric, target])?;
@@ -87,6 +118,17 @@ impl Snapshot<'_> {
 
     /// The newest cell that ends no later than `now`. Of several that end together the finest: it says how finely was read.
     pub(super) fn newest(&self, asked: &Asked<'_>, now: i64) -> Result<Option<Cell>, StoreError> {
+        // The number of a series also says whether it is a count.
+        let key = (asked.series.iter().flat_map(|series| series.places.clone()).collect(), now);
+        if let Some(known) = self.known.newest.borrow().get(&key) {
+            return Ok(*known);
+        }
+        let found = self.find_newest(asked, now)?;
+        self.known.newest.borrow_mut().insert(key, found);
+        Ok(found)
+    }
+
+    fn find_newest(&self, asked: &Asked<'_>, now: i64) -> Result<Option<Cell>, StoreError> {
         let mut last: Option<(i64, Reverse<i64>)> = None;
         for (place, id) in asked.series.iter().flat_map(|series| &series.places) {
             for step in STEPS {
