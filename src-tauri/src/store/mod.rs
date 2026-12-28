@@ -11,6 +11,7 @@ mod condense_tests;
 mod convert;
 mod copy;
 mod full;
+mod map;
 #[cfg(test)]
 mod measure;
 mod metrics;
@@ -32,6 +33,7 @@ mod take_in_tests;
 #[cfg(test)]
 mod tests;
 mod tidy;
+mod topology;
 #[cfg(test)]
 mod trouble_tests;
 mod vocabulary;
@@ -40,6 +42,7 @@ pub use awake::OffTime;
 pub use cells::Labels;
 pub use convert::{iso, millis};
 pub use full::GivenUp;
+pub use map::FlowMap;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
 pub use objects::{ObjectNow, ObjectsNow};
 pub use removal::SecretRefs;
@@ -65,9 +68,15 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
 const STATEMENTS: usize = 64;
 
+const STEPS: [&str; 3] = [
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_disconnected_projects.sql"),
+    include_str!("../../migrations/0003_map.sql"),
+];
+
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![step(include_str!("../../migrations/0001_init.sql")), step(include_str!("../../migrations/0002_disconnected_projects.sql"))])
+    Migrations::new(STEPS.iter().copied().map(step).collect())
 }
 
 /// 이전하는 동안에는 외래 키가 꺼져 있다. 그래서 단계마다 커밋하기 전에 어긋난 줄이 없는지 본다.

@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
 use super::convert::{DAY, HOUR, MINUTE, iso, millis};
-use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, ShareQuery, Skipped, Span, Store, TakeInError, Why};
-use crate::contracts::common::IsoTime;
+use super::{Answer, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, Progress, ShareQuery, Span, Store, TakeInError, Why};
+use crate::contracts::common::{IsoTime, Label};
+use crate::contracts::ingest::Presence;
 use crate::contracts::rules::{Aggregation, SplitSide};
 use crate::testing::TempDir;
 
@@ -264,16 +265,82 @@ fn a_batch_with_one_bad_item_is_refused_as_a_whole() {
 }
 
 #[test]
-fn the_map_is_reported_as_skipped_and_the_rest_goes_in() {
+fn what_was_seen_of_a_project_stays_after_closing_and_goes_with_its_service() {
     let dir = TempDir::new();
     let store = new_store(&dir);
-    let items = json!([
-        { "type": "topology", "collector": "c", "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(NOON).unwrap(), "complete": true, "places": [], "calls": [] },
-        fact("pro", NOON),
-    ]);
-    let taken = store.take_in(batch(NOON, items), NOON).unwrap();
-    assert_eq!(taken.skipped, Skipped { topology: 1, progress: false });
-    assert_eq!(count(&store, "fact"), 1);
+    let deployment = |at: i64, places: Value| {
+        json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel", "label": { "text": "shop" }, "region": "icn1" },
+            "asOf": iso(at).unwrap(), "complete": true, "places": places, "calls": [] })
+    };
+    let functions = json!([{ "kind": "vercel.functions", "firstSeenAt": iso(NOON).unwrap(), "lastSeenAt": iso(NOON).unwrap() }]);
+    store.take_in(batch(NOON - HOUR, json!([deployment(NOON - HOUR, json!([]))])), NOON).unwrap();
+    store.take_in(batch(NOON, json!([deployment(NOON, functions)])), NOON).unwrap();
+    let before = store.read(|view| view.map(SERVICE, NOON)).unwrap();
+    drop(store);
+
+    let store = Store::open(&dir.path().join("stackmooa.db")).unwrap();
+    let map = store.read(|view| view.map(SERVICE, NOON)).unwrap();
+    assert_eq!(map, before);
+    let shown: Vec<_> = map.nodes.iter().map(|node| (node.id.0.as_str(), node.presence)).collect();
+    assert_eq!(shown, [("client", Presence::Present), ("site@r1", Presence::Present), ("functions@r1", Presence::Present)]);
+    assert_eq!((&map.groups[0].label, map.groups[0].region.as_deref()), (&Label::Text { text: "shop".to_owned() }, Some("icn1")));
+    let events = store.read(|view| view.events_between(SERVICE, 0, NOON)).unwrap();
+    assert_eq!(events.iter().map(|event| event.id.as_str()).collect::<Vec<_>>(), [format!("place.first_seen:functions@r1@{}", NOON / 1000)]);
+
+    store.remove_service(SERVICE).unwrap();
+    for table in ["topology_group", "topology_seen", "topology_read"] {
+        assert_eq!(count(&store, table), 0, "{table}");
+    }
+}
+
+/// What was read as "none" a moment ago may only have missed it: a request shows up in the log up to ten minutes late.
+#[test]
+fn a_place_is_news_only_if_it_was_called_after_the_app_had_looked() {
+    for (called, is_news) in [(NOON - 10 * MINUTE, true), (NOON - 10 * MINUTE - 1000, false)] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let read = |collector: &str, places: Value| {
+            json!({ "type": "topology", "collector": collector, "group": { "id": "supabase@r2", "provider": "supabase" }, "asOf": iso(NOON).unwrap(),
+                "complete": true, "places": places, "calls": [] })
+        };
+        store.take_in(batch(NOON, json!([read("supabase.usage_daily", json!([])), read("supabase.logs.edge", json!([]))])), NOON).unwrap();
+        let storage = json!([{ "kind": "supabase.storage", "firstSeenAt": iso(called).unwrap(), "lastSeenAt": iso(called).unwrap() }]);
+        store.take_in(batch(NOON, json!([read("supabase.logs.edge", storage)])), NOON).unwrap();
+        assert_eq!(count(&store, "event") == 1, is_news);
+    }
+}
+
+#[test]
+fn a_place_is_gone_since_the_newest_list_without_it_whatever_the_order() {
+    for order in [[20, 10], [10, 20]] {
+        let dir = TempDir::new();
+        let store = new_store(&dir);
+        let list = |minutes: i64, places: Value| {
+            json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(NOON + minutes * MINUTE).unwrap(),
+                "complete": true, "places": places, "calls": [] })
+        };
+        let other = json!({ "type": "topology", "collector": "supabase.projects", "group": { "id": "supabase@r2", "provider": "supabase" }, "asOf": iso(NOON + 50 * MINUTE).unwrap(),
+            "complete": true, "places": [], "calls": [] });
+        let functions = json!([{ "kind": "vercel.functions", "firstSeenAt": iso(NOON).unwrap(), "lastSeenAt": iso(NOON).unwrap() }]);
+        let now = NOON + 60 * MINUTE;
+        store.take_in(batch(now, json!([list(0, functions)])), now).unwrap();
+        store.take_in(batch(now, json!([list(order[0], json!([]))])), now).unwrap();
+        store.take_in(batch(now, json!([list(order[1], json!([])), other])), now).unwrap();
+        let told: (String, i64) =
+            store.with(|connection| Ok(connection.query_row("SELECT kind, at_ms FROM event", [], |row| Ok((row.get(0)?, row.get(1)?)))?)).unwrap();
+        assert_eq!(told, ("place.gone".to_owned(), NOON + 20 * MINUTE));
+    }
+}
+
+#[test]
+fn a_project_that_names_another_provider_is_refused() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    for id in ["vercel@r2", "somewhere@r2", "supabase"] {
+        let message = json!({ "type": "topology", "collector": "c", "group": { "id": id, "provider": "supabase" }, "asOf": iso(NOON).unwrap(), "complete": true, "places": [], "calls": [] });
+        assert!(matches!(store.take_in(batch(NOON, json!([message])), NOON), Err(TakeInError::Invalid(_))), "{id}");
+        assert_eq!(count(&store, "topology_seen"), 0);
+    }
 }
 
 #[test]

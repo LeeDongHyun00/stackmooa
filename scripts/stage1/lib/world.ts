@@ -86,8 +86,7 @@ export function addItems(world: World, items: IngestItem[]): World {
   const seen = pick("topology");
   const memory = seen.reduce(rememberedSeen, world.memory);
   const topology = seen.length ? mapOf(memory) : world.topology;
-  const asOf = seen.map((one) => one.asOf).toSorted((a, b) => seconds(b) - seconds(a))[0];
-  const news = asOf ? placeEvents({ nodes: world.topology.nodes, memory: world.memory }, topology.nodes, asOf) : [];
+  const news = seen.length ? placeEvents({ nodes: world.topology.nodes, memory: world.memory }, { nodes: topology.nodes, memory }) : [];
   return {
     memory, topology,
     series: [...world.series, ...pick("metric")],
