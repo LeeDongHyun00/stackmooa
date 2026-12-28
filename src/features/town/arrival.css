@@ -23,13 +23,13 @@
 .town[data-arriving] .town-road.paint { animation: town-show calc(.14 * var(--ride)) calc(.86 * var(--ride)) linear backwards; }
 .town[data-arriving] .town-thing { animation: town-rise calc(.3 * var(--ride)) calc((.5 + .2 * var(--turn)) * var(--ride)) cubic-bezier(.3, 1.4, .5, 1) backwards; }
 @keyframes town-run { from { stroke-dasharray: 1.01 1.01; stroke-dashoffset: 1.01; } to { stroke-dasharray: 1.01 1.01; stroke-dashoffset: 0; } }
-@keyframes town-rise { from { opacity: 0; scale: 1 0; } 40% { opacity: 1; } }
+@keyframes town-rise { from { opacity: 0; scale: 1 0; } }
 /* What can be read of the map comes last. The words at the top left stand from the start. */
 .town[data-arriving] :is(.town-trip, .town-name, .town-field-name, .town-tag, .town-foot) { animation: town-show calc(.28 * var(--ride)) calc(.72 * var(--ride)) linear backwards; }
 .town[data-arriving="waiting"] * { animation-play-state: paused !important; }
 
 /* A place that was only a guess: its plate, then its thing and its ring, and its roads close. */
-.town-plate[data-risen="true"], .town-lying[data-risen="true"] { animation: town-show 240ms calc(400ms * var(--turn, 0)) linear backwards; }
+.town-plate[data-risen="true"], .town-lying[data-risen="true"] { animation: town-show 240ms calc(400ms * var(--turn)) linear backwards; }
 .town-thing[data-risen="true"] { animation: town-rise 400ms calc(120ms + 400ms * var(--turn)) cubic-bezier(.3, 1.4, .5, 1) backwards; }
 .town-road[data-risen="true"] { animation: town-run 480ms 280ms var(--motion-settle) backwards; }
 .town-trip[data-risen="true"] { animation: town-show 240ms 640ms linear backwards; }

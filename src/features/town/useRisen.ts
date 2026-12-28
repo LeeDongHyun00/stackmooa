@@ -8,9 +8,10 @@ const NONE: ReadonlyMap<string, number> = new Map();
 export function useRisen(places: Places): ReadonlyMap<string, number> {
   const [seen, setSeen] = useState<{ places: Places; risen: ReadonlyMap<string, number> }>({ places, risen: NONE });
   if (seen.places === places) return seen.risen;
-  // By kind: a place that was drawn before its service was read had no id yet.
-  const guessed = new Set([...seen.places.values()].filter(({ isUnsure }) => isUnsure).map(({ kind }) => kind));
-  const ids = [...places.values()].filter(({ kind, isUnsure }) => !isUnsure && guessed.has(kind)).map(({ id }) => id);
+  // A place that was drawn before its service was read had no id of its own yet, so what comes in its stead has the same kind.
+  const replaced = new Set([...seen.places.values()].filter(({ id, isUnsure }) => isUnsure && !places.has(id)).map(({ kind }) => kind));
+  const wasGuess = ({ id, kind }: TownPlaceContent): boolean => seen.places.get(id)?.isUnsure ?? replaced.has(kind);
+  const ids = [...places.values()].filter((one) => !one.isUnsure && wasGuess(one)).map(({ id }) => id);
   const risen = ids.length === 0 ? NONE : new Map(ids.map((id, i) => [id, i / ids.length]));
   setSeen({ places, risen });
   return risen;

@@ -251,6 +251,7 @@ describe("the way to the map", () => {
   test("every step of it ends with the whole", () => {
     const css = readFileSync("src/features/town/arrival.css", "utf8");
     const steps = [...css.matchAll(/town-\w+ calc\(([\d.]+) \* var\(--ride\)\) calc\((?:([\d.]+)|\(([\d.]+) \+ ([\d.]+) \* var\(--turn\)\)) \* var\(--ride\)\)/g)];
+    expect(steps.length).toBeGreaterThan(10);
     expect(steps).toHaveLength([...css.matchAll(/town-\w+ calc\(/g)].length);
     for (const [text, lasts, after, base, turn] of steps) expect(Number(lasts) + (after ? Number(after) : Number(base) + Number(turn)), text).toBeLessThanOrEqual(1.0001);
   });
@@ -276,6 +277,25 @@ describe("the way to the map", () => {
     expect(stage()).toBeNull();
     expect(all(".town-ring-before")).toHaveLength(0);
   });
+
+  test("a ring that is counted only later doesn't start the way of a window that has long been open", () => {
+    const home = scene("normal");
+    const now: Arrival = { ring, isFirst: false, isWaiting: false };
+    const { rerender } = render(arriving({ ...home, glance: { ...home.glance, ring: null } }, now));
+    rerender(arriving(home, now));
+    expect(stage()).toBeNull();
+  });
+});
+
+test("of two places of a kind only the one that was a guess rises", () => {
+  const home = scene("normal");
+  const api = home.nodes.find(({ kind }) => kind === "supabase.data_api")!;
+  const withSecond = (presence: "unknown" | "present"): HomeSnapshot => ({ ...home, nodes: [...home.nodes, { ...api, id: "data_api@r9", presence }] });
+  const { rerender } = render(picture(withSecond("unknown")));
+  rerender(picture(minuteLater(withSecond("unknown"))));
+  expect(all('[data-risen="true"]')).toHaveLength(0);
+  rerender(picture(withSecond("present")));
+  expect(all('.town-thing[data-risen="true"]')).toHaveLength(1);
 });
 
 describe("the map while a service is connected", () => {

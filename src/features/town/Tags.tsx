@@ -16,12 +16,14 @@ const [LINE, AIR] = [24, 8];
 type Side = "above" | "above-left" | "above-right" | "left" | "right";
 interface Place { side: Side; style: CSSProperties }
 /** What leaves a place of the rows is written above its thing, beside the street and not over it. */
-function aboveThing([[plate, y], [street]]: Piece, i: number, count: number, R: number, field: Field | undefined): Place {
+function aboveThing([[plate, y], [street]]: Piece, i: number, count: number, R: number, field: Field | undefined, start: Spot): Place {
   const low = y - TALL * R + 4;
   // Where the window ends above, the lines move together. Every label keeps a line of its own to press.
   const step = Math.max(LINE, Math.min(TARGET, (low - TARGET) / Math.max(1, count - 1)));
   const top = low - i * step;
   if (street > plate) return { side: "above-left", style: { left: street - AIR, top } };
+  // In a low window the highest row has no room above it. Then they stand at the other side of the thing, where nothing is.
+  if (low - (count - 1) * step < LINE) return { side: "above-right", style: { left: start.x + TALL * R, top: y - (ROAD * R) / 2 - i * LINE } };
   const isUnderName = field !== undefined && low - (count - 1) * step - TARGET < field.top + TARGET;
   return { side: "above-right", style: { left: Math.max(street + AIR, isUnderName ? field.left + inkWidth(field.name, NAME_SIZE) + 2 * AIR + 14 : 0), top } };
 }
@@ -31,7 +33,7 @@ interface Labelled { mark: Mark; road: TownPlan["roads"][number]; start: Spot; e
 function tagAt({ mark: { piece }, road: { line, isFar }, start, end, i, count, R, field }: Labelled): Place {
   const [x, y] = middleOf(piece);
   if (!isUpright(piece)) {
-    if (isFar) return aboveThing(piece, i, count, R, field);
+    if (isFar) return aboveThing(piece, i, count, R, field, start);
     // Between two plates a label breaks into lines rather than cover them.
     return { side: "above", style: { left: x, top: y - (ROAD * R * FLAT) / 2 - 4, maxWidth: Math.max(64, Math.abs(piece[1][0] - piece[0][0]) + 0.5 * R) } };
   }

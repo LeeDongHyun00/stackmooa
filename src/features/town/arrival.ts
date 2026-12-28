@@ -19,17 +19,21 @@ export type Stage = "waiting" | "coming";
 const [FIRST_MS, AGAIN_MS] = [1000, 400];
 export const lastsMs = ({ isFirst }: Arrival): number => (isFirst ? FIRST_MS : AGAIN_MS);
 
-/** Each arrival is played once, as long as it stays the same object. null: the map simply stands. */
-export function useArrival(arrival: Arrival | null): Stage | null {
+/**
+ * Each arrival is played once, as long as it stays the same object. null: the map simply stands.
+ * hasRing: a place on the map has the ring that the small one shows. If it only gets one later, the window has long been open and nothing moves any more.
+ */
+export function useArrival(arrival: Arrival | null, hasRing: boolean): Stage | null {
   const [over, setOver] = useState<Arrival | null>(null);
   const isOver = arrival === null || over === arrival;
+  if (!isOver && !hasRing && !arrival.isWaiting) setOver(arrival);
   useEffect(() => {
     if (isOver || arrival.isWaiting) return undefined;
     // What moves stands still by then. The mark is taken away, so that what is drawn later doesn't wait for its turn again.
     const end = setTimeout(() => setOver(arrival), lastsMs(arrival) + 100);
     return () => clearTimeout(end);
   }, [arrival, isOver]);
-  if (isOver) return null;
+  if (isOver || !hasRing) return null;
   return arrival.isWaiting ? "waiting" : "coming";
 }
 

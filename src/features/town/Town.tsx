@@ -119,7 +119,7 @@ export function Town({ snapshot, opened, onOpen, arrival = null, children }: Tow
   const room = useSize(host, FIRST_ROOM);
   const { height: free } = useSize(lead, { width: 0, height: 0 });
   const hasLead = snapshot.nodes.some(({ id, presence }) => id === snapshot.glance.ring && presence === "present");
-  const stage = useArrival(hasLead ? arrival : null);
+  const stage = useArrival(arrival, hasLead);
   const [pointed, setPointed] = useState<Target>(null);
   const words = useMemo(() => townWords(snapshot, speech), [snapshot, speech]);
   const height = room.height - (words.isAsking ? FOOT : 0);

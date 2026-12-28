@@ -50,7 +50,7 @@ export function Picture({ plan, marks, words, snapshot, from }: PictureProps) {
         const ring = { x, y, hour, plate: words.places.get(id)!.plate, isUnread: unread.some((one) => one.place === id) };
         const isLead = from !== null && id === lead;
         return (
-          <g key={id} className="town-lying" data-lead={isLead} data-risen={risen.has(id)} style={from ? flightOf(from, spot, R) : undefined}>
+          <g key={id} className="town-lying" data-lead={isLead} data-risen={risen.has(id)} style={{ ...(from && flightOf(from, spot, R)), "--turn": risen.get(id) ?? 0 } as CSSProperties}>
             {/* The small ring has thicker ticks for its size. So it comes as it was, and turns into that of the map on its way. */}
             {isLead && <g className="town-ring-before" transform={`translate(${x} ${y}) scale(${R / from.R}) translate(${-x} ${-y})`}><Ring {...ring} R={from.R} readBefore={undefined} /></g>}
             <g className="town-ring-now"><Ring {...ring} R={R} readBefore={news.get(id)} /></g>
