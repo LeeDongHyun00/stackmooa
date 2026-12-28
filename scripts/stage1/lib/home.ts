@@ -228,6 +228,13 @@ function oneReason(input: HomeInput, states: TargetState[], unread: UnreadPlace[
   return isAll("timeout") && inside.length && inside.every(({ target }) => unread.some((one) => one.place === target)) ? { key: "headline.silent", params: node(group) } : null;
 }
 
+/** Names the first place that can't be read, with its reason, and how many more there are. */
+function firstUnread([first, ...more]: UnreadPlace[]): Message | null {
+  if (!first) return null;
+  const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
+  return more.length ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more.length } } } : { key: "headline.partly_unread", params };
+}
+
 /** Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check, and names the first with its reason. */
 function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
   // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see, contradicts it.
@@ -241,10 +248,7 @@ function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): H
   const told = oneReason(input, states, unread);
   if (told) return { tone: "unknown", message: told, detail: counted, link: null };
   if (!read.length || !read.every(isFine)) return null;
-  const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
-  const more = unread.length - 1;
-  const detail: Message = more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params };
-  return { tone: "unknown", message: counted, detail, link: null };
+  return { tone: "unknown", message: counted, detail: firstUnread(unread), link: null };
 }
 
 function isSiteOpen(input: HomeInput): boolean {
@@ -330,6 +334,34 @@ function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[
   return unsure ? failingFew(input, unsure.target, LONG_SEC) : null;
 }
 
+/**
+ * A failure that shows now and that nobody answered: the first page, the health address, failed requests. Only places that are read now count.
+ * What a place showed before it went silent is not now. Refused requests are left out: many services have them every day.
+ * `missing` says what can't be read or confirmed. It stays in the second line, and the tone doesn't claim to know more.
+ */
+function failingNow(input: HomeInput, states: TargetState[], open: Finding[], missing: Message): Headline | null {
+  const places = states.flatMap((state) => {
+    const kind = input.world.topology.nodes.find((one) => one.id === state.target)?.kind;
+    return kind ? [{ state, unread: unreadable(input, state.target, kind) }] : [];
+  });
+  const answered = answeredPlaces(input, open.filter((finding) => finding.nature === "incident"));
+  const say = (message: Message, link: Headline["link"] = null): Headline => ({ tone: "unknown", message, detail: missing, link });
+  // Behind a login wall the first page can't be seen, but the health address can.
+  const opened = places.filter(({ state, unread }) => !unread || (unread === "site_blocks_probe" && probeTrouble(input, state.target) === "health"));
+  const trouble = newProbeTrouble(input, opened.map(({ state }) => state), open, answered);
+  if (trouble) return say({ key: `headline.${trouble}_failing` });
+  const read = places.filter(({ state, unread }) => !unread && !answered.has(state.target)).map(({ state }) => state);
+  const news = open.find((finding) => finding.nature === "incident" && finding.acknowledgedAt === null && finding.unconfirmedSince === null
+    && speaksOfFailure(input.rules, finding) && read.some((one) => one.target === finding.id.split("|")[1]));
+  if (news) return say(news.title, linkTo(news));
+  const few = fewOf(input, read);
+  const failing = read.find((state) => !few.includes(state) && (hasFailingCaller(input, state.target, FLOW_WINDOW_SEC) || troubleNow(input, state.target) === "failed"));
+  if (failing) return say({ key: "headline.some_failing", params: node(failing.target) });
+  // This one says in its own second line how many of the few failed.
+  const failingFewAt = few.find((state) => troubleOf(input, state.target) === "failed");
+  return failingFewAt ? failingFew(input, failingFewAt.target, HOUR) : null;
+}
+
 /** 로그인 벽에 막혀 첫 화면을 못 볼 뿐이고 다른 값은 읽고 있는가 */
 const isOnlyWalled = (input: HomeInput, blind: TargetState[]): boolean =>
   blind.every((state) => state.reason === "site_blocks_probe" || blindHeadline(input, state).message.key === "headline.undecided");
@@ -351,6 +383,11 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   const blind = unjudged.filter((state) => !isOnlyInside(input, state, unjudged));
   const unread = blind.map((state) => blindHeadline(input, state)).find((one) => one.message.key !== "headline.undecided");
   if (unread?.message.key === "headline.offline") return unread;
+  // Where a failure shows but no rule is there to judge it, that sentence tells of the failure itself.
+  const undecided = blind.find((state) => state.reason !== "no_rule");
+  const missing = old ? { key: "headline.unconfirmed" } : firstUnread(unreadPlaces(input, states)) ?? unread?.detail ?? (undecided ? blindHeadline(input, undecided).detail : null);
+  const failing = missing && failingNow(input, states, open, missing);
+  if (failing) return failing;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
   // 아직 어느 프로젝트도 읽지 못했다. 볼 곳이 하나도 없는 것은 모두 괜찮은 것이 아니다.
   if (!input.world.topology.groups.length) return unsureHeadline("headline.undecided", { key: "reason.not_checked_yet" });

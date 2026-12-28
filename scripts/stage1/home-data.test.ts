@@ -13,7 +13,7 @@ import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
 import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
-import { baseline, fact, NODE, SUPABASE } from "./lib/demo-data.ts";
+import { baseline, fact, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { tick } from "./lib/engine.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
@@ -26,7 +26,8 @@ import { readingOf, type Answer } from "./lib/reading.ts";
 import { momentsOf, replay, shownAt } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
 import { seen } from "./lib/seen.ts";
-import { addItems, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
+import { rememberUnread, unreadEntries, type Unread } from "./lib/unread.ts";
+import { addItems, connected, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
 
 const REALTIME = NODE.realtime;
 const steady = (setup: Partial<Setup> = {}): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), ...setup });
@@ -40,6 +41,50 @@ test("a service of which nothing was read yet is not called fine", () => {
   const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world: EMPTY, now: timeOf(0) };
   const { tone, message } = headlineOf(input, [], statesOf(input, [], {}));
   assert.deepEqual([tone, message.key], ["unknown", "headline.undecided"]);
+});
+
+/** Vercel is read and well. Supabase is connected, and its collectors brought only these rows. */
+function onlyVercelRead(reason: StatusReason | null): World {
+  const all = steady();
+  const isVercel = (target: string) => target.endsWith("@r1");
+  const rows = all.coverage.map((row) => (isVercel(row.target) ? row : { ...row, reading: "unavailable" as const, reason, lastSuccessAt: null, staleAfter: null }));
+  const world = { ...all, series: all.series.filter((one) => isVercel(one.target)), events: all.events.filter((one) => isVercel(one.target)), facts: all.facts.filter((one) => isVercel(one.target)),
+    objects: all.objects.filter((one) => isVercel(one.target)), coverage: rows.filter((row) => reason !== null || isVercel(row.target)) };
+  return connected({ ...world, memory: { [VERCEL]: all.memory[VERCEL]! } }, SUPABASE, "supabase");
+}
+
+test("a connected project that nobody could read yet is missed, whatever the reason", () => {
+  for (const reason of [null, "not_checked_yet", "provider_error", "token_invalid", "timeout"] as const) {
+    const world = onlyVercelRead(reason);
+    const moment = last(world);
+    const { watched, fine } = glanceOf({ ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world, now: timeOf(60) }, moment.states, moment.findings, moment.told);
+    const own = moment.states.filter((one) => one.target.endsWith("@r2"));
+    assert.ok(own.length > 1 && own.every((one) => one.health !== "ok" && one.verdict !== "clear"), `${reason}: ${JSON.stringify(own.map((one) => [one.target, one.health, one.verdict, one.reason]))}`);
+    assert.ok(!["calm", "change"].includes(moment.tone), `${reason}: ${moment.headlineKey}`);
+    assert.ok(watched > fine.length, `${reason}: ${fine.length} of ${watched} are fine`);
+    assert.ok(own.every((one) => one.reason !== null || one.verdict === "firing"), "each says why");
+  }
+  assert.ok(last(onlyVercelRead("token_invalid")).open.includes("a-6.reconnect"));
+});
+
+test("a clock that is set back during an outage ends it neither early nor before it began", () => {
+  const stops = 20;
+  const world = steady({ functions: (minute) => (minute < stops ? { requests: 20, errors: 0 } : null) });
+  const row = (reading: "ok" | "unavailable") => world.coverage.map((one) => (one.itemId === "AP-4" ? { ...one, reading, reason: reading === "ok" ? null : "timeout" as const, staleAfter: null } : one));
+  const at = (minute: number) => ({ ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world: { ...world, coverage: row("unavailable") }, now: timeOf(minute) });
+  const begun = rememberUnread([], at(stops + 10));
+  assert.deepEqual(begun, [{ target: FUNCTIONS, from: timeOf(stops), to: null }]);
+  for (const back of [0, stops - 5, stops]) {
+    const during: Unread[] = rememberUnread(begun, at(back));
+    assert.deepEqual(during, begun, `back to minute ${back}`);
+    assert.deepEqual(unreadEntries(at(back), during), [], "nothing was filled in, and nothing of later is told");
+    assert.deepEqual(rememberUnread(during, at(stops + 30)), begun, "it goes on when the clock gets there");
+  }
+  const over = [{ ...begun[0]!, to: timeOf(stops + 10) }];
+  assert.deepEqual([rememberUnread(over, at(5)), unreadEntries(at(5), over)], [over, []], "one that is over is kept, and not told before its time");
+  // The outage ended while the clock was back.
+  const read = { ...at(stops + 1), world: { ...world, coverage: row("ok") } };
+  assert.deepEqual(rememberUnread(begun, read), [], "a minute is no outage");
 });
 
 // ── Verdicts ────────────────────────────────────────────────────────

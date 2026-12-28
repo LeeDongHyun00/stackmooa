@@ -11,7 +11,7 @@ import { flowOf } from "./lib/flow.ts";
 import { glanceOf } from "./lib/glance.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
 import { loadDemos, loadDesign } from "./lib/load.ts";
-import { mapOf, remembered, ROADS, type GroupMemory, type MapMemory } from "./lib/map.ts";
+import { mapOf, remembered, ROADS, withProject, type GroupMemory, type MapMemory } from "./lib/map.ts";
 import { monitorOf } from "./lib/monitor.ts";
 import { checkScene } from "./lib/random-check.ts";
 import { playEdges } from "./lib/random-edges.ts";
@@ -140,13 +140,16 @@ const inOrder = (value: unknown): unknown =>
   (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, one]) => [key, inOrder(one)])) : value);
 const sameMemory = (a: MapMemory, b: MapMemory): boolean => same(inOrder(a), inOrder(b));
 
-/** The messages that turn what the store knows into this memory. None if there are no such ones. */
-function takeMap(mine: Case, { memory }: World): IngestItem[] | null {
-  if (mine.memory === memory) return [];
+/** The projects to connect and the messages that turn what the store knows into this memory. None if there are no such ones. */
+function takeMap(mine: Case, { memory }: World): { connected: string[]; messages: IngestItem[] } | null {
+  if (mine.memory === memory) return { connected: [], messages: [] };
+  // Nothing was read of these, so no message leads to them.
+  const silent = Object.values(memory).filter((group) => !mine.memory[group.id] && !messagesFor({ [group.id]: group }).length);
   const messages = messagesFor(memory);
-  if (!sameMemory(messages.reduce(remembered, mine.memory), memory)) return null;
+  const before = silent.reduce((all, { id, provider }) => withProject(all, id, provider), mine.memory);
+  if (!sameMemory(messages.reduce(remembered, before), memory)) return null;
   mine.memory = memory;
-  return messages;
+  return { connected: silent.map(({ id }) => id), messages };
 }
 
 // ── What could be read ───────────────────────────────────
@@ -246,12 +249,13 @@ function dueNow(mine: Case, now: number): IngestItem[] {
   return [...others.map((one) => one.item), ...asSeries(cells)];
 }
 
-function batchesFor(mine: Case, world: World, now: number): IngestItem[][] | null {
+function batchesFor(mine: Case, world: World, now: number): { connected: string[]; batches: IngestItem[][] } | null {
   if (now < mine.now || !takeSeries(mine, world) || !takeOthers(mine, world)) return null;
   const map = takeMap(mine, world);
   const coverage = takeCoverage(mine, world, now);
   if (!map || !coverage) return null;
-  return [[...map, ...coverage[0]!, ...dueNow(mine, now)], coverage[1]!, coverage[2]!].filter((batch) => batch.length > 0);
+  const batches = [[...map.messages, ...coverage[0]!, ...dueNow(mine, now)], coverage[1]!, coverage[2]!].filter((batch) => batch.length > 0);
+  return { connected: map.connected, batches };
 }
 
 /** The home screen of this step, only the parts that changed. What it remembers starts with the case. */
@@ -281,18 +285,18 @@ watching.onTick = (given: EngineInput, before: EngineState, now: number, after: 
   if (Object.values(after).some((entry) => entry.at !== now)) throw new Error("an entry that was not looked at");
   const known = cases.get(before);
   let mine = known?.last === before ? known : newCase(before);
-  let batches = batchesFor(mine, given.world, now);
-  if (!batches) {
+  let news = batchesFor(mine, given.world, now);
+  if (!news) {
     mine = newCase(before);
-    batches = batchesFor(mine, given.world, now);
+    news = batchesFor(mine, given.world, now);
   }
-  if (!batches) throw new Error(`${whereFrom()}: a world that no message leads to`);
+  if (!news) throw new Error(`${whereFrom()}: a world that no message leads to`);
   mine.now = now;
   mine.last = after;
   cases.set(after, mine);
   const acks = given.acks ?? {};
   write({
-    kind: "step", case: mine.id, now, batches, rules: given.rules.map(ruleIndex), rulesOff: given.rulesOff ?? [], answers: given.answers ?? {}, acks,
+    kind: "step", case: mine.id, now, ...news, rules: given.rules.map(ruleIndex), rulesOff: given.rulesOff ?? [], answers: given.answers ?? {}, acks,
     runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now, given.world),
     visible: visibleFindings({ ...given, world: expireCoverage(given.world, now) }, after).map((one) => one.id),
     home: homeOf(mine, given, after, now),
