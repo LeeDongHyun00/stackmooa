@@ -60,3 +60,7 @@ export function edgesOf(line: readonly Point[], width: number, radius: number, p
     return pathThrough(moved, radii);
   });
 }
+
+export type Piece = readonly [Point, Point];
+export const middleOf = ([[ax, ay], [bx, by]]: Piece): Point => [(ax + bx) / 2, (ay + by) / 2];
+export const isUpright = ([[ax, ay], [bx, by]]: Piece): boolean => Math.abs(by - ay) > Math.abs(bx - ax);

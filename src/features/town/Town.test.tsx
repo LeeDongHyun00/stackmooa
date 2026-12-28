@@ -1,12 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, test, vi } from "vitest";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Provider } from "../../../docs/stage1/contracts/ingest.ts";
 import { type HomeSnapshot, TONES } from "../../../docs/stage1/contracts/screen.ts";
 import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
 import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import type { Opened } from "../sheet/opened.ts";
+import { type Arrival, lastsMs } from "./arrival.ts";
 import { CASES } from "./cases.ts";
 import { townWords } from "./content.ts";
+import { Outline } from "./Outline.tsx";
 import { thingOf } from "./things.ts";
 import { Town } from "./Town.tsx";
 
@@ -15,7 +19,7 @@ const picture = (snapshot: HomeSnapshot, onOpen: (target: Opened) => void = () =
     <Town snapshot={snapshot} opened={null} onOpen={onOpen}><h1>words</h1></Town>
   </SpeechContext>
 );
-const all = (selector: string): Element[] => [...document.querySelectorAll(selector)];
+const all = <One extends Element = Element>(selector: string): One[] => [...document.querySelectorAll<One>(selector)];
 const scene = (id: string, step = 1): HomeSnapshot => homeOf(stepOf(id, step - 1));
 
 /** One minute later: every place was read once more */
@@ -198,6 +202,161 @@ describe("roads that share their way", () => {
 test("every tone that a headline can have has its colours", () => {
   const css = readFileSync("src/features/town/town.css", "utf8");
   for (const tone of TONES) expect(css).toMatch(new RegExp(`\\[data-tone="${tone}"\\][^{]*\\{ --ground:`));
+});
+
+describe("the way to the map", () => {
+  const ring = { x: 900, y: 500, R: 40 };
+  const arriving = (home: HomeSnapshot, arrival: Arrival | null): ReactElement => (
+    <SpeechContext value={withNames(speechFor("ko"), [...home.groups, ...home.nodes])}>
+      <Town snapshot={home} opened={null} onOpen={() => undefined} arrival={arrival}><h1>words</h1></Town>
+    </SpeechContext>
+  );
+  const stage = (): string | null => document.querySelector(".town")!.getAttribute("data-arriving");
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("it waits until the window is seen, comes once, and after 400 ms stands like any other map", () => {
+    const home = scene("normal");
+    const { rerender, container } = render(arriving(home, null));
+    const standing = container.innerHTML;
+    expect(stage()).toBeNull();
+    rerender(arriving(home, { ring, isFirst: false, isWaiting: true }));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(stage()).toBe("waiting");
+    const now: Arrival = { ring, isFirst: false, isWaiting: false };
+    rerender(arriving(home, now));
+    expect(stage()).toBe("coming");
+    act(() => { vi.advanceTimersByTime(lastsMs(now) + 100); });
+    expect(lastsMs(now)).toBe(400);
+    expect(stage()).toBeNull();
+    expect(container.innerHTML.replaceAll(/ style="[^"]*"/g, "")).toBe(standing.replaceAll(/ style="[^"]*"/g, ""));
+    // The same one again: a new picture doesn't start it anew.
+    rerender(arriving(minuteLater(home), now));
+    expect(stage()).toBeNull();
+    // The window opens once more.
+    rerender(arriving(home, { ...now }));
+    expect(stage()).toBe("coming");
+  });
+
+  test("the first time ever it takes a second, as the styles do", () => {
+    const css = readFileSync("src/features/town/arrival.css", "utf8");
+    expect(lastsMs({ ring, isFirst: true, isWaiting: false })).toBe(1000);
+    expect(css).toContain('[data-first="true"] { --ride: 1000ms; }');
+    expect(css).toContain("[data-arriving] { --ride: 400ms; }");
+    render(arriving(scene("normal"), { ring, isFirst: true, isWaiting: false }));
+    act(() => { vi.advanceTimersByTime(900); });
+    expect(stage()).toBe("coming");
+  });
+
+  test("every step of it ends with the whole", () => {
+    const css = readFileSync("src/features/town/arrival.css", "utf8");
+    const steps = [...css.matchAll(/town-\w+ calc\(([\d.]+) \* var\(--ride\)\) calc\((?:([\d.]+)|\(([\d.]+) \+ ([\d.]+) \* var\(--turn\)\)) \* var\(--ride\)\)/g)];
+    expect(steps.length).toBeGreaterThan(10);
+    expect(steps).toHaveLength([...css.matchAll(/town-\w+ calc\(/g)].length);
+    for (const [text, lasts, after, base, turn] of steps) expect(Number(lasts) + (after ? Number(after) : Number(base) + Number(turn)), text).toBeLessThanOrEqual(1.0001);
+  });
+
+  test("the ring of the place that the small one shows is whole from the start, and all come from where that stood", () => {
+    const home = scene("normal");
+    render(arriving(home, { ring, isFirst: false, isWaiting: false }));
+    expect(all('.town-lying[data-lead="true"] .town-ring-before')).toHaveLength(1);
+    expect(all(".town-ring-before")).toHaveLength(1);
+    for (const one of all<HTMLElement>(".town-lying")) {
+      const [x, y] = one.style.transformOrigin.split(" ").map(Number.parseFloat);
+      const [dx, dy] = one.style.getPropertyValue("--away").split(" ").map(Number.parseFloat);
+      expect([x! + dx!, y! + dy!]).toEqual([expect.closeTo(ring.x, 3), expect.closeTo(ring.y, 3)]);
+      // Lying it is half as high as wide. The small one stands, so it starts twice as high.
+      const [wide, high] = one.style.getPropertyValue("--size").split(" ").map(Number);
+      expect(high! / wide!).toBeCloseTo(2);
+    }
+  });
+
+  test("without a place that has a ring the map simply stands", () => {
+    const home = scene("normal");
+    render(arriving({ ...home, glance: { ...home.glance, ring: null } }, { ring, isFirst: false, isWaiting: true }));
+    expect(stage()).toBeNull();
+    expect(all(".town-ring-before")).toHaveLength(0);
+  });
+
+  test("a ring that is counted only later doesn't start the way of a window that has long been open", () => {
+    const home = scene("normal");
+    const now: Arrival = { ring, isFirst: false, isWaiting: false };
+    const { rerender } = render(arriving({ ...home, glance: { ...home.glance, ring: null } }, now));
+    rerender(arriving(home, now));
+    expect(stage()).toBeNull();
+  });
+});
+
+test("of two places of a kind only the one that was a guess rises", () => {
+  const home = scene("normal");
+  const api = home.nodes.find(({ kind }) => kind === "supabase.data_api")!;
+  const withSecond = (presence: "unknown" | "present"): HomeSnapshot => ({ ...home, nodes: [...home.nodes, { ...api, id: "data_api@r9", presence }] });
+  const { rerender } = render(picture(withSecond("unknown")));
+  rerender(picture(minuteLater(withSecond("unknown"))));
+  expect(all('[data-risen="true"]')).toHaveLength(0);
+  rerender(picture(withSecond("present")));
+  expect(all('.town-thing[data-risen="true"]')).toHaveLength(1);
+});
+
+describe("the map while a service is connected", () => {
+  const outline = (known: HomeSnapshot | null, providers: readonly Provider[] = ["vercel", "supabase"]): ReactElement => (
+    <SpeechContext value={speechFor("ko")}><Outline providers={providers} known={known} /></SpeechContext>
+  );
+  const solid = (): string[] => all('.town-place[data-unsure="false"] .town-name').map((one) => one.textContent);
+
+  test("before the first key only the users are certain, and nothing can be pressed", () => {
+    render(outline(null));
+    expect(solid()).toEqual([speechFor("ko").t("node.client")]);
+    expect(all('.town-place[data-unsure="true"]')).toHaveLength(6);
+    expect(all(".town-road")).toHaveLength(0);
+    expect(all(".town-trip")).toHaveLength(0);
+    expect(all("button, [role=button]")).toHaveLength(0);
+    for (const one of all('.town-place[data-unsure="true"]')) expect(one.querySelector(".town-ears")?.textContent).toBeTruthy();
+  });
+
+  test("only what somebody wants to connect is drawn", () => {
+    render(outline(null, ["vercel"]));
+    expect(all(".town-place")).toHaveLength(3);
+  });
+
+  test("what was read becomes real and rises once, the rest stays a guess", () => {
+    const whole = scene("normal");
+    const vercel = whole.groups.find(({ provider }) => provider === "vercel")!.id;
+    const nodes = whole.nodes.filter(({ groupId }) => groupId === null || groupId === vercel);
+    const isIn = (id: string): boolean => nodes.some((one) => one.id === id);
+    const half = { ...whole, groups: whole.groups.filter(({ id }) => id === vercel), nodes, edges: whole.edges.filter(({ from, to }) => isIn(from) && isIn(to)) };
+    const { rerender } = render(outline(null));
+    expect(all('[data-risen="true"]')).toHaveLength(0);
+    rerender(outline(half));
+    expect(solid()).toHaveLength(3);
+    expect(all('.town-place[data-unsure="true"]')).toHaveLength(4);
+    expect(all('.town-thing[data-risen="true"]')).toHaveLength(2);
+    rerender(outline(whole));
+    expect(all('.town-place[data-unsure="true"]')).toHaveLength(0);
+    expect(all('.town-thing[data-risen="true"]')).toHaveLength(4);
+    rerender(outline(minuteLater(whole)));
+    expect(all('[data-risen="true"]')).toHaveLength(0);
+  });
+});
+
+test("several labels of the edge functions stand beside the street, each with a line of its own", () => {
+  for (const id of ["all-places", "direct-quiet"]) {
+    const home = CASES["edge"]!(scene(id));
+    const { unmount } = render(picture(home));
+    const labels = all<HTMLElement>('.town-tag:is([data-side="above-left"], [data-side="above-right"])');
+    expect(labels, id).toHaveLength(2);
+    const tops = labels.map((one) => Number.parseFloat(one.style.top));
+    expect(tops[0]! - tops[1]!, id).toBeGreaterThanOrEqual(24);
+    // The street is the upright piece where the sign of the users on their way up stands.
+    const street = document.querySelector<HTMLElement>('.town-tag[data-side="left"]')!;
+    const isLeft = labels[0]!.dataset["side"] === "above-left";
+    for (const one of labels) {
+      const left = Number.parseFloat(one.style.left);
+      if (isLeft) expect(left, id).toBeLessThanOrEqual(Number.parseFloat(street.style.left) + 1);
+      else expect(left, id).toBeGreaterThan(Number.parseFloat(street.style.left) + 16);
+    }
+    unmount();
+  }
 });
 
 describe("what moves", () => {
