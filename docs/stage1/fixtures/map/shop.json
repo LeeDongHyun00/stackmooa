@@ -124,7 +124,8 @@
         {"edge":"auth@r2>database@r2","perMinute":3,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"estimated"},
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
       ],
-      "monitor": {"lastCheckedAt":"2026-12-15T05:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":16,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":1}},
+      "monitor": {"lastCheckedAt":"2026-12-15T05:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":7,"counts":{"on":16,"unavailable":0,"needsSetup":0,"unsupported":0,"notApplicable":1},"providers":[{"provider":"vercel","lastCheckedAt":"2026-12-15T05:59:50Z"},{"provider":"supabase","lastCheckedAt":"2026-12-15T05:59:50Z"}]},
+      "life": null,
       "headline": {"tone":"calm","message":{"key":"headline.calm"},"detail":null,"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
@@ -138,7 +139,7 @@
         {"target":"database@r2","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.database","params":{"disk":{"type":"percent","value":0.19},"connections":{"type":"percent","value":0.2}}},"findingIds":[]}
       ],
       "findings": [],
-      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[90,90,90,90,90,90,90,90,90,90,90,90],"failures":0,"usualPerMinute":null,"isAsUsual":false}},
+      "glance": {"watched":6,"fine":["site@r1","functions@r1","data_api@r2","auth@r2","storage@r2","database@r2"],"opens":[],"unread":[],"hour":{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[90,90,90,90,90,90,90,90,90,90,90,90],"failures":0,"usualPerMinute":null,"isAsUsual":false},"hours":[{"place":"functions@r1","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[60,60,60,60,60,60,60,60,60,60,60,60],"failed":[0,0,0,0,0,0,0,0,0,0,0,0],"readTo":"2026-12-15T06:00:00Z","usualPerMinute":null,"isAsUsual":false},{"place":"data_api@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[90,90,90,90,90,90,90,90,90,90,90,90],"failed":[0,0,0,0,0,0,0,0,0,0,0,0],"readTo":"2026-12-15T06:00:00Z","usualPerMinute":null,"isAsUsual":false},{"place":"auth@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[15,15,15,15,15,15,15,15,15,15,15,15],"failed":[0,0,0,0,0,0,0,0,0,0,0,0],"readTo":"2026-12-15T06:00:00Z","usualPerMinute":null,"isAsUsual":false},{"place":"storage@r2","start":"2026-12-15T05:00:00Z","stepSec":300,"requests":[20,20,20,20,20,20,20,20,20,20,20,20],"failed":[0,0,0,0,0,0,0,0,0,0,0,0],"readTo":"2026-12-15T06:00:00Z","usualPerMinute":null,"isAsUsual":false}],"ring":"data_api@r2"},
       "timeline": [
         {"id":"deployment.live:fixture-1@1794722400","kind":"deployment.live","at":"2026-11-15T06:00:00Z","endAt":"2026-11-15T06:00:00Z","target":"site@r1","severity":"info","message":{"key":"event.deployment.live"},"findingId":null,"openedAt":null}
       ],

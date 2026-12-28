@@ -43,8 +43,9 @@ export function shownAt(moment: Moment): Shown {
   const input = { ...engineOf(moment), registry: design.registry, now, dayStart: dayStartOf(now) };
   const findings = visibleFindings(input, state).map((finding) => atItsWorst(finding, steps));
   const states = statesOf(input, findings, state);
-  const glance = glanceOf(input, states, findings);
-  return { headline: headlineOf(input, findings, states), states, findings, glance, timeline: timelineOf(world, findings, now, { steps, past, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
+  const headline = headlineOf(input, findings, states);
+  const glance = glanceOf(input, states, findings, headline);
+  return { headline, states, findings, glance, timeline: timelineOf(world, findings, now, { steps, past, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
 }
 
 /** 다음 단계의 자료를 더하고 1분씩 돌린다. */
@@ -73,7 +74,7 @@ function expectedAt(moment: Moment): Expected {
   const { groups, nodes, edges } = input.world.topology;
   const shown = shownAt(moment);
   return {
-    groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states, shown.findings)), monitor: monitorOf(input), ...shown,
+    groups, nodes, edges, flows: edges.map((edge) => flowOf(input, edge, shown.states, shown.findings)), monitor: monitorOf(input), life: null, ...shown,
     touched: touchedOf(moment), details: shown.states.map(({ target }) => cardOf(input, state, target)),
   };
 }

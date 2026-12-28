@@ -100,7 +100,7 @@ impl Home<'_> {
         if others.iter().any(|one| is_alarm(one)) || self.visible_headline(Looked { open: &others, later: None, ..looked })?.is_some() {
             return Ok(None);
         }
-        let unread = self.unread_places(looked.states);
+        let unread = self.unread_places(looked.states)?;
         let watched = self.watched_places(looked.states);
         let read: Vec<_> = watched.into_iter().filter(|state| !unread.iter().any(|one| one.place.0 == state.target.0)).collect();
         let Some((first, more)) = unread.split_first() else { return Ok(None) };

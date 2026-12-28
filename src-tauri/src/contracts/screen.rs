@@ -9,7 +9,7 @@ use super::SchemaVersion;
 use super::common::{
     Capability, Confidence, DocLink, EdgeId, IsoTime, ItemId, Label, Message, MessageParam, Nature, NodeId, Reading, Severity, StatusReason, TargetId, Verdict,
 };
-use super::ingest::{EventKind, FlowEdge, FlowGroup, FlowNode, ObjectLevel, Quality, SourceKind};
+use super::ingest::{EventKind, FlowEdge, FlowGroup, FlowNode, ObjectLevel, Provider, Quality, SourceKind};
 use super::rules::SourceId;
 
 // ── 문제 하나 (홈의 문장, 카드, 알림, 타임라인, AI 요청이 모두 이것에서 나온다) ───────
@@ -368,6 +368,18 @@ pub struct MonitorStatus {
     /// "평소를 배우는 중"이면 남은 날 수, 다 배웠으면 null
     pub learning_days_left: Option<u32>,
     pub counts: CoverageCounts,
+    /// One for each provider on the map, in the order of the map
+    pub providers: Vec<ProviderCheck>,
+}
+
+/// When a provider last answered
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderCheck {
+    pub provider: Provider,
+    /// Of the values the home screen needs from this provider, the oldest last success. null if one of them was never read, or if none is
+    /// read at all. The app's own look at the site is no answer of a provider and doesn't count.
+    pub last_checked_at: Option<IsoTime>,
 }
 
 /// 한 곳의 지난 1시간. 조용한 날에 무엇을 보고 괜찮다고 하는지 보여 준다. 곳을 더한 합계는 없다. 한 번 누른 것을 여러 번 세게 된다.
@@ -388,12 +400,40 @@ pub struct PlaceHour {
     pub is_as_usual: bool,
 }
 
+/// The last hour of one place whose requests are counted, cell by cell, up to now. A place without counts has none. There is no sum over places.
+///
+/// A cell is one of four, and nobody may mix them up:
+/// - a number, also 0: it was read.
+/// - null, and it ends after `readTo`: not yet. If the place stands in `Glance.unread`, it can't be read now.
+/// - null, and it ends at `readTo` or before: it was not read, and won't be.
+/// - no hour for the place at all: its requests are not counted, or never were so far.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CountedHour {
+    pub place: NodeId,
+    /// The beginning of the first cell. The last cell holds the time the picture was made, or ends with it.
+    pub start: IsoTime,
+    /// 60: there are 60 cells. 300: 12. 3600, if there is only one value an hour: 2, the last whole hour and the running one.
+    pub step_sec: u32,
+    pub requests: Vec<Option<u32>>,
+    /// As many cells as `requests`. Failures (500 to 599). null where they weren't read together with the requests, also if the requests are known.
+    pub failed: Vec<Option<u32>>,
+    /// The end of the newest value that was read. It can lie before `start`.
+    pub read_to: IsoTime,
+    /// 평소의 분당 요청 수. 평소를 배우는 중이면 null
+    pub usual_per_minute: Option<f64>,
+    /// As in `PlaceHour`. Only then may the screen compare with the usual.
+    pub is_as_usual: bool,
+}
+
 /// 확인하지 못한 곳 하나와 그 까닭
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnreadPlace {
     pub place: NodeId,
     pub reason: StatusReason,
+    /// When the place was last read: nothing is known of it since then. null if it was never read, or if nobody can tell.
+    pub since: Option<IsoTime>,
 }
 
 /// 홈의 문장 옆에 적을 수 있는 것. 여기 없는 것은 화면이 스스로 셈하지 않는다.
@@ -407,7 +447,12 @@ pub struct Glance {
     /// 열리기는 하지만 들어온 요청의 일부가 뒤에서 실패하는 사이트. "문제 없어요"가 아니라 "열려요"라고만 한다.
     pub opens: Vec<NodeId>,
     pub unread: Vec<UnreadPlace>,
+    /// Goes away once the window reads `hours`.
     pub hour: Option<PlaceHour>,
+    /// In the order of `nodes`
+    pub hours: Vec<CountedHour>,
+    /// The place the small ring shows, always one of `hours`: the one the headline speaks of, or else the first of a fixed order. null if there is none.
+    pub ring: Option<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
