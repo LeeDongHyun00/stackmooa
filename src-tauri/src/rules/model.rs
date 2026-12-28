@@ -5,7 +5,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -33,7 +35,7 @@ const NEVER: i64 = 4_102_444_800_000;
 enum Line {
     Rule { rule: Box<Rule> },
     Case { case: usize, name: String, states: BTreeMap<String, Option<Value>> },
-    Step(Box<Step>),
+    Step { case: usize },
 }
 
 #[derive(Deserialize)]
@@ -54,7 +56,6 @@ struct ToldAnswer {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Step {
-    case: usize,
     now: f64,
     batches: Vec<Vec<IngestItem>>,
     rules: Vec<usize>,
@@ -71,7 +72,8 @@ struct Step {
 struct Case {
     name: String,
     states: BTreeMap<String, Option<Value>>,
-    steps: Vec<Step>,
+    /// Where each step stands in the file, and its length.
+    steps: Vec<(u64, usize)>,
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "times of the cases")]
@@ -143,24 +145,43 @@ fn difference(got: &Value, told: &Value, at: &str) -> Option<String> {
     }
 }
 
-fn ask_the_model(source: &str) -> (Vec<Rule>, Vec<Case>) {
+/// What the model said. The steps stay in the file until they are played: all at once they need several gigabytes.
+struct Answers {
+    file: PathBuf,
+    rules: Vec<Rule>,
+    cases: Vec<Case>,
+    _dir: TempDir,
+}
+
+fn ask_the_model(source: &str) -> Answers {
     let dir = TempDir::new();
     let file = dir.path().join("answers.jsonl");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/stage1/judge-answers.ts");
     let output = Command::new("node").arg(script).arg(source).arg(&file).output().expect("node has to be installed");
     assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     let (mut rules, mut cases) = (Vec::new(), Vec::<Case>::new());
-    for line in std::fs::read_to_string(&file).unwrap().lines() {
-        match serde_json::from_str(line).unwrap() {
+    let mut reader = BufReader::new(File::open(&file).unwrap());
+    let (mut from, mut line) = (0, String::new());
+    while reader.read_line(&mut line).unwrap() > 0 {
+        match serde_json::from_str(&line).unwrap() {
             Line::Rule { rule } => rules.push(*rule),
             Line::Case { case, name, states } => {
                 assert_eq!(case, cases.len());
                 cases.push(Case { name, states, steps: Vec::new() });
             }
-            Line::Step(step) => cases[step.case].steps.push(*step),
+            Line::Step { case } => cases[case].steps.push((from, line.len())),
         }
+        from += line.len() as u64;
+        line.clear();
     }
-    (rules, cases)
+    Answers { file, rules, cases, _dir: dir }
+}
+
+fn read_step(file: &mut File, (from, length): (u64, usize)) -> Step {
+    let mut line = vec![0; length];
+    file.seek(SeekFrom::Start(from)).unwrap();
+    file.read_exact(&mut line).unwrap();
+    serde_json::from_slice(&line).unwrap()
 }
 
 /// Only demo data may have readings that never run out. The store refuses them, so they get an end that never comes.
@@ -203,7 +224,8 @@ fn fill(store: &Store) {
 }
 
 /// Plays one case. Returns how many steps there were.
-fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> {
+fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String> {
+    let mut file = File::open(&model.file).unwrap();
     let dir = TempDir::new();
     let path = dir.path().join("model.db");
     let mut store = Store::open(&path).unwrap().without_waiting_for_the_disk();
@@ -212,11 +234,12 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
     if !start.is_empty() {
         remember(&store, |before| Judged { states: start, ..before });
     }
-    let mut told: BTreeMap<&String, &Value> = BTreeMap::new();
+    let mut told: BTreeMap<String, Value> = BTreeMap::new();
     let mut known: BTreeMap<String, (Entry, Value)> = BTreeMap::new();
     // What the store should have. If it lost them, the judgement below notices.
     let mut last_acks = Acks::new();
-    for (index, step) in case.steps.iter().enumerate() {
+    for (index, place) in case.steps.iter().enumerate() {
+        let step = read_step(&mut file, *place);
         let now = ms(step.now);
         match halfway {
             _ if index != case.steps.len() / 2 => {}
@@ -233,7 +256,7 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             remember(&store, |before| Judged { acks, ..before });
         }
         let answers = answers_of(&step.answers);
-        let chosen: Vec<&Rule> = step.rules.iter().map(|index| &rules[*index]).collect();
+        let chosen: Vec<&Rule> = step.rules.iter().map(|index| &model.rules[*index]).collect();
         // The two hours of waiting have a test of their own: for the store no time passes here.
         let judged = store.judge(SERVICE, NEVER, |view, before| {
             let world = World::read(view, SERVICE, now, step.running_since.map(ms))?;
@@ -246,12 +269,12 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
         let ((states, kept, shown), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
         for (id, entry) in &step.states {
             match entry {
-                Some(entry) => told.insert(id, entry),
+                Some(entry) => told.insert(id.clone(), entry.clone()),
                 None => told.remove(id),
             };
         }
         let wrong = |what: String| Err(format!("{}, step {index} at {}: {what}", case.name, iso(now).unwrap().0));
-        if let Some(id) = states.keys().find(|id| !told.contains_key(id)).or_else(|| told.keys().copied().find(|id| !states.contains_key(*id))) {
+        if let Some(id) = states.keys().find(|id| !told.contains_key(*id)).or_else(|| told.keys().find(|id| !states.contains_key(*id))) {
             return wrong(format!("{id} is here: {}, in the model: {}", states.contains_key(id), told.contains_key(id)));
         }
         for (id, entry) in &states {
@@ -265,7 +288,7 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             } else if !step.states.contains_key(id) {
                 continue;
             }
-            if let Some(difference) = difference(&known[id].1, told[id], "") {
+            if let Some(difference) = difference(&known[id].1, &told[id], "") {
                 return wrong(format!("{id}{difference}\n    here {}\n    model {}", known[id].1, told[id]));
             }
         }
@@ -281,7 +304,8 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
 }
 
 fn compare(source: &str, least: usize) {
-    let (rules, cases) = ask_the_model(source);
+    let answers = ask_the_model(source);
+    let cases = &answers.cases;
     // The longest first, so that none is left over at the end for one thread alone.
     let mut order: Vec<usize> = (0..cases.len()).collect();
     order.sort_by_key(|index| Reverse(cases[*index].steps.len()));
@@ -292,7 +316,7 @@ fn compare(source: &str, least: usize) {
             let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) else { return results };
             let case = &cases[index];
             let halfway = [Halfway::Closed, Halfway::Full, Halfway::Nothing][index % 3];
-            results.push(play(&rules, case, halfway));
+            results.push(play(&answers, case, halfway));
         }
     };
     let results: Vec<Result<usize, String>> = std::thread::scope(|scope| {
