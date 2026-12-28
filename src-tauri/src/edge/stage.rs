@@ -43,15 +43,16 @@ impl Stage {
         if self.seen.as_ref() == Some(&scene) {
             return;
         }
-        glass.say(&scene.sentence);
         if !glass.show(&scene.draw(pen), scene.area) {
             // The picture before is no longer true. The next look tries again.
             glass.hide();
             self.seen = None;
             return;
         }
+        // Only now: a screen reader that hangs may not keep an old picture standing.
+        glass.say(&scene.sentence);
         // Another window that is always on top may have come. The line is there to be read.
-        if scene.growth.is_some() && self.seen.as_ref().is_none_or(|before| before.growth.is_none()) {
+        if scene.growth.is_some() && self.seen.as_ref().is_none_or(|before| before.growth.is_none() || before.sentence != scene.sentence) {
             glass.raise();
         }
         self.seen = Some(scene);
@@ -157,5 +158,7 @@ mod tests {
             stage.show(Some(scene(State::Failing, Some(Growth { part, is_ring_left: false }))), true, &pen, &pane);
         }
         assert_eq!(pane.raised.get(), 1);
+        stage.show(Some(scene(State::Warning, Some(Growth { part: 1.0, is_ring_left: false }))), false, &pen, &pane);
+        assert_eq!(pane.raised.get(), 2, "another sentence in the open line");
     }
 }
