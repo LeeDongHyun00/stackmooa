@@ -3,7 +3,7 @@ import type { AppError, Connection } from "../../../docs/stage1/contracts/ipc.ts
 import { call, listenTo, toAppError } from "../../ipc/client.ts";
 
 export interface ConnectionsState {
-  /** null until the first answer */
+  /** null until the first answer, and while they can't be read: an old list could show a token that is gone */
   all: Connection[] | null;
   error: AppError | null;
   refresh: () => void;
@@ -18,7 +18,7 @@ export function useConnections(): ConnectionsState {
     const mine = turn.current;
     call("connection_list", {}).then(
       (all) => { if (mine === turn.current) setState({ all, error: null }); },
-      (why: unknown) => { if (mine === turn.current) setState((now) => ({ ...now, error: toAppError(why) })); },
+      (why: unknown) => { if (mine === turn.current) setState({ all: null, error: toAppError(why) }); },
     );
   }, []);
   useEffect(() => {

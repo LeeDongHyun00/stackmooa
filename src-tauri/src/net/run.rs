@@ -41,6 +41,8 @@ pub struct Answer {
     pub body: Vec<u8>,
     /// When it was given, on the clock of the provider. The one of this PC can be wrong.
     pub date_ms: Option<i64>,
+    /// How many tries before this one the provider may have carried out all the same
+    pub earlier: usize,
 }
 
 /// A body can hold personal data, so it is never printed.
@@ -91,6 +93,16 @@ struct Miss {
     cause: Option<Cause>,
 }
 
+impl Miss {
+    /// Whether the provider may have done what was asked, though no answer came. Not if it said no, and not without a connection.
+    fn may_be_carried_out(&self) -> bool {
+        match self.status {
+            Some(status) => meaning::is_success(status) || status >= 500,
+            None => !matches!(self.cause, Some(Cause::Dns | Cause::Connect | Cause::Tls)),
+        }
+    }
+}
+
 enum Next {
     Go(Pass),
     /// There is no other try. `after_wait`: that only turned out after waiting for it.
@@ -116,12 +128,13 @@ impl Runner {
     pub async fn run(&self, call: &Call<'_>, host: Host, place: &Place, bearer: Option<&Bearer>) -> Result<Answer, Failure> {
         let address = Address::of(&self.bases, host, call.collector, call.values, call.share, call.span)?;
         let mut pass = self.gate.pass(place, call.share, None).await.map_err(Refusal::from)?;
-        let mut tries = 1;
+        let (mut tries, mut earlier) = (1, 0);
         loop {
             let miss = match self.ask(call, place, &address, bearer, pass).await {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => return Ok(Answer { earlier, ..answer }),
                 Err(miss) => miss,
             };
+            let was_carried_out = miss.may_be_carried_out();
             let answers = self.internet.answers();
             match self.next_try(call, place, &miss, tries).await {
                 Next::Go(next) => pass = next,
@@ -131,6 +144,7 @@ impl Runner {
                 }
             }
             tries += 1;
+            earlier += usize::from(was_carried_out);
         }
     }
 
@@ -220,7 +234,8 @@ fn judge(collector: &Collector, replied: Result<Reply, Broken>, with_token: bool
     let miss = |reason| Miss { reason, status: Some(status), missing_permissions: Vec::new(), may_pass: false, wait_ms: 0, cause: None };
     if meaning::is_success(status) {
         let body = body.unwrap_or_default();
-        return meaning::from_body(collector, status, &body).map_or(Ok(Answer { status, body, date_ms: heard.date_ms() }), |reason| Err(miss(reason)));
+        return meaning::from_body(collector, status, &body)
+            .map_or(Ok(Answer { status, body, date_ms: heard.date_ms(), earlier: 0 }), |reason| Err(miss(reason)));
     }
     let reason = if is_cut && meaning::depends_on_body(collector, status) {
         // It may have been about the token or about a permission.
@@ -252,6 +267,16 @@ fn log_line(collector: &str, miss: &Miss, took_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_may_have_got_through_counts_as_carried_out() {
+        let of = |status, cause| {
+            Miss { reason: StatusReason::ProviderError, status, missing_permissions: Vec::new(), may_pass: true, wait_ms: 0, cause }.may_be_carried_out()
+        };
+        assert!([None, Some(Cause::Broken)].map(|cause| of(None, cause)).iter().all(|one| *one), "a timeout, or a line that broke");
+        assert!([Cause::Dns, Cause::Connect, Cause::Tls].iter().all(|cause| !of(None, Some(*cause))), "it never got out");
+        assert_eq!([200, 503, 403, 429].map(|status| of(Some(status), None)), [true, true, false, false]);
+    }
 
     #[test]
     fn spreads_the_waits_by_thirty_percent_and_survives_a_broken_die() {

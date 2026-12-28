@@ -30,10 +30,10 @@ export function useKey(provider: Provider, replaces: string | null, onSaved: (co
   const turn = useRef(0);
   useEffect(() => () => { turn.current += 1; }, []);
 
-  const ask = useCallback(<Value,>(work: Promise<Value>, then: (value: Value) => void) => {
+  const ask = useCallback(<Value,>(work: Promise<Value>, then: (value: Value) => void, isNewToken = false) => {
     turn.current += 1;
     const mine = turn.current;
-    setState((now) => ({ ...now, error: null, isBusy: true }));
+    setState((now) => ({ ...now, check: isNewToken ? null : now.check, error: null, isBusy: true }));
     work.then(
       (value) => { if (mine === turn.current) then(value); },
       (why: unknown) => {
@@ -51,7 +51,7 @@ export function useKey(provider: Provider, replaces: string | null, onSaved: (co
     setState({ ...FIRST, page });
   }, []);
   const tryOut = useCallback((token: string) => {
-    ask(call("connection_check", { provider, token }), (check) => setState({ page: check.ok ? "answer" : "paste", check, error: null, isBusy: false }));
+    ask(call("connection_check", { provider, token }), (check) => setState({ page: check.ok ? "answer" : "paste", check, error: null, isBusy: false }), true);
   }, [ask, provider]);
   const checkId = state.check?.checkId ?? null;
   const save = useCallback((expiresAt: string | null) => {

@@ -143,7 +143,7 @@ fn authorization(seen: &Seen) -> Option<&str> {
 fn sends_get_with_the_token_and_gives_back_the_body() {
     let server = Server::answering(200, "[1]");
     let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
-    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec(), date_ms: None });
+    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec(), date_ms: None, earlier: 0 });
     let seen = &server.seen()[0];
     assert_eq!((seen.method.as_str(), seen.target.as_str()), ("GET", "/v1/projects"));
     assert_eq!(authorization(seen), Some(format!("Bearer {TOKEN}").as_str()));
@@ -713,6 +713,16 @@ fn repeats_twice_after_two_and_eight_seconds() {
     let failed = setup.fail(&collector("supabase.projects"));
     assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(503), 3));
     assert_eq!((server.count(), setup.clock.slept()), (3, vec![2000, 8000]));
+}
+
+#[test]
+fn an_answer_says_how_many_tries_before_it_may_have_got_through() {
+    let cut = |status: u16| Reply::Raw(format!("HTTP/1.1 {status} X\r\ncontent-length: 100\r\n\r\nhalf").into_bytes());
+    for (status, earlier) in [(503, 2), (200, 2), (403, 0)] {
+        let server = Server::start(move |number, _| if number < 2 { cut(status) } else { reply(200, &[], b"[1]") });
+        let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
+        assert_eq!((answer.earlier, server.count()), (earlier, 3), "{status}");
+    }
 }
 
 /// The limits of a route are checked against `tries`, so nobody may ask more often than that.

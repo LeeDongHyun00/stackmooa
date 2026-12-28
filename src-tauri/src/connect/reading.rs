@@ -40,6 +40,8 @@ pub struct Reply {
     pub bodies: Vec<Vec<u8>>,
     /// How far the clock of this PC is ahead of the one of the provider. None if that can't be told.
     pub ahead_ms: Option<i64>,
+    /// How many requests may have reached the provider, with those that had to be repeated
+    pub sent: usize,
 }
 
 /// Why there is no answer
@@ -75,7 +77,7 @@ impl Connections {
         }
         let now_ms = way.gate.clock().now().wall_ms;
         let key = self.key_of(store, &question.connection, now_ms).await.map_err(|error| no_key(&error))?;
-        let (mut bodies, mut ahead_ms) = (Vec::new(), None);
+        let (mut bodies, mut ahead_ms, mut sent) = (Vec::new(), None, 0);
         for more in &question.each {
             let next_run_ms = question.pause_ms.map(|pause| way.gate.clock().now().mono_ms.saturating_add(pause));
             let known = match question.project.provider {
@@ -86,9 +88,10 @@ impl Connections {
             let call = Call { collector: question.collector, values: &values, share: question.share, span: question.span, next_run_ms };
             let answer = send(&way.net, &key, &call, Some(&question.project.id)).await.map_err(|failure| missed(&failure))?;
             ahead_ms = answer.date_ms.map(|date| way.gate.clock().now().wall_ms.saturating_sub(date));
+            sent += 1 + answer.earlier;
             bodies.push(answer.body);
         }
-        Ok(Reply { bodies, ahead_ms })
+        Ok(Reply { bodies, ahead_ms, sent })
     }
 }
 
@@ -103,7 +106,11 @@ async fn until_unused(store: &Store, connection: &StoredConnection) {
 /// Everybody may read these pages, so no key is taken from the vault.
 async fn from_status_page(net: &Net, question: &Question) -> Result<Reply, Missed> {
     let call = Call { collector: question.collector, values: &Values::new(), share: question.share, span: None, next_run_ms: None };
-    net.status_pages.get(&call).await.map(|answer| Reply { bodies: vec![answer.body], ahead_ms: None }).map_err(|failure| missed(&failure))
+    net.status_pages
+        .get(&call)
+        .await
+        .map(|answer| Reply { sent: 1 + answer.earlier, bodies: vec![answer.body], ahead_ms: None })
+        .map_err(|failure| missed(&failure))
 }
 
 /// A key that is gone from the vault is as good as a refused one. A vault that doesn't open says nothing about the key.
