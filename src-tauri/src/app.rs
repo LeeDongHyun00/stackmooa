@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(subscribe(&window), Ok(Value::Null));
         assert_eq!(
             pictures.try_recv().unwrap(),
-            (7, json!({ "picture": state["picture"], "snapshot": first_screen() })),
+            (7, json!({ "picture": state["picture"], "snapshot": first_screen(), "hasUnreadable": false })),
             "the first picture arrives at the channel of the window"
         );
         let (sender, states) = std::sync::mpsc::channel();
