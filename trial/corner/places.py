@@ -40,12 +40,30 @@ def _():
     user.EnumDisplaySettingsW(None, -1, ctypes.byref(mode)); mode.w, mode.h = size; mode.fields = 0x180000; code = user.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2)
     found = {'code': code, 'from': old, 'to': (user.GetSystemMetrics(0), user.GetSystemMetrics(1)), 'ring': ring_seen('corner-native'), 'heard': [w for _, w in app.heard('native heard')]}
     mode.w, mode.h = old; user.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2); return found
-@step('another scale (1920x1080 first)')
+@step('another scale')
 def _():
-    subprocess.run(['powershell', '-NoProfile', '-Command', 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'], capture_output=True, timeout=30); time.sleep(2)
-    own = lambda: {'screen': (user.GetSystemMetrics(0), user.GetSystemMetrics(1)), 'ring scale': user.GetDpiForWindow(user.FindWindowW(None, 'corner-native')), 'ring': ring_seen('corner-native'), **taskbar()}
-    mark = len(app.lines); before = own(); code = user.SystemParametersInfoW(0x9F, 2, None, 1); time.sleep(3); after = own(); shot('places-scale'); user.SystemParametersInfoW(0x9F, 0, None, 1); time.sleep(2)
-    return {'code': code, 'before': before, 'after': after, 'heard': [w for _, w in app.heard('native heard', mark)][:8]}
+    class MODE(ctypes.Structure): _fields_ = [('name', t.WCHAR * 32), ('v', t.WORD * 4), ('fields', t.DWORD), ('rest', ctypes.c_byte * 16), ('more', ctypes.c_short * 5), ('form', t.WCHAR * 32), ('px', t.WORD), ('bits', t.DWORD), ('w', t.DWORD), ('h', t.DWORD), ('tail', ctypes.c_byte * 40)]
+    mode = MODE(); mode.v[2] = ctypes.sizeof(MODE); user.EnumDisplaySettingsW(None, -1, ctypes.byref(mode)); mode.w, mode.h, mode.fields = 1920, 1080, 0x180000; user.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2)
+    def own(title):
+        x = ctypes.c_uint(); ctypes.windll.shcore.GetDpiForMonitor(user.MonitorFromPoint(t.POINT(1, 1), 1), 0, ctypes.byref(x), ctypes.byref(x)); window = user.FindWindowW(None, title)
+        return {'screen says': x.value, 'window says': user.GetDpiForWindow(window), 'rect': rect(title)}
+    app.do('web'); time.sleep(2); both = lambda: {k: own(k) for k in ('corner-native', 'corner-ring')}
+    mark = len(app.lines); before = both(); user.SystemParametersInfoW(0x9F, 2, None, 1); time.sleep(3); after = both(); shot('places-scale'); second = App(); app.do('drop ring'); app.do('native-card open'); time.sleep(1); shot('places-scale-card'); second.do('web'); time.sleep(2); fresh = own('corner-ring'); second.end()
+    user.SystemParametersInfoW(0x9F, 0, None, 1); time.sleep(2); app.do('native-card shut')
+    return {'before': before, 'after': after, 'a page made after': fresh, 'heard': [w for _, w in app.heard('native heard', mark)][:8]}
+@step('do not disturb')
+def _():
+    import uiautomation as ui
+    found = [sense()]
+    for turn in range(2):
+        tap(0x5B, 0x4E); time.sleep(3); shot(f'places-quiet-{turn}')
+        button = ui.Control(searchDepth=12, RegexName='(?i).*do not disturb.*')
+        if not button.Exists(6): return found + ['no such button']
+        found.append(button.Name)
+        try: button.GetPattern(ui.PatternId.TogglePattern).Toggle()
+        except Exception: button.Click(simulateMove=False)
+        time.sleep(1.5); tap(0x1B); time.sleep(1.5); found.append(sense())
+    return found
 def desktops(title, open_line):
     app.do(open_line) if open_line else None; time.sleep(1.5); before = ring_seen(title); tap(0x5B, 0x11, 0x44); time.sleep(3); shot(f'places-desktop-{title}'); cloaked = ctypes.c_int()
     ctypes.windll.dwmapi.DwmGetWindowAttribute(t.HWND(user.FindWindowW(None, title)), 14, ctypes.byref(cloaked), 4); after = ring_seen(title); tap(0x5B, 0x11, 0x73); time.sleep(2)
@@ -57,7 +75,7 @@ def _(): found = desktops('corner-ring', 'web'); app.do('drop ring'); return fou
 def restart_explorer():
     subprocess.run(['taskkill', '/f', '/im', 'explorer.exe'], capture_output=True); time.sleep(3)
     if not user.FindWindowW('Shell_TrayWnd', None): subprocess.Popen(['explorer.exe'])
-    time.sleep(7)
+    time.sleep(9); clear()
 @step('explorer again')
 def _(): before = taskbar(); restart_explorer(); shot('places-explorer-again'); return {'before': before, 'after': taskbar(), 'ring': ring_seen('corner-native')}
 PATH = r'Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3'

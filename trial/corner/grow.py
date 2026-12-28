@@ -25,7 +25,7 @@ for turn in range(5):
     frames = []; start = time.perf_counter(); worker = threading.Thread(target=app.do, args=(line,)); worker.start()
     while time.perf_counter() - start < .7: at = (time.perf_counter() - start) * 1000; frames.append((at, eye.look()))
     worker.join(); kept = [frames[0]] + [f for last, f in zip(frames, frames[1:]) if f[1] != last[1]]
-    spots = [ring_at(f[1]) for f in kept]; rest = spots[0]
+    spots = [ring_at(f[1]) for f in kept]; rest = next((s for s in spots if s), (0, 0))
     away = [round(max(abs(s[0] - rest[0]), abs(s[1] - rest[1])), 1) if s else 'no ring' for s in spots]
     faults.append({'looks': len(frames), 'pictures': len(kept), 'ring away by px': away, 'at ms': [round(f[0]) for f in kept]})
     if turn == 1:

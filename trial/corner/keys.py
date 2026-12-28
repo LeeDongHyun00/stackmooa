@@ -48,4 +48,11 @@ seen = len(editor.lines)
 key(ALT, True); key(S, True); time.sleep(.4); key(ALT, False); time.sleep(.05)
 for _ in range(5): key(S, True); time.sleep(.03)
 tell('card still open after Alt went first', is_white()); key(S, False); time.sleep(.4); tell('editor got then', [w for _, w in editor.lines[seen:]])
-tell('native card at once', [w for _, w in app.lines if 'drawn' in w][:3]); tell('app said', [w for _, w in app.lines if 'fail' in w.lower() or 'drawn' in w][:6]); app.end(); editor.end(); save(f'keys-{part}')
+tell('native card at once', [w for _, w in app.lines if 'drawn' in w][:3]); tell('app said', [w for _, w in app.lines if 'fail' in w.lower() or 'drawn' in w][:6]); app.end()
+if part == 'gone':
+    # The program started again: its folder for the browser is there, no process is.
+    again = []
+    for _ in range(4):
+        time.sleep(2); app = App(); app.do('hold gone'); app.do('keys Alt+S'); time.sleep(1.5); key(ALT, True); pressed = time.time() * 1000; key(S, True); full = until(has_words, 15); again.append(full and round(full - pressed)); time.sleep(.3); key(S, False); key(ALT, False); time.sleep(1); app.end()
+    tell('words, program started again (ms)', again)
+editor.end(); save(f'keys-{part}')

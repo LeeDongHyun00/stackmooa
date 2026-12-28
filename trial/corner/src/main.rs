@@ -119,8 +119,17 @@ fn grow_window(app: &AppHandle) -> Any {
 /// Cuts the window to a circle, so that what is outside of it belongs to the program below.
 fn cut(title: &str, inset: i32, size: i32) -> Any {
     let window = w::HWND::FindWindow(None, Some(title))?.ok_or("no window")?;
-    let bounds = w::RECT { left: inset, top: inset, right: size - inset + 1, bottom: size - inset + 1 };
-    let mut region = w::HRGN::CreateRoundRectRgn(bounds, w::SIZE::with(size - 2 * inset, size - 2 * inset))?;
+    // CreateRoundRectRgn of winsafe 0.0.29 hands over the top as the bottom, so the circle is put together from its rows.
+    let mut region = w::HRGN::CreateRectRgn(w::RECT::default())?;
+    let round = f64::from(size - 2 * inset) / 2.0;
+    for row in inset..size - inset {
+        let away = f64::from(row) + 0.5 - f64::from(size) / 2.0;
+        let half = (round * round - away * away).max(0.0).sqrt().ceil() as i32;
+        let line = w::HRGN::CreateRectRgn(w::RECT { left: size / 2 - half, top: row, right: size / 2 + half, bottom: row + 1 })?;
+        let so_far = w::HRGN::CreateRectRgn(w::RECT::default())?;
+        so_far.CombineRgn(&region, &line, co::RGN::OR)?;
+        region = so_far;
+    }
     window.SetWindowRgn(&region, true)?;
     let _ = region.leak(); // Windows owns it now.
     Ok(())
