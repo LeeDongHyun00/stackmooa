@@ -171,6 +171,7 @@ mod tests {
     use super::{context, set_up};
     use crate::connect::Connections;
     use crate::demo::tests::{first_screen, scenes};
+    use crate::home::Feed;
     use crate::shape::{Remembered, Screen};
     use crate::state::AppState;
     use crate::testing::TempDir;
@@ -310,6 +311,80 @@ mod tests {
         });
         assert_ne!(in_korean, in_english, "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+        app.state::<AppState>().close();
+    }
+
+    #[test]
+    fn a_problem_of_the_own_service_can_be_written_down_for_an_ai_as_the_window_shows_it() {
+        let dir = TempDir::new();
+        let (app, window) = opened();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        let shop = crate::contracts::ipc::ServiceSummary { id: "shop".to_owned(), name: "Shop".to_owned() };
+        app.state::<AppState>().store().unwrap().create_service(&shop, &[], 1).unwrap();
+        let step = scenes().into_iter().find(|scene| scene.id == "deploy-regression").unwrap().steps.swap_remove(3).expected;
+        let (mut screen, finding) = (first_screen(), step.findings[0].clone());
+        screen.findings = step.findings;
+        app.state::<Feed>().publish("shop", screen);
+        let asked = |service: &str, id: &str, at: &str| {
+            let args = json!({ "serviceId": service, "findingId": id, "openedAt": at, "question": "mina@example.com 도 그래요", "logSampleIds": [] });
+            call(&window, "ai_preview", args)
+        };
+
+        let preview = asked("shop", &finding.id, &finding.started_at.0).unwrap();
+        let text = preview["text"].as_str().unwrap();
+        assert!(text.ends_with("[이메일] 도 그래요") && !text.contains("mina@"), "{text}");
+        assert!(!text.contains("@r"), "places have their names: {text}");
+        assert_eq!(preview["masked"], json!([{ "kind": "email", "count": 1 }]));
+        for (service, id, at) in
+            [("other", finding.id.as_str(), finding.started_at.0.as_str()), ("shop", "a", &finding.started_at.0), ("shop", &finding.id, "2026-01-01T00:00:00Z")]
+        {
+            assert_eq!(code(&asked(service, id, at)), "not_found", "{service} {id} {at}");
+        }
+        app.state::<AppState>().close();
+    }
+
+    /// The ID of a project says whose service it is. Nobody who can't tell the IDs may write a text.
+    #[test]
+    fn no_text_for_an_ai_holds_the_id_of_a_project() {
+        use crate::contracts::ingest::Provider;
+        use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
+        use crate::store::{NewProject, StoredConnection, run_test_sql};
+        const ID: &str = "abcdefghijklmnopqrst";
+        let dir = TempDir::new();
+        let (app, window) = opened();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        let store = app.state::<AppState>().store().unwrap();
+        let connection = StoredConnection {
+            id: "c".to_owned(),
+            provider: Provider::Supabase,
+            secret_ref: "s".to_owned(),
+            status: ConnectionStatus::Ok,
+            expires_ms: None,
+            expiry_source: ExpirySource::User,
+            created_ms: 1,
+        };
+        store.add_connection(&connection, &[]).unwrap();
+        let project = NewProject {
+            id: "p".to_owned(),
+            connection_id: "c".to_owned(),
+            provider: Provider::Supabase,
+            provider_id: ID.to_owned(),
+            name: "Shop".to_owned(),
+            region: None,
+            organization: None,
+        };
+        store.create_service(&ServiceSummary { id: "shop".to_owned(), name: "Shop".to_owned() }, &[project], 1).unwrap();
+        let findings = scenes().into_iter().find(|scene| scene.id == "deploy-regression").unwrap().steps.swap_remove(3).expected.findings;
+        let finding = findings[0].clone();
+        app.state::<Feed>().publish("shop", crate::contracts::screen::HomeSnapshot { findings, ..first_screen() });
+        let args =
+            json!({ "serviceId": "shop", "findingId": finding.id, "openedAt": finding.started_at, "question": format!("{ID} 만 그래요"), "logSampleIds": [] });
+
+        let text = call(&window, "ai_preview", args.clone()).unwrap()["text"].as_str().unwrap().to_owned();
+        assert!(!text.contains(ID) && text.ends_with("\n\nr1 만 그래요"), "{text}");
+        run_test_sql(&store, "ALTER TABLE resource RENAME TO gone");
+        let refused = call(&window, "ai_preview", args);
+        assert!(refused.is_err() && !format!("{refused:?}").contains(ID), "{refused:?}");
         app.state::<AppState>().close();
     }
 

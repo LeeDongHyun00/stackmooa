@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use tauri::ipc::Channel;
 
-use crate::contracts::ipc::{AppError, HomeUpdate};
-use crate::contracts::screen::HomeSnapshot;
+use crate::contracts::ipc::{AppError, FindingRef, HomeUpdate};
+use crate::contracts::screen::{Finding, HomeSnapshot};
 use crate::errors;
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -86,6 +86,14 @@ impl Feed {
     /// Sends the last screen at once. Fails if there is no screen of this service or the screen could not be sent.
     pub fn subscribe(&self, service_id: &str, window: Channel<HomeUpdate>) -> Result<(), AppError> {
         self.line().subscribe(service_id, window, Instant::now())
+    }
+
+    /// A problem as the window shows it, and the screen it stands on. The time tells apart problems that share an ID (9-5).
+    pub fn finding(&self, which: &FindingRef) -> Option<(Finding, HomeSnapshot)> {
+        let line = self.line();
+        let shown = &line.screen.as_ref().filter(|screen| screen.service_id == which.service_id)?.last.snapshot;
+        let found = shown.findings.iter().find(|one| one.id == which.finding_id && one.started_at == which.opened_at)?;
+        Some((found.clone(), shown.clone()))
     }
 
     /// The window is gone. A channel to a window that is gone still answers that all went well, so nobody would notice.
