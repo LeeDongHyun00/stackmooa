@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{JudgeError, Judgement, Moment, judge};
 use crate::contracts::screen::{FindingEventKind, FindingStatus, HomeSnapshot, TimelineKind, Tone};
-use crate::store::{Incoming, Store, add_test_service, iso};
+use crate::store::{Incoming, Store, add_test_service, connect_test_project, iso};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
@@ -215,4 +215,75 @@ fn an_hour_that_is_not_over_yet_hides_no_outage() {
         entries.map(|one| (one.at, one.end_at)).collect()
     };
     assert_eq!(told(NOON + 30 * MINUTE), [(iso(stopped).unwrap(), None)]);
+}
+
+/// Vercel was read and is well.
+fn vercel_is_well(store: &Store) {
+    let [all, failed] = requests(NOON, 0.0);
+    let site = json!({ "type": "metric", "metric": "probe.ok", "target": "site@r1", "start": iso(NOON - 60 * MINUTE).unwrap(), "stepSec": 60, "values": vec![1; 61],
+        "quality": "measured" });
+    let rows: Vec<Value> = [("AP-4", FUNCTIONS), ("IN-1", "site@r1"), ("OP-1", "vercel@r1")].map(|(item, target)| row(item, target, None)).into();
+    let items = [project(NOON), all, failed, site].into_iter().chain(rows).collect::<Vec<_>>();
+    take(store, NOON, json!(items));
+}
+
+/// A row about an item that could be read, or not for this reason.
+fn row(item: &str, target: &str, reason: Option<&str>) -> Value {
+    let read = reason.is_none().then(|| iso(NOON).unwrap());
+    json!({ "type": "coverage", "itemId": item, "target": target, "capability": "on", "reading": if read.is_some() { "ok" } else { "unavailable" }, "reason": reason,
+        "lastSuccessAt": read, "lastAttemptAt": iso(NOON).unwrap(), "staleAfter": iso(NOON + DAY).unwrap() })
+}
+
+#[test]
+fn a_connected_project_that_nobody_could_read_is_missed() {
+    let dir = TempDir::new();
+    let store = open(&dir);
+    connect_test_project(&store, SERVICE, "vercel@r1");
+    vercel_is_well(&store);
+    let alone = screen(&store, NOON);
+    assert_eq!((alone.headline.tone, alone.glance.watched, alone.glance.fine.len()), (Tone::Calm, 2, 2), "{:?}", alone.headline);
+
+    connect_test_project(&store, SERVICE, "supabase@r2");
+    let silent = screen(&store, NOON);
+    assert_eq!(silent.headline.tone, Tone::Unknown);
+    assert!(silent.glance.watched > silent.glance.fine.len() as u32, "{:?}", silent.glance);
+    let own: Vec<_> = silent.states.iter().filter(|state| state.target.0.ends_with("@r2")).collect();
+    assert!(own.len() > 1 && own.iter().all(|state| state.reason.is_some()), "{own:?}");
+
+    for reason in ["not_checked_yet", "provider_error", "token_invalid"] {
+        take(&store, NOON, json!([row("SB-1", "supabase@r2", Some(reason)), row("DB-7", "database@r2", Some(reason))]));
+        let home = screen(&store, NOON);
+        assert!(![Tone::Calm, Tone::Change].contains(&home.headline.tone), "{reason}: {:?}", home.headline);
+        assert_eq!(home.findings.iter().any(|one| one.rule_id == "a-6.reconnect"), reason == "token_invalid", "{reason}");
+    }
+
+    // Its records stay, and nobody looks at them any more.
+    crate::store::run_test_sql(&store, "DELETE FROM connection WHERE id = 'c-supabase@r2'");
+    assert!(screen(&store, NOON).groups.iter().all(|group| group.id.0 != "supabase@r2"));
+}
+
+/// The functions can't be read from noon on. Then the clock goes back, and later forward again.
+#[test]
+fn a_clock_that_is_set_back_during_an_outage_stops_nothing() {
+    for back in [5, 20] {
+        let dir = TempDir::new();
+        let mut store = open(&dir);
+        let [all, failed] = requests(NOON, 0.0);
+        take(&store, NOON, json!([project(NOON), read(NOON), all, failed]));
+        take(&store, NOON, json!([row("AP-4", FUNCTIONS, Some("timeout"))]));
+        let told = |store: &Store, now| -> Vec<_> {
+            let entries = screen(store, now).timeline.into_iter().filter(|one| one.id.starts_with("unread:"));
+            entries.map(|one| (one.at, one.end_at)).collect()
+        };
+        let open = [(iso(NOON).unwrap(), None)];
+        assert_eq!(told(&store, NOON + 10 * MINUTE), open);
+        for minute in 0..3 {
+            assert_eq!(told(&store, NOON - (back - minute) * MINUTE), [], "nothing was filled in");
+        }
+        drop(store);
+        store = Store::open(&file(dir.path())).unwrap();
+        for minute in 3..=8 {
+            assert_eq!(told(&store, NOON + minute * MINUTE), open, "{back} minutes back, {minute} after noon");
+        }
+    }
 }
