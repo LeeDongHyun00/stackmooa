@@ -10,7 +10,7 @@ use super::values::{Context, ReadValues, list_def};
 use super::visible::is_linked;
 use super::world::World;
 use crate::contracts::common::{Capability, ItemId, Message, Nature, Reading, Severity, StatusReason, SystemId, Verdict};
-use crate::contracts::rules::{Level, Rule, RuleSource, SourceId};
+use crate::contracts::rules::{Level, Rule, RuleSource, SourceId, ValueDef};
 use crate::contracts::screen::{Finding, FindingStatus};
 use crate::store::{Ack, Acks, Entry, IntentAnswers, States, StoreError, iso, time};
 
@@ -113,10 +113,24 @@ fn weigh<'a>(rule: &'a Rule, ReadValues { values, is_learning }: &ReadValues, is
     (verdict, Vec::new())
 }
 
+fn is_about_events(rule: &Rule) -> bool {
+    !rule.values.is_empty() && rule.values.values().all(|def| matches!(def, ValueDef::Event { .. }))
+}
+
+/// What can't be read is not judged. One thing is told all the same: an event that was seen before the reading broke off, like a failed
+/// deployment. It did happen. Once told, it is "could not be confirmed" like any other problem.
 fn judge<'a>(context: &Context<'a>, is_open: bool) -> Result<Judgement<'a>, StoreError> {
-    if let Some((verdict, reason)) = blocked_by(context)? {
-        return Ok(Judgement { verdict, reason: Some(reason), hits: Vec::new(), values: Values::new(), is_learning: false });
+    let Some((verdict, reason)) = blocked_by(context)? else { return judge_values(context, is_open) };
+    if verdict == Verdict::Unavailable && !is_open && is_about_events(context.rule) {
+        let seen = judge_values(context, is_open)?;
+        if seen.verdict == Verdict::Firing {
+            return Ok(seen);
+        }
     }
+    Ok(Judgement { verdict, reason: Some(reason), hits: Vec::new(), values: Values::new(), is_learning: false })
+}
+
+fn judge_values<'a>(context: &Context<'a>, is_open: bool) -> Result<Judgement<'a>, StoreError> {
     let read = context.values()?;
     let (known, hits) = weigh(context.rule, &read, is_open);
     let ReadValues { values, is_learning } = read;
