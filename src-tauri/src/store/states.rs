@@ -111,14 +111,13 @@ fn read_states(connection: &Connection, service: &str) -> Result<States, StoreEr
     let mut query = connection.prepare_cached(
         "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json
          FROM rule_state s LEFT JOIN finding f ON f.service_id = s.service_id AND f.opened_ms = s.opened_ms
-             AND f.id = s.rule_id || '|' || s.target_id || CASE s.group_key WHEN '' THEN '' ELSE '|' || s.group_key END
+             AND f.id = s.rule_id || '|' || s.target_id || s.group_key
          WHERE s.service_id = ?1",
     )?;
     let mut rows = query.query([service])?;
     let mut states = States::new();
     while let Some(row) = rows.next()? {
-        let group: String = row.get(2)?;
-        let id = id_of(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, Some(&group).filter(|group| !group.is_empty()).map(String::as_str));
+        let id = format!("{}{}", id_of(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, None), row.get::<_, String>(2)?);
         let entry = Entry {
             verdict: from_name(row.get(3)?)?,
             reason: row.get::<_, Option<String>>(4)?.map(from_name).transpose()?,
@@ -178,6 +177,11 @@ pub fn parts_of(id: &str) -> Option<(&str, &str, Option<&str>)> {
     })
 }
 
+/// Empty without a group. A group can have an empty name, so its name comes after a line.
+fn group_column(group: Option<&str>) -> String {
+    group.map_or_else(String::new, |group| format!("|{group}"))
+}
+
 fn write_judged(connection: &Connection, service: &str, before: &Remembered, after: &Judged) -> Result<(), StoreError> {
     let transaction = connection.unchecked_transaction()?;
     for id in before.states.keys().filter(|id| !after.states.contains_key(*id)) {
@@ -186,7 +190,7 @@ fn write_judged(connection: &Connection, service: &str, before: &Remembered, aft
             service,
             rule,
             target,
-            group.unwrap_or_default()
+            group_column(group)
         ])?;
     }
     for (id, entry) in &after.states {
@@ -232,7 +236,7 @@ fn write_state(connection: &Connection, service: &str, id: &str, entry: &Entry) 
             service,
             rule,
             target,
-            group.unwrap_or_default(),
+            group_column(group),
             name_of(&entry.verdict)?,
             entry.reason.as_ref().map(name_of).transpose()?,
             entry.at,

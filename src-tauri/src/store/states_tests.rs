@@ -13,6 +13,7 @@ use crate::testing::TempDir;
 const LOST: &str = "a-6.no-data|vercel@r1";
 const FAILING: &str = "a-10.failing-now|functions@r1";
 const GROUPED: &str = "sb-2.advice|supabase@r2|a name | with a line";
+const WITHOUT_A_NAME: &str = "sb-2.advice|supabase@r2|";
 
 fn entry(at: i64) -> Entry {
     Entry {
@@ -45,10 +46,10 @@ fn a_judgement_replaces_the_one_before_and_leaves_other_services_alone() {
     let store = new_store(&dir);
     add_service(&store, "other");
     remember(&store, "other", NOON, &[LOST], &[LOST]);
-    remember(&store, SERVICE, NOON, &[LOST, FAILING, GROUPED], &[LOST]);
-    remember(&store, SERVICE, NOON + MINUTE, &[FAILING, GROUPED], &[]);
+    remember(&store, SERVICE, NOON, &[LOST, FAILING, GROUPED, WITHOUT_A_NAME], &[LOST]);
+    remember(&store, SERVICE, NOON + MINUTE, &[FAILING, GROUPED, WITHOUT_A_NAME], &[]);
     let mine = known(&store, SERVICE);
-    assert_eq!(mine.states, BTreeMap::from([(FAILING.to_owned(), entry(NOON + MINUTE)), (GROUPED.to_owned(), entry(NOON + MINUTE))]));
+    assert_eq!(mine.states, [FAILING, GROUPED, WITHOUT_A_NAME].map(|id| (id.to_owned(), entry(NOON + MINUTE))).into());
     assert!(mine.acks.is_empty());
     assert_eq!((known(&store, "other").states.len(), known(&store, "other").acks.len()), (1, 1));
 }
