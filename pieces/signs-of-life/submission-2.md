@@ -1,10 +1,10 @@
 # signs-of-life: submission 2
 
 - **Piece:** `signs-of-life`. Builder: connect. Risk: high.
-- **Branch:** `feat/signs-of-life` on `main` (`ee2c522`), **commit** `f321540`
+- **Branch:** `feat/signs-of-life` on `main` (`ee2c522`), **commit** `5976d98`
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/34
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52247580516 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52247580518. Still pending when this was written.
-- New since submission 1: `4542247` (texts) and `f321540` (this repair).
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52249597396 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52249597278. Still pending when this was written.
+- New since submission 1: `4542247` (texts) `f321540` (this repair) and `5976d98` (one point of "Can wait", see below).
 
 ## What stopped it
 
@@ -29,13 +29,17 @@ With the old behaviour put back, each of these tests fails.
 | After an update | An old reach without `fromMs` counts from the look back on, after its next answer | `spans.rs`: `what_an_older_version_wrote_counts_from_the_look_back_on` |
 | Memory that can't be read | Not known at first, then the day is read anew | L: `what_can_not_be_read_any_more_is_no_quiet_day` |
 
+## Also done from "Can wait"
+
+Over 500 names: what there is no room for now sets `someMissing`, and calls of functions make room before anything that is shown. R: `what_there_is_no_room_for_is_said_to_be_missing`.
+
 ## Run here
 
-184 Rust tests (`collect::`, `contracts::`), clippy, fmt, the type check of the window, the check of the stage 1 papers. One more reviewer read the repair.
+The Rust tests of `collect::` (177, on `5976d98`) and `contracts::` (on `f321540`), clippy, fmt, the type check of the window, the check of the stage 1 papers. One more reviewer read the repair.
 
 ## Known weaknesses
 
 - **`isByServer` can be false although only a server wrote today:** if one answer covers both sides of midnight and a person wrote before it. The answer says only that a person was among them, not when.
 - If the clock is set back by more than an hour, up to four minutes can count twice.
-- Everything under "Can wait" in verdict 1 is as it was, and so are the weaknesses in submission 1, except those repaired here.
+- Everything else under "Can wait" in verdict 1 is as it was, and so are the weaknesses in submission 1, except those repaired here.
 - A table the person chose stays chosen after a change of project, also if the new one has no such table.
