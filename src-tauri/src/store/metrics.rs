@@ -154,8 +154,7 @@ impl Snapshot<'_> {
     pub fn known_sums(&self, service: &str, query: &MetricQuery, start: i64, step: i64, count: i64) -> Result<Vec<KnownSum>, StoreError> {
         let cells = self.known_between(service, query, start, start + count * step)?;
         let inside = |from: i64| cells.iter().filter(move |cell| cell.from >= from && cell.to <= from + step);
-        let sum =
-            |from: i64| KnownSum { sum: inside(from).fold(0.0, |sum, cell| sum + cell.value), known_ms: inside(from).map(|cell| cell.to - cell.from).sum() };
+        let sum = |from: i64| KnownSum { sum: inside(from).fold(0.0, |sum, cell| sum + cell.value), known_ms: inside(from).map(|cell| cell.known).sum() };
         Ok((0..count).map(|index| sum(start + index * step)).collect())
     }
 
