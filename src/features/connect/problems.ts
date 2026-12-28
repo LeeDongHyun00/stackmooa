@@ -18,10 +18,15 @@ export function refusalOf({ provider, reason, missingPermissions }: ConnectionCh
 
 /** Why nothing is known about the token, or why it was not saved. None of these blames the token for something else. */
 export function problemOf(error: AppError, provider: Provider, isSaving: boolean, { t, say }: Speech): Told {
-  const { code, message } = error;
-  if (code === "secret_store_unavailable") return { title: t("connect.problem.vault"), body: t("connect.problem.not_saved") };
+  const { code, message, reason } = error;
+  if (code === "secret_store_unavailable") return { title: t("connect.problem.vault"), body: t("connect.problem.vault_body") };
   const unknown = isSaving ? t("connect.problem.not_saved") : t("connect.problem.not_the_token");
-  if (code === "read_failed") return { title: isSaving ? say(message) : t("connect.problem.no_answer", named(provider)), body: unknown };
-  if (!isSaving && (code === "invalid_input" || code === "wrong_provider")) return { title: say(message), body: t("connect.problem.nothing_sent") };
+  if (code === "read_failed" && !isSaving) {
+    // Without a reason nobody has found out whether there is internet at all, so the provider isn't blamed either.
+    return { title: t(reason === null ? "connect.problem.nobody_knows" : "connect.problem.no_answer", named(provider)), body: unknown };
+  }
+  if (!isSaving && code === "wrong_provider") return { title: say(message), body: t("connect.problem.other_token", named(provider)) };
+  if (!isSaving && code === "rate_limited") return { title: say(message), body: t("connect.problem.too_many") };
+  if (!isSaving && code === "invalid_input") return { title: say(message), body: t("connect.problem.nothing_sent") };
   return { title: say(message), body: unknown };
 }

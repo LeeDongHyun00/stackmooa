@@ -35,7 +35,7 @@ const start = (connections: Connection[]) => (rest: Tools) => <StartPage connect
 const make = (provider: Provider) => (rest: Tools) => <MakePage provider={provider} onDone={nothing} onBack={nothing} onSkip={nothing} {...rest} />;
 const paste = (change: Partial<Parameters<typeof PastePage>[0]> = {}) => (rest: Tools) => <PastePage provider="supabase" refused={null} error={null} isBusy={false} onCheck={nothing} onBack={nothing} {...change} {...rest} />;
 const answer = (change: Partial<ConnectionCheck> = {}, error: AppError | null = null) => (rest: Tools) => <AnswerPage check={{ ...CHECK, ...change }} error={error} isBusy={false} onSave={nothing} onAgain={nothing} {...rest} />;
-const pick = (candidates: ServiceCandidates) => (rest: Tools) => <PickPage candidates={candidates} error={null} isBusy={false} renew={nothingToRenew} onPick={nothing} onAgain={nothing} onBack={nothing} {...rest} />;
+const pick = (candidates: ServiceCandidates) => (rest: Tools) => <PickPage candidates={candidates} connected={["vercel", "supabase"]} error={null} isBusy={false} renew={nothingToRenew} onPick={nothing} onAgain={nothing} onBack={nothing} {...rest} />;
 
 export const STATES: Record<string, (rest: Tools) => ReactNode> = {
   "start": start([]),
@@ -47,7 +47,8 @@ export const STATES: Record<string, (rest: Tools) => ReactNode> = {
   "paste-refused": paste({ refused: REFUSED }),
   "paste-no-list": paste({ refused: { ...REFUSED, reason: "missing_permission", missingPermissions: ["Projects"] } }),
   "paste-offline": paste({ error: failed("network_down", "error.network_down") }),
-  "paste-no-answer": paste({ error: failed("read_failed", "connect.no_answer") }),
+  "paste-no-answer": paste({ error: { ...failed("read_failed", "connect.no_answer"), reason: "timeout" } }),
+  "paste-nobody-knows": paste({ error: failed("read_failed", "connect.no_answer") }),
   "paste-limit": paste({ error: failed("rate_limited", "error.rate_limited") }),
   "paste-other": paste({ error: failed("wrong_provider", "error.wrong_provider") }),
   "paste-secret": paste({ error: failed("invalid_input", "error.key_service_role") }),

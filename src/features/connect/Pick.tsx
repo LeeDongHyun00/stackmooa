@@ -81,5 +81,5 @@ export function Pick({ addTo, providers, onRenew, tools, onDone, onBack }: PickP
     // One of the two is always there: nothing can be picked from an empty list.
     if (choiceId !== null) hear(call("service_add", { serviceId: addTo.service.id, choiceId }), onDone);
   };
-  return <PickPage key={found.number} candidates={addTo ? only(found.candidates, addTo.provider) : found.candidates} error={error} isBusy={isBusy} tools={tools} renew={renew} onPick={pick} onAgain={lookAgain} onBack={back} />;
+  return <PickPage key={found.number} candidates={addTo ? only(found.candidates, addTo.provider) : found.candidates} connected={providers} error={error} isBusy={isBusy} tools={tools} renew={renew} onPick={pick} onAgain={lookAgain} onBack={back} />;
 }
