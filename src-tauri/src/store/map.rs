@@ -233,12 +233,17 @@ fn presence_seen(group: &Group, entry: &PlaceEntry, seen: Option<Seen>) -> Prese
 
 /// What was read of a deployment says nothing about the next one. If nobody could look at that one, it is not known what it has.
 fn is_too_old(id: &str, group: &Group, entry: &PlaceEntry, Moment { now, changes }: &Moment) -> bool {
+    let read_at = |collector: &String| group.reads.get(collector).map(|read| read.newest);
+    // Whoever reads the project hears of the next deployment. If nobody can read that either, there may have been one.
+    let project = entry.absent_while.as_ref().and_then(read_at);
+    let is_forgotten = |read: i64| entry.absent_for_sec.is_some_and(|sec| now - project.map_or(read, |project| project.max(read)) > i64::from(sec) * 1000);
+    // A time ahead of the clock was written by a wrong one, and says nothing about how long ago it was.
+    let is_ahead = |read: i64| read - now > TOLERATED;
     let changed = |read: i64| {
         let mut mine = changes.iter().filter(|(kind, target, _)| Some(*kind) == entry.absent_until && alias_of(target) == alias_of(id));
-        mine.any(|(_, _, at)| at - read > TOLERATED && now - at > LOOK)
+        mine.any(|(_, _, at)| *at > read && now - at > LOOK)
     };
-    let mut newest = entry.collectors.iter().filter_map(|collector| group.reads.get(collector)).map(|read| read.newest);
-    newest.any(|read| entry.absent_for_sec.is_some_and(|sec| now - read > i64::from(sec) * 1000) || changed(read))
+    entry.collectors.iter().filter_map(read_at).any(|read| is_forgotten(read) || is_ahead(read) || changed(read))
 }
 
 /// Where a request without a label may come from: a place that runs the owner's code.

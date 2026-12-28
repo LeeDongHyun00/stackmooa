@@ -49,8 +49,8 @@ fn project(now: i64) -> Value {
 }
 
 fn deployment(id: &str, at: i64) -> Value {
-    json!({ "type": "event", "event": { "id": id, "kind": "deployment.live", "at": iso(at).unwrap(), "endAt": null, "target": "vercel@r1", "severity": "info",
-        "message": { "key": "event.deployment.live" }, "source": "vercel", "sourceId": id } })
+    json!({ "type": "event", "id": id, "kind": "deployment.live", "sourceId": id, "at": iso(at).unwrap(), "endAt": iso(at).unwrap(), "target": "site@r1",
+        "itemId": null, "severity": "info", "confidence": "confirmed", "message": { "key": "event.deployment.live" } })
 }
 
 /// The minutes of an hour before `now`, with this many failures in each.

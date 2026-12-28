@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::row_counts;
-use super::{STEPS, SecretRefs, Store, latest_version, migrations, rescue, step};
+use super::{STEPS, SecretRefs, Store, Waiting, latest_version, migrations, rescue, step};
 use crate::testing::TempDir;
 
 const NOW: &str = include_str!("../../migrations/0001_init.sql");
@@ -142,6 +142,52 @@ fn a_file_with_the_tables_of_an_earlier_build_goes_aside_and_what_the_user_set_u
 }
 
 /// The last writes of an app that was killed are only in the `-wal`.
+/// The map as an earlier build wrote it: one place was moved, one road hidden, and the user touched nothing else.
+const MAP_OF_12_24: &str = "
+    INSERT INTO node (service_id, id, kind, label_json, presence, moved_x, moved_y, updated_ms)
+        VALUES ('s', 'site@r1', 'site', '{}', 'present', 1, 2, 5), ('s', 'client', 'client', '{}', 'present', NULL, NULL, 5);
+    INSERT INTO edge (service_id, id, from_node, to_node, evidence, hidden, updated_ms)
+        VALUES ('s', 'client>site@r1', 'client', 'site@r1', 'assumed', 1, 5), ('s', 'client>data_api@r2', 'client', 'data_api@r2', 'assumed', 0, 5);";
+
+fn what_the_user_set_on_the_map(path: &Path) -> Vec<String> {
+    contents(path).into_iter().filter(|row| row.starts_with("node: ") || row.starts_with("edge: ")).collect()
+}
+
+#[test]
+fn moved_places_and_hidden_roads_go_along_when_a_file_goes_aside() {
+    let expected = [r#"edge: [Text("s"), Text("client>site@r1"), Integer(1)]"#, r#"node: [Text("s"), Text("site@r1"), Real(1.0), Real(2.0)]"#];
+    for (name, build) in OTHER_BUILDS {
+        let dir = TempDir::new();
+        let path = file_of(&dir, build, &[SET_UP, MAP_OF_12_24]);
+        let store = Store::open(&path).unwrap();
+        let report = store.started_over().unwrap().unwrap();
+        let kept = |table: &str| report.tables.iter().find(|kept| kept.table == table).map(|kept| (kept.rows, kept.is_complete));
+        assert_eq!((kept("node"), kept("edge")), (Some((1, true)), Some((1, true))), "{name}");
+        drop(store);
+        assert_eq!(what_the_user_set_on_the_map(&path), expected, "{name}");
+    }
+}
+
+#[test]
+fn moved_places_and_hidden_roads_go_along_when_the_user_starts_over() {
+    let dir = TempDir::new();
+    let path = file_of(&dir, BUILD_OF_12_25, &[SET_UP, RECORDED]);
+    drop(Store::open(&path).unwrap());
+    let set = what_the_user_set_on_the_map(&path);
+    assert_eq!(set.len(), 2);
+    let broken = Connection::open(&path).unwrap();
+    // A row of the history that breaks a rule of its table: the file is broken, and everything in it can be read.
+    broken
+        .execute_batch("PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = 99999 WHERE name = 'log_sample'; PRAGMA writable_schema = OFF;")
+        .unwrap();
+    drop(broken);
+
+    let (store, _) = Store::start_over(&Waiting::default(), &path, 1).unwrap();
+
+    drop(store);
+    assert_eq!(what_the_user_set_on_the_map(&path), set);
+}
+
 #[test]
 fn what_an_earlier_build_wrote_last_is_carried_over_too() {
     let (dir, other) = (TempDir::new(), TempDir::new());
