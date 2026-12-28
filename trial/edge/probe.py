@@ -205,6 +205,20 @@ def run():
         button.GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
         check("a screen reader can press it", until(main_window, 15))
     except Exception: check("a screen reader can press it", False, traceback.format_exc())
+    # The small window ends by itself: the switch says so, and pressing it brings the window back.
+    try:
+        def named(name): return uia.ElementFromHandle(main_window()[0]).FindFirst(4, uia.CreatePropertyCondition(30005, name))
+        def is_on(): return bool(named(SWITCH).GetCurrentPattern(10015).QueryInterface(A.IUIAutomationTogglePattern).CurrentToggleState)
+        def settings_open(): named("Settings").GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke(); return until(lambda: named(SWITCH), 10)
+        SWITCH = "Small window at the edge of the screen"
+        until(lambda: named("Settings"), 15); settings_open(); time.sleep(1); check("the switch says on while the window is there", is_on())
+        u.PostThreadMessageW(u.GetWindowThreadProcessId(W.HWND(h), None), 0x12, 0, 0); check("the small window has ended", until(lambda: not edge(), 5) and app.poll() is None)
+        u.PostMessageW(main_window()[0], 0x10, 0, 0); until(lambda: not main_window()); subprocess.Popen([str(EXE)]); until(main_window, 20); time.sleep(2)
+        if not named(SWITCH): settings_open()
+        check("then the switch says off", until(lambda: not is_on(), 8))
+        named(SWITCH).GetCurrentPattern(10015).QueryInterface(A.IUIAutomationTogglePattern).Toggle()
+        check("pressed it brings the window back", until(visible, 15)); time.sleep(1); h = edge(); check("and says on", is_on())
+    except Exception: check("the switch of a window that has ended", False, traceback.format_exc())
     if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
     until(lambda: not main_window()); clear(); mouse(500, 10); shot("7-demo")
     mode = MODE(); mode.v[2] = ctypes.sizeof(MODE); sizes = set(); i = 0
