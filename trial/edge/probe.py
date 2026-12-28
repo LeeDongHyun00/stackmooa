@@ -1,0 +1,150 @@
+"""Opens the real app out of sight and looks at its small window from outside: place, mouse, keyboard, restart, switch, full screen, screen reader, cost."""
+import ctypes, ctypes.wintypes as W, json, os, pathlib, sqlite3, subprocess, sys, time, tkinter, traceback
+import psutil
+from PIL import ImageGrab
+
+u = ctypes.WinDLL("user32", use_last_error=True)
+u.SetProcessDPIAware()
+u.FindWindowW.restype = u.GetForegroundWindow.restype = W.HWND
+u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+OUT = pathlib.Path("out"); OUT.mkdir(exist_ok=True)
+DB = pathlib.Path(os.environ["LOCALAPPDATA"]) / "io.github.stackmooa.desktop" / "stackmooa.db"
+EXE = next(pathlib.Path("src-tauri/target/debug").glob("stackmooa.exe")).resolve()
+results = []
+
+def check(name, ok, told=""):
+    results.append((bool(ok), name, str(told)))
+    print("ok  " if ok else "FAIL", name, told, flush=True)
+
+def edge():
+    return u.FindWindowW("stackmooa-edge", None)
+
+def rect(h):
+    r = W.RECT(); u.GetWindowRect(W.HWND(h), ctypes.byref(r)); return r.left, r.top, r.right, r.bottom
+
+def visible():
+    h = edge(); return bool(h) and bool(u.IsWindowVisible(W.HWND(h)))
+
+def until(what, seconds=8):
+    end = time.time() + seconds
+    while time.time() < end:
+        if what(): return True
+        time.sleep(0.03)
+    return bool(what())
+
+def shot(name):
+    ImageGrab.grab().crop((1000 if size[0] > 1100 else 0, max(0, size[1] - 420), size[0], size[1])).save(OUT / f"{name}.png")
+
+def mouse(x, y): u.SetCursorPos(int(x), int(y)); u.mouse_event(1, 0, 0, 0, 0)
+def down(): u.mouse_event(2, 0, 0, 0, 0)
+def up(): u.mouse_event(4, 0, 0, 0, 0)
+def setting(name, value):
+    with sqlite3.connect(DB, timeout=10) as db:
+        db.execute("INSERT INTO setting (name, value_json) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value_json = excluded.value_json", (name, json.dumps(value)))
+def main_window():
+    found = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def each(h, _):
+        pid = W.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); r = rect(h)
+        if pid.value == app.pid and u.IsWindowVisible(h) and r[2] - r[0] > 600: found.append(h)
+        return True
+    u.EnumWindows(each, 0); return found
+def start():
+    global app
+    app = subprocess.Popen([str(EXE), "--hidden"])
+    return until(visible, 30)
+def stop(): app.kill(); app.wait(); time.sleep(1)
+
+size = (u.GetSystemMetrics(0), u.GetSystemMetrics(1))
+free = W.RECT(); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
+def corner(): return free.right - 14, free.bottom - 14
+
+def run():
+    mouse(200, 200)
+    typed = tkinter.Tk(); typed.geometry("500x200+100+100"); text = tkinter.Text(typed); text.pack(); typed.update(); typed.focus_force(); text.focus_set(); typed.update()
+    before = u.GetForegroundWindow()
+    check("it is there", start())
+    time.sleep(2); typed.update()
+    h = edge(); ex = u.GetWindowLongPtrW(W.HWND(h), -20); r = rect(h)
+    check("layered, never active, on top, not in the taskbar", all(ex & b for b in (0x80000, 0x8000000, 8, 0x80)), hex(ex))
+    check("56 points large in the corner above the taskbar", (r[2] - r[0], r[3] - r[1], r[2], r[3]) == (56, 56, *corner()), (r, size, corner()))
+    check("the other program keeps the keyboard", u.GetForegroundWindow() == before)
+    check("no large window", not main_window()); shot("1-point")
+
+    mouse((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
+    check("pointing opens the line", until(lambda: rect(h)[2] - rect(h)[0] > 100)); time.sleep(.1); shot("2-grows"); time.sleep(.5); shot("3-line")
+    line = rect(h); check("it grows to the left only", line[1:] == r[1:], line)
+    mouse(200, 200); check("leaving closes it", until(lambda: rect(h) == r), rect(h))
+    check("still the keyboard of the other program", u.GetForegroundWindow() == before)
+
+    # Beside the plate a click goes below.
+    hit = u.WindowFromPoint(W.POINT(r[0] + 1, r[1] + 1)); check("the corner beside the ring belongs to what lies below", hit != h)
+
+    # Screen reader
+    try:
+        import comtypes.client
+        comtypes.client.GetModule("UIAutomationCore.dll")
+        from comtypes.gen import UIAutomationClient as A
+        uia = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
+        root = uia.ElementFromHandle(h)
+        button = root.FindFirst(4, uia.CreatePropertyCondition(30003, 50000))
+        told = (root.CurrentName, button.CurrentName if button else None)
+        check("a screen reader finds a button with the sentence", button and "StackMooa" not in button.CurrentName and len(button.CurrentName) > 5, ascii(told))
+        first = button.CurrentName
+    except Exception: check("screen reader", False, traceback.format_exc()); button = None
+
+    # Cost, still
+    p = psutil.Process(app.pid); a = p.cpu_times(); t = time.time(); time.sleep(20); b = p.cpu_times()
+    check("cost of the whole app while still, % of a core", (b.user + b.system - a.user - a.system) / (time.time() - t) * 100 < 0.5, round((b.user + b.system - a.user - a.system) / (time.time() - t) * 100, 3))
+    print("memory MB", round(p.memory_info().private / 1e6, 1), "threads", p.num_threads())
+
+    # Dragging
+    mouse((r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(.5); down(); time.sleep(.1)
+    for i in range(20): mouse(r[0] + 28 - i * (r[0] - 60) / 19, r[1] - i * 15); time.sleep(.02)
+    time.sleep(.1); held = rect(h); check("follows the mouse as a ring", held[2] - held[0] == 56, held); up()
+    check("jumps to the side", until(lambda: rect(h)[0] == 14), rect(h)); left = rect(h); mouse(500, 200); time.sleep(.3)
+    check("a drag opens no window", not main_window()); shot("4-left")
+    stop(); check("there again after a restart", start()); time.sleep(1.5); h = edge()
+    check("at the same place", rect(h) == left, (rect(h), left))
+    mouse(left[0] + 28, left[1] + 28); time.sleep(.8); check("grows to the right here", rect(h)[0] == 14 and rect(h)[2] > 100, rect(h))
+    ImageGrab.grab(bbox=(0, left[1] - 60, 500, left[1] + 120)).save(OUT / "5-line-left.png"); mouse(500, 200)
+
+    # Switch
+    setting("edge_window", False); check("switched off it goes", until(lambda: not visible()))
+    setting("edge_window", True); check("switched on it comes", until(visible))
+
+    # Full screen
+    full = tkinter.Toplevel(typed); full.overrideredirect(True); full.geometry(f"{size[0]}x{size[1]}+0+0"); full.configure(bg="black"); full.update(); full.focus_force(); full.update()
+    own = u.GetAncestor(full.winfo_id(), 2); u.SetForegroundWindow(own)
+    def gone(): full.update(); return not visible()
+    check("steps aside for full screen", until(gone), u.GetForegroundWindow() == own); full.destroy(); typed.update()
+    def back(): typed.update(); return visible()
+    check("comes back", until(back))
+
+    # Explorer started again
+    subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(3)
+    subprocess.Popen(["explorer.exe"]); time.sleep(6); check("there after Explorer started again", visible() and rect(h)[0] == 14, rect(h))
+    u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
+
+    # Press
+    mouse(left[0] + 28, left[1] + 28); time.sleep(.5); down(); time.sleep(.05); up()
+    check("a press opens the large window", until(main_window, 30)); time.sleep(2); check("and the line is closed", rect(h)[2] - rect(h)[0] == 56, rect(h))
+    ImageGrab.grab().save(OUT / "6-open.png"); mouse(500, 10)
+    if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
+    check("the large window closes", until(lambda: not main_window()))
+    try:
+        root = uia.ElementFromHandle(h); button = root.FindFirst(4, uia.CreatePropertyCondition(30003, 50000))
+        button.GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
+        check("a screen reader can press it", until(main_window, 15))
+    except Exception: check("a screen reader can press it", False, traceback.format_exc())
+    check("the app still runs", app.poll() is None)
+
+try: run()
+except Exception: check("the probe itself", False, traceback.format_exc())
+finally:
+    try: stop()
+    except Exception: pass
+logs = list((DB.parent).rglob("*.log")) + list(pathlib.Path(os.environ["APPDATA"]).glob("io.github.stackmooa*/**/*.log"))
+for log in logs: print("---", log.name, log.read_text("utf-8", "replace")[-3000:].encode("ascii", "backslashreplace").decode())
+(OUT / "results.json").write_text(json.dumps(results, indent=1))
+sys.exit(any(not ok for ok, *_ in results))
