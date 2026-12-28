@@ -9,7 +9,8 @@ use serde_json::Value;
 use super::counts::{RECENT_COUNTS, counted_cells, first_cell};
 use super::coverage::{self, Looks, Read};
 use super::hands::{Hands, SLACK_MS};
-use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
+use super::heard::{Trouble, heard, is_cached, own_checks, own_requests, with_own_checks};
+use super::read::{self, Asked, Cells, Found, Unread};
 use super::sooner::sooner;
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
@@ -29,6 +30,9 @@ const HEALTH: &str = "supabase.health";
 const EDGE_LOG: &str = "supabase.logs.edge";
 const FUNCTIONS: &str = "supabase.functions";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
+pub(super) const LIFE: &str = "supabase.logs.life";
+pub(super) const METRICS: &str = "supabase.metrics";
+pub(super) const AUTH: &str = "supabase.logs.auth";
 const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
 const VERCEL_PROJECT: &str = "vercel.project";
@@ -56,12 +60,12 @@ pub struct Order {
 /// What a collector remembers over a restart. It is stored together with what was read.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Kept {
+pub(super) struct Kept {
     /// Where the key lies in the vault. What another key could read says nothing about this one.
-    key: String,
-    looks: Looks,
-    memory: Value,
-    reach: Reach,
+    pub(super) key: String,
+    pub(super) looks: Looks,
+    pub(super) memory: Value,
+    pub(super) reach: Reach,
     /// The first minute the plain counts wrote about, while the log had not answered yet
     counted_from_ms: Option<i64>,
 }
@@ -99,6 +103,8 @@ struct Book {
     ids: Vec<String>,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
+    /// Somebody opened the window, and what people did is older than a minute.
+    is_looked_at: bool,
     /// When the items without a row get one, on the clock that never jumps. None once each has one.
     list_ms: Option<i64>,
     /// On the clock that never jumps
@@ -124,11 +130,12 @@ pub struct Watch {
     noted: BTreeMap<String, Noted>,
     /// There is another key or project than before, or one less.
     is_changed: bool,
+    was_visible: bool,
 }
 
 impl Watch {
     pub fn new(store: Arc<Store>) -> Self {
-        Self { store, books: BTreeMap::new(), hands: Hands::default(), noted: BTreeMap::new(), is_changed: false }
+        Self { store, books: BTreeMap::new(), hands: Hands::default(), was_visible: false, noted: BTreeMap::new(), is_changed: false }
     }
 
     /// Now, on the clock of the provider. Whoever asks the records about now has to use it too.
@@ -170,6 +177,7 @@ impl Watch {
 
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_timed = self.knows_the_time(now);
+        let has_looked = !std::mem::replace(&mut self.was_visible, is_visible) && is_visible;
         let was_told = self.hands.have_heard(now);
         let now = self.time(now);
         if let Err(error) = self.look_for_projects(now, is_timed) {
@@ -183,6 +191,9 @@ impl Watch {
             }
             if is_timed && book.list_ms.is_some_and(|at| at <= now.mono_ms) {
                 book.list(&self.store, now);
+            }
+            if has_looked {
+                book.look_at_life(now);
             }
             orders.extend(book.due(now, is_visible, is_timed));
         }
@@ -315,24 +326,6 @@ impl Watch {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Trouble {
-    Missed(Missed),
-    Unread(Unread),
-}
-
-impl Trouble {
-    fn reason(self) -> StatusReason {
-        match self {
-            Self::Missed(missed) => missed.reason,
-            Self::Unread(Unread::Shape(_) | Unread::Elsewhere) => StatusReason::FormatChanged,
-            Self::Unread(Unread::Error) => StatusReason::ProviderError,
-            Self::Unread(Unread::Cut) => StatusReason::LogLineLimit,
-            Self::Unread(Unread::NotListed) => StatusReason::MissingPermission,
-        }
-    }
-}
-
 /// Stands where a connection was. Nothing is ever asked with it.
 fn no_connection(provider: Provider, now_ms: i64) -> StoredConnection {
     StoredConnection {
@@ -344,42 +337,6 @@ fn no_connection(provider: Provider, now_ms: i64) -> StoredConnection {
         expiry_source: ExpirySource::Unknown,
         created_ms: now_ms,
     }
-}
-
-/// How many requests of this app the provider may have counted
-fn own_requests(answer: &Result<Reply, Missed>) -> usize {
-    match answer {
-        Ok(reply) => reply.sent,
-        Err(missed) if missed.status.is_some_and(|status| status < 500) => 0,
-        Err(missed) => missed.sent,
-    }
-}
-
-/// A look at the health is a request to the sign-in service, also if it failed. What the management API itself refused never got there.
-fn with_own_checks(memory: &Value, count: usize, now_ms: i64) -> Value {
-    let own = (0..count).fold(own_checks(memory), |own, _| own.with(now_ms));
-    serde_json::to_value(own).unwrap_or_default()
-}
-
-/// The pages everybody can read come from a cache, so their time may be minutes old.
-fn is_cached(collector: &Collector) -> bool {
-    collector.auth == CollectorAuth::None
-}
-
-/// What time it is, by whoever answered. Only an answer that was understood is surely from the provider: an error, or something that
-/// means nothing here, can come from a firewall or the sign-in of a hotel, and its clock may be wrong.
-fn heard(hands: Hands, collector: &Collector, result: &Result<Found, Trouble>, ahead_ms: Option<i64>, now: Moment) -> Hands {
-    match result {
-        Err(Trouble::Missed(Missed { reason: StatusReason::BlockedOnTheWay, .. })) => hands,
-        Ok(_) | Err(Trouble::Unread(Unread::Cut)) if !is_cached(collector) => hands.after(ahead_ms, now),
-        // Not one word of it was what the provider answers with.
-        Err(Trouble::Unread(_)) => hands,
-        _ => hands.roughly_after(ahead_ms, now),
-    }
-}
-
-fn own_checks(memory: &Value) -> OwnChecks {
-    serde_json::from_value(memory.clone()).unwrap_or_default()
 }
 
 impl Job {
@@ -396,6 +353,9 @@ impl Job {
         // Written by an older version, or never: it starts anew.
         let kept: Kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
         let is_same_key = kept.key == key;
+        // What can't be read any more is read anew, or a full day would look like a quiet one.
+        let is_lost = collector.id == LIFE && read::life::remembered(&kept.memory).is_none();
+        let kept = if is_lost { Kept { memory: Value::Null, reach: Reach::default(), ..kept } } else { kept };
         let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: kept.looks.with_new_key(), ..kept } };
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
         let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
@@ -430,6 +390,7 @@ impl Book {
             jobs,
             ids: Vec::new(),
             is_refused: false,
+            is_looked_at: false,
             list_ms: Some(now.mono_ms),
             opened_ms: now.mono_ms,
         })
@@ -472,8 +433,38 @@ impl Book {
         }
     }
 
+    /// After a failure it waits its time as always: looking again and again must not ask again and again.
+    fn look_at_life(&mut self, now: Moment) {
+        let Some(job) =
+            self.jobs.get_mut(LIFE).filter(|job| !job.is_asking && job.kept.looks.failures == 0 && job.timing.is_older_than(MINUTE_MS, now.mono_ms))
+        else {
+            return;
+        };
+        job.timing = job.timing.at_once(now.mono_ms);
+        self.is_looked_at = true;
+    }
+
+    /// The other questions to the log find trouble, and all share a few places a minute. So what people did waits until none of
+    /// them is due or on its way, and its past until theirs was read.
+    fn turn_of_life(&self, now: Moment, is_visible: bool) -> (bool, bool) {
+        let others = || {
+            let is_other = |job: &&Job| matches!(job.collector.request, CollectorRequest::Logs { .. }) && job.collector.id != LIFE;
+            self.jobs.values().filter(is_other)
+        };
+        let is_due = |job: &Job| job.rests.is_none() && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms);
+        let is_quiet = others().all(|job| !job.is_asking && !is_due(job) && (job.timing.has_begun() || job.collector.schedule.phase == Phase::Demand));
+        let is_past_read = others().all(|job| {
+            let is_missing = job.collector.backfill.as_ref().is_some_and(|plan| job.kept.reach.past(now.wall_ms, plan).is_some());
+            !job.is_asking_past && !is_missing
+        });
+        (is_quiet, is_quiet && is_past_read)
+    }
+
     fn due(&mut self, now: Moment, is_visible: bool, is_timed: bool) -> Vec<Order> {
         let is_log_read = self.is_log_read();
+        let (is_turn_of_life, is_turn_of_its_past) = self.turn_of_life(now, is_visible);
+        let life_share = if self.is_looked_at { Share::Demand } else { Share::Backfill };
+        let mut is_life_asked = false;
         let is_placed = project_is_placed(self);
         let mut orders = Vec::new();
         let (project, connection, ids) = (&self.project, &self.connection, &self.ids);
@@ -485,6 +476,7 @@ impl Book {
             let each = match *id {
                 // The plain counts only stand in until the log answers for the first time. Later they would write over what it knows.
                 RECENT_COUNTS if is_log_read => continue,
+                LIFE if !is_turn_of_life => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
                 // Without the region nobody can tell whom an incident is about.
                 // The page doesn't tell the time either, and when trouble was first seen can't be put right later.
@@ -511,17 +503,19 @@ impl Book {
             if !job.is_asking && job.rests.is_none() && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
                 let cells = if is_log { job.kept.reach.recent(now.wall_ms) } else { None };
                 if cells.is_some() || !is_log {
-                    orders.push(ask(share_of(id), cells, false));
+                    orders.push(ask(if *id == LIFE { life_share } else { share_of(id) }, cells, false));
+                    is_life_asked |= *id == LIFE;
                     job.is_asking = true;
                     job.timing = Timing::started(now.mono_ms);
                 }
             }
-            let past = job.collector.backfill.as_ref().filter(|_| is_log && !job.is_asking_past);
+            let past = job.collector.backfill.as_ref().filter(|_| is_log && !job.is_asking_past && (*id != LIFE || is_turn_of_its_past));
             if let Some(cells) = past.and_then(|plan| job.kept.reach.past(now.wall_ms, plan)) {
                 orders.push(ask(Share::Backfill, Some(cells), true));
                 job.is_asking_past = true;
             }
         }
+        self.is_looked_at &= !is_life_asked;
         orders
     }
 
@@ -536,6 +530,7 @@ impl Book {
                 kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref())
             }
         };
+        let reach = cells.and_then(|cells| Some(after(kept?, cells)));
         let asked = Asked {
             collector,
             provider: self.project.provider,
@@ -544,7 +539,8 @@ impl Book {
             region: region_of(self.memory(PROJECT)),
             as_of_ms: now.wall_ms,
             cells: cells.or_else(|| counted_cells(&collector.id, (given_ms, now.wall_ms))),
-            is_whole: cells.is_none_or(|cells| kept.is_some_and(|kept| after(kept, cells).is_whole())),
+            is_whole: cells.is_none() || reach.as_ref().is_some_and(Reach::is_whole),
+            open: &reach.as_ref().map(Reach::open).unwrap_or_default(),
             own: &own_checks(self.memory(HEALTH)),
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),
         };
@@ -613,21 +609,23 @@ impl Book {
     /// Only what was found and how far it goes. That the past was read says nothing about now.
     fn past_went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Cells, now: Moment) {
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
-        let before = job.kept.reach.clone();
-        job.kept.reach = before.read_past(cells, now.wall_ms, collector.backfill.as_ref());
-        let looks = job.kept.looks.clone();
+        let before = job.kept.clone();
+        let memory = if found.memory.is_null() { before.memory.clone() } else { found.memory };
+        job.kept = Kept { reach: before.reach.read_past(cells, now.wall_ms, collector.backfill.as_ref()), memory, ..before.clone() };
         if let Err(error) = self.keep(store, collector, found.items, now)
             && let Some(job) = self.jobs.get_mut(collector.id.as_str())
         {
             log::error!("{}: the past could not be stored: {error}", collector.id);
-            job.kept = Kept { looks, reach: before.past_failed(cells, now.wall_ms), ..job.kept.clone() };
+            job.kept = Kept { reach: before.reach.past_failed(cells, now.wall_ms), ..before };
         }
     }
 
     fn past_failed(&mut self, id: &str, trouble: &Trouble, cells: Cells, now: Moment) {
         log::warn!("{id}: a part of the past could not be read: {:?}", trouble.reason());
         if let Some(job) = self.jobs.get_mut(id) {
-            job.kept.reach = job.kept.reach.past_failed(cells, now.wall_ms);
+            let is_slow = id == LIFE && trouble.reason() == StatusReason::Timeout;
+            let reach = &job.kept.reach;
+            job.kept.reach = if is_slow { reach.past_was_slow(cells, now.wall_ms) } else { reach.past_failed(cells, now.wall_ms) };
         }
     }
 
