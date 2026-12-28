@@ -179,7 +179,7 @@ def run():
 
     # Press
     u.WindowFromPoint.argtypes = [W.POINT]; u.WindowFromPoint.restype = W.HWND; u.GetAncestor.restype = W.HWND; below = []
-    for _ in range(3):
+    for _ in range(6):
         mouse(left[0] + 28, left[1] + 28); time.sleep(.5); at = W.POINT(); u.GetCursorPos(ctypes.byref(at)); under = u.GetAncestor(W.HWND(u.WindowFromPoint(at)), 2)
         name = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(under), name, 200); below.append((name.value, at.x, at.y, under == h, front()))
         down(); time.sleep(.05); up()
@@ -191,8 +191,11 @@ def run():
     try:
         def words(): return uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).CurrentName
         def demo(): return uia.ElementFromHandle(main_window()[0]).FindFirst(4, uia.CreatePropertyCondition(30005, "Look around with demo data"))
-        check("the page has its demo button", until(demo, 30)); demo().GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
-        check("the demo reaches the small window and is called one", until(lambda: words().startswith("Demo data"), 15), ascii(words()))
+        check("the page has its demo button", until(demo, 30)); presses = 0
+        while presses < 4 and demo():
+            presses += 1; demo().GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke(); until(lambda: not demo(), 8)
+        check("the page is in the demo", not demo(), f"after {presses} presses")
+        check("the demo reaches the small window and is called one", until(lambda: words().startswith("Demo data"), 5), ascii(words()))
     except Exception: check("demo", False, traceback.format_exc())
     if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
     check("the large window closes", until(lambda: not main_window()))
