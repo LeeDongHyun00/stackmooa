@@ -7,7 +7,7 @@ CREATE TABLE rule_state (                   -- 앱을 껐다 켜도 지속 시�
   service_id    TEXT NOT NULL REFERENCES service (id) ON DELETE CASCADE,
   rule_id       TEXT NOT NULL,
   target_id     TEXT NOT NULL,
-  group_key     TEXT NOT NULL DEFAULT '',
+  group_key     TEXT NOT NULL DEFAULT '',  -- 묶음마다 보는 규칙만 '|이름'을 적는다. 이름이 빈 묶음도 있어서 앞의 |로 구별한다
   verdict       TEXT NOT NULL CHECK (verdict IN ('clear', 'firing', 'insufficient', 'learning', 'unavailable', 'not_applicable')),
   reason        TEXT,
   judged_ms     INTEGER NOT NULL,           -- 마지막으로 돌린 때. 3분 넘게 비면 이어진 시간을 처음부터 다시 센다
