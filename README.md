@@ -133,7 +133,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 
 ## 1. How much is checked
 
-**One complete run per piece, on GitHub,** for the commit that is submitted. It takes about 12 minutes and costs the PC nothing; on the PC, with its owner and three sessions using it, the same run took 85. Nobody repeats it: not the builder, not the verifier, not the coordinator.
+**One complete run per piece, on GitHub,** for the commit that is submitted. It takes half an hour to an hour, depending on the machine GitHub gives, and costs the PC nothing; on the PC, with its owner and three sessions using it, the same run took 85 minutes when it was shorter than today. Nobody repeats it: not the builder, not the verifier, not the coordinator.
 
 **The breaks on purpose** (the second workflow, `mutants.yml`) belong to that run only if the piece changes what they break or the tests that should notice: rules, registry, collectors, `scripts/stage1/lib/`, the scene tests. For every other piece they can find nothing, and no verdict waits for them, even where GitHub starts them.
 
@@ -161,6 +161,8 @@ New pieces need promises only for what a user would notice, and for secrets, los
 ## 3. Verify
 
 The verifier looks at GitHub's jobs for the submitted commit: all green, and no test gone or skipped against `main` without a reason. Reviewers may begin while GitHub is still running.
+
+**A job that the clock ended is not red,** if no test failed in it. The verdict names the tests that it did not get to, and nobody repeats the run for them. They have to be green before the merge at the latest: usually in the run of the commit that has taken the newest `main` in.
 
 - A reviewer is a new agent, works alone, and gets the code and its promises, not the builder's explanations.
 - A finding counts only if the verifier has made it happen, or can name the line and the input that make it happen.
