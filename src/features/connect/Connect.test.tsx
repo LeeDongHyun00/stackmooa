@@ -250,6 +250,7 @@ describe("a service that is watched", () => {
       expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
       for (let turn = 0; turn < 3; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(2600); });
       await headline("내 흐름도를 아직 보여 줄 수 없어요");
+      expect(screen.getAllByRole("status").map((one) => one.textContent).join(), "and it is read out").toContain("내 흐름도를 아직 보여 줄 수 없어요");
       expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
     } finally {
       vi.useRealTimers();

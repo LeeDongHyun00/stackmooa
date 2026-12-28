@@ -91,6 +91,8 @@ pub struct Picture {
     /// When the next one is made if nothing new comes in, on the clock that never jumps
     due_ms: Option<i64>,
     is_changed: bool,
+    /// The run of the demo that was seen last. After another one the feed no longer holds the own screen.
+    demo_run: u32,
     /// There is one at a time. It says whether it went well.
     run: Option<JoinHandle<bool>>,
 }
@@ -119,9 +121,12 @@ impl Picture {
         if let Some(gone) = self.now_of(service_id) {
             app.state::<Feed>().forget(&gone);
         }
-        if demo::is_open(app) {
-            // The feed holds one screen, so the own one is gone when the demo ends.
+        let (is_demo, run) = demo::seen(app);
+        if self.demo_run != run {
+            self.demo_run = run;
             self.changed();
+        }
+        if is_demo {
             return;
         }
         let Some(service_id) = self.next(now.mono_ms) else { return };
@@ -166,8 +171,11 @@ fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms
             return false;
         }
     };
-    if !demo::is_open(app) {
-        app.state::<Feed>().publish(service_id, picture);
+    let feed = app.state::<Feed>();
+    demo::unless_open(app, || feed.publish(service_id, picture));
+    // Removed while it was judged: whoever removed it may have been faster.
+    if store.service().is_ok_and(|service| service.is_none_or(|one| one.id != service_id)) {
+        feed.forget(service_id);
     }
     true
 }

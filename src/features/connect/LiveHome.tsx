@@ -23,16 +23,18 @@ function aged(snapshot: HomeSnapshot, ageMs: number): HomeSnapshot {
   return { ...snapshot, monitor: { ...monitor, lastCheckedAt: new Date(Date.parse(monitor.lastCheckedAt) - ageMs).toISOString() } };
 }
 
+type Page = "map" | "waiting" | "failed" | "late";
+
 /** Reads out that nothing is known any more, and what is known again. While the map stands, it speaks for itself. */
-function Spoken({ isLate, headline }: { isLate: boolean; headline: string }) {
+function Spoken({ page, headline }: { page: Page; headline: string }) {
   const { t } = useSpeech();
-  const wasLate = useRef(isLate);
+  const before = useRef(page);
   const [words, setWords] = useState("");
   useEffect(() => {
-    if (wasLate.current === isLate) return;
-    wasLate.current = isLate;
-    setWords(isLate ? t("connect.home.late") : headline);
-  }, [isLate, headline, t]);
+    if (before.current === page) return;
+    before.current = page;
+    setWords(page === "map" ? headline : t(`connect.home.${page}`));
+  }, [page, headline, t]);
   return <output className="for-ears">{words}</output>;
 }
 
@@ -70,12 +72,12 @@ export function LiveView({ service, tools, notices, focusMain, state: { update, 
   // The map and the page that waits are two screens: what had the focus is gone with the one before.
   useRescueFocus(isKnown, focusMain);
   useRescueFocus(!isKnown, focusMain);
-  const page = isLate ? "late" : error ? "failed" : "waiting";
+  const without = isLate ? "late" : error ? "failed" : "waiting";
   return (
     <>
-      <Spoken isLate={isLate} headline={snapshot ? say(snapshot.headline.message) : ""} />
+      <Spoken page={isKnown ? "map" : without} headline={snapshot ? say(snapshot.headline.message) : ""} />
       {isKnown ? <Home serviceId={service.id} snapshot={snapshot} name={service.name} tools={tools} notices={notices} /> : (
-        <Frame tone="unknown" headline={t(`connect.home.${page}`)} detail={t(`connect.home.${page}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
+        <Frame tone="unknown" headline={t(`connect.home.${without}`)} detail={t(`connect.home.${without}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
           {snapshot && <LastSeen snapshot={snapshot} />}
           <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
         </Frame>

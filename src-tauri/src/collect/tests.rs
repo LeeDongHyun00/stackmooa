@@ -730,6 +730,32 @@ fn an_outage_is_noted_at_the_right_time_also_if_nobody_else_answers_well() {
 }
 
 #[test]
+fn errors_alone_put_a_clock_right_that_is_wrong_by_hours_but_make_nothing_sure() {
+    for (reason, is_heard) in [(StatusReason::ProviderError, true), (StatusReason::BlockedOnTheWay, false)] {
+        let mut world = World::new(move |_, _| miss(reason, Some(403)));
+        (world.now.wall_ms, world.ahead_ms) = (START + 2 * HOUR_MS, Some(2 * HOUR_MS));
+        world.runs(30_000);
+        assert_eq!((world.time() == world.now.wall_ms - 2 * HOUR_MS, world.watch.is_sure_of_the_time(world.now)), (is_heard, false), "{reason:?}");
+    }
+    let mut world = World::new(|_, _| Some(Ok(vec![b" <html>Sign in to the network</html>".to_vec()])));
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.runs(30_000);
+    assert!(!world.watch.is_sure_of_the_time(world.now) && world.time() == world.now.wall_ms, "a page is not from the provider");
+}
+
+#[test]
+fn nothing_counts_as_read_once_the_connection_is_gone() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let items = [ItemId::Sb1, ItemId::Sb3, ItemId::Sb4, ItemId::Sb7, ItemId::Db6];
+    assert_eq!(items.map(|item| world.state(item)), [READ; 5]);
+    world.store.remove_connection("key").unwrap();
+    world.runs(5000);
+    assert_eq!(items.map(|item| world.state(item)), [(Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)); 5]);
+    assert_eq!(world.coverage(ItemId::Op4).capability, Capability::On, "what plan it is is not known either");
+}
+
+#[test]
 fn what_is_read_seldom_is_read_in_time_whatever_the_clock_says_at_the_start() {
     for ahead in [0, 5 * HOUR_MS, -5 * HOUR_MS, 40 * DAY_MS, -40 * DAY_MS] {
         let mut world = World::new(|_, _| None);
@@ -823,6 +849,10 @@ fn the_own_picture_waits_behind_a_demo_and_is_there_again_right_after_it() {
     crate::demo::stop(app);
     makes(&mut picture, app, &world);
     assert!(is_shown(), "nothing new came in, and nobody has to wait for the next minute");
+    crate::demo::start(app, &demo, false).unwrap();
+    crate::demo::stop(app);
+    makes(&mut picture, app, &world);
+    assert!(is_shown(), "also if the demo was over before anybody looked");
 }
 
 #[test]

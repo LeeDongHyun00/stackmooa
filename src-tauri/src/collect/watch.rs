@@ -158,7 +158,8 @@ impl Watch {
         };
         let connections = self.store.connections()?;
         let mut open = BTreeMap::new();
-        for project in self.store.projects(&service.id)? {
+        let projects = self.store.projects(&service.id)?;
+        for project in projects.iter().cloned() {
             let Some(connection) = connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref()) else { continue };
             if connection.status != ConnectionStatus::Ok {
                 // Somebody else heard the no. What was read before is no longer good either.
@@ -171,7 +172,12 @@ impl Watch {
             let book = same.map_or_else(|| Book::open(&self.store, &service.id, project.clone(), connection.clone(), now), Ok)?;
             open.insert(project.id, book);
         }
-        self.books = open;
+        // What is left has lost its connection. What was read with it says nothing about now.
+        for (id, mut book) in std::mem::replace(&mut self.books, open) {
+            if book.service_id == service.id && projects.iter().any(|one| one.id == id) {
+                book.closed(&self.store, now);
+            }
+        }
         Ok(())
     }
 
@@ -226,14 +232,18 @@ impl Watch {
         None
     }
 
-    /// What time it is, by whoever answered
+    /// What time it is, by whoever answered. Only an answer that was understood is surely from the provider: an error can come from
+    /// something on the way, and its clock may be wrong.
     fn hear(&mut self, collector: &Collector, answer: &Result<Reply, Missed>, now: Moment) {
         let is_cached = collector.auth == CollectorAuth::None;
+        // Nothing that is read is a page of a website. A firewall or the sign-in of a hotel answers with one.
+        let is_page = |reply: &Reply| reply.bodies.iter().any(|body| body.trim_ascii_start().starts_with(b"<"));
         match answer {
-            Ok(Reply { ahead_ms, .. }) | Err(Missed { ahead_ms, .. }) if is_cached => self.hands.hear_roughly(*ahead_ms, now),
+            Err(Missed { reason: StatusReason::BlockedOnTheWay, .. }) => {}
+            Ok(reply) if is_page(reply) => {}
+            Ok(Reply { ahead_ms, .. }) if is_cached => self.hands.hear_roughly(*ahead_ms, now),
             Ok(reply) => self.hands.hear(reply.ahead_ms, now),
-            Err(Missed { ahead_ms: Some(ahead_ms), .. }) => self.hands.hear(Some(*ahead_ms), now),
-            Err(_) => {}
+            Err(missed) => self.hands.hear_roughly(missed.ahead_ms, now),
         }
     }
 }
@@ -545,14 +555,28 @@ impl Book {
         }
         // The pages everybody can read need no key.
         let all: Vec<_> = self.jobs.values().map(|job| job.collector).filter(|one| one.auth != CollectorAuth::None).collect();
+        self.tell_all(store, &all, now);
+        self.connection.clone()
+    }
+
+    /// The person took the connection away. Nobody looks any more, so nothing counts as read.
+    fn closed(&mut self, store: &Store, now: Moment) {
+        for job in self.jobs.values_mut() {
+            job.kept.looks = Looks::default();
+        }
+        let all: Vec<_> = self.jobs.values().map(|job| job.collector).collect();
+        self.tell_all(store, &all, now);
+    }
+
+    /// Stores what can be said about all items of these collectors at once
+    fn tell_all(&mut self, store: &Store, all: &[&'static Collector], now: Moment) {
         let main = if self.project.provider == Provider::Vercel { VERCEL_PROJECT } else { PROJECT };
         let items = all.iter().filter(|one| one.id != main).map(|one| self.coverage_after(one, now.wall_ms)).collect::<Result<Vec<_>, _>>();
         let items = items.map(|items| items.into_iter().flatten().collect()).map_err(TakeInError::from);
         let stored = all.iter().find(|one| one.id == main).map_or(Ok(()), |one| items.and_then(|items| self.keep(store, one, items, now)));
         if let Err(error) = stored {
-            log::error!("that the key was refused could not be stored: {error}");
+            log::error!("that nothing can be read any more could not be stored: {error}");
         }
-        self.connection.clone()
     }
 
     fn look_sooner(&mut self, ids: &[&'static str], now: Moment) {

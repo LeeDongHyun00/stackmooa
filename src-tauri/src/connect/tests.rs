@@ -724,6 +724,19 @@ fn a_look_at_one_item_forgets_nothing_about_the_others() {
 }
 
 #[test]
+fn whoever_added_the_permission_for_the_log_is_told_so_at_once() {
+    let setup = Setup::new();
+    setup.answers(|target| target.contains("/analytics/").then(forbidden).flatten());
+    let service = setup.service();
+    let items = [ItemId::Sb4, ItemId::Sb5, ItemId::Sb6];
+    let lacking = || items.map(|item| setup.items(&service, item).missing_permissions.len());
+    assert_eq!(lacking(), [1; 3]);
+    setup.answers(|_| None);
+    block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb6], NOW + MINUTE)).unwrap();
+    assert_eq!(lacking(), [0; 3]);
+}
+
+#[test]
 fn what_was_tried_in_one_organization_is_not_said_of_another() {
     let setup = Setup::new();
     setup.answers(|target| match target {

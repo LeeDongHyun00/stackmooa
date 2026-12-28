@@ -104,8 +104,20 @@ fn pause_at(playing: &mut Playing, now: Instant) {
     playing.pause(now);
 }
 
-pub fn is_open<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.state::<Demo>().stage().playing.is_some()
+/// Whether a scene is open, and a number that changes with every start and stop
+pub fn seen<R: Runtime>(app: &AppHandle<R>) -> (bool, u32) {
+    let demo = app.state::<Demo>();
+    let stage = demo.stage();
+    (stage.playing.is_some(), stage.run)
+}
+
+/// The feed holds one screen. Nobody can open a scene while this shows another.
+pub fn unless_open<R: Runtime>(app: &AppHandle<R>, show: impl FnOnce() -> u32) {
+    let demo = app.state::<Demo>();
+    let stage = demo.stage();
+    if stage.playing.is_none() {
+        show();
+    }
 }
 
 /// Ends the demo and forgets what was pressed.

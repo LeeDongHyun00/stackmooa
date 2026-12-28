@@ -36,7 +36,8 @@ impl Hands {
         *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure }), waiting_since_ms: None };
     }
 
-    /// A page from a cache came. It counts only as long as nobody better told the time, and only against a clock that is far off.
+    /// A page from a cache came, or an error nobody knows who wrote. It counts only as long as nobody better told the time, and only
+    /// against a clock that is far off.
     pub fn hear_roughly(&mut self, ahead_ms: Option<i64>, now: Moment) {
         if let Some(ahead_ms) = ahead_ms.filter(|ahead| ahead.abs() >= ROUGH_MS && self.ahead_ms(now).is_none()) {
             *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure: false }), ..*self };

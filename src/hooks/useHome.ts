@@ -111,8 +111,8 @@ export function useHome(serviceId: string | null, wanted: number | null = null):
       if (!isOn() || number !== mine.asked || mine.picture > 0) return;
       mine.isOver = !isOnItsOwn;
       const error = toAppError(reason);
-      if (isOnItsOwn && error.code === "not_found") mine.none = error;
-      if (mine.none === error && mine.missed < GIVE_UP_AFTER) return;
+      if (reason !== null) mine.none = isOnItsOwn && error.code === "not_found" ? error : null;
+      if (mine.none !== null && mine.missed < GIVE_UP_AFTER) return;
       // Why Rust said no tells more than that nothing came.
       setLatest((last) => (reason === null && last.serviceId === serviceId && last.state.error ? last : { serviceId, state: { update: null, error } }));
     };
