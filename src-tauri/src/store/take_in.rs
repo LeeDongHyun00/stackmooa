@@ -9,10 +9,11 @@ use super::condense::Condensing;
 use super::convert::{DAY, MINUTE, from_json, json_of, millis, name_of};
 use super::full::GivenUp;
 use super::objects::write_objects;
+use super::topology::write_topology;
 use super::vocabulary::{is_fact, kind_of};
 use super::{Store, StoreError};
 use crate::contracts::common::{Capability, IsoTime, Reading};
-use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind};
+use crate::contracts::ingest::{CoverageUpdate, FactUpdate, IngestBatch, IngestItem, MetricSeries, MonitorEvent, SourceKind, TopologyUpdate};
 
 /// The lengths of a cell the table knows, in seconds.
 const STEPS: [u32; 5] = [60, 300, 1800, 3600, 86400];
@@ -66,8 +67,6 @@ pub struct TakenIn {
 /// Parts of a batch that were not stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Skipped {
-    /// The map comes with a later piece. The cursor of the collector is stored all the same.
-    pub topology: usize,
     /// The progress was not stored because it doesn't follow the stored one: read `Snapshot::progress` again.
     pub progress: bool,
 }
@@ -105,6 +104,12 @@ impl Store {
     }
 }
 
+fn newest_of(seen: &TopologyUpdate) -> Result<i64, TakeInError> {
+    let places = seen.places.iter().flat_map(|one| [&one.first_seen_at, &one.last_seen_at]);
+    let calls = seen.calls.iter().flat_map(|one| [&one.first_seen_at, &one.last_seen_at]);
+    places.chain(calls).try_fold(time_of(&seen.as_of)?, |newest, time| Ok(newest.max(time_of(time)?)))
+}
+
 /// Refuses what would stay wrong for a long time without anybody noticing.
 fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
     for item in &batch.items {
@@ -113,6 +118,8 @@ fn check(batch: &IngestBatch, now: i64) -> Result<(), TakeInError> {
             IngestItem::Fact(fact) if time_of(&fact.at)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
             // Lists too, and a complete one would also call everything gone that the right ones name.
             IngestItem::Objects(list) if time_of(&list.as_of)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
+            // The map keeps the first and the last time of everything for good, and the newest complete read decides what is gone.
+            IngestItem::Topology(seen) if newest_of(seen)? > now.saturating_add(AHEAD) => return Err(TakeInError::Invalid("a time in the future")),
             // Without an end the place would look fine for ever once the collector stops.
             IngestItem::Coverage(CoverageUpdate { capability: Capability::On, reading: Some(Reading::Ok), stale_after: None, .. }) => {
                 return Err(TakeInError::Invalid("a reading that never runs out"));
@@ -133,9 +140,11 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
     let sent = time_of(&batch.sent_at)?;
     let mut skipped = Skipped::default();
     let mut coverage = HashMap::new();
+    let mut topology = Vec::new();
     for item in &batch.items {
         match item {
-            IngestItem::Topology(_) => skipped.topology += 1,
+            // The messages of one batch are one step: a place that one of them shows and another takes away never was news.
+            IngestItem::Topology(message) => topology.push(message),
             IngestItem::Objects(list) => write_objects(connection, service_id, list)?,
             IngestItem::Metric(series) => write_series(connection, service_id, series, sent)?,
             IngestItem::Fact(fact) => write_fact(connection, service_id, fact)?,
@@ -146,6 +155,7 @@ pub(super) fn write(connection: &Connection, incoming: &Incoming) -> Result<Skip
             }
         }
     }
+    write_topology(connection, service_id, &topology)?;
     for update in coverage.into_values() {
         write_coverage(connection, service_id, update)?;
     }
@@ -225,7 +235,7 @@ fn write_fact(connection: &Connection, service_id: &str, fact: &FactUpdate) -> R
     Ok(())
 }
 
-fn write_event(connection: &Connection, service_id: &str, event: &MonitorEvent) -> Result<(), TakeInError> {
+pub(super) fn write_event(connection: &Connection, service_id: &str, event: &MonitorEvent) -> Result<(), TakeInError> {
     let mut upsert = connection.prepare_cached(
         "INSERT INTO event (service_id, id, kind, target_id, item_id, severity, confidence, message_json, at_ms, end_ms, source_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)

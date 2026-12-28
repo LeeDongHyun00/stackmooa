@@ -4,12 +4,14 @@
 import type { CoverageUpdate, IngestItem, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
 import type { Aggregation } from "../../docs/stage1/contracts/rules.ts";
 import { loadDemos, loadDesign } from "./lib/load.ts";
+import { mapOf, ROADS } from "./lib/map.ts";
 import {
   addItems, EMPTY, expireCoverage, lastCheckedAt, lastSeenAt, readEvents, readFact, readKnown, readMetric, readObjects, readPart, readShareBefore, readUntil, readUsual, seconds,
   spanSeen, stepOf, whyNoMetric, type MetricQuery, type Value, type World,
 } from "./lib/world.ts";
 
 const RANDOM_CASES = 60;
+const MAP_CASES = 600;
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86400;
@@ -34,40 +36,18 @@ function queriesOf(world: World): MetricQuery[] {
   return [...new Map(all.map((query) => [JSON.stringify(query), query])).values()];
 }
 
-/** The model weighs a 5-minute average like a 1-minute one. The store weighs by time, so averages over mixed cells are left out here. */
-const isMixed = (world: World, query: MetricQuery): boolean =>
-  new Set(world.series.filter((one) => one.metric === query.metric && one.target === query.target).map((one) => one.stepSec)).size > 1;
 /** "last" of several labelled gauges at once has no order. */
 const isMany = (world: World, query: MetricQuery): boolean =>
   !query.dims && world.series.some((one) => one.metric === query.metric && one.target === query.target && one.dims);
-
-/**
- * The model forgives one missing cell at a split, even if it is the only one, and then says 0. It said the same for a span shorter than
- * a cell. The store says "unknown". With one added to every value a 0 can only mean that there was no cell.
- */
-function isUnread(world: World, query: MetricQuery, span: Parameters<typeof readMetric>[3]): boolean {
-  if (span.agg === "last") return false;
-  const whole = kindOf(query.metric) === "count" ? { metric: query.metric, target: query.target } : query;
-  return readMetric(lifted(world), vocabulary, whole, { ...span, agg: "max" }) === 0;
-}
-
-const LIFTED = new WeakMap<World, World>();
-function lifted(world: World): World {
-  const known = LIFTED.get(world);
-  if (known) return known;
-  const made = { ...world, series: world.series.map((one) => ({ ...one, values: one.values.map((value) => (value === null ? null : value + 1)) })) };
-  LIFTED.set(world, made);
-  return made;
-}
 
 function askMetric(world: World, query: MetricQuery, now: number, thin: number) {
   const splits = [undefined, { at: now - 420, side: "before" as const }, { at: now - 420, side: "after" as const }];
   const asked = SPANS.flatMap(([windowSec, offsetSec], i) => AGGREGATIONS.flatMap((agg, j) => splits.flatMap((split, k) => {
     if ((i * 7 + j * 3 + k) % thin !== 0) return [];
-    if ((agg === "avg" && isMixed(world, query)) || (agg === "last" && isMany(world, query))) return [];
+    if (agg === "last" && isMany(world, query)) return [];
     const minKnown = (i + k) % 4 === 0 ? 0.15 : undefined;
     const span = { agg, windowSec, offsetSec, now, minKnown, split };
-    const answer = told(isUnread(world, query, span) ? undefined : readMetric(world, vocabulary, query, span));
+    const answer = told(readMetric(world, vocabulary, query, span));
     return [{ kind: "metric", query, span: { ...span, minKnown: minKnown ?? null, split: split ?? null }, answer }];
   })));
   const [from, to] = [now - 2 * HOUR, now - 5 * MINUTE];
@@ -87,61 +67,25 @@ function askMetric(world: World, query: MetricQuery, now: number, thin: number) 
 
 const SHARES: [beforeSec: number, atLeast: number, withinSec: number][] = [[0, 20, HOUR], [600, 100, DAY], [HOUR, 500, 7 * DAY]];
 
-const MIN_KNOWN = 0.8;
-
-/**
- * The model answers 0 for failures nobody has read. The store says "unknown" unless they were read for 80 % of the time in which the
- * requests were read. Here the length of every cell takes the place of its failures, so the same function adds up time.
- * A long cell can begin before that time, and the model doesn't say by how much. Where this decides, the answer is null.
- */
-function areFailuresRead(world: World, asked: Parameters<typeof readShareBefore>[2]): boolean | null {
-  const wholes = (metric: string) => world.series.filter((one) => one.metric === metric && one.target === asked.target && !one.dims);
-  const others = world.series.filter((one) => one.metric !== asked.part || one.target !== asked.target);
-  const timeOf = (metric: string): number => {
-    const lengths = wholes(metric).map((one): MetricSeries => ({
-      ...one, metric: asked.part, ...(asked.dims ? { dims: asked.dims } : {}), values: one.values.map((value) => (value === null ? null : one.stepSec)),
-    }));
-    return Number(readShareBefore({ ...world, series: [...others, ...lengths] }, vocabulary, asked)) * asked.atLeast;
-  };
-  const [read, needed] = [timeOf(asked.part), timeOf(asked.whole)];
-  if (read === 0) return false;
-  const steps = world.series.filter((one) => [asked.part, asked.whole].includes(one.metric) && one.target === asked.target).map((one) => one.stepSec);
-  // Cells of one length never lie across the beginning. The time is only known up to a factor of at most one, so this is on the safe side.
-  const across = new Set(steps).size > 1 ? Math.max(...steps) : 0;
-  if (read - across >= needed * MIN_KNOWN) return true;
-  return read < (needed - across) * MIN_KNOWN ? false : null;
-}
-
 function askShares(world: World, now: number) {
   const places = world.series.filter((one) => one.metric === "http.server_errors").flatMap(({ target, dims }) => [{ target }, ...(dims ? [{ target, dims }] : [])]);
   const single = [...new Map(places.map((place) => [JSON.stringify(place), place])).values()];
-  return single.flatMap((place) => SHARES.flatMap(([beforeSec, atLeast, withinSec]) => {
+  return single.flatMap((place) => SHARES.map(([beforeSec, atLeast, withinSec]) => {
     const asked = { part: "http.server_errors", whole: "http.requests", ...place, beforeSec, atLeast, withinSec, now };
-    const share = readShareBefore(world, vocabulary, asked);
-    const isRead = share === undefined || areFailuresRead(world, asked);
-    return isRead === null ? [] : [{ kind: "share", ...asked, answer: told(isRead ? share : undefined) }];
+    return { kind: "share", ...asked, answer: told(readShareBefore(world, vocabulary, asked)) };
   }));
-}
-
-/** For the model a list that was read to its end once is complete for ever. For the store that runs out after two days, like the list itself. */
-function listNow(world: World, set: string, target: string, now: number) {
-  const list = readObjects(world, set, target, now);
-  if (!list) return null;
-  const isRecent = (at: number): boolean => at <= now && now - at <= 2 * DAY;
-  const isComplete = world.objects.some((one) => one.complete && one.set === set && one.target === target && isRecent(seconds(one.asOf)));
-  return { ...list, complete: isComplete };
 }
 
 function askRest(world: World, now: number) {
   const facts = [...new Map(world.facts.map((one) => [`${one.fact}|${one.target}`, one])).values()];
-  // Events about places come from the map, which the store doesn't keep yet.
-  const events = [...new Map(world.events.filter((one) => !one.kind.startsWith("place.")).map((one) => [`${one.kind}|${one.target}`, one])).values()];
+  const events = [...new Map(world.events.map((one) => [`${one.kind}|${one.target}`, one])).values()];
   const lists: { set: string; target: string }[] = [...new Map(world.objects.map((one) => [`${one.set}|${one.target}`, one])).values()];
   return [
-    ...lists.map(({ set, target }) => ({ kind: "objects", set, target, now, list: listNow(world, set, target, now) })),
+    ...lists.map(({ set, target }) => ({ kind: "objects", set, target, now, list: readObjects(world, set, target, now) ?? null })),
     ...facts.map(({ fact, target }) => ({ kind: "fact", fact, target, now, answer: told(readFact(world, fact, target, now)) })),
     ...events.flatMap(({ kind, target }) => [HOUR, 7 * DAY].map((withinSec) =>
       ({ kind: "events", event: kind, target, withinSec, now, answer: readEvents(world, kind, target, withinSec, now) }))),
+    { kind: "map", now, map: mapOf(world.memory, now, world.events) },
     { kind: "coverage", now, rows: expireCoverage(world, now).coverage, lastChecked: lastCheckedAt(world, MAIN_ITEMS), mainItems: MAIN_ITEMS },
   ];
 }
@@ -188,8 +132,7 @@ const SERIES: { metric: string; target: string; dims?: Record<string, string> }[
   { metric: "probe.ok", target: SITE }, { metric: "probe.ok", target: SITE, dims: { domain: STAGING } },
 ];
 
-/** Half-hour cells and hour cells of one series are never mixed: there the store follows the work order and not the model. */
-const STEPS = [[60], [60, 300], [60, 300, 3600], [300, 1800], [60, 1800], [60, 300, 86400]];
+const STEPS = [[60], [60, 300], [60, 300, 3600], [300, 1800], [60, 1800], [60, 300, 86400], [60, 1800, 3600], [60, 300, 1800, 3600, 86400]];
 const LONGEST: Record<number, number> = { 60: 90, 300: 40, 1800: 24, 3600: 24, 86400: 7 };
 
 function randomValue(random: Random, metric: string): number | null {
@@ -256,13 +199,34 @@ function randomObjects(random: Random, now: number): IngestItem {
   };
 }
 
+const PROJECTS = [{ id: "vercel@r1", provider: "vercel" }, { id: "vercel@r3", provider: "vercel" }, { id: "supabase@r2", provider: "supabase" }, { id: "supabase@r4", provider: "supabase" }] as const;
+
+/** What one collector saw of one project. The times lie on a coarse grid, so that many are the same. */
+function randomTopology(random: Random, now: number): IngestItem {
+  const project = pick(random, PROJECTS);
+  const mine = ROADS.places.filter((one) => one.provider === project.provider);
+  const asOf = now - Math.floor(random() * 10) * 7 * HOUR;
+  const span = () => {
+    const last = asOf - Math.floor(random() * 4) * 5 * HOUR;
+    return { firstSeenAt: iso(last - Math.floor(random() * 3) * HOUR), lastSeenAt: iso(last) };
+  };
+  const callers = project.provider === "supabase" ? ROADS.callers.map((one) => one.caller).filter(() => random() < 0.25) : [];
+  const called = ROADS.roads.filter((one) => one.when === "called").map((one) => one.to);
+  const name = random() < 0.4 ? { label: { text: pick(random, ["shop", "가게", "shop-db"]) }, ...(random() < 0.5 ? { region: "eu-west-1" } : {}) } : {};
+  return {
+    type: "topology", collector: pick(random, [ROADS.callsFrom, ...mine.flatMap((one) => one.collectors)]), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.75,
+    places: mine.filter(() => random() < 0.12).map(({ kind }) => ({ kind, ...span() })), calls: callers.map((caller) => ({ caller, to: pick(random, called), ...span() })),
+  };
+}
+
 function randomItem(random: Random, steps: number[], now: number): IngestItem {
   const at = now - Math.floor(random() * 3 * HOUR);
   const dice = random();
   if (dice < 0.5) return randomSeries(random, steps, now);
   if (dice < 0.6) return randomObjects(random, now);
-  if (dice < 0.75) return randomFact(random, at);
-  return dice < 0.85 ? randomCoverage(random, at) : randomEvent(random, at);
+  if (dice < 0.7) return randomTopology(random, now);
+  if (dice < 0.78) return randomFact(random, at);
+  return dice < 0.87 ? randomCoverage(random, at) : randomEvent(random, at);
 }
 
 const listOf = <T>(length: number, make: () => T): T[] => Array.from({ length }, make);
@@ -287,4 +251,41 @@ function randomCase(seed: number) {
   return { name: `random ${seed}`, steps: played };
 }
 
-process.stdout.write(JSON.stringify([...scenes(), ...Array.from({ length: RANDOM_CASES }, (_, i) => randomCase(i))]));
+// ── The map at the edges of its times ─────────────────────
+
+/** Just before and just after every length of time that decides something on the map (lib/map.ts and roads.json). */
+const EDGES = [0, 1, 2 * MINUTE, 2 * MINUTE + 1, 10 * MINUTE, 10 * MINUTE + 1, HOUR, HOUR + 1];
+
+/** Few projects and few times, so that reads, calls and deployments meet. Every message is followed by a look at the map. */
+function mapCase(seed: number) {
+  const random = randomFrom(seed * 104729 + 11);
+  const now = START + 40 * DAY;
+  const time = (before: number) => before - pick(random, EDGES);
+  const mine = pick(random, [PROJECTS.slice(1, 3), PROJECTS.slice(0, 3), PROJECTS]);
+  const [placeShare, callShare] = [pick(random, [0.05, 0.3]), pick(random, [0, 0.2])];
+  const topology = (): IngestItem => {
+    const project = pick(random, mine);
+    const places = ROADS.places.filter((one) => one.provider === project.provider);
+    const asOf = time(now - pick(random, [0, 0, DAY, 2 * DAY]));
+    const span = () => {
+      const last = time(asOf);
+      return { firstSeenAt: iso(time(last)), lastSeenAt: iso(last) };
+    };
+    const callers = project.provider === "supabase" ? ROADS.callers.filter(() => random() < callShare) : [];
+    const name = random() < 0.4 ? { label: { text: pick(random, ["shop", "shop-db"]) } } : {};
+    return {
+      type: "topology", collector: pick(random, places.flatMap((one) => one.collectors)), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.8,
+      places: places.filter(() => random() < placeShare).map(({ kind }) => ({ kind, ...span() })),
+      calls: callers.map(({ caller }) => ({ caller, to: pick(random, ["supabase.data_api", "supabase.auth"] as const), ...span() })),
+    };
+  };
+  let world = EMPTY;
+  const steps = listOf(12, () => {
+    const items = [random() < 0.25 ? randomEvent(random, time(now)) : topology()];
+    world = addItems(world, items);
+    return { sentAt: iso(now), items, questions: [now, now + 1, now + HOUR].flatMap((at) => askRest(world, at)) };
+  });
+  return { name: `map ${seed}`, steps };
+}
+
+process.stdout.write(JSON.stringify([...scenes(), ...Array.from({ length: RANDOM_CASES }, (_, i) => randomCase(i)), ...Array.from({ length: MAP_CASES }, (_, i) => mapCase(i))]));
