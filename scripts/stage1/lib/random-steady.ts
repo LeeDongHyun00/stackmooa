@@ -11,7 +11,7 @@ export const RATIOS = [0.03, 0.05, 0.1, 0.2, 0.35, 0.5, 1];
 
 export interface Share { calm: number; all: number; /** 이어서 안심시킨 가장 긴 분 */ longest: number }
 
-const REASSURING = ["headline.calm", "headline.site_only", "headline.deployed"];
+const REASSURING = ["headline.calm", "headline.site_only", "headline.deployed", "headline.as_before", "headline.over"];
 
 /** 씨앗 하나의 12시간 */
 export function calmShare(perHour: number, ratio: number, seed: number): Share {

@@ -34,7 +34,7 @@ fn node_id(target: &TargetId) -> NodeId {
 }
 
 /// The places that can have counts. The same list as `http.requests` has in vocabulary.json.
-const fn is_counted(kind: NodeKind) -> bool {
+pub const fn is_counted(kind: NodeKind) -> bool {
     match kind {
         NodeKind::VercelFunctions
         | NodeKind::SupabaseDataApi

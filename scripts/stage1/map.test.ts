@@ -721,6 +721,6 @@ test("the table of places and roads is complete and agrees with the collectors",
 
 test("there is a fixture for every kind of map", () => {
   const names = jsonFiles("fixtures/map").map((path) => path.split("/").at(-1)!.replace(".json", ""));
-  assert.deepEqual(names, ["all-places", "edge-functions-never-called", "logs-unread", "places-unknown", "realtime-first-seen", "shop", "small-site", "supabase-only", "unlabelled-both-kinds", "unlabelled-no-functions", "unlabelled-one-kind", "vercel-only"]);
+  assert.deepEqual(names, ["all-places", "direct-quiet", "edge-functions-never-called", "logs-unread", "places-unknown", "realtime-first-seen", "shop", "small-site", "supabase-only", "unlabelled-both-kinds", "unlabelled-no-functions", "unlabelled-one-kind", "vercel-only"]);
   // validate.ts compares their contents with the engine.
 });

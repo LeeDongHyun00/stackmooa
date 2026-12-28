@@ -5,17 +5,17 @@ import type { FlowNode } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Aggregation } from "../../../docs/stage1/contracts/rules.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
-import type { Finding, Headline, Health, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { Finding, Headline, Health, TargetState, UnreadPlace } from "../../../docs/stage1/contracts/screen.ts";
 import { SEVERITY_RANK, targetOf, type EngineInput, type EngineState } from "./engine.ts";
 import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { isFine, unreadPlaces, watchedPlaces } from "./glance.ts";
+import { justOver, NEWS_SEC, overHeadline, sameAsBefore } from "./news.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, missesFailures, partlyUnread } from "./unread.ts";
 import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, unreadable, type Judged } from "./verdict.ts";
 import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
-const DEPLOY_NEWS_SEC = 600;
 const FEW_REQUESTS = 100;
 const SITE_OPEN_SEC = 300;
 
@@ -217,6 +217,17 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
 }
 
+/** All that can't be read belongs to one project, and for one reason. Then the title names that reason. "No answer" is only said if no place of the project answers. The site stands apart: the app opens it itself, without the provider. */
+function oneReason(input: HomeInput, states: TargetState[], unread: UnreadPlace[]): Message | null {
+  const groupOf = (target: string) => input.world.topology.nodes.find((one) => one.id === target && one.kind !== "vercel.site")?.groupId;
+  const group = groupOf(unread[0]!.place);
+  const isAll = (reason: UnreadPlace["reason"]) => unread.every((one) => one.reason === reason && groupOf(one.place) === group);
+  if (!group) return null;
+  if (isAll("missing_permission")) return { key: "headline.no_permission", params: node(group) };
+  const inside = watchedPlaces(input, states).filter(({ target }) => groupOf(target) === group);
+  return isAll("timeout") && inside.length && inside.every(({ target }) => unread.some((one) => one.place === target)) ? { key: "headline.silent", params: node(group) } : null;
+}
+
 /** Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check, and names the first with its reason. */
 function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
   // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see, contradicts it.
@@ -225,12 +236,15 @@ function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): H
   const unread = unreadPlaces(input, states);
   const [first] = unread;
   const read = watchedPlaces(input, states).filter(({ target }) => !unread.some((one) => one.place === target));
-  if (!first || !read.length || !read.every(isFine)) return null;
+  if (!first) return null;
+  const counted: Message = { key: "headline.some_unread", params: { count: { type: "count", value: read.length + unread.length }, unread: { type: "count", value: unread.length } } };
+  const told = oneReason(input, states, unread);
+  if (told) return { tone: "unknown", message: told, detail: counted, link: null };
+  if (!read.length || !read.every(isFine)) return null;
   const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
   const more = unread.length - 1;
-  const message: Message = { key: "headline.some_unread", params: { count: { type: "count", value: read.length + unread.length }, unread: { type: "count", value: unread.length } } };
   const detail: Message = more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params };
-  return { tone: "unknown", message, detail, link: null };
+  return { tone: "unknown", message: counted, detail, link: null };
 }
 
 function isSiteOpen(input: HomeInput): boolean {
@@ -328,7 +342,7 @@ function isOnlyInside(input: HomeInput, { target }: TargetState, unjudged: Targe
   return nodes.some((one) => one.groupId === target && unjudged.some((state) => state.target === one.id));
 }
 
-function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline {
+function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null, over: Finding | null): Headline {
   if (input.starting) return { tone: "starting", message: { key: "headline.starting" }, detail: null, link: null };
   if (isOffline(input)) return OFFLINE;
   const old = open.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
@@ -350,8 +364,15 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   const few = fewHeadline(input, states);
   if (few) return few;
   const deploy = targetsOf(input.world, "vercel.site")
-    .flatMap((site) => readEvents(input.world, "deployment.live", site, DEPLOY_NEWS_SEC, input.now)).at(-1);
-  if (deploy) return { tone: "change", message: { key: "headline.deployed" }, detail: later, link: { kind: "time", at: deploy.at, target: deploy.target } };
+    .flatMap((site) => readEvents(input.world, "deployment.live", site, NEWS_SEC, input.now)).at(-1);
+  // Good news speaks for all the time since. What was not read in it stays in the second line, under the sentence of before.
+  const isAllRead = later === null || later.key === "headline.todo";
+  if (over && isAllRead) return overHeadline(over);
+  if (deploy) {
+    const link: Headline["link"] = { kind: "time", at: deploy.at, target: deploy.target };
+    const same = isAllRead ? sameAsBefore(input, seconds(deploy.at)) : 0;
+    return { tone: "change", ...(same ? { message: { key: "headline.as_before" }, detail: { key: "headline.as_before_where", params: { places: { type: "count", value: same } } } } : { message: { key: "headline.deployed" }, detail: later }), link };
+  }
   return { tone: "calm", message: { key: "headline.calm" }, detail: later, link: null };
 }
 
@@ -364,7 +385,7 @@ function gapMessage({ offGap }: HomeInput): Message | null {
 }
 
 /** 판단하지 못한 까닭만 말하면 챙길 일이 있는 줄 모른다. 까닭 뒤에 그 수를 함께 적는다. */
-const REASONS_WITH_TODO = new Set(["few_requests", "few_requests_rest", "failing_few_where", "failing_where", "refused_few_where", "refused_where", "stopped_where", "warming_up_where"].map((name) => `headline.${name}`));
+const REASONS_WITH_TODO = new Set(["few_requests", "few_requests_rest", "failing_few_where", "failing_where", "refused_few_where", "refused_where", "stopped_where", "warming_up_where", "as_before_where", "over_what"].map((name) => `headline.${name}`));
 
 function withTodo(headline: Headline, count: number): Headline {
   const { detail } = headline;
@@ -382,7 +403,7 @@ export function headlineOf(given: HomeInput, findings: Finding[], states: Target
   const later = gapMessage(input) ?? partlyUnread(input) ?? (todo.length ? counted("headline.todo", todo.length) : null);
   const top = loud[0];
   if (!top) {
-    const quiet = withTodo(quietHeadline(input, states, open, later), todo.length);
+    const quiet = withTodo(quietHeadline(input, states, open, later, justOver(findings, input.now)), todo.length);
     // 꺼져 있던 동안 찾은 문제는 지금 무엇을 못 읽는지보다 먼저 알아야 한다.
     return input.offGap?.found && quiet.tone === "unknown" ? { ...quiet, detail: gapMessage(input) } : quiet;
   }
