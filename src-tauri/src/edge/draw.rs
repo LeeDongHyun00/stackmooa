@@ -5,9 +5,9 @@ use std::f32::consts::TAU;
 use ab_glyph::{Font, FontRef, Glyph, PxScale, ScaleFont, point};
 
 use super::place::px;
-use super::values::{
-    BAND, BESIDE_RING, BROKEN, Color, DOT, DOTS, EDGE, HAND, HOLLOW, LETTERS, LIFT, LINE_HEIGHT, MARGIN, PAD, POINT, Paints, RING, SENTENCE, SIGN, bad, paints,
-};
+use super::ring::Ring;
+use super::sign;
+use super::values::{BESIDE_RING, Color, EDGE, LETTERS, LINE_HEIGHT, MARGIN, PAD, POINT, Paints, Palette, RING, SENTENCE, SIGN};
 use crate::home::now::State;
 
 /// One weight and only the usual letters (font/make.py). It stays in the file of the app; Windows brings in only the parts that are read.
@@ -24,8 +24,9 @@ pub struct Picture {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub state: State,
-    /// Where the hand of the ring points, in turns
-    pub turn: f32,
+    pub ring: Ring,
+    /// How far the minutes that were just read have come out of the ring, 0 to 1
+    pub grown: f32,
     pub is_dark: bool,
 }
 
@@ -38,6 +39,7 @@ pub struct Growth {
 
 pub struct Pen {
     font: FontRef<'static>,
+    palette: Palette,
 }
 
 struct Row {
@@ -47,13 +49,17 @@ struct Row {
 
 impl Pen {
     pub fn new() -> Option<Self> {
-        FontRef::try_from_slice(LETTER_FILE).map(|font| Self { font }).inspect_err(|error| log::error!("the letters can't be read: {error}")).ok()
+        let font = FontRef::try_from_slice(LETTER_FILE).inspect_err(|error| log::error!("the letters can't be read: {error}")).ok()?;
+        let palette = Palette::new().inspect_err(|error| log::error!("the colours can't be read: {error}")).ok()?;
+        Some(Self { font, palette })
     }
 
     pub fn point(&self, shown: &Shown, scale: f32) -> Picture {
         let side = POINT + 2.0 * MARGIN;
         let mut picture = Picture::new((side, side), scale);
-        self.plate(&mut picture, shown, (MARGIN, MARGIN, POINT), side / 2.0, scale);
+        if let Some(paints) = self.palette.paints(shown.state, shown.is_dark) {
+            plate(&mut picture, shown, &paints, (MARGIN, MARGIN, POINT), side / 2.0, scale);
+        }
         picture
     }
 
@@ -67,10 +73,11 @@ impl Pen {
     pub fn line(&self, shown: &Shown, sentence: &str, growth: Growth, scale: f32) -> Picture {
         let size = self.line_size(sentence);
         let mut picture = Picture::new(size, scale);
+        let Some(paints) = self.palette.paints(shown.state, shown.is_dark) else { return picture };
         let width = POINT + (size.0 - 2.0 * MARGIN - POINT) * growth.part.clamp(0.0, 1.0);
         let half = size.1 / 2.0;
         let (left, ring) = if growth.is_ring_left { (MARGIN, half) } else { (size.0 - MARGIN - width, size.0 - half) };
-        self.plate(&mut picture, shown, (left, MARGIN, width), ring, scale);
+        plate(&mut picture, shown, &paints, (left, MARGIN, width), ring, scale);
         let rows = self.rows(sentence);
         let start = if growth.is_ring_left { MARGIN + POINT + BESIDE_RING } else { MARGIN + PAD };
         let top = half - rows.len() as f32 * LINE_HEIGHT / 2.0;
@@ -78,68 +85,9 @@ impl Pen {
         let seen = (left + PAD / 2.0, left + width - PAD / 2.0);
         for (index, row) in rows.iter().enumerate() {
             let baseline = top + (index as f32 + 0.5) * LINE_HEIGHT + LETTERS * 0.35;
-            let ink = paints(shown.state, shown.is_dark).ink;
-            self.write(&mut picture, &row.text, (start, baseline), LETTERS, ink, seen, scale);
+            self.write(&mut picture, &row.text, (start, baseline), LETTERS, paints.ink, seen, scale);
         }
         picture
-    }
-
-    fn plate(&self, picture: &mut Picture, shown: &Shown, (left, top, width): (f32, f32, f32), ring_x: f32, scale: f32) {
-        let paints = paints(shown.state, shown.is_dark);
-        let (half_width, half) = (width / 2.0, POINT / 2.0);
-        let (x, y) = (left + half_width, top + half);
-        let outline = |at: (f32, f32)| rounded(at, (x, y), (half_width, half), half);
-        picture.fill(paints.edge, scale, |at| outline(at) - EDGE);
-        picture.clear(scale, outline);
-        picture.fill(paints.body, scale, outline);
-        self.ring(picture, shown, &paints, (ring_x, y), scale);
-    }
-
-    /// Fine is a closed ring with a hand, failing breaks out of it, unknown is hollow, and nothing or a demo is only dots.
-    fn ring(&self, picture: &mut Picture, shown: &Shown, paints: &Paints, middle: (f32, f32), scale: f32) {
-        let band = |at| (distance(at, middle) - RING).abs() - BAND / 2.0;
-        match shown.state {
-            State::Fine | State::Changed | State::Warning => {
-                picture.fill(paints.ring, scale, band);
-                self.hand(picture, shown, paints, middle, scale);
-            }
-            State::Failing => {
-                let broken = |at: (f32, f32), room: f32| beside(at, middle, 0.0) - (BROKEN / 2.0 * TAU) - room;
-                picture.fill(paints.ring, scale, |at| band(at).max(-broken(at, 0.12) * distance(at, middle)));
-                let lifted = |at: (f32, f32)| (distance(at, middle) - RING - LIFT).abs() - BAND / 2.0;
-                picture.fill(bad(shown.is_dark), scale, |at| lifted(at).max(broken(at, 0.0) * distance(at, middle)));
-            }
-            State::Unknown => picture.fill(paints.ring, scale, |at| band(at).abs() - HOLLOW / 2.0),
-            State::Nothing | State::Demo => {
-                let dots: Vec<_> = (0..DOTS).map(|dot| on_circle(middle, RING, dot as f32 / DOTS as f32)).collect();
-                picture.fill(paints.ring, scale, |at| dots.iter().map(|dot| distance(at, *dot)).fold(f32::MAX, f32::min) - DOT);
-            }
-        }
-        self.sign(picture, shown.state, paints.mark, middle, scale);
-    }
-
-    /// The state without its colour
-    fn sign(&self, picture: &mut Picture, state: State, color: Color, middle: (f32, f32), scale: f32) {
-        let letter = match state {
-            State::Fine | State::Nothing => return,
-            State::Changed => return picture.fill(color, scale, |at| distance(at, middle) - 3.0),
-            State::Demo => return picture.fill(color, scale, |at| triangle(at, (middle.0 + 0.8, middle.1), 5.5)),
-            State::Warning | State::Failing => "!",
-            State::Unknown => "?",
-        };
-        let width = self.width(letter, SIGN);
-        self.write(picture, letter, (middle.0 - width / 2.0, middle.1 + SIGN * 0.36), SIGN, color, (0.0, f32::MAX), scale);
-    }
-
-    /// A gap in the ring, so that it can be seen in every colour
-    fn hand(&self, picture: &mut Picture, shown: &Shown, paints: &Paints, middle: (f32, f32), scale: f32) {
-        let end = on_circle(middle, 1.0, shown.turn);
-        let (along_x, along_y) = (end.0 - middle.0, end.1 - middle.1);
-        picture.fill(paints.body, scale, |(x, y)| {
-            let (dx, dy) = (x - middle.0, y - middle.1);
-            let (far, aside) = (dx * along_x + dy * along_y, (dx * along_y - dy * along_x).abs());
-            (aside - HAND / 2.0).max((far - RING).abs() - BAND / 2.0 - 1.0)
-        });
     }
 
     /// At most two rows. What does not fit ends in three dots; people who can't see it get the whole sentence.
@@ -155,11 +103,22 @@ impl Pen {
                 rows.push(word.to_owned());
             }
         }
+        if rows.len() == 2 {
+            rows = self.evened(sentence, rows);
+        }
         let is_cut = rows.len() > 2;
         rows.truncate(2);
         let last = rows.len() - 1;
         let fitted = rows.into_iter().enumerate().map(|(index, row)| self.fitted(row, is_cut && index == last));
         fitted.map(|text| Row { width: self.width(&text, LETTERS), text }).collect()
+    }
+
+    /// The same words in two rows that are as even as they can be, so that no word stands alone
+    fn evened(&self, sentence: &str, rows: Vec<String>) -> Vec<String> {
+        let words: Vec<&str> = sentence.split_whitespace().collect();
+        let widest = |rows: &[String]| rows.iter().map(|row| self.width(row, LETTERS)).fold(0.0, f32::max);
+        let splits = (1..words.len()).map(|at| vec![words[..at].join(" "), words[at..].join(" ")]);
+        splits.fold(rows, |best, next| if widest(&next) < widest(&best) { next } else { best })
     }
 
     fn fitted(&self, row: String, is_cut: bool) -> String {
@@ -209,6 +168,45 @@ impl Pen {
     }
 }
 
+fn plate(picture: &mut Picture, shown: &Shown, paints: &Paints, (left, top, width): (f32, f32, f32), ring_x: f32, scale: f32) {
+    let (half_width, half) = (width / 2.0, POINT / 2.0);
+    let (x, y) = (left + half_width, top + half);
+    let outline = |at: (f32, f32)| rounded(at, (x, y), (half_width, half), half);
+    picture.fill(paints.edge, scale, |at| outline(at) - EDGE);
+    picture.clear(scale, outline);
+    picture.fill(paints.body, scale, outline);
+    ring(picture, shown, paints, (ring_x, y), scale);
+    let to_sign = |at: (f32, f32)| ((at.0 - ring_x) * sign::BOX / SIGN + sign::BOX / 2.0, (at.1 - y) * sign::BOX / SIGN + sign::BOX / 2.0);
+    if sign::outside(shown.state, (0.0, 0.0)).is_some() {
+        let size = SIGN / sign::BOX;
+        let far = |at| sign::outside(shown.state, to_sign(at)).map_or(f32::MAX, |far| (far.sign * size).max(-far.cut * size));
+        picture.fill(paints.mark, scale, far);
+    }
+}
+
+/// So many looks into a pixel, along each side. The pieces of the ring are small and have many edges.
+const LOOKS: i32 = 4;
+
+fn ring(picture: &mut Picture, shown: &Shown, paints: &Paints, middle: (f32, f32), scale: f32) {
+    let from = |at: f32| px((at - POINT / 2.0) * scale, 1.0);
+    let to = |at: f32| px((at + POINT / 2.0) * scale, 1.0);
+    for y in from(middle.1)..to(middle.1) {
+        for x in from(middle.0)..to(middle.0) {
+            // A pixel is less than a unit wide at every scale.
+            let far = distance(((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale), middle);
+            if (RING.inner - 1.0..=POINT / 2.0).contains(&far) {
+                let seen = (0..LOOKS * LOOKS).filter_map(|look| {
+                    let part = |step: i32| (step as f32 + 0.5) / LOOKS as f32;
+                    let at = ((x as f32 + part(look % LOOKS)) / scale, (y as f32 + part(look / LOOKS)) / scale);
+                    let turn = (at.0 - middle.0).atan2(middle.1 - at.1) / TAU;
+                    shown.ring.color_at(distance(at, middle), turn.rem_euclid(1.0), shown.grown, &paints.ring)
+                });
+                picture.blend_all(x, y, seen, LOOKS * LOOKS);
+            }
+        }
+    }
+}
+
 impl Picture {
     fn new(size: (f32, f32), scale: f32) -> Self {
         let (width, height) = (px(size.0, scale), px(size.1, scale));
@@ -246,6 +244,17 @@ impl Picture {
         self.pixels.get_mut(at..at + 4)
     }
 
+    /// The colours that were seen in one pixel, out of so many looks
+    fn blend_all(&mut self, x: i32, y: i32, seen: impl Iterator<Item = Color>, looks: i32) {
+        let (sum, count) = seen.fold(([0.0; 3], 0.0), |(sum, count): ([f32; 3], f32), color| {
+            ([sum[0] + f32::from(color.0), sum[1] + f32::from(color.1), sum[2] + f32::from(color.2)], count + 1.0)
+        });
+        if count > 0.0 {
+            let [red, green, blue] = sum.map(|value| byte(value / count));
+            self.blend(x, y, Color(red, green, blue, 1.0), count / looks as f32);
+        }
+    }
+
     fn blend(&mut self, x: i32, y: i32, color: Color, cover: f32) {
         let alpha = color.3 * cover.clamp(0.0, 1.0);
         if alpha <= 0.0 {
@@ -273,27 +282,9 @@ fn distance(at: (f32, f32), from: (f32, f32)) -> f32 {
     (at.0 - from.0).hypot(at.1 - from.1)
 }
 
-/// 0 is the top, and it goes round with the clock.
-fn on_circle(middle: (f32, f32), radius: f32, turn: f32) -> (f32, f32) {
-    let angle = turn * TAU;
-    (middle.0 + radius * angle.sin(), middle.1 - radius * angle.cos())
-}
-
-/// The angle between a point and a turn, seen from the middle
-fn beside(at: (f32, f32), middle: (f32, f32), turn: f32) -> f32 {
-    let angle = (at.0 - middle.0).atan2(middle.1 - at.1) - turn * TAU;
-    (angle - (angle / TAU).round() * TAU).abs()
-}
-
 fn rounded(at: (f32, f32), middle: (f32, f32), half: (f32, f32), radius: f32) -> f32 {
     let (x, y) = ((at.0 - middle.0).abs() - half.0 + radius, (at.1 - middle.1).abs() - half.1 + radius);
     x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius
-}
-
-/// Points to the right
-fn triangle(at: (f32, f32), middle: (f32, f32), size: f32) -> f32 {
-    let (x, y) = (at.0 - middle.0, (at.1 - middle.1).abs());
-    (-x - size / 2.0).max(x * 0.5 + y * 0.866 - size / 2.0)
 }
 
 #[cfg(test)]
@@ -301,14 +292,38 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use crate::contracts::screen::CountedHour;
+    use crate::demo::tests::first_screen;
+    use crate::edge::ring::tests::{hour_of, minutes};
 
     const STATES: [State; 7] = [State::Fine, State::Changed, State::Warning, State::Failing, State::Unknown, State::Nothing, State::Demo];
     const SENTENCE_KO: &str = "지금은 괜찮아요";
     const LONG_KO: &str = "서버 함수에 실패가 보이지만 문제인지 가릴 규칙이 아직 없어요. 미리 챙길 일도 3개 있어요";
     const WHOLE: Growth = Growth { part: 1.0, is_ring_left: false };
 
+    /// An hour as it often is in this state
+    fn ring_in(state: State) -> Ring {
+        let wave = |i: usize| 10 + u32::try_from((i * 7) % 5 + i / 6).unwrap();
+        let mut hour = hour_of(minutes(|i| Some(wave(i))));
+        match state {
+            State::Nothing | State::Demo => return Ring::Dots,
+            State::Failing => (49..60).for_each(|i| hour.failed[i] = Some(3)),
+            State::Warning => (30..60).for_each(|i| hour.requests[i] = Some(3 * wave(i))),
+            State::Unknown => (40..60).for_each(|i| hour.requests[i] = None),
+            State::Fine | State::Changed => {}
+        }
+        ring_of(hour)
+    }
+
+    fn ring_of(hour: CountedHour) -> Ring {
+        let mut snapshot = first_screen();
+        snapshot.glance.ring = Some(hour.place.clone());
+        snapshot.glance.hours = vec![hour];
+        Ring::of(&snapshot, 0, &Ring::Dots)
+    }
+
     fn shown(state: State, is_dark: bool) -> Shown {
-        Shown { state, turn: 1.0 / 6.0, is_dark }
+        Shown { state, ring: ring_in(state), grown: 1.0, is_dark }
     }
 
     fn file(name: &str) -> PathBuf {
@@ -366,6 +381,31 @@ mod tests {
                 same_as_stored(&format!("point-{name}"), &sheet(&points));
             }
         }
+    }
+
+    /// Few requests, a gap, failures now and then, five minutes in one, one value for the hour, nothing yet, nothing counted
+    #[test]
+    fn every_kind_of_hour_looks_as_stored() {
+        let few = CountedHour { usual_per_minute: None, is_as_usual: false, ..hour_of(minutes(|i| Some(u32::from([5, 20, 21, 44].contains(&i))))) };
+        let gap = hour_of(minutes(|i| (!(20..33).contains(&i)).then_some(10)));
+        let late = CountedHour { requests: minutes(|i| (i < 45).then_some(10)), read_to: gap.start.clone(), ..gap.clone() };
+        let failed = CountedHour { failed: minutes(|i| Some(if [10, 30, 31].contains(&i) { 10 } else { 0 })), ..hour_of(minutes(|_| Some(10))) };
+        let fives = CountedHour { step_sec: 300, ..hour_of((0..12).map(|i| Some(30 + i * 5)).collect()) };
+        let whole = CountedHour { step_sec: 3600, ..hour_of(vec![Some(600), None]) };
+        let hours = [few, gap, late, failed, fives, whole].map(ring_of);
+        let pen = Pen::new().unwrap();
+        for is_dark in [false, true] {
+            let rings = hours.iter().cloned().chain([Ring::Dots, Ring::Rim]);
+            let points: Vec<_> = rings.map(|ring| pen.point(&Shown { ring, ..shown(State::Fine, is_dark) }, 2.0)).collect();
+            same_as_stored(if is_dark { "hours-dark" } else { "hours-light" }, &sheet(&points));
+        }
+    }
+
+    #[test]
+    fn two_rows_are_about_as_long_as_each_other() {
+        let rows = Pen::new().unwrap().rows("서버 함수의 요청 가운데 실패한 것이 평소보다 많이 늘었어요. 그 밖에 1개가");
+        assert_eq!(rows.len(), 2);
+        assert!((rows[0].width - rows[1].width).abs() < 80.0, "{} and {}", rows[0].width, rows[1].width);
     }
 
     #[test]
