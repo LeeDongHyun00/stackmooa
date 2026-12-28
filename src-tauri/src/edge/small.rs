@@ -12,8 +12,8 @@ use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.
 const SLEPT_MS: i64 = 20_000;
-/// More troubles than this at one time are not told apart. The oldest is forgotten.
-const MOST_TOLD: usize = 32;
+/// A trouble that was away from the headline for longer than this is told again. Two that take turns are not.
+const TOLD_MS: i64 = 1_800_000;
 /// Requests that came longer ago than this do not move the hand.
 const FRESH_SEC: usize = 900;
 const DEMO: &str = "ui.demo_badge";
@@ -81,8 +81,8 @@ pub struct Small {
     wishes: Wishes,
     kept: Option<Kept>,
     truth: Truth,
-    /// The troubles that opened the line since the last time all was well
-    told: Vec<Trouble>,
+    /// The troubles that opened the line, and when each last stood in the headline. When all is well they are forgotten.
+    told: Vec<(Trouble, i64)>,
     sentence: String,
     is_covered: bool,
     /// The large window is in front.
@@ -169,11 +169,12 @@ impl Small {
     fn tell(&mut self, steady_ms: i64) {
         let trouble = self.trouble();
         if let Some(trouble) = trouble {
-            if !self.told.contains(&trouble) {
+            self.told.retain(|(_, last_ms)| steady_ms - last_ms <= TOLD_MS);
+            if !self.told.iter().any(|(told, _)| *told == trouble) {
                 self.happened(Happened::NeedsSomebody, steady_ms);
-                self.told.push(trouble);
-                self.told = self.told.split_off(self.told.len().saturating_sub(MOST_TOLD));
             }
+            self.told.retain(|(told, _)| *told != trouble);
+            self.told.push((trouble, steady_ms));
             return;
         }
         // Nobody knows whether a trouble is over while nothing can be seen. If nobody has read it, it is told again afterwards.
@@ -490,6 +491,22 @@ mod tests {
         run.look(picture(Tone::Calm, at_ms));
         let at_ms = run.at_ms;
         assert!(is_line(&mut run, failing_in("one", at_ms, 3.0)));
+    }
+
+    #[test]
+    fn a_trouble_that_comes_back_much_later_is_told_again_even_if_another_never_ended() {
+        let mut run = Run::new();
+        for place in ["warned", "failing"] {
+            let at_ms = run.at_ms;
+            assert!(is_line(&mut run, failing_in(place, at_ms, 3.0)));
+            read_it(&mut run);
+        }
+        for _ in 0..2000 {
+            let at_ms = run.at_ms;
+            assert!(!is_line(&mut run, failing_in("warned", at_ms, 3.0)), "it goes on all the while");
+        }
+        let at_ms = run.at_ms;
+        assert!(is_line(&mut run, failing_in("failing", at_ms, 3.0)));
     }
 
     #[test]
