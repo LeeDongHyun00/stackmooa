@@ -866,7 +866,7 @@
   "rule.sb-4.traffic-up.resolved": "몰렸던 {node} 요청이 가라앉았어요",
   "rule.sb-4.traffic-up.title": "{node} 요청이 평소의 {times}로 늘었어요",
   "rule.sb-4.traffic-up.title_learning": "{node}에 요청이 많이 오고 있어요",
-  "rule.sb-5.login-failures.impact": "비밀번호를 맞혀 보는 시도일 수 있어요. 막힌 시도라서 정보로만 알려 드려요.",
+  "rule.sb-5.login-failures.impact": "누군가 비밀번호를 추측하고 있거나, 사용자가 로그인하지 못하고 있을 수 있어요.",
   "rule.sb-5.login-failures.resolved": "몰리던 로그인 실패가 가라앉았어요",
   "rule.sb-5.login-failures.title": "로그인 실패가 몰리고 있어요",
   "rule.sb-5.rate-limited.impact": "진짜 사용자도 로그인이나 가입을 못 할 수 있어요.",

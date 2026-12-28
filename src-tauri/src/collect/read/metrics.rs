@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::items::{self, Cells, MINUTE_MS};
 use super::lists::fingerprint;
@@ -15,6 +16,10 @@ const STEP_SEC: u32 = 60;
 const LONGEST_PAUSE_MS: i64 = 5 * MINUTE_MS + MINUTE_MS / 2;
 /// And two that lie closer together say too little. The older one is kept for the next time.
 const SHORTEST_PAUSE_MS: i64 = MINUTE_MS / 2;
+
+/// Longer than the longest day
+const RISES_KEPT_MS: i64 = 30 * 60 * MINUTE_MS;
+const RISE_MS: i64 = 5 * MINUTE_MS;
 
 /// One line: the labels and the value
 struct Sample<'a> {
@@ -32,6 +37,36 @@ struct Counters {
     busy_sec: BTreeMap<String, f64>,
     disk_sec: BTreeMap<String, f64>,
     commits: BTreeMap<String, f64>,
+    /// Rows written, by whomever and whatever way
+    inserted: BTreeMap<String, f64>,
+    written: Written,
+}
+
+/// What the counter of written rows says over the time. It covers the whole database and knows neither tables nor people, and
+/// a sign-in moves it too. So it is only a hint, and nothing may turn red because of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Written {
+    /// Since when it was followed and didn't start again. Two looks with a pause in between still tell whether it rose.
+    pub since_ms: Option<i64>,
+    /// Between which looks it rose. Those that follow each other within five minutes are one.
+    pub rises: Vec<(i64, i64)>,
+}
+
+impl Written {
+    fn with_rise(self, from: i64, to: i64) -> Self {
+        let mut rises: Vec<(i64, i64)> = self.rises.into_iter().filter(|(_, end)| to - end < RISES_KEPT_MS).collect();
+        match rises.last_mut() {
+            Some(last) if last.1 == from && to - last.0 <= RISE_MS => last.1 = to,
+            _ => rises.push((from, to)),
+        }
+        Self { rises, ..self }
+    }
+}
+
+/// What the last look knew about the rows written
+pub fn written(memory: &Value) -> Written {
+    serde_json::from_value::<Counters>(memory.clone()).unwrap_or_default().written
 }
 
 pub fn scrape(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
@@ -57,8 +92,9 @@ pub fn scrape(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
     if found.iter().all(Option::is_none) {
         return Err(Unread::Shape("metrics"));
     }
-    let now = Counters::of(asked.as_of_ms, &of("cpu"), &of("io"), &of("commits"));
+    let now = Counters::of(asked.as_of_ms, &of("cpu"), &of("io"), &of("commits")).with_inserted(&of("inserted"));
     let before = serde_json::from_value::<Counters>(asked.memory.clone()).ok().filter(|before| before.at_ms > 0);
+    let written = now.written_since(before.as_ref());
     if let Some(before) = before.as_ref().filter(|before| (0..SHORTEST_PAUSE_MS).contains(&(now.at_ms - before.at_ms)) && !now.is_restarted(before)) {
         let memory = serde_json::to_value(before).map_err(|_| Unread::Shape("counters"))?;
         return Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() });
@@ -68,7 +104,7 @@ pub fn scrape(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         found.push(gauge("host.io_busy_ratio", now.disk(&before))?);
         found.push(now.commits(&before, asked)?);
     }
-    let memory = serde_json::to_value(&now).map_err(|_| Unread::Shape("counters"))?;
+    let memory = serde_json::to_value(Counters { written, ..now }).map_err(|_| Unread::Shape("counters"))?;
     Ok(Found { items: found.into_iter().flatten().collect(), memory, ..Found::default() })
 }
 
@@ -105,6 +141,24 @@ impl Counters {
             busy_sec: named(cpu.iter().filter(|sample| !is_idle(sample))),
             disk_sec: named(disk.iter()),
             commits: named(commits.iter()),
+            ..Self::default()
+        }
+    }
+
+    fn with_inserted(self, inserted: &[&Sample<'_>]) -> Self {
+        Self { inserted: named(inserted.iter()), ..self }
+    }
+
+    /// A counter that is smaller than before began again from zero. What happened in between is not known then.
+    fn written_since(&self, before: Option<&Self>) -> Written {
+        let old = before.map(|before| before.written.clone()).unwrap_or_default();
+        let anew = Written { since_ms: (!self.inserted.is_empty()).then_some(self.at_ms), ..old.clone() };
+        let Some(before) = before.filter(|before| before.at_ms <= self.at_ms) else { return anew };
+        let has_fallen = before.inserted.iter().any(|(name, old)| self.inserted.get(name).is_none_or(|new| new < old));
+        match grown(&self.inserted, &before.inserted) {
+            Some(more) if !has_fallen && more > 0.0 => old.with_rise(before.at_ms, self.at_ms),
+            Some(_) if !has_fallen => old,
+            _ => anew,
         }
     }
 

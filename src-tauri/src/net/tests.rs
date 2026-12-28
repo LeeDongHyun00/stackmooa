@@ -144,6 +144,18 @@ fn sends_get_with_the_token_and_gives_back_the_body() {
     assert!(!seen.headers.contains_key("content-length") && !seen.headers.contains_key("transfer-encoding"), "{}", seen.raw);
 }
 
+/// Whether a `{name}` was left that nobody filled in. A pattern in a log question has braces of its own, as in `{6}` or `{-~`.
+fn has_placeholder(target: &str) -> bool {
+    let plain = target.replace("%7B", "{").replace("%7D", "}");
+    plain.split('{').skip(1).filter_map(|rest| rest.split_once('}')).any(|(name, _)| !name.is_empty() && name.chars().all(char::is_alphabetic))
+}
+
+#[test]
+fn a_placeholder_is_told_from_a_pattern() {
+    assert!(["/v1/{ref}/x", "/logs?sql=a%7Bstep%7Db", "/x?a=%7B6%7D&b={projectId}"].iter().all(|target| has_placeholder(target)));
+    assert!(["/v1/projects", "/logs?sql=%5B0-9%5D%7B6%7D", "/logs?sql=%7B-~%5D", "/x?sql={}"].iter().all(|target| !has_placeholder(target)));
+}
+
 #[test]
 fn every_collector_of_the_files_gets_an_address() {
     let server = Server::answering(200, "{}");
@@ -161,7 +173,7 @@ fn every_collector_of_the_files_gets_an_address() {
     }
     for seen in server.seen() {
         assert_eq!(seen.method, "GET");
-        assert!(!seen.target.contains('{') && !seen.target.contains("%7B"), "{}", seen.target);
+        assert!(!has_placeholder(&seen.target), "{}", seen.target);
         assert_eq!(authorization(&seen).is_none(), seen.target.starts_with("/api/v2/"), "{}", seen.target);
     }
 }

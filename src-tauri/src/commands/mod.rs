@@ -6,6 +6,7 @@ pub mod coverage;
 pub mod demo;
 pub mod findings;
 pub mod home;
+pub mod life;
 pub mod links;
 pub mod services;
 pub mod settings;

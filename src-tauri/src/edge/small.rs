@@ -12,6 +12,8 @@ use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.
 const SLEPT_MS: i64 = 20_000;
+/// A trouble that was away from the headline for longer than this is told again. Two that take turns are not.
+const TOLD_MS: i64 = 1_800_000;
 /// Requests that came longer ago than this do not move the hand.
 const FRESH_SEC: usize = 900;
 const DEMO: &str = "ui.demo_badge";
@@ -79,8 +81,8 @@ pub struct Small {
     wishes: Wishes,
     kept: Option<Kept>,
     truth: Truth,
-    /// The last trouble that opened the line
-    told: Option<Trouble>,
+    /// The troubles that opened the line, and when each last stood in the headline. When all is well they are forgotten.
+    told: Vec<(Trouble, i64)>,
     sentence: String,
     is_covered: bool,
     /// The large window is in front.
@@ -104,7 +106,7 @@ impl Small {
             wishes,
             kept: None,
             truth: judge(&Seen::NoPicture, Moment { now_ms: 0, came_ago_ms: 0, woke_ms: None }),
-            told: None,
+            told: Vec::new(),
             sentence: String::new(),
             is_covered: false,
             is_open: false,
@@ -139,6 +141,7 @@ impl Small {
         self.is_covered = around.front.is_some_and(|front| screen_of(&self.spot, &self.screens).is_some_and(|screen| is_full(&front, screen)));
         let is_new_wish = self.wishes != around.wishes;
         self.wishes = around.wishes;
+        let has_picture = matches!(around.news, News::Picture(_));
         let is_nothing = matches!(around.news, News::Nothing);
         match around.news {
             News::Nothing | News::NoPicture => self.kept = None,
@@ -152,7 +155,8 @@ impl Small {
         };
         let came_ago_ms = self.kept.as_ref().map_or(0, |kept| if kept.is_from_before_sleep { i64::MAX } else { steady_ms - kept.came_ms });
         let truth = judge(&seen, Moment { now_ms, came_ago_ms, woke_ms: self.woke_ms });
-        if truth != self.truth || is_new_wish {
+        // With a new picture a place can have another name.
+        if truth != self.truth || is_new_wish || has_picture {
             self.truth = truth;
             self.speak();
         }
@@ -164,16 +168,18 @@ impl Small {
     /// A trouble that is new opens the line. One that is only told again, or that nobody can see any more, does not.
     fn tell(&mut self, steady_ms: i64) {
         let trouble = self.trouble();
-        if trouble.is_some() {
-            if trouble != self.told {
+        if let Some(trouble) = trouble {
+            self.told.retain(|(_, last_ms)| steady_ms - last_ms <= TOLD_MS);
+            if !self.told.iter().any(|(told, _)| *told == trouble) {
                 self.happened(Happened::NeedsSomebody, steady_ms);
             }
-            self.told = trouble;
+            self.told.retain(|(told, _)| *told != trouble);
+            self.told.push((trouble, steady_ms));
             return;
         }
         // Nobody knows whether a trouble is over while nothing can be seen. If nobody has read it, it is told again afterwards.
         if self.truth.state != State::Unknown || self.sizes.has_news() {
-            self.told = None;
+            self.told.clear();
         }
         self.happened(Happened::IsOver, steady_ms);
     }
@@ -294,7 +300,7 @@ fn places_of(message: &Message) -> Vec<MessageParam> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::common::{IsoTime, NodeId};
+    use crate::contracts::common::{IsoTime, Label, NodeId};
     use crate::contracts::ingest::SourceKind;
     use crate::contracts::screen::Tone;
     use crate::demo::tests::first_screen;
@@ -469,6 +475,53 @@ mod tests {
         read_it(&mut run);
         assert!(!is_line(&mut run, opened(1000, -9000)));
         assert!(is_line(&mut run, opened(2000, 1500)));
+    }
+
+    #[test]
+    fn two_troubles_in_turn_are_told_once_each_and_again_after_all_was_well() {
+        let mut run = Run::new();
+        let mut opened = 0;
+        for place in ["one", "two", "one", "two"] {
+            let at_ms = run.at_ms;
+            opened += u32::from(is_line(&mut run, failing_in(place, at_ms, 3.0)));
+            read_it(&mut run);
+        }
+        assert_eq!(opened, 2);
+        let at_ms = run.at_ms;
+        run.look(picture(Tone::Calm, at_ms));
+        let at_ms = run.at_ms;
+        assert!(is_line(&mut run, failing_in("one", at_ms, 3.0)));
+    }
+
+    #[test]
+    fn a_trouble_that_comes_back_much_later_is_told_again_even_if_another_never_ended() {
+        let mut run = Run::new();
+        for place in ["warned", "failing"] {
+            let at_ms = run.at_ms;
+            assert!(is_line(&mut run, failing_in(place, at_ms, 3.0)));
+            read_it(&mut run);
+        }
+        for _ in 0..2000 {
+            let at_ms = run.at_ms;
+            assert!(!is_line(&mut run, failing_in("warned", at_ms, 3.0)), "it goes on all the while");
+        }
+        let at_ms = run.at_ms;
+        assert!(is_line(&mut run, failing_in("failing", at_ms, 3.0)));
+    }
+
+    #[test]
+    fn a_place_that_was_renamed_is_called_by_its_new_name() {
+        let mut run = Run::new();
+        let mut said = |name: &str| {
+            let at_ms = run.at_ms;
+            let News::Picture(mut snapshot) = failing_in("one", at_ms, 3.0) else { panic!("no picture") };
+            snapshot.nodes.truncate(1);
+            snapshot.nodes[0].id = NodeId("one".to_owned());
+            snapshot.nodes[0].label = Label::Text { text: name.to_owned() };
+            run.look(News::Picture(snapshot)).sentence
+        };
+        assert!(said("Shop").contains("Shop"));
+        assert!(said("Store").contains("Store"));
     }
 
     #[test]
