@@ -10,9 +10,11 @@ const LIFE: &str = "supabase.logs.life";
 /// One row as the question gives it: how many in which minute after T
 fn row(kind: &str, name: &str, people: u32, cells: &[(i64, u32)]) -> Value {
     let steps: serde_json::Map<String, Value> = cells.iter().map(|(minute, count)| (((T + minute * MIN) / 1000).to_string(), json!(count))).collect();
-    let last = items::time(T + cells.iter().map(|(minute, _)| minute).max().unwrap() * MIN + 7000).unwrap().0;
+    let newest = T + cells.iter().map(|(minute, _)| minute).max().unwrap() * MIN + 7000;
+    let last = items::time(newest).unwrap().0;
     let total: u32 = cells.iter().map(|(_, count)| count).sum();
-    json!({"kind": kind, "name": name, "total": total, "last": last, "people": people, "by_person": people, "by_visitor": 0, "by_server": total - people.min(total), "cells": steps})
+    let people_last = if people > 0 { newest / 1000 } else { 0 };
+    json!({"kind": kind, "name": name, "total": total, "last": last, "people": people, "people_last": people_last, "cells": steps})
 }
 
 /// Asks about `count` minutes from the minute `from` on.
@@ -97,7 +99,7 @@ fn an_answer_in_another_shape_is_no_quiet_day() {
     let ask = Try::of(LIFE).cells(T, 60, 30);
     let good = row("saved", "orders", 1, &[(1, 1)]);
     assert!(ask.read(&json!({ "result": [good.clone()] })).is_ok() && ask.read(&json!({"result": []})).is_ok());
-    for name in ["kind", "name", "cells", "last", "people", "by_person"] {
+    for name in ["kind", "name", "cells", "last", "people", "people_last"] {
         let mut wrong = good.clone();
         wrong.as_object_mut().unwrap().remove(name);
         assert!(matches!(ask.read(&json!({ "result": [wrong] })), Err(Unread::Shape(_))), "{name}");
@@ -186,6 +188,16 @@ fn minutes_that_will_be_asked_about_again_stay_minutes() {
     let ask = Try { open: vec![(T + 8 * MIN, T + 10 * MIN)], ..Try::of(LIFE).at(T + 90 * MIN).cells(T + 85 * MIN, 60, 5).memory(json_of(&first)) };
     let later: Life = serde_json::from_value(ask.read(&json!({"result": []})).unwrap().memory).unwrap();
     assert_eq!(cells(&later, Kind::Saved, "orders"), [(0, 3), (7, 4), (10, 1)], "the step from 5 to 10 is still open in part");
+}
+
+#[test]
+fn a_server_after_midnight_is_no_person_although_one_answer_holds_both() {
+    let mut both = row("saved", "orders", 1, &[(1430, 1), (1445, 3)]);
+    both["people_last"] = json!((T + 1430 * MIN) / 1000);
+    let life = look(Value::Null, (1420, 30), &[both]);
+    let midnight = T + 1440 * MIN;
+    assert_eq!(life.acts[0].last_ms, T + 1445 * MIN + 7000);
+    assert!(life.acts[0].is_by_server(midnight) && !life.acts[0].is_by_server(T), "today only the server, and on the whole a person too");
 }
 
 #[test]

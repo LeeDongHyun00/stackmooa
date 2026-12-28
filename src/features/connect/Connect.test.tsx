@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../../App.tsx";
@@ -37,6 +37,57 @@ const usual: Answers = {
   service_candidates: () => PAIR,
   service_create: () => SHOP,
 };
+
+/** What the row in the head says: each part with its state, and how many thirds of the one that is on are done */
+const way = (): string[] => within(screen.getByRole("list", { name: "어디까지 왔는지" })).getAllByRole("listitem").map((one) => [one.textContent!.replace("✓ ", ""), one.dataset.thirds].filter(Boolean).join(" "));
+
+describe("how far they are", () => {
+  test("is said from the first page to the last, by accounts and not by pages", async () => {
+    const { user, press, headline, paste } = open(usual);
+    await press("내 서비스 연결하기");
+    expect(way()).toEqual(["Vercel 다음에 해요", "Supabase 다음에 해요", "프로젝트 다음에 해요"]);
+    await press("시작하기");
+    expect(way()[0]).toBe("Vercel 지금 하고 있어요 0");
+    await press("건너뛰기");
+    expect(way().slice(0, 2)).toEqual(["Vercel 건너뛰었어요", "Supabase 지금 하고 있어요 0"]);
+    await press("토큰을 복사했어요");
+    expect(way()[1]).toBe("Supabase 지금 하고 있어요 1");
+    await paste();
+    await user.click(await screen.findByRole("radio", { name: "7일" }));
+    expect(way()[1]).toBe("Supabase 지금 하고 있어요 2");
+    await press("저장하고 계속하기");
+    await headline("이 프로젝트를 지켜볼까요?");
+    expect(way()).toEqual(["Vercel 건너뛰었어요", "Supabase 끝났어요", "프로젝트 지금 하고 있어요 0"]);
+  });
+
+  test("a list that can't be read any more does not undo what was done", async () => {
+    let isLost = false;
+    const { user, press, headline, paste } = open({ ...usual, connection_list: () => { if (isLost) throw refusal("error.read_failed", { code: "read_failed" }); return [saved("vercel")]; } });
+    await press("내 서비스 연결하기");
+    await screen.findByText(/연결했어요/);
+    await press("시작하기");
+    await press("토큰을 복사했어요");
+    await paste();
+    await user.click(await screen.findByRole("radio", { name: "7일" }));
+    isLost = true;
+    await press("저장하고 계속하기");
+    await headline("이 프로젝트를 지켜볼까요?");
+    expect(way().slice(0, 2)).toEqual(["Vercel 끝났어요", "Supabase 끝났어요"]);
+  });
+
+  test("a refused token takes nobody back", async () => {
+    const { press, paste } = open({ ...usual, connection_check: () => ({ ...REFUSED, provider: "vercel" }) });
+    await press("내 서비스 연결하기");
+    await press("시작하기");
+    await press("토큰을 복사했어요");
+    await paste();
+    await screen.findByText("Vercel에서 받지 않는 토큰이에요");
+    expect(way()[0]).toBe("Vercel 지금 하고 있어요 1");
+    // The cursor may land in the field again, so the field has to say why.
+    const why = screen.getByLabelText(/토큰$/).getAttribute("aria-describedby")!;
+    expect(document.getElementById(why)?.textContent).toContain("Vercel에서 받지 않는 토큰이에요");
+  });
+});
 
 describe("the first time", () => {
   test("two tokens, one question at a time, and then the own map", async () => {
@@ -96,12 +147,12 @@ describe("the first time", () => {
     const { user, press, headline, paste, names } = open({ ...usual, service_candidates: () => ({ ...PAIR, vercel: [], suggestion: { vercel: null, supabase: "s1", why: "only_one" } }) });
     await press("내 서비스 연결하기");
     await press("시작하기");
-    await press("Vercel 건너뛰기");
-    await press("Supabase 건너뛰기");
+    await press("건너뛰기");
+    await press("건너뛰기");
     await headline("내 서비스를 연결해요");
     expect(names()).not.toContain("service_candidates");
     await press("시작하기");
-    await press("Vercel 건너뛰기");
+    await press("건너뛰기");
     await press("토큰을 복사했어요");
     await paste();
     await user.click(await screen.findByRole("radio", { name: "7일" }));
@@ -221,7 +272,7 @@ describe("the first time", () => {
     await press("내 서비스 연결하기");
     await screen.findByText(/연결했어요/);
     await press("시작하기");
-    await press("Supabase 건너뛰기");
+    await press("건너뛰기");
     await press("네, 지켜봐 주세요");
     await press("뒤로");
     await headline("이 프로젝트를 지켜볼까요?");
@@ -243,9 +294,18 @@ describe("a service that is watched", () => {
   const watched: Answers = { app_start: () => ({ ...START, open: "home", service: SHOP }), home_subscribe: () => { throw refusal("error.not_found", { code: "not_found" }); } };
 
   test("without a picture nothing is called fine", async () => {
-    const { headline } = open(watched);
-    await headline("내 흐름도를 아직 보여 줄 수 없어요");
-    expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const { headline } = open(watched);
+      await headline("첫 값을 기다리고 있어요");
+      expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+      for (let turn = 0; turn < 3; turn += 1) await act(async () => { await vi.advanceTimersByTimeAsync(2600); });
+      await headline("내 흐름도를 아직 보여 줄 수 없어요");
+      expect(screen.getAllByRole("status").map((one) => one.textContent).join(), "and it is read out").toContain("내 흐름도를 아직 보여 줄 수 없어요");
+      expect(document.body.textContent).toContain("서비스가 괜찮은지는 아직 몰라요");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("once no new picture comes, nothing in the window says that it is fine", async () => {
@@ -266,6 +326,18 @@ describe("a service that is watched", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("stored records that couldn't be read are told as long as Rust says so", async () => {
+    const feed = homeFeed();
+    const { headline } = open({ ...watched, ...feed.answers });
+    const picture = liveNow(stepOf("normal", 0));
+    await feed.send("s", picture, 1, true);
+    await headline("지금은 괜찮아요");
+    const told = () => screen.queryByRole("heading", { name: "저장된 기록 가운데 읽지 못한 것이 있어요" });
+    expect(told()).toBeTruthy();
+    await feed.send("s", picture, 2);
+    expect(told()).toBeNull();
   });
 
   test("a problem that was there when it was last seen is still named", async () => {
@@ -311,8 +383,19 @@ describe("a service that is watched", () => {
     await paste();
     await user.click(await screen.findByRole("radio", { name: "90일" }));
     await press("저장하고 계속하기");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
     expect(asked.find((one) => one.name === "connection_replace")?.args).toMatchObject({ connectionId: "k-supabase", checkId: "c1" });
+  });
+
+  test("a swapped token shows only what is left to do", async () => {
+    for (const [projectCount, left] of [[1, ["Supabase"]], [0, ["Supabase", "프로젝트"]]] as const) {
+      const { press, headline } = open({ ...watched, ...usual, connection_list: () => [saved("vercel"), saved("supabase", { projectCount })] });
+      await press("설정");
+      await press("Supabase 토큰 바꾸기");
+      await headline("Supabase 토큰을 만들어 주세요");
+      expect(way().map((one) => one.split(" ")[0])).toEqual(left);
+      cleanup();
+    }
   });
 
   test("the other provider is added to the same service", async () => {
@@ -328,7 +411,7 @@ describe("a service that is watched", () => {
     await headline("이 프로젝트를 지켜볼까요?");
     expect(screen.getAllByRole("radio")).toHaveLength(1);
     await press("네, 지켜봐 주세요");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
     expect(asked.find((one) => one.name === "service_add")?.args).toEqual({ serviceId: "s", choiceId: "v1" });
   });
 
@@ -379,7 +462,7 @@ describe("a service that is watched", () => {
     await press("Supabase 프로젝트 고르기");
     await headline("이 프로젝트를 지켜볼까요?");
     await press("네, 지켜봐 주세요");
-    await headline("내 흐름도를");
+    await headline("첫 값을");
   });
 
   test("a removal that has begun can't be waved away, and what went wrong is said", async () => {

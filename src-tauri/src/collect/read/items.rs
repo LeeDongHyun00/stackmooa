@@ -77,9 +77,13 @@ pub fn group(alias: &str) -> TargetId {
 }
 
 pub fn group_of(asked: &Asked<'_>) -> TargetId {
-    match asked.provider {
-        Provider::Supabase => group(asked.alias),
-        Provider::Vercel => TargetId(format!("vercel@{}", asked.alias)),
+    group_at(asked.provider, asked.alias)
+}
+
+pub fn group_at(provider: Provider, alias: &str) -> TargetId {
+    match provider {
+        Provider::Supabase => group(alias),
+        Provider::Vercel => TargetId(format!("vercel@{alias}")),
     }
 }
 

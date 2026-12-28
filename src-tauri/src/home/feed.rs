@@ -10,6 +10,8 @@ use crate::contracts::screen::HomeSnapshot;
 use crate::errors;
 
 const EVERY: Duration = Duration::from_secs(1);
+/// One judgement leaves out what it can't read and may write it anew, so the next one no longer knows of it. The person has to hear of it all the same.
+const TOLD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// v0.1 shows one service at a time, so there is one screen and one window.
 #[derive(Clone, Default)]
@@ -23,6 +25,8 @@ struct Line {
     is_waiting: bool,
     /// The number of the last screen. It goes on when the service changes, so that a larger number is always the newer screen.
     count: u32,
+    /// Of which service something stored was left out, and when that last happened
+    left_out: Option<(String, Instant)>,
 }
 
 struct Screen {
@@ -36,11 +40,18 @@ impl Feed {
     /// A screen that changed by itself, and the number it got. Screens that come faster than once a second are skipped, except the last one.
     /// One that looks like the last one is not sent again and keeps its number.
     pub fn publish(&self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
+        self.publish_own(service_id, snapshot, false)
+    }
+
+    /// The same for the own service. `has_unreadable`: some of what was stored can't be read and was left out.
+    pub fn publish_own(&self, service_id: &str, snapshot: HomeSnapshot, has_unreadable: bool) -> u32 {
         let mut line = self.line();
-        if let Some(same) = line.screen.as_ref().filter(|screen| screen.service_id == service_id && screen.last.snapshot == snapshot) {
+        let has_unreadable = line.is_left_out(service_id, has_unreadable, Instant::now());
+        let looks_the_same = |last: &HomeUpdate| last.has_unreadable == has_unreadable && last.snapshot == snapshot;
+        if let Some(same) = line.screen.as_ref().filter(|screen| screen.service_id == service_id && looks_the_same(&screen.last)) {
             return same.last.picture;
         }
-        let picture = line.keep(service_id, snapshot);
+        let picture = line.keep(service_id, snapshot, has_unreadable);
         if line.is_waiting {
             return picture;
         }
@@ -55,7 +66,8 @@ impl Feed {
     /// A screen that a person asked for by a press. It is new even if it looks the same, and it does not wait for the second.
     pub fn publish_now(&self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
         let mut line = self.line();
-        let picture = line.keep(service_id, snapshot);
+        let has_unreadable = line.is_left_out(service_id, false, Instant::now());
+        let picture = line.keep(service_id, snapshot, has_unreadable);
         drop(line);
         self.send_waiting();
         picture
@@ -114,10 +126,18 @@ impl Feed {
 }
 
 impl Line {
-    fn keep(&mut self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
+    /// Whether to tell that something was left out, now or within the last day
+    fn is_left_out(&mut self, service_id: &str, is_now: bool, now: Instant) -> bool {
+        if is_now {
+            self.left_out = Some((service_id.to_owned(), now));
+        }
+        self.left_out.as_ref().is_some_and(|(id, at)| id == service_id && now.saturating_duration_since(*at) < TOLD_FOR)
+    }
+
+    fn keep(&mut self, service_id: &str, snapshot: HomeSnapshot, has_unreadable: bool) -> u32 {
         self.count += 1;
         let window = self.screen.take().filter(|screen| screen.service_id == service_id).and_then(|screen| screen.window);
-        let last = HomeUpdate { picture: self.count, snapshot };
+        let last = HomeUpdate { picture: self.count, snapshot, has_unreadable };
         self.screen = Some(Screen { service_id: service_id.to_owned(), last, window, is_sent: false });
         self.count
     }
@@ -161,7 +181,7 @@ mod tests {
 
     use tauri::ipc::{Channel, InvokeResponseBody};
 
-    use super::{EVERY, Feed, Line};
+    use super::{EVERY, Feed, Line, TOLD_FOR};
     use crate::contracts::ipc::HomeUpdate;
     use crate::contracts::screen::HomeSnapshot;
     use crate::demo::tests::first_screen;
@@ -221,11 +241,11 @@ mod tests {
     #[test]
     fn sends_at_most_once_a_second_and_never_loses_the_last_one() {
         let (mut line, window, start) = (Line::default(), Window::default(), Instant::now());
-        line.keep("demo", at(1));
+        line.keep("demo", at(1), false);
         line.subscribe("demo", window.channel(), start).unwrap();
-        line.keep("demo", at(2));
+        line.keep("demo", at(2), false);
         assert_eq!(line.send_if_due(start + EVERY / 4), Some(EVERY * 3 / 4));
-        line.keep("demo", at(3));
+        line.keep("demo", at(3), false);
         assert_eq!(line.send_if_due(start + EVERY - Duration::from_millis(1)), Some(Duration::from_millis(1)));
         assert_eq!(window.seen(), times(&[1]));
         assert_eq!(line.send_if_due(start + EVERY), None);
@@ -321,12 +341,31 @@ mod tests {
     }
 
     #[test]
+    fn that_something_stored_could_not_be_read_is_told_also_if_the_next_picture_has_everything() {
+        let feed = Feed::default();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&told);
+        let window = Channel::new(move |body| {
+            seen.lock().unwrap().push(body.deserialize::<HomeUpdate>().unwrap().has_unreadable);
+            Ok(())
+        });
+        feed.publish_own("shop", at(1), true);
+        feed.publish_own("shop", at(2), false);
+        feed.subscribe("shop", window).unwrap();
+        assert_eq!(*told.lock().unwrap(), [true], "nobody listened to the first one");
+        let (mut line, start) = (Line::default(), Instant::now());
+        assert!(!line.is_left_out("shop", false, start) && line.is_left_out("shop", true, start));
+        assert!(!line.is_left_out("blog", false, start), "another service");
+        assert_eq!([TOLD_FOR / 2, TOLD_FOR].map(|later| line.is_left_out("shop", false, start + later)), [true, false]);
+    }
+
+    #[test]
     fn tells_the_newest_screen_to_somebody_who_asks() {
         let feed = Feed::default();
         assert_eq!((feed.picture(), feed.newest()), (None, None));
         feed.publish("demo", at(1));
         let number = feed.publish("demo", at(2));
-        assert_eq!((feed.picture(), feed.newest()), (Some(number), Some(HomeUpdate { picture: number, snapshot: at(2) })));
+        assert_eq!((feed.picture(), feed.newest()), (Some(number), Some(HomeUpdate { picture: number, snapshot: at(2), has_unreadable: false })));
         feed.forget("demo");
         assert_eq!((feed.picture(), feed.newest()), (None, None));
     }
@@ -346,12 +385,12 @@ mod tests {
     #[test]
     fn a_new_window_takes_over_and_another_service_does_not_reach_the_old_one() {
         let (mut line, old, new, start) = (Line::default(), Window::default(), Window::default(), Instant::now());
-        line.keep("demo", at(1));
+        line.keep("demo", at(1), false);
         line.subscribe("demo", old.channel(), start).unwrap();
         line.subscribe("demo", new.channel(), start).unwrap();
-        line.keep("demo", at(2));
+        line.keep("demo", at(2), false);
         line.send_if_due(start + EVERY);
-        line.keep("other", at(3));
+        line.keep("other", at(3), false);
         assert_eq!(line.send_if_due(start + EVERY * 2), None);
         assert_eq!((old.seen(), new.seen()), (times(&[1]), times(&[1, 2])));
     }
@@ -371,9 +410,9 @@ mod tests {
     #[test]
     fn stops_sending_to_a_window_that_is_gone() {
         let (mut line, start) = (Line::default(), Instant::now());
-        line.keep("demo", at(1));
+        line.keep("demo", at(1), false);
         assert!(line.subscribe("demo", Channel::new(|_| Err(tauri::Error::WebviewNotFound)), start).is_err(), "the window would wait for ever");
-        line.keep("demo", at(2));
+        line.keep("demo", at(2), false);
         assert_eq!(line.send_if_due(start), None, "no window is left to wait for");
         let window = Window::default();
         line.subscribe("demo", window.channel(), start).unwrap();

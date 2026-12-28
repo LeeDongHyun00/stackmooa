@@ -3,6 +3,7 @@
 
 import type { ReactNode } from "react";
 import type { AppError, Connection, ConnectionCheck, ProjectChoice, ServiceCandidates } from "../../../docs/stage1/contracts/ipc.ts";
+import { useSpeech } from "../../i18n/texts.ts";
 import { AnswerPage } from "./AnswerPage.tsx";
 import { BeforePage } from "./BeforePage.tsx";
 import { MakePage } from "./MakePage.tsx";
@@ -11,6 +12,7 @@ import { PERMISSIONS } from "./permissions.ts";
 import { PickPage } from "./PickPage.tsx";
 import type { Provider } from "./providers.ts";
 import { StartPage } from "./StartPage.tsx";
+import { type PartState, WayContext } from "./Way.tsx";
 
 const nothing = (): void => undefined;
 const nothingToRenew = (): null => null;
@@ -37,7 +39,7 @@ const paste = (change: Partial<Parameters<typeof PastePage>[0]> = {}) => (rest: 
 const answer = (change: Partial<ConnectionCheck> = {}, error: AppError | null = null) => (rest: Tools) => <AnswerPage check={{ ...CHECK, ...change }} error={error} isBusy={false} onSave={nothing} onAgain={nothing} {...rest} />;
 const pick = (candidates: ServiceCandidates) => (rest: Tools) => <PickPage candidates={candidates} connected={["vercel", "supabase"]} error={null} isBusy={false} renew={nothingToRenew} onPick={nothing} onAgain={nothing} onBack={nothing} {...rest} />;
 
-export const STATES: Record<string, (rest: Tools) => ReactNode> = {
+const PAGES: Record<string, (rest: Tools) => ReactNode> = {
   "start": start([]),
   "start-half": start([CONNECTION]),
   "make-vercel": make("vercel"),
@@ -66,3 +68,21 @@ export const STATES: Record<string, (rest: Tools) => ReactNode> = {
   "pick-none": pick({ vercel: [], supabase: [], incomplete: [], suggestion: null }),
   "before": (rest) => <BeforePage onGo={nothing} {...rest} />,
 };
+
+const WAYS: Record<string, [PartState, PartState, PartState]> = { start: ["next", "next", "next"], pick: ["done", "done", "now"], before: ["done", "done", "done"] };
+
+/** The page for somebody who is here for the first time, with how far they are */
+function OnTheWay({ state, children }: { state: string; children: ReactNode }) {
+  const { t } = useSpeech();
+  const page = state.split("-")[0]!;
+  const token: [PartState, PartState, PartState] = state.endsWith("-vercel") ? ["now", "next", "next"] : ["done", "now", "next"];
+  const [vercel, supabase, project] = state === "start-half" ? ["done", "next", "next"] as const : state === "answer-empty" ? ["skipped", "now", "next"] as const : WAYS[page] ?? token;
+  const all = [{ name: "Vercel", state: vercel }, { name: "Supabase", state: supabase }, { name: t("connect.way.project"), state: project }];
+  // Whoever swaps a token has only that to do.
+  const parts = state === "answer-vault" ? [all[1]!] : all;
+  return <WayContext value={{ parts, thirds: page === "paste" ? 1 : page === "answer" ? 2 : 0 }}>{children}</WayContext>;
+}
+
+export const STATES: Record<string, (rest: Tools) => ReactNode> = Object.fromEntries(
+  Object.entries(PAGES).map(([state, page]) => [state, (rest: Tools) => <OnTheWay state={state}>{page(rest)}</OnTheWay>]),
+);
