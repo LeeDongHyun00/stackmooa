@@ -17,4 +17,4 @@
 - The small ring of the corner is not built with these ticks yet; the handover fits only if it follows `ring.ts`.
 - There is no way back from the map into the ring. The plan doesn't promise it here.
 - If a new picture arrives while places of the dotted map rise, they stand at once.
-- `duplicate-requests` 4 in English at 960×576 says it does not fit, as before; nothing touches. `all-places` with `edge` said so on the first page a cold server gave, once in two cold starts, and not when asked again.
+- `duplicate-requests` 4 in English at 960×576 says it does not fit, as before; nothing touches. `all-places` with `edge` said so on the very first page after the server started, in two of five starts, measured 60 ms after the window changed its size. Half a second later it fits. I took it for the moment before the map is laid out again and did not look further.
