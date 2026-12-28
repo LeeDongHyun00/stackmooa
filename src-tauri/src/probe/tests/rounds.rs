@@ -175,6 +175,30 @@ fn a_site_is_only_down_if_the_internet_works() {
     }
 }
 
+/// The internet of this PC was gone for a moment: all three tries fail, and the control finds it back.
+#[test]
+fn a_moment_without_internet_is_not_blamed_on_the_site() {
+    for (comes_back, opened) in [(true, Some(1.0)), (false, Some(0.0))] {
+        let mut net = Net::new();
+        let _pages = net.is_there();
+        let asked = Mutex::new(BTreeMap::<String, u32>::new());
+        let answers = move |path: &str| {
+            let mut asked = asked.lock().unwrap();
+            let number = asked.entry(path.to_owned()).or_default();
+            *number += 1;
+            let gone = if path == "/" { 3 } else { 1 };
+            if comes_back && *number > gone { says(200, "") } else { Vec::new() }
+        };
+        let server = net.site(SHOP, Arc::new(answers));
+        let shop = Shop::new(net, &[(SHOP, true)]);
+        shop.set(None, Some("/up"));
+        shop.look();
+        assert_eq!((shop.value("probe.ok"), shop.value("probe.health_ok"), shop.value("probe.control_ok")), (opened, opened, Some(1.0)));
+        assert_eq!((server.count(), shop.coverage(ItemId::In1)), (6, READ), "three tries and one more, and the health address twice");
+        assert_eq!(shop.fact("probe.failure", None), if comes_back { Some(None) } else { text("connect") });
+    }
+}
+
 /// A PC that only gets out through a proxy: the providers answer, and nothing that is asked directly does.
 #[test]
 fn a_closed_way_out_is_not_called_no_internet() {

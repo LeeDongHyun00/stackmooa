@@ -178,8 +178,8 @@ pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour
         return store_look(store, spot, LOOK, items, Some(progress), now_ms);
     };
     let keyword = site.settings.site_keyword.as_deref();
-    let Some(seen) = prober.look(&site.domains, main, keyword, Share::Detail, hour).await else { return Ok(()) };
-    let health = match &site.settings.health_path {
+    let Some(mut seen) = prober.look(&site.domains, main, keyword, Share::Detail, hour).await else { return Ok(()) };
+    let mut health = match &site.settings.health_path {
         Some(path) => prober.is_healthy(main, path, hour).await,
         None => None,
     };
@@ -188,6 +188,14 @@ pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour
     let before = Tallies::from_cursor(&progress.cursor);
     let silent_since_ms = before.silent_since_ms(ItemId::In1).unwrap_or(now_ms);
     let online = is_online(prober, store, spot, (is_answered, silent_since_ms), hour).await;
+    if online.is_so == Some(true) && !is_answered {
+        if matches!(seen.opening, Opening::Down(_)) {
+            seen = prober.settle(seen, &site.domains, main, keyword, hour).await;
+        }
+        if let (Some(Err(_)), Some(path)) = (&health, &site.settings.health_path) {
+            health = prober.is_healthy(main, path, hour).await;
+        }
+    }
     let mut told = Told::about(&spot.target, None, now_ms);
     told.has_health_path(site.settings.health_path.is_some())?;
     let mut items = Vec::new();

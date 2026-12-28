@@ -47,8 +47,8 @@ async fn ask(wire: &Wire, gate: &Gate, now_ms: i64) -> Option<bool> {
                 gate.heard(&place, pass, &reply.heard());
                 return Some(true);
             }
-            // A filter in the network says nothing about the internet behind it.
-            Err(Stop::Fenced) => {}
+            // Something answered, a filter or a page to sign in to a network. That says nothing about the internet behind it.
+            Err(Stop::Fenced | Stop::Tls | Stop::Garbled) => {}
             Err(_) => silent += 1,
         }
     }
