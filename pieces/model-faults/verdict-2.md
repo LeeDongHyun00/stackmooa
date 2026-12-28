@@ -8,7 +8,7 @@ Judged by an AI (Claude Opus 5.6). Only the point that stopped verdict 1, the re
 
 | What was read | Before | Now |
 |---|---|---|
-| An hour as one value with 30 or 100 of 120 failed, then live minutes | a card that spoke of the whole hour and left the failures out, `ok` | the card names only the minutes that were read; tried at every minute from the 1st to the 57th after that hour |
+| An hour as one value with 30 or 100 of 120 failed, then live minutes | a card that spoke of the whole hour and left the failures out, `ok` | "still collecting" for seven minutes, then the card names only the minutes that were read; tried at every minute until the hour lay outside |
 | Failures only by the hour, requests by the minute | failures left out, `ok` | "could not be checked", at each of the 65 minutes tried |
 | 10, 47, 48, 55, 57, 58 or 59 of 60 minutes read without a failure; the value of the hour knows 30 | `ok` from 48 minutes on | 30 of 120 failed, each time |
 
