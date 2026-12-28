@@ -139,14 +139,15 @@ fn act_of(row: &Value, cells: Cells, as_of_ms: i64) -> Result<Act, Unread> {
     let steps = steps.iter().map(|(at, count)| Some((moment(Some(&Value::from(at.parse::<i64>().ok()?)))?, whole(number(Some(count))?))));
     let steps = steps.collect::<Option<Vec<_>>>().ok_or(Unread::Shape("cells"))?;
     let last_ms = moment(row.get("last")).ok_or(Unread::Shape("last"))?.min(as_of_ms);
-    let is_by_people = column(row, "by_person")? + column(row, "by_visitor")? > 0.0;
+    // The last one of all may be a server's. 0 stands for never.
+    let by_people_ms = moment(row.get("people_last")).ok_or(Unread::Shape("people_last"))?;
     Ok(Act {
         kind,
         name: name_for(kind, raw).to_owned(),
         cells: steps.into_iter().filter(|(at, count)| *count > 0 && cells.index_of(*at).is_some()).collect(),
         last_ms,
         people: (whole(column(row, "people")?), last_ms),
-        by_people_ms: is_by_people.then_some(last_ms),
+        by_people_ms: (by_people_ms > 0).then_some(by_people_ms.min(last_ms)),
     })
 }
 
