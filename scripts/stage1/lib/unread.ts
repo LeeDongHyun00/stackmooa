@@ -124,13 +124,15 @@ export function unreadTimes(input: VerdictInput): Unread[] {
 /**
  * Logs can be read again later, and then the data no longer shows that anything was missing. The app keeps what it said at the time,
  * so the timeline can tell what was filled in afterwards. That includes an outage first seen when it was over. Call after every tick.
+ *
+ * With a clock that was set back, an outage can begin later than now. It stays as it is until the clock gets there: nothing ends before it begins.
  */
 export function rememberUnread(outages: Unread[], input: VerdictInput): Unread[] {
   const found = unreadTimes(input);
   const open = found.filter((one) => one.to === null);
   const past = outages.filter((one) => (one.to ?? input.now) > input.now - DAY && !open.some(({ target, from }) => target === one.target && (one.to === null || from === one.from)));
-  const kept = past.map((one) => ({ ...one, to: one.to ?? input.now }));
-  const isKnown = (hole: Unread): boolean => kept.some((one) => one.target === hole.target && hole.from < one.to && (hole.to ?? input.now) > one.from);
+  const kept = past.map((one) => (one.from < input.now ? { ...one, to: one.to ?? input.now } : one)).filter((one) => one.to === null || one.to - one.from >= MIN_UNREAD_SEC);
+  const isKnown = (hole: Unread): boolean => kept.some((one) => one.to !== null && one.target === hole.target && hole.from < one.to && (hole.to ?? input.now) > one.from);
   return [...kept, ...found.filter((one) => one.to === null || !isKnown(one))];
 }
 
@@ -179,7 +181,7 @@ export function unreadEntries(input: VerdictInput, outages: Unread[] = []): Time
   const found = unreadTimes(input);
   const onMap = new Set(input.world.topology.nodes.filter((one) => one.presence === "present").map((one) => one.id));
   const overlaps = (hole: Unread, one: Unread): boolean => hole.target === one.target && hole.from < one.to! && (hole.to ?? input.now) > one.from;
-  const ended = outages.filter((one) => one.to !== null && onMap.has(one.target) && !isTold(one) && !found.some((hole) => overlaps(hole, one)));
+  const ended = outages.filter((one) => one.to !== null && one.from < input.now && onMap.has(one.target) && !isTold(one) && !found.some((hole) => overlaps(hole, one)));
   const filled = ended.filter((one) => isReadBack(input, one));
   // It answers again but no value has come yet, so the data shows no hole between two readings.
   const groups = [...found, ...ended.filter((one) => !isReadBack(input, one))].filter((one) => !isTold(one)).reduce<Unread[][]>((all, one) => {

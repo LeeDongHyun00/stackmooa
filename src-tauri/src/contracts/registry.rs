@@ -156,6 +156,8 @@ pub struct BlindSpotEntry {
     pub id: String,
     /// 언제 보기 시작하는가
     pub until: String,
+    /// 켜면 이것을 보게 되는 규칙. 앱이 아직 켜지 않은 규칙은 모두 어느 줄엔가 있다.
+    pub rules: Vec<String>,
 }
 
 /// 화면마다의 설명. 여섯 화면이 모두 있어야 한다.

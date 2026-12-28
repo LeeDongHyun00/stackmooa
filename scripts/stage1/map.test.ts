@@ -693,7 +693,8 @@ test("places nobody could find out about are counted in the headline and never c
 test("a failure that can be seen is told before a place nobody could find out about", () => {
   const base = worldOf({ ...healthy, more: http(STORAGE, -240, 60, traffic(720, { ratio: 0.5 })) });
   const memory: MapMemory = Object.fromEntries(Object.entries(base.memory).map(([id, group]) => [id, { ...group, reads: {} }]));
-  assert.equal(homeOf({ ...base, memory, topology: mapOf(memory) }).headline.detail?.key, "headline.failing_where");
+  const { tone, message, detail } = homeOf({ ...base, memory, topology: mapOf(memory) }).headline;
+  assert.deepEqual([tone, message, detail?.key], ["unknown", { key: "headline.some_failing", params: { node: { type: "node", value: STORAGE } } }, "headline.partly_unread_more"]);
 });
 
 test("a new place says today when its first request came, and only today", () => {
