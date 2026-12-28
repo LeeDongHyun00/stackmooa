@@ -1,9 +1,11 @@
 //! Files that should never be open to everybody. A status of 200 proves nothing, because many sites answer every address with the
-//! same page. So the beginning of each file is compared with what a file of its kind begins with, and then wiped.
+//! same page. So the beginning of each file is compared with what a file of its kind begins with, and then wiped. What is neither
+//! that nor a page is not called closed: it may be a file written in a way nobody thought of here.
 
 use std::sync::OnceLock;
 
 use regex::bytes::Regex;
+use secrecy::zeroize::Zeroizing;
 
 use super::site::is_blocked;
 use super::wire::{Reply, Stop};
@@ -68,11 +70,37 @@ pub fn is_open(file: &File, reply: Result<&Reply, Stop>, nothing: &Reply) -> Res
         return Err(StatusReason::SiteBlocksProbe);
     }
     let is_the_same = nothing.status == reply.status && *nothing.body == *reply.body;
-    if !is_the_same && file.kind.begins(&reply.body) {
+    let body = plain(&reply.body);
+    if !is_the_same && file.kind.begins(&body) {
         return Ok(true);
     }
     // Broken off before anything could be seen
-    if reply.body.len() < MOST_BYTES && !reply.is_whole { Err(StatusReason::Timeout) } else { Ok(false) }
+    if reply.body.len() < MOST_BYTES && !reply.is_whole {
+        return Err(StatusReason::Timeout);
+    }
+    if is_the_same || body.is_empty() || is_page(&body) { Ok(false) } else { Err(StatusReason::SiteBlocksProbe) }
+}
+
+/// Without the mark at the beginning. Windows PowerShell 5.1 writes two bytes for each letter.
+fn plain(body: &[u8]) -> Zeroizing<Vec<u8>> {
+    let wide = |of: fn([u8; 2]) -> u16| {
+        let letters = body[2..].as_chunks::<2>().0.iter().map(|pair| of(*pair));
+        // Room for the longest letters, so that no copy is left behind when it grows.
+        let mut plain = Zeroizing::new(Vec::with_capacity(body.len() * 2));
+        for letter in char::decode_utf16(letters) {
+            plain.extend_from_slice(letter.unwrap_or(char::REPLACEMENT_CHARACTER).encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        plain
+    };
+    match body {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => Zeroizing::new(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body).to_vec()),
+    }
+}
+
+fn is_page(body: &[u8]) -> bool {
+    body.trim_ascii_start().first() == Some(&b'<')
 }
 
 fn why_not(stop: Stop) -> StatusReason {
@@ -85,11 +113,9 @@ fn why_not(stop: Stop) -> StatusReason {
 
 impl Kind {
     fn begins(self, body: &[u8]) -> bool {
-        let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
-        let is_page = body.trim_ascii_start().first() == Some(&b'<');
         match self {
             Self::DsStore => body.starts_with(b"\0\0\0\x01Bud1"),
-            _ if is_page => false,
+            _ if is_page(body) => false,
             Self::Env => first_line(body).is_some_and(|line| pattern(self).is_some_and(|one| one.is_match(line))),
             Self::GitHead | Self::GitConfig | Self::Sql => pattern(self).is_some_and(|one| one.is_match(body)),
         }
@@ -111,7 +137,11 @@ fn pattern(kind: Kind) -> Option<&'static Regex> {
         // A branch, or a commit without one
         Kind::GitHead => (&HEAD, r"^(ref: refs/|[0-9a-f]{40}\s*$)"),
         Kind::GitConfig => (&CONFIG, r"(?m)^\s*\[core\]"),
-        Kind::Sql => (&SQL, r"(?i)(CREATE TABLE|INSERT INTO|PostgreSQL database dump|MySQL dump)"),
+        // A dump without its comments begins with settings, extensions, types and functions, long before the first table.
+        Kind::Sql => (
+            &SQL,
+            r"(?im)(CREATE TABLE|INSERT INTO|PostgreSQL database dump|MySQL dump|^\s*(SET \w+ (=|TO) |SELECT pg_catalog\.|COPY \S.* FROM stdin|(CREATE|ALTER|DROP) (OR REPLACE )?(EXTENSION|SCHEMA|TYPE|FUNCTION|SEQUENCE|VIEW|DATABASE|TABLE|POLICY|ROLE)\b))",
+        ),
         Kind::DsStore => return None,
     };
     // A test tries each of them.
@@ -165,10 +195,35 @@ mod tests {
             assert_eq!(is_open(file(path), Ok(&reply(404, body)), &missing), Ok(false), "{path}");
         }
         for file in &FILES {
-            for body in [PAGE, b"", b"not found", b"{\"error\":\"no\"}"] {
+            for body in [PAGE, b""] {
                 assert_eq!(is_open(file, Ok(&reply(200, body)), &missing), Ok(false), "{}", file.path);
             }
+            for body in [&b"not found"[..], b"{\"error\":\"no\"}"] {
+                assert_eq!(is_open(file, Ok(&reply(200, body)), &missing), Err(StatusReason::SiteBlocksProbe), "nobody knows what this is: {}", file.path);
+                assert_eq!(is_open(file, Ok(&reply(200, body)), &reply(200, body)), Ok(false), "the same for every address: {}", file.path);
+            }
         }
+    }
+
+    /// The dumps and files that people really have, written with nothing said about what they are
+    #[test]
+    fn a_file_without_the_usual_words_is_recognised_too() {
+        let missing = reply(404, b"");
+        let functions = "CREATE FUNCTION made_up() RETURNS void AS $$ begin end $$;\n".repeat(80);
+        let schema = format!("\nSET statement_timeout = 0;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE TYPE mood AS ENUM ('a');\n{functions}");
+        let wide = |text: &str| [0xff, 0xfe].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>();
+        let samples = [
+            ("/backup.sql", schema.as_bytes()[..MOST_BYTES].to_vec()),
+            ("/backup.sql", functions.as_bytes()[..MOST_BYTES].to_vec()),
+            ("/backup.sql", b"COPY public.made_up (id, name) FROM stdin;\n1\ta\n".to_vec()),
+            ("/.env", wide("MADE_UP=1\r\n")),
+            ("/backup.sql", wide("SET statement_timeout = 0;\r\n")),
+        ];
+        for (path, body) in samples {
+            assert_eq!(is_open(file(path), Ok(&reply(200, &body)), &missing), Ok(true), "{path}");
+        }
+        assert_eq!(is_open(file("/.env"), Ok(&reply(200, &wide("<!doctype html>"))), &missing), Ok(false), "a page stays a page");
+        assert_eq!(is_open(file("/.env"), Ok(&reply(200, b"M\0A\0=\x001\0")), &missing), Err(StatusReason::SiteBlocksProbe));
     }
 
     #[test]
