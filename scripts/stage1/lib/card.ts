@@ -12,7 +12,7 @@ import { coverageRows, type MonitorInput } from "./monitor.ts";
 import { seen, type Seen } from "./seen.ts";
 import { trendOf } from "./trend.ts";
 import { whyUnknownPlace } from "./verdict.ts";
-import { expireCoverage, nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
+import { byText, expireCoverage, nearest, readFact, readObjects, seconds, targetsOf, type World } from "./world.ts";
 
 export interface CardInput { world: World; vocabulary: Vocabulary; registry: ItemRegistry; texts: Texts; now: number }
 
@@ -83,7 +83,7 @@ export function cardLists(input: CardInput, target: string): CardList[] {
       const level = mine.map((one) => one.level).toSorted((a, b) => LEVELS[b] - LEVELS[a])[0]!;
       return { groupKey, title: titleOf(name, groupKey, mine, input.texts), level, subjects: mine.map((one) => one.label) };
     });
-    return [{ set: name, label, groups: groups.toSorted((a, b) => LEVELS[b.level] - LEVELS[a.level] || a.groupKey.localeCompare(b.groupKey)), at: found.asOf }];
+    return [{ set: name, label, groups: groups.toSorted((a, b) => LEVELS[b.level] - LEVELS[a.level] || byText(a.groupKey, b.groupKey)), at: found.asOf }];
   });
 }
 

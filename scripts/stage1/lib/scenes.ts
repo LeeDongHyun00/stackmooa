@@ -93,7 +93,7 @@ export function answers(from: number, to: number, isOn: When = always, isAnsweri
 export function databaseUse(from: number, to: number, isOn: When = always): IngestItem[] {
   return [
     count("db.connection_ratio", DATABASE, from, Array.from({ length: to - from }, (_, i) => (isOn(from + i) ? 0.2 : null))),
-    { type: "metric", metric: "disk.used_ratio", target: DATABASE, start: stamp(from), stepSec: 6 * HOUR * 60, values: Array.from({ length: Math.ceil((to - from) / (6 * HOUR)) }, () => 0.19), quality: "measured" },
+    { type: "metric", metric: "disk.used_ratio", target: DATABASE, start: stamp(from), stepSec: 24 * HOUR * 60, values: Array.from({ length: Math.ceil((to - from) / (24 * HOUR)) }, () => 0.19), quality: "measured" },
   ];
 }
 

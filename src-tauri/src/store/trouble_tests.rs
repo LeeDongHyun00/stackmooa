@@ -193,7 +193,7 @@ fn nothing_is_lost_or_doubled_when_the_app_is_killed_while_taking_in() {
 
 // ── Disk full ────────────────────────────────────────────
 
-fn make_room(store: &Store) {
+pub fn make_room(store: &Store) {
     store.with(|connection| Ok(connection.pragma_update(None, "max_page_count", 1_000_000)?)).unwrap();
 }
 
