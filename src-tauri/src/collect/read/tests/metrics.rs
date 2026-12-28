@@ -71,3 +71,31 @@ fn a_page_without_any_known_line_is_another_shape() {
         assert_eq!(Try::of("supabase.metrics").text(text), Err(Unread::Shape("metrics")), "{text}");
     }
 }
+
+/// What a look after `minutes` says, with the counter of written rows at `inserted`
+fn counted(memory: Value, minutes: i64, inserted: &str) -> Value {
+    let text = format!("{}{inserted}", page(100.0 + 50.0 * f64::from(i32::try_from(minutes).unwrap()), 10.0, 50.0, 1000.0));
+    ask(T + minutes * MIN, memory, &text).memory
+}
+
+#[test]
+fn the_counter_of_written_rows_tells_when_it_rose() {
+    let at = |count: u32| format!("pg_stat_database_tup_inserted_total{{datname=\"postgres\"}} {count}\n");
+    let first = counted(Value::Null, 0, &at(500));
+    assert_eq!(written(&first), Written { since_ms: Some(T), rises: vec![] }, "a first look has nothing to compare with");
+    let still = counted(first.clone(), 1, &at(500));
+    assert_eq!(written(&still), written(&first));
+    let more = counted(still, 200, &at(501));
+    assert_eq!(written(&more), Written { since_ms: Some(T), rises: vec![(T + MIN, T + 200 * MIN)] }, "also if the app was off in between");
+    let fallen = counted(more, 201, &at(3));
+    assert_eq!(written(&fallen), Written { since_ms: Some(T + 201 * MIN), rises: vec![(T + MIN, T + 200 * MIN)] }, "a fall is a new beginning and no rise");
+    let gone = counted(fallen, 202, "");
+    assert_eq!(written(&gone).since_ms, None, "without the counter nothing is known");
+    assert_eq!(written(&counted(gone, 203, &at(9))).since_ms, Some(T + 203 * MIN));
+
+    let many = (1..=12).fold(counted(Value::Null, 0, &at(0)), |memory, minute| counted(memory, minute, &at(u32::try_from(minute).unwrap())));
+    let five = |from: i64| (T + from * MIN, T + (from + 5).min(12) * MIN);
+    assert_eq!(written(&many).rises, [five(0), five(5), five(10)], "a busy database fills no list with minutes");
+    let later = counted(many, 31 * 60, &at(99));
+    assert_eq!(written(&later).rises, [(T + 12 * MIN, T + 31 * 60 * MIN)], "those of the day before are forgotten");
+}

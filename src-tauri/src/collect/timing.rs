@@ -52,10 +52,18 @@ impl Timing {
         Self { due_ms: Some(now_ms), ..self }
     }
 
+    pub fn has_begun(&self) -> bool {
+        self.last_start_ms.is_some()
+    }
+
+    pub fn is_older_than(&self, age_ms: i64, now_ms: i64) -> bool {
+        self.last_start_ms.is_none_or(|last| now_ms - last >= age_ms)
+    }
+
     /// Something was seen that this collector knows more about.
     #[must_use]
     pub fn sooner(self, now_ms: i64) -> Self {
-        let is_fresh = self.last_start_ms.is_some_and(|last| now_ms - last < SOONER_PAUSE_MS);
+        let is_fresh = !self.is_older_than(SOONER_PAUSE_MS, now_ms);
         if is_fresh { self } else { self.at_once(now_ms) }
     }
 }

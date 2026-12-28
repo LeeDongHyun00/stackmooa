@@ -52,7 +52,7 @@
       "request": {
         "kind": "logs",
         "host": "supabase_api",
-        "sql": "select minute, countIf(path = '/token' and grant_type = 'password' and status between 400 and 499 and status != 429) as login_failures, countIf(path = '/token' and grant_type = 'refresh_token') as token_refreshes from ( select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['path'] as path, log_attributes['grant_type'] as grant_type, toInt32OrZero(log_attributes['status']) as status from logs where source = 'auth_logs') group by minute order by minute limit 1000",
+        "sql": "select minute, countIf(path = '/token' and grant_type in ('password', 'id_token', 'pkce') and status between 400 and 499 and status != 429) as login_failures, countIf(path = '/token' and grant_type = 'refresh_token') as token_refreshes from ( select toStartOfInterval(timestamp, interval {step} second) as minute, log_attributes['path'] as path, log_attributes['grant_type'] as grant_type, toInt32OrZero(log_attributes['status']) as status from logs where source = 'auth_logs') group by minute order by minute limit 1000",
         "maxSpanSec": 86400
       },
       "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
@@ -62,7 +62,7 @@
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "assumed", "note": "path, status, grant_type 필드가 있는 것은 실측했다. 로그인에 실패했을 때의 기록 모양은 확인하지 못했다" }
+      "evidence": { "level": "assumed", "note": "path, status, grant_type 필드가 있는 것은 실측했다. id_token도 실측한 값이고, pkce는 GoTrue 소스에서 읽었다. 로그인에 실패했을 때의 기록 모양은 확인하지 못했다" }
     },
     {
       "id": "supabase.logs.repeats",
@@ -105,6 +105,28 @@
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
       "evidence": { "level": "assumed", "note": "event_type 필드가 있는 것만 실측했다. 켜지지 못했을 때의 값은 확인하지 못했다. 로그(supabase.logs.edge)에 함수의 5xx가 보일 때만 부른다" }
+    },
+    {
+      "id": "supabase.logs.life",
+      "items": [],
+      "features": ["H-1"],
+      "auth": "supabase_token",
+      "permissions": ["Logs"],
+      "budget": "supabase.logs",
+      "request": {
+        "kind": "logs",
+        "host": "supabase_api",
+        "sql": "select kind, name, count() as total, max(at) as last, uniqExactIf(person, person != '') as people, countIf(who = 'person') as by_person, countIf(who = 'visitor') as by_visitor, countIf(who = 'server') as by_server, sumMap(map(toUnixTimestamp(toStartOfInterval(at, interval {step} second)), 1)) as cells from ( select timestamp as at, multiIf( source = 'auth_logs', if(log_attributes['action'] = 'login' and log_attributes['login_method'] not in ('', 'token', 'mfa', 'oauth_server'), 'sign_in', ''), source = 'auth_audit_logs', if(log_attributes['auth_audit_event.action'] = 'user_signedup', 'new_account', ''), source = 'storage_logs', if(log_attributes['res.statusCode'] in ('200', '201') and log_attributes['operation'] in ('storage.object.upload', 'storage.object.upload_update', 'storage.object.upload_signed', 'storage.s3.upload', 'storage.s3.upload.complete_multipart', 'storage.tus.upload.create'), 'upload', ''), startsWith(log_attributes['request.path'], '/rest/v1/rpc/'), if(log_attributes['request.method'] = 'POST' and log_attributes['response.status_code'] in ('200', '201', '204'), 'called', ''), log_attributes['request.method'] = 'POST' and log_attributes['response.status_code'] = '201', 'saved', log_attributes['request.method'] = 'PUT' and log_attributes['response.status_code'] in ('200', '201', '204'), 'saved', log_attributes['request.method'] = 'POST' and log_attributes['response.status_code'] = '200', 'changed', log_attributes['request.method'] = 'PATCH' and log_attributes['response.status_code'] in ('200', '204') and not startsWith(log_attributes['response.headers.content_range'], '*'), 'changed', log_attributes['request.method'] = 'DELETE' and log_attributes['response.status_code'] in ('200', '204'), 'removed', '') as kind, multiIf( source = 'auth_logs', multiIf(log_attributes['login_method'] in ('password', 'anonymous', 'passkey'), log_attributes['login_method'], log_attributes['login_method'] in ('otp', 'implicit') or log_attributes['login_method'] = 'pkce' and log_attributes['provider'] in ('email', 'magiclink', 'recovery', 'invite', 'phone'), 'link_or_code', 'provider'), source = 'auth_audit_logs', multiIf(log_attributes['auth_audit_event.traits.user_id'] != '', 'by_admin', log_attributes['auth_audit_event.traits.provider'] = 'phone', 'phone', ''), source = 'storage_logs', '', decodeURLComponent(splitByChar('/', log_attributes['request.path'])[if(startsWith(log_attributes['request.path'], '/rest/v1/rpc/'), 5, 4)])) as raw, if(source != 'edge_logs' or lengthUTF8(raw) <= 63 and match(raw, '^[^0-9 -/:-@{-~][^!-,./:-@{-~]*$') and not match(raw, '[0-9]{6}|[0-9a-f]{8}-'), raw, '(other)') as name, multiIf(source = 'auth_logs', log_attributes['user_id'], source = 'edge_logs', log_attributes['request.sb.auth_user'], '') as person, multiIf(source != 'edge_logs', '', log_attributes['request.sb.auth_user'] != '', 'person', log_attributes['request.sb.jwt.authorization.payload.role'] = 'service_role' or startsWith(log_attributes['request.sb.apikey.apikey.prefix'], 'sb_secret_'), 'server', 'visitor') as who from logs where source in ('auth_logs', 'auth_audit_logs', 'storage_logs') or source = 'edge_logs' and log_attributes['request.method'] in ('POST', 'PUT', 'PATCH', 'DELETE') and startsWith(log_attributes['request.path'], '/rest/v1/') and not startsWith(log_attributes['request.headers.user_agent'], '@supabase-infra/') and not startsWith(log_attributes['request.headers.user_agent'], 'pg_net/') ) as lines where kind != '' group by kind, name order by total desc limit 200",
+        "maxSpanSec": 86400
+      },
+      "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 300 },
+      "timeoutSec": 20, "tries": 1,
+      "parser": "logs_life",
+      "outputs": {},
+      "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 21600 },
+      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
+      "stability": "stable",
+      "evidence": { "level": "assumed", "note": "Written from Supabase's and GoTrue's source. The question itself ran on a real log, but only sign-ins with an ID token, refreshed tokens and calls of functions were seen there. All other kinds were tried only with made-up lines. Only names of tables and functions, kinds and counts come out; persons are counted inside. A row per kind and name, with its steps in a map. 200 rows mean that some may be missing. The line of a new account by phone is written at every sign-in, so it is not one. Calls of functions only tell that saving may run through functions: one visit makes about a hundred, so they are never shown as acts." }
     }
   ]
 }
