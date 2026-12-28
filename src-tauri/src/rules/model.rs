@@ -251,7 +251,7 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
     }
     let mut told: BTreeMap<String, Value> = BTreeMap::new();
     let mut known: BTreeMap<String, (Entry, Value)> = BTreeMap::new();
-    let mut told_home: BTreeMap<&String, &Value> = BTreeMap::new();
+    let mut told_home: BTreeMap<String, Value> = BTreeMap::new();
     // What the store should have. If it lost them, the judgement below notices.
     let mut last_acks = Acks::new();
     for (index, place) in case.steps.iter().enumerate() {
@@ -316,7 +316,7 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
         if kept != acks_of(&step.kept) {
             return wrong(format!("the answers {kept:?} stay, in the model {:?}", step.kept.keys()));
         }
-        told_home.extend(&step.home);
+        told_home.extend(step.home);
         let home = serde_json::to_value(home).unwrap();
         for (part, told) in &told_home {
             if let Some(difference) = difference(&home[part.as_str()], told, "") {
