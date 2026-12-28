@@ -97,8 +97,9 @@ impl Palette {
         serde_json::from_str::<Tokens>(TOKENS).map(|tokens| Self { light: tokens.color.light, dark: tokens.color.dark })
     }
 
-    /// The ground shows from afar how serious it is. A sign in the ring says the same without colour. None if a colour is missing.
-    pub fn paints(&self, state: State, is_dark: bool) -> Option<Paints> {
+    /// The ground shows from afar how serious it is. A sign in the ring says the same without colour. `is_old`: the ring is not of now, however
+    /// much was read before. None if a colour is missing.
+    pub fn paints(&self, state: State, is_old: bool, is_dark: bool) -> Option<Paints> {
         let colors = if is_dark { &self.dark } else { &self.light };
         let shared = |name: &str| colors.get(name).and_then(|hex| Color::of(hex));
         let tone = match state {
@@ -110,8 +111,7 @@ impl Palette {
         };
         let own = |name: &str| shared(&format!("town-{tone}-{name}"));
         let lost = own("unread")?;
-        let ring = if state == State::Unknown {
-            // Nobody knows how it is now, however much was read before.
+        let ring = if is_old {
             Inks { now: lost, old: lost, failed: lost, lost }
         } else {
             Inks { now: shared("town-tick")?, old: own("tick-old")?, failed: own("failed")?, lost }
@@ -143,14 +143,23 @@ mod tests {
         (one.max(other) + 0.05) / (one.min(other) + 0.05)
     }
 
+    /// 3 to 1. The grey of the map on the red ground has 2.996.
+    const RING_LEAST: f64 = 2.99;
+
     #[test]
     fn words_and_signs_can_be_read_and_the_ring_can_be_seen_in_every_state() {
         let palette = Palette::new().unwrap();
         let mut weak = Vec::new();
         for state in [State::Fine, State::Changed, State::Warning, State::Failing, State::Unknown, State::Nothing, State::Demo] {
-            for is_dark in [false, true] {
-                let Paints { body, ink, mark, ring, .. } = palette.paints(state, is_dark).unwrap();
-                let pairs = [("ink", ink, 7.0), ("sign", mark, 4.5), ("now", ring.now, 3.0), ("failed", ring.failed, 3.0), ("lost", ring.lost, 2.99)];
+            for (is_dark, is_old) in [(false, false), (false, true), (true, false), (true, true)] {
+                let Paints { body, ink, mark, ring, .. } = palette.paints(state, is_old, is_dark).unwrap();
+                let pairs = [
+                    ("ink", ink, 7.0),
+                    ("sign", mark, 4.5),
+                    ("now", ring.now, RING_LEAST),
+                    ("failed", ring.failed, RING_LEAST),
+                    ("lost", ring.lost, RING_LEAST),
+                ];
                 let bad = pairs.into_iter().map(|(name, color, least)| (name, contrast(color, body), least)).filter(|(_, is, least)| is < least);
                 weak.extend(bad.map(|(name, is, _)| format!("{state:?} {name} {}: {is:.2}", if is_dark { "dark" } else { "light" })));
             }

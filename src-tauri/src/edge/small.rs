@@ -9,7 +9,7 @@ use super::values::{GROW_MS, MEASURES, TICK_MS};
 use crate::contracts::ingest::SourceKind;
 use crate::contracts::ipc::Locale;
 use crate::contracts::screen::HomeSnapshot;
-use crate::home::now::{Moment, Seen, State, Truth, judge};
+use crate::home::now::{Moment, NOT_NOW, Seen, State, Truth, judge};
 use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.
@@ -220,7 +220,9 @@ impl Small {
         if grown >= 1.0 {
             self.ticks_since_ms = None;
         }
-        let shown = Shown { state: self.truth.state, ring: self.ring.clone(), grown: eased(grown), is_dark: self.wishes.is_dark };
+        // Unsure is not the same as old: what was read just now keeps its colours, also what failed.
+        let is_old = self.kept.is_none() || self.truth.sentence.key == NOT_NOW || self.ring.is_unread();
+        let shown = Shown { state: self.truth.state, ring: self.ring.clone(), grown: eased(grown), is_old, is_dark: self.wishes.is_dark };
         let scene = |area, growth, scale| Scene { area, shown: shown.clone(), sentence: self.sentence.clone(), growth, scale };
         if let Some(mouse) = self.dragged {
             let (area, screen) = held_at(mouse, &self.screens, MEASURES)?;
@@ -691,6 +693,64 @@ mod tests {
         read_it(&mut run);
         let at_ms = run.at_ms;
         assert!(is_line(&mut run, failing_in("one", at_ms, 3.0)));
+    }
+
+    /// A picture of now in which nobody can say how it is, with this finding
+    fn unsure(after_ms: i64, finding: Finding) -> News {
+        let News::Picture(mut snapshot) = picture(Tone::Unknown, after_ms) else { panic!("no picture") };
+        snapshot.findings = vec![finding];
+        News::Picture(snapshot)
+    }
+
+    fn told_of(finding: &Finding) -> Run {
+        let mut run = Run::new();
+        let News::Picture(mut snapshot) = picture(Tone::Critical, 0) else { panic!("no picture") };
+        snapshot.findings = vec![finding.clone()];
+        snapshot.headline.link = Some(HeadlineLink::Finding { id: finding.id.clone(), opened_at: finding.started_at.clone() });
+        assert!(is_line(&mut run, News::Picture(snapshot)));
+        read_it(&mut run);
+        run
+    }
+
+    #[test]
+    fn a_trouble_that_is_over_or_known_is_not_told_as_lost() {
+        let at = Some(iso(NOW_MS));
+        for (finding, is_told) in [
+            (Finding { status: FindingStatus::Resolved, ..loud() }, false),
+            (Finding { acknowledged_at: at.clone(), ..loud() }, false),
+            (Finding { unconfirmed_since: at, ..loud() }, true),
+        ] {
+            let mut run = told_of(&loud());
+            let lines = (0..90).filter(|_| {
+                let at_ms = run.at_ms;
+                is_line(&mut run, unsure(at_ms, finding.clone()))
+            });
+            assert_eq!(lines.count() > 0, is_told, "{:?}", finding.status);
+        }
+    }
+
+    #[test]
+    fn a_provider_that_comes_and_goes_opens_the_line_once() {
+        let mut run = Run::new();
+        assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+        read_it(&mut run);
+        let mut opened = 0;
+        for _ in 0..4 {
+            let lines = (0..90).filter(|_| is_line(&mut run, News::NoPicture)).count();
+            opened += u32::from(lines > 0);
+            read_it(&mut run);
+            let at_ms = run.at_ms;
+            assert!(!is_line(&mut run, failing_in("one", at_ms, 3.0)));
+        }
+        assert_eq!(opened, 1);
+    }
+
+    #[test]
+    fn what_was_read_just_now_keeps_its_colours_also_if_nobody_can_judge_it() {
+        let mut run = Run::new();
+        let old = |scene: Scene| (scene.shown.state, scene.shown.is_old);
+        assert_eq!(old(run.look(picture(Tone::Unknown, 0))), (State::Unknown, false));
+        assert_eq!(old(run.seconds(200).pop().unwrap()), (State::Unknown, true));
     }
 
     #[test]

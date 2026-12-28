@@ -27,6 +27,8 @@ pub struct Shown {
     pub ring: Ring,
     /// How far the minutes that were just read have come out of the ring, 0 to 1
     pub grown: f32,
+    /// The ring is not of now.
+    pub is_old: bool,
     pub is_dark: bool,
 }
 
@@ -57,7 +59,7 @@ impl Pen {
     pub fn point(&self, shown: &Shown, scale: f32) -> Picture {
         let side = POINT + 2.0 * MARGIN;
         let mut picture = Picture::new((side, side), scale);
-        if let Some(paints) = self.palette.paints(shown.state, shown.is_dark) {
+        if let Some(paints) = self.palette.paints(shown.state, shown.is_old, shown.is_dark) {
             plate(&mut picture, shown, &paints, (MARGIN, MARGIN, POINT), side / 2.0, scale);
         }
         picture
@@ -73,7 +75,7 @@ impl Pen {
     pub fn line(&self, shown: &Shown, sentence: &str, growth: Growth, scale: f32) -> Picture {
         let size = self.line_size(sentence);
         let mut picture = Picture::new(size, scale);
-        let Some(paints) = self.palette.paints(shown.state, shown.is_dark) else { return picture };
+        let Some(paints) = self.palette.paints(shown.state, shown.is_old, shown.is_dark) else { return picture };
         let width = POINT + (size.0 - 2.0 * MARGIN - POINT) * growth.part.clamp(0.0, 1.0);
         let half = size.1 / 2.0;
         let (left, ring) = if growth.is_ring_left { (MARGIN, half) } else { (size.0 - MARGIN - width, size.0 - half) };
@@ -323,7 +325,7 @@ mod tests {
     }
 
     fn shown(state: State, is_dark: bool) -> Shown {
-        Shown { state, ring: ring_in(state), grown: 1.0, is_dark }
+        Shown { state, ring: ring_in(state), grown: 1.0, is_old: state == State::Unknown, is_dark }
     }
 
     fn file(name: &str) -> PathBuf {

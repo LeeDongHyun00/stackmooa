@@ -61,6 +61,7 @@ pub struct Hour {
     /// Where the first minute begins, in turns from the top
     zero: f32,
     ticks: Vec<Tick>,
+    is_unread: bool,
 }
 
 /// What the ring can say about the requests
@@ -94,6 +95,11 @@ impl Ring {
             Some(_) => Self::Dots,
             None => Self::Rim,
         }
+    }
+
+    /// The place can't be read now.
+    pub fn is_unread(&self) -> bool {
+        matches!(self, Self::Hour(hour) if hour.is_unread)
     }
 
     pub fn has_new(&self) -> bool {
@@ -139,11 +145,11 @@ impl Hour {
                 Some(count) if is_failure(failed, count) => Kind::Failed { length: length_of(count, usual) },
                 Some(count) => Kind::Came { length: length_of(count, usual) },
             };
-            std::iter::repeat_n(Tick { kind, is_new: end_ms > read_before && kind != Kind::NotYet }, wide)
+            std::iter::repeat_n(Tick { kind, is_new: end_ms > read_before && !matches!(kind, Kind::NotYet | Kind::Lost { .. }) }, wide)
         });
         let ticks = joined(&if wide == 1 { evened(&ticks.collect::<Vec<_>>()) } else { ticks.collect() });
         let minute = (first_ms / MINUTE_MS + ahead_min).rem_euclid(60);
-        Some(Self { place: hour.place.0.clone(), read_ms, zero: minute as f32 / MINUTES as f32 + turns(GAP as f32), ticks })
+        Some(Self { place: hour.place.0.clone(), read_ms, zero: minute as f32 / MINUTES as f32 + turns(GAP as f32), ticks, is_unread })
     }
 
     fn color_at(&self, far: f32, turn: f32, grown: f32, inks: &Inks) -> Option<Color> {
@@ -351,6 +357,13 @@ pub mod tests {
         assert_eq!([seen(59.5, 0.0), seen(59.5, 1.0), seen(58.5, 0.0)], [false, true, true]);
         let other = CountedHour { place: NodeId("b".to_owned()), ..next };
         assert!(!Ring::Hour(Hour::of(&other, false, 0, &before).unwrap()).has_new(), "another place is another ring");
+    }
+
+    #[test]
+    fn what_was_not_read_never_comes_out() {
+        let hour = |start: i64| CountedHour { start: at(start), read_to: at(40), ..hour_of(minutes(|i| (i < 40).then_some(10))) };
+        let before = Ring::Hour(Hour::of(&hour(0), true, 0, &Ring::Dots).unwrap());
+        assert!(before.is_unread() && !Ring::Hour(Hour::of(&hour(0), true, 0, &before).unwrap()).has_new());
     }
 
     #[test]
