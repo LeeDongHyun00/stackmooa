@@ -79,6 +79,8 @@ pub struct Settings {
     pub motion: Motion,
     pub autostart: bool,
     pub os_notifications: bool,
+    /// The small window at the edge of the screen. There is none on macOS yet.
+    pub edge_window: bool,
 }
 
 /// 바꿀 칸만 적는다.
@@ -100,6 +102,9 @@ pub struct SettingsChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub os_notifications: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edge_window: Option<bool>,
 }
 
 /// 서비스마다 따로 두는 설정(IN-1)
