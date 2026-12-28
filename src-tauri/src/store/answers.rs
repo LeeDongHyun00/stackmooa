@@ -1,0 +1,76 @@
+//! What a person said to "is this intended?". It stays on this PC.
+
+use rusqlite::params;
+
+use super::convert::name_of;
+use super::full::GivenUp;
+use super::{Store, StoreError};
+use crate::contracts::ingest::ObjectLevel;
+use crate::contracts::screen::Answer;
+
+/// One thing on a list that was asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    pub set: String,
+    pub key: String,
+    /// If it rises later the question is asked again.
+    pub level: ObjectLevel,
+}
+
+impl Store {
+    /// All of them or none. No answer takes an earlier one back. Works while the disk is full too.
+    pub fn answer(&self, service: &str, subjects: &[Subject], answer: Option<Answer>, now: i64) -> Result<Vec<GivenUp>, StoreError> {
+        self.write_or_note(now, |connection| {
+            let transaction = connection.unchecked_transaction()?;
+            for Subject { set, key, level } in subjects {
+                let Some(answer) = answer else {
+                    transaction
+                        .prepare_cached("DELETE FROM intent_answer WHERE service_id = ?1 AND set_name = ?2 AND object_key = ?3")?
+                        .execute([service, set, key])?;
+                    continue;
+                };
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO intent_answer (service_id, set_name, object_key, answer, level_then, answered_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                         ON CONFLICT (service_id, set_name, object_key) DO UPDATE
+                             SET answer = excluded.answer, level_then = excluded.level_then, answered_ms = excluded.answered_ms",
+                    )?
+                    .execute(params![service, set, key, name_of(&answer)?, name_of(level)?, now])?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::IntentAnswer;
+    use crate::store::take_in_tests::{NOON, SERVICE, new_store};
+    use crate::testing::TempDir;
+
+    fn subject(key: &str, level: ObjectLevel) -> Subject {
+        Subject { set: "advisor.security".to_owned(), key: key.to_owned(), level }
+    }
+
+    #[test]
+    fn an_answer_can_be_given_changed_and_taken_back_also_while_the_disk_is_full() {
+        for is_full in [false, true] {
+            let dir = TempDir::new();
+            let store = new_store(&dir).without_waiting_for_the_disk();
+            if is_full {
+                store.fill_up();
+            }
+            let known = || store.read(|view| Ok(view.remembered(SERVICE)?.answers)).unwrap();
+            let both = [subject("a", ObjectLevel::Error), subject("b", ObjectLevel::Warn)];
+            store.answer(SERVICE, &both, Some(Answer::Unsure), NOON).unwrap();
+            store.answer(SERVICE, &both[..1], Some(Answer::Intended), NOON + 1).unwrap();
+            let key = |name: &str| ("advisor.security".to_owned(), name.to_owned());
+            assert_eq!(known()[&key("a")], IntentAnswer { answer: Answer::Intended, level: ObjectLevel::Error, at: NOON + 1 });
+            assert_eq!(known()[&key("b")], IntentAnswer { answer: Answer::Unsure, level: ObjectLevel::Warn, at: NOON });
+            store.answer(SERVICE, &both, None, NOON + 2).unwrap();
+            assert!(known().is_empty(), "full: {is_full}");
+        }
+    }
+}

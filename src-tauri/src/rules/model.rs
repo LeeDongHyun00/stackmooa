@@ -19,7 +19,7 @@ use crate::contracts::common::{IsoTime, Severity};
 use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSource, ObjectLevel, SourceKind};
 use crate::contracts::rules::Rule;
 use crate::contracts::screen::Answer;
-use crate::home::{ALL_OF_IT, Moment, look};
+use crate::home::{ALL_OF_IT, Moment, details, look};
 use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Remembered, States, Store, iso, millis};
 use crate::testing::TempDir;
 
@@ -69,6 +69,8 @@ struct Step {
     visible: Vec<String>,
     /// The parts of the home screen that changed.
     home: BTreeMap<String, Value>,
+    /// The opened places, in some of the steps.
+    cards: Option<Vec<Value>>,
 }
 
 struct Case {
@@ -259,9 +261,11 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             let moment = Moment { now, day_start: day_start_of(now), starting: false };
             let (home, judged) = look(&input, &states, before, moment, ALL_OF_IT)?;
             let kept = judged.acks.clone();
-            Ok((judged, (states, kept, shown, home)))
+            let targets: Vec<&str> = step.cards.iter().flatten().filter_map(|card| card["target"].as_str()).collect();
+            let cards = if targets.is_empty() { Vec::new() } else { details(&input, &states, &before.steps, moment, &targets)? };
+            Ok((judged, (states, kept, shown, home, cards)))
         });
-        let ((states, kept, shown, home), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
+        let ((states, kept, shown, home, cards), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
         for (id, entry) in &step.states {
             match entry {
                 Some(entry) => told.insert(id, entry),
@@ -298,6 +302,17 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
         for (part, told) in &told_home {
             if let Some(difference) = difference(&home[part.as_str()], told, "") {
                 return wrong(format!("{part}{difference}\n    here {}\n    model {told}", home[part.as_str()]));
+            }
+        }
+        for told in step.cards.iter().flatten() {
+            let Some(card) = cards.iter().find(|card| told["target"] == json!(card.target)) else {
+                return wrong(format!("{} can't be opened", told["target"]));
+            };
+            let card = serde_json::to_value(card).unwrap();
+            for part in ["label", "trends", "facts", "lists", "coverage", "notes"] {
+                if let Some(difference) = difference(&card[part], &told[part], "") {
+                    return wrong(format!("{} {part}{difference}\n    here {}\n    model {}", told["target"], card[part], told[part]));
+                }
             }
         }
         last_acks = kept;

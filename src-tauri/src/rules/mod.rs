@@ -21,7 +21,7 @@ pub use acks::keep;
 pub use conditions::{Value, evaluate};
 pub use engine::{Input, fold, is_off, tick};
 pub use seen::{Seen, Trouble, looks_bad, share};
-pub use values::{Context, query, seconds};
+pub use values::{Context, query, seconds, text_of};
 pub use visible::{target_of, visible};
 pub use world::World;
 

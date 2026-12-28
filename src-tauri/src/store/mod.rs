@@ -1,5 +1,6 @@
 //! SQLite 저장소. 다른 모듈은 여기 있는 함수로만 읽고 쓴다.
 
+mod answers;
 mod awake;
 mod backup;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod condense;
 mod condense_tests;
 mod convert;
 mod copy;
+mod drawn;
 mod full;
 mod map;
 #[cfg(test)]
@@ -41,9 +43,11 @@ mod topology;
 mod trouble_tests;
 mod vocabulary;
 
+pub use answers::Subject;
 pub use awake::OffTime;
 pub use cells::Labels;
 pub use convert::{iso, millis, name_of};
+pub use drawn::{Grid, Newest};
 pub use full::GivenUp;
 pub use map::{FlowMap, roads};
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
