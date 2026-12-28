@@ -389,6 +389,7 @@ fn the_tests_of_the_rules_are_judged_like_in_the_model() {
 fn the_tests_of_the_home_screen_are_judged_like_in_the_model() {
     compare("home-data.test", 2800);
     compare("read-again.test", 17_000);
+    compare("limits.test", 700);
     compare("map.test", 450);
 }
 

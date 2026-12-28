@@ -54,7 +54,7 @@ function limitWorld(random: Random): World {
 }
 
 /** Two services in one: each provider has two projects, and no project may be judged by what was read of the other. */
-function besides(one: World, other: World): World {
+export function besides(one: World, other: World): World {
   const second = JSON.parse(JSON.stringify(other).replaceAll("@r1", "@s1").replaceAll("@r2", "@s2")) as World;
   const isOwn = ({ target }: { target: string }): boolean => target !== NODE.client;
   const memory = { ...one.memory, ...second.memory };

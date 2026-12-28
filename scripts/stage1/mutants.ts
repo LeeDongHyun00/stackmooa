@@ -73,7 +73,7 @@ const MUTANTS: Mutant[] = [
   { name: "짧게 몰린 에러를 배포 탓으로 한다", file: "docs/stage1/rules/checks.json", from: "\"minutes\": { \"metric\": \"http.server_errors\", \"agg\": \"minutes\"", to: "\"minutes\": { \"metric\": \"http.server_errors\", \"agg\": \"sum\"" },
   { name: "배포 탓이 확실하다고 한다", file: "docs/stage1/rules/checks.json", from: "\"id\": \"pc-7.deploy-regression\",\n      \"source\": \"PC-7\",\n      \"nature\": \"incident\",\n      \"confidence\": \"suspected\"", to: "\"id\": \"pc-7.deploy-regression\",\n      \"source\": \"PC-7\",\n      \"nature\": \"incident\",\n      \"confidence\": \"confirmed\"" },
   { name: "DB 에러 한 건이면 저장이 안 된다고 한다", file: "docs/stage1/rules/database.json", from: "\"windowSec\": 600, \"dims\": {\"sqlstate\": \"53100\"} }", to: "\"windowSec\": 600 }" },
-  { name: "잠든 시간도 읽지 못한 시간으로 센다", file: "scripts/stage1/lib/conditions.ts", from: "Math.max(seconds(row.since!), context.runningSince ?? 0)", to: "seconds(row.since!)" },
+  { name: "잠든 시간도 읽지 못한 시간으로 센다", file: "scripts/stage1/lib/conditions.ts", from: "now - Math.max(seconds(item.since), runningSince)", to: "now - Math.max(seconds(item.since), runningSince * 0)" },
   { name: "꺼져 있던 동안의 토큰 만료를 되짚는다", file: "scripts/stage1/lib/off-gap.ts", from: "some((value) => \"coverage\" in value);", to: "every(() => false);" },
   { name: "깨어나면 읽지 못하는데도 문제를 닫는다", file: "docs/stage1/rules/system.json", from: "      \"holdWhen\": {\"value\": \"items\", \"gte\": 1},\n", to: "" },
   { name: "확인하지 못하는 옛 문제가 새 장애를 가린다", file: "scripts/stage1/lib/engine.ts", from: "covers(other, finding) && canHide(other, finding) && ", to: "covers(other, finding) && " },
@@ -88,7 +88,7 @@ const MUTANTS: Mutant[] = [
   { name: "한 문제보다 앞섰으면 다른 원인보다도 앞에 선다", file: "scripts/stage1/lib/engine.ts", from: "ledOver?.includes(cover.id) === true", to: "ledOver !== undefined" },
   { name: "인터넷이 막 돌아왔는데 사이트 탓을 한다", file: "docs/stage1/rules/external.json", from: "\"min\", \"windowSec\": 120, \"on\": {\"kind\": \"client\"} },", to: "\"last\", \"windowSec\": 300, \"on\": {\"kind\": \"client\"} }," },
   { name: "되다 안 되다 하는 사이트를 정상이라고 한다", file: "scripts/stage1/lib/home.ts", from: " || probeTrouble(input, target) !== null),", to: ")," },
-  { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const blind = states.filter((state) => state.verdict === \"unavailable\" &&", to: "const blind = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!) &&" },
+  { name: "항목 하나를 못 읽는 것을 첫 문장에 적지 않는다", file: "scripts/stage1/lib/home.ts", from: "const unjudged = states.filter((state) => state.verdict === \"unavailable\" &&", to: "const unjudged = states.filter((state) => state.verdict === \"unavailable\" && ![\"token_expired\", \"provider_error\", \"rate_limited\"].includes(state.reason!) &&" },
   { name: "답한 문제가 짚은 곳을 모두 아는 일로 친다", file: "scripts/stage1/lib/home.ts", from: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];", to: "if (!mine || !speaksOfFailure(input.rules, finding)) return [];\n    if (finding.id) return finding.targets;" },
   { name: "두 배가 될 수 있는 실패율은 두 배만 본다", file: "scripts/stage1/lib/engine.ts", from: "return measure <= 1 && measure > before", to: "return before > 0.5 && measure <= 1 && measure > before" },
   { name: "인터넷이 끊긴 동안의 사이트를 이상 없음이라고 한다", file: `${LIB}home.ts`, from: '(judged.verdict === "clear" && saysUnread(calm) ?', to: '(judged.verdict === "clear" && !judged && saysUnread(calm) ?' },
@@ -280,7 +280,7 @@ const MUTANTS: Mutant[] = [
   { name: "a deployment of another project makes no functions doubtful", file: `${LIB}map.ts`, from: " && aliasOf(one.target) === aliasOf(id)", to: "" },
   { name: "how often functions are called is not read", file: `${LIB}from-provider.ts`, from: ".map((one) => one.kind), FUNCTIONS];", to: ".map((one) => one.kind)];" },
   { name: "an hour that is not over is sent", file: `${LIB}from-provider.ts`, from: "> asOf ? null : value", to: "> asOf + stepSec ? null : value" },
-  { name: "one collector that was read is enough", file: `${LIB}reading.ts`, from: "asked.find((one) => !isRead(one)) ?? asked[0]!", to: "asked.find(isRead) ?? asked[0]!" },
+  { name: "one collector that was read is enough", file: `${LIB}reading.ts`, from: "unread[0] ?? asked[0]!", to: "asked.find(isRead) ?? asked[0]!" },
   { name: "a missing permission hides behind another reason", file: `${LIB}reading.ts`, from: 'unread.find((one) => one.reason === "missing_permission") ?? ', to: "" },
   { name: "an old success proves that it is read again", file: `${LIB}conditions.ts`, from: 'seconds(row.lastAttemptAt) > seconds(failedAt) ? "read" : "unread"', to: 'seconds(row.lastAttemptAt) >= seconds(failedAt) ? "read" : "unread"' },
   { name: "whatever else an item says counts as read again", file: `${LIB}conditions.ts`, from: 'row.reading !== "ok" || row.lastAttemptAt === null) return "unread";', to: 'row.reading !== "ok" || row.lastAttemptAt === null) return "read";' },
@@ -298,7 +298,7 @@ const MUTANTS: Mutant[] = [
 /** 0 when every scene passes. The first scene that fails is enough, so the rest is not run. One process, so that stopping it stops everything. */
 function run(folder: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts", "home-data.test.ts", "read-again.test.ts"],
+    const child = spawn(process.execPath, ["--test", "--test-isolation=none", "--test-reporter=tap", "scenes.test.ts", "scenes-review.test.ts", "map.test.ts", "home-data.test.ts", "read-again.test.ts", "limits.test.ts"],
       { cwd: join(folder, "scripts/stage1"), stdio: ["ignore", "pipe", "ignore"] });
     let line = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
