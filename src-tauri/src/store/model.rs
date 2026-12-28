@@ -9,7 +9,9 @@ use serde_json::Value;
 use super::convert::{iso, millis, name_of};
 use super::{Answer, CoverageNow, Incoming, Labels, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Snapshot, Span, Store, Why};
 use crate::contracts::common::{IsoTime, ItemId};
-use crate::contracts::ingest::{CoverageUpdate, EventKind, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind};
+use crate::contracts::ingest::{
+    CoverageUpdate, EventKind, FlowEdge, FlowGroup, FlowNode, IngestBatch, IngestItem, IngestSource, InventoryObject, MonitorEvent, ObjectSet, SourceKind,
+};
 use crate::contracts::rules::{Aggregation, SplitSide, UsualPick};
 use crate::testing::TempDir;
 
@@ -138,12 +140,23 @@ enum Question {
         now: i64,
         list: Option<ObjectSet>,
     },
+    Map {
+        now: i64,
+        map: ToldMap,
+    },
     Coverage {
         now: i64,
         rows: Vec<Value>,
         last_checked: Option<IsoTime>,
         main_items: Vec<ItemId>,
     },
+}
+
+#[derive(Debug, Deserialize)]
+struct ToldMap {
+    groups: Vec<FlowGroup>,
+    nodes: Vec<FlowNode>,
+    edges: Vec<FlowEdge>,
 }
 
 fn ask_the_model() -> Vec<Case> {
@@ -299,6 +312,11 @@ fn compare(view: &Snapshot<'_>, question: &Question) -> Option<String> {
             let got = got.map(|list| (list.read_ms, list.is_complete, list.objects.into_iter().map(|one| one.object).collect::<Vec<_>>()));
             let expected = list.as_ref().map(|list| (millis(&list.as_of).unwrap(), list.complete, sorted(list.objects.clone())));
             (got != expected).then(|| format!("objects {set} {target} {now}: {got:?}, the model says {expected:?}"))
+        }
+        Question::Map { now, map } => {
+            let got = view.map(SERVICE, now * 1000).unwrap();
+            let is_right = got.groups == map.groups && got.nodes == map.nodes && got.edges == map.edges;
+            (!is_right).then(|| format!("map {now}: {got:?}, the model says {map:?}"))
         }
         Question::Coverage { now, rows, last_checked, main_items } => {
             let got = view.last_checked_at(SERVICE, main_items).unwrap();

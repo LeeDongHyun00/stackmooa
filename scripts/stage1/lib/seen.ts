@@ -3,7 +3,7 @@
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Caller } from "../../../docs/stage1/contracts/ingest.ts";
 import { callerGroups } from "./map.ts";
-import { readKnown, readMetric, readPart, readUntil, spanSeen, targetsOf, type World } from "./world.ts";
+import { readKnown, readMetric, readPart, readUntil, spanSeen, stepOf, targetsOf, type World } from "./world.ts";
 
 const RECENT_SPANS_SEC = [300, 600];
 const HOUR_SEC = 3600;
@@ -25,16 +25,22 @@ const requestsOf = (target: string) => ({ metric: "http.requests", target });
 /** 최근 요청과 실패. 규칙이 있든 없든 보이는 그대로 센다. 자료가 늦게 오면 읽은 끝에서 거슬러 센다. */
 export interface Seen { requests: number; serverErrors: number; clientErrors: number; /** Wrong passwords and the like. Only the sign-in service has them. */ failedSignIns: number }
 
+/** The span to look at. Where a provider gives one value an hour, five minutes would hold none of it, and nothing would look like "no failures". */
+function spanOf({ world, vocabulary, now }: SeenInput, target: string, windowSec: number): { from: number; end: number } {
+  const end = readUntil(world, vocabulary, requestsOf(target), now);
+  return { from: end - Math.max(windowSec, stepOf(world, vocabulary, requestsOf(target), now) ?? 0), end };
+}
+
 export function seen(input: SeenInput, target: string, windowSec: number): Seen {
-  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);
-  const sum = (metric: string) => readKnown(input.world, input.vocabulary, { metric, target }, end - windowSec, end).sum;
+  const { from, end } = spanOf(input, target, windowSec);
+  const sum = (metric: string) => readKnown(input.world, input.vocabulary, { metric, target }, from, end).sum;
   return { requests: sum("http.requests"), serverErrors: sum("http.server_errors"), clientErrors: sum("http.client_errors"), failedSignIns: sum("auth.login_failures") };
 }
 
 /** The requests and server errors of some callers only. */
 function seenFrom(input: SeenInput, target: string, callers: Caller[], windowSec: number): { requests: number; serverErrors: number } {
-  const end = readUntil(input.world, input.vocabulary, requestsOf(target), input.now);
-  const sum = (metric: string) => callers.reduce((total, caller) => total + readPart(input.world, input.vocabulary, { metric, target, dims: { caller } }, end - windowSec, end), 0);
+  const { from, end } = spanOf(input, target, windowSec);
+  const sum = (metric: string) => callers.reduce((total, caller) => total + readPart(input.world, input.vocabulary, { metric, target, dims: { caller } }, from, end), 0);
   return { requests: sum("http.requests"), serverErrors: sum("http.server_errors") };
 }
 

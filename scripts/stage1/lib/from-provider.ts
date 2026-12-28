@@ -55,6 +55,11 @@ const minus = (a: number[], b: number[]): number[] => a.map((value, i) => value 
 const series = (metric: string, target: string, { from, stepSec }: Span, values: (number | null)[], dims?: Record<string, string>): MetricSeries =>
   ({ type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(from), stepSec, values, quality: "measured" });
 
+/** A step that is not over yet has no count: what is there so far would look like few requests. */
+const overOnly = (values: (number | null)[], { from, stepSec }: Span, asOf: number): (number | null)[] =>
+  values.map((value, i) => (from + (i + 1) * stepSec > asOf ? null : value));
+const withoutUnfinished = (values: MetricSeries[], span: Span, asOf: number): MetricSeries[] => values.map((one) => ({ ...one, values: overOnly(one.values, span, asOf) }));
+
 export interface UsageAnswer { group: Asked; asOf: number; span: Span; /** Requests of each step, by place. */ rows: Partial<Record<NodeKind, number[]>>; healthChecks: HealthCheck[]; complete: boolean }
 
 /** usage.api-counts: one number for each place, nobody knows who asked. */
@@ -72,8 +77,9 @@ export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_d
     return [{ kind, firstSeenAt: iso(asOf), lastSeenAt: iso(asOf) }];
   });
   const total = Array.from({ length: span.steps }, (_, i) => read.reduce((sum, { real }) => sum + real[i]!, 0));
+  // The total of today is meant to grow.
   const values = isDaily ? [series("usage.daily_requests", group.id, span, total)]
-    : read.flatMap(({ kind, own, real }) => [series("http.requests", targetOf(kind, group), span, real), ...(own.some(Boolean) ? [series("http.own_checks", targetOf(kind, group), span, own)] : [])]);
+    : withoutUnfinished(read.flatMap(({ kind, own, real }) => [series("http.requests", targetOf(kind, group), span, real), ...(own.some(Boolean) ? [series("http.own_checks", targetOf(kind, group), span, own)] : [])]), span, asOf);
   return [seenMessage(collector, group, asOf, complete && isDaily, places), ...values];
 }
 
@@ -128,14 +134,19 @@ export function fromGatewayLog({ group, asOf, span, rows, complete }: GatewayAns
     const seen = whenSeen(sum(byCaller.map((one) => one.requests)), span);
     return seen ? [{ kind, ...seen }] : [];
   });
-  return [seenMessage("supabase.logs.edge", group, asOf, complete, places, calls), ...values];
+  return [seenMessage("supabase.logs.edge", group, asOf, complete, places, calls), ...withoutUnfinished(values, span, asOf)];
 }
 
 /** Statistics of one Edge Function. */
 export interface FunctionStats { requests: number[]; serverErrors: number[]; clientErrors: number[]; averageMs: (number | null)[] }
 
-/** All functions together are one place. A function that is called more weighs more in the time. */
-export function fromFunctionStats(group: Asked, asOf: number, span: Span, functions: FunctionStats[]): IngestItem[] {
+/**
+ * All functions together are one place. A function that is called more weighs more in the time.
+ * null: this function could not be read. A sum without it would say "no failures" of something nobody saw, so there is no sum.
+ */
+export function fromFunctionStats(group: Asked, asOf: number, span: Span, answers: (FunctionStats | null)[]): IngestItem[] {
+  const functions = answers.filter((one) => one !== null);
+  const isWhole = functions.length === answers.length;
   const target = targetOf("supabase.edge_functions", group);
   const steps = Array.from({ length: span.steps }, (_, i) => i);
   const sum = (field: "requests" | "serverErrors" | "clientErrors") => steps.map((i) => functions.reduce((total, one) => total + one[field][i]!, 0));
@@ -145,9 +156,12 @@ export function fromFunctionStats(group: Asked, asOf: number, span: Span, functi
     return requests ? Math.round(timed.reduce((total, one) => total + one.averageMs[i]! * one.requests[i]!, 0) / requests) : null;
   });
   const seen = whenSeen(sum("requests"), span);
-  return [
-    seenMessage("supabase.function_stats", group, asOf, false, seen ? [{ kind: "supabase.edge_functions", ...seen }] : []),
+  const values = [
     series("http.requests", target, span, sum("requests")), series("http.server_errors", target, span, sum("serverErrors")), series("http.client_errors", target, span, sum("clientErrors")),
     ...(averages.some((one) => one !== null) ? [series("http.latency_ms", target, { ...span, from: span.from + span.stepSec }, averages, { stat: "avg" })] : []),
+  ];
+  return [
+    seenMessage("supabase.function_stats", group, asOf, false, seen ? [{ kind: "supabase.edge_functions", ...seen }] : []),
+    ...(isWhole ? withoutUnfinished(values, span, asOf) : values.map((one) => ({ ...one, values: one.values.map(() => null) }))),
   ];
 }
