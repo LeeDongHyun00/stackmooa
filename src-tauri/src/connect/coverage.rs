@@ -46,6 +46,16 @@ pub fn place_of(item: ItemId) -> Option<(Provider, String)> {
     place(registry().ok()?.items.iter().find(|one| one.id == item)?).ok()
 }
 
+/// The collectors that decide whether an item was read, in the order in which they say why not
+pub fn read_by(item: ItemId) -> &'static [String] {
+    registry().ok().and_then(|all| all.items.iter().find(|one| one.id == item)).map_or(&[], |one| one.read_by.as_slice())
+}
+
+#[cfg(test)]
+pub fn known_items() -> Vec<ItemId> {
+    registry().unwrap().items.iter().map(|item| item.id).collect()
+}
+
 /// The projects that can be read at all
 fn connected(store: &Store, service_id: &str) -> Result<Vec<StoredProject>, AppError> {
     if store.service()?.is_none_or(|service| service.id != service_id) {
@@ -156,9 +166,9 @@ fn update(
     }))
 }
 
-/// The permissions of all collectors that bring something for an item. Half of an item is not the item.
+/// The permissions of all collectors that decide about an item. Half of an item is not the item.
 fn needed(item: ItemId) -> Vec<String> {
-    let mut names: Vec<String> = collectors().iter().filter(|one| one.items.contains(&item)).flat_map(|one| one.permissions.clone()).collect();
+    let mut names: Vec<String> = collectors().iter().filter(|one| read_by(item).contains(&one.id)).flat_map(|one| one.permissions.clone()).collect();
     names.sort();
     names.dedup();
     names

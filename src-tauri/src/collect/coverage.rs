@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::timing::longest_pause;
-use crate::connect::place_of;
-use crate::contracts::collectors::{Collector, Phase};
+use crate::connect::{place_of, read_by};
+use crate::contracts::collectors::Collector;
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason, TargetId};
 use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestItem};
 use crate::store::{StoreError, iso};
@@ -16,11 +16,6 @@ const MINUTE_MS: i64 = 60_000;
 const ENOUGH_FAILURES: u32 = 2;
 /// A reading is good for the longer of this and three pauses.
 const SHORTEST_READING_MS: i64 = 10 * MINUTE_MS;
-/// They add to an item another collector carries: counts without failures, and a hint nobody misses.
-/// Which domains there are doesn't say whether one of them opens. That takes a look from outside.
-const ONLY_HELP: [(&str, ItemId); 4] =
-    [("supabase.usage_recent", ItemId::Sb4), ("supabase.logs.repeats", ItemId::Sb4), ("vercel.domains", ItemId::In1), ("vercel.domains", ItemId::In3)];
-
 /// How the last looks of one collector went
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -57,13 +52,14 @@ impl Looks {
 /// One collector of a project and how it went
 pub type Read<'a> = (&'static Collector, &'a Looks);
 
-/// The items `collector` has a part in, seen together with all others that bring something for them. An item is only as good as
-/// its worst part: half of an item is not the item.
+/// The items `changed` has a part in. Which collectors decide about an item is written in `readBy` of the registry, and an item is only
+/// as good as its worst part: half of an item is not the item. If one of the others fails, only its own values become unknown.
+/// The model is `readingOf` in scripts/stage1/lib/reading.ts.
 pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, StatusReason>, alias: &str, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
     let mut items = Vec::new();
     for item in &changed.items {
         let Some((_, place)) = place_of(*item) else { continue };
-        let parts: Vec<Read<'_>> = all.iter().copied().filter(|(collector, looks)| has_part(collector, looks, *item)).collect();
+        let parts: Vec<Read<'_>> = read_by(*item).iter().filter_map(|id| all.iter().copied().find(|(collector, _)| collector.id == *id)).collect();
         if parts.is_empty() {
             continue;
         }
@@ -71,12 +67,6 @@ pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, St
         items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
     }
     Ok(items)
-}
-
-fn has_part(collector: &Collector, looks: &Looks, item: ItemId) -> bool {
-    // What is only read when there is a reason has nothing to say before.
-    let is_asked = collector.schedule.phase != Phase::Demand || looks.attempt_ms.is_some();
-    is_asked && collector.items.contains(&item) && !ONLY_HELP.contains(&(collector.id.as_str(), item))
 }
 
 fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now_ms: i64) -> Result<CoverageUpdate, StoreError> {
@@ -96,30 +86,19 @@ fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now
     if let Some(reason) = absent {
         return Ok(CoverageUpdate { capability: Capability::NotApplicable, reason: Some(reason), ..base });
     }
-    let troubles: Vec<StatusReason> = parts.iter().filter_map(|(_, looks)| looks.trouble()).collect();
-    let Some(worst) = troubles.iter().copied().max_by_key(|reason| weight(*reason)) else {
+    let Some(first) = parts.iter().find_map(|(_, looks)| looks.trouble()) else {
         let end = parts.iter().filter_map(|(collector, looks)| good_until(collector, looks)).min();
         let is_over = end.is_none_or(|end| end <= now_ms);
         let (reading, reason) = if is_over { (Reading::Unavailable, Some(StatusReason::NotCheckedYet)) } else { (Reading::Ok, None) };
         return Ok(CoverageUpdate { reading: Some(reading), reason, stale_after: time(end)?, ..base });
     };
-    if worst == StatusReason::MissingPermission {
+    if first == StatusReason::MissingPermission {
         let mut names: Vec<String> = parts.iter().flat_map(|(_, looks)| looks.missing.clone()).collect();
         names.sort();
         names.dedup();
-        return Ok(CoverageUpdate { capability: Capability::NeedsSetup, reason: Some(worst), missing_permissions: Some(names), ..base });
+        return Ok(CoverageUpdate { capability: Capability::NeedsSetup, reason: Some(first), missing_permissions: Some(names), ..base });
     }
-    Ok(CoverageUpdate { reading: Some(Reading::Unavailable), reason: Some(worst), ..base })
-}
-
-/// What a person can do something about wins, and what was tried wins over what was not.
-fn weight(reason: StatusReason) -> u8 {
-    match reason {
-        StatusReason::TokenInvalid | StatusReason::TokenExpired => 3,
-        StatusReason::MissingPermission => 2,
-        StatusReason::NotCheckedYet => 0,
-        _ => 1,
-    }
+    Ok(CoverageUpdate { reading: Some(Reading::Unavailable), reason: Some(first), ..base })
 }
 
 /// Whether what was read still counts. It doesn't after a failure that is sure, with another key, or once it has grown old.
@@ -140,7 +119,7 @@ mod tests {
 
     const NOW: i64 = 1_796_083_200_000;
 
-    /// SB-5 is carried by two collectors, SB-4 by one with two helpers.
+    /// SB-1 is decided by two collectors, SB-4 by one, and two more help it.
     fn seen(item: ItemId, looks: &[(&str, Looks)]) -> CoverageUpdate {
         with(item, looks, &BTreeMap::new())
     }
@@ -165,10 +144,10 @@ mod tests {
     #[test]
     fn an_item_is_read_once_all_its_parts_are() {
         let well = Looks::went_well(NOW);
-        let half = seen(ItemId::Sb5, &[("supabase.logs.edge", well.clone())]);
+        let half = seen(ItemId::Sb1, &[("supabase.health", well.clone())]);
         assert_eq!((state(&half), half.last_success_at), (NOT_YET, None));
-        let whole = seen(ItemId::Sb5, &[("supabase.logs.edge", well.clone()), ("supabase.logs.auth", Looks::went_well(NOW - MINUTE_MS))]);
-        assert_eq!((state(&whole), whole.target.0.as_str()), (READ, "auth@r2"));
+        let whole = seen(ItemId::Sb1, &[("supabase.project", well.clone()), ("supabase.health", Looks::went_well(NOW - MINUTE_MS))]);
+        assert_eq!((state(&whole), whole.target.0.as_str()), (READ, "supabase@r2"));
         assert_eq!(whole.stale_after.as_ref().and_then(millis), Some(NOW + 14 * MINUTE_MS), "as old as its oldest part");
         assert_eq!(state(&seen(ItemId::Sb4, &[("supabase.usage_recent", well)])), NOT_YET, "counts alone don't show a failure");
     }
@@ -200,12 +179,28 @@ mod tests {
     }
 
     #[test]
-    fn what_is_read_only_on_demand_counts_once_it_was_asked() {
-        let well = Looks::went_well(NOW);
-        let usual = [("supabase.functions", well.clone()), ("supabase.logs.edge", well)];
-        assert_eq!(state(&seen(ItemId::Sb6, &usual)), READ);
+    fn who_only_helps_changes_nothing_about_an_item() {
+        let (well, old) = (Looks::went_well(NOW), Looks::went_well(NOW - 60 * MINUTE_MS));
         let failed = Looks::default().failed(NOW, StatusReason::Timeout, vec![]);
-        let asked = [usual[0].clone(), usual[1].clone(), ("supabase.logs.functions", failed)];
-        assert_eq!(state(&seen(ItemId::Sb6, &asked)).2, Some(StatusReason::Timeout));
+        for (item, decides, helps) in [
+            (ItemId::Sb5, "supabase.logs.edge", "supabase.logs.auth"),
+            (ItemId::Sb6, "supabase.logs.edge", "supabase.logs.functions"),
+            (ItemId::Sb6, "supabase.logs.edge", "supabase.functions"),
+        ] {
+            for other in [&failed, &old] {
+                let update = seen(item, &[(decides, well.clone()), (helps, other.clone())]);
+                assert_eq!((state(&update), update.last_success_at.as_ref().and_then(millis)), (READ, Some(NOW)), "{helps}");
+            }
+            assert_eq!(state(&seen(item, &[(helps, well.clone())])), NOT_YET, "{helps}");
+        }
+    }
+
+    #[test]
+    fn every_collector_that_decides_exists_and_knows_the_item() {
+        for item in crate::connect::known_items() {
+            for id in read_by(item).iter().filter(|id| !["probe.", "status."].iter().any(|start| id.starts_with(start))) {
+                assert!(collectors().iter().any(|one| one.id == *id && one.items.contains(&item)), "{item:?} {id}");
+            }
+        }
     }
 }

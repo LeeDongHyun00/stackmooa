@@ -14,7 +14,7 @@ use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
 use crate::connect::{Missed, Question, Reply, collectors, status_pages};
 use crate::contracts::SchemaVersion;
-use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest};
+use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest, Phase};
 use crate::contracts::common::{ItemId, StatusReason};
 use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
 use crate::contracts::ipc::ConnectionStatus;
@@ -37,6 +37,8 @@ const DEPLOYMENT: &str = "vercel.deployment_detail";
 const ADVISORS: &str = "supabase.advisors";
 /// The newest cells of a count still grow. So much of the end is not taken for final.
 const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
+/// So long after a project was opened nobody waits for the first screen any more. What has not answered by then is not known.
+const START_MS: i64 = 2 * MINUTE_MS;
 /// What is read less often than this is not read again at every start of the app.
 const RARE_MS: i64 = HOUR_MS;
 
@@ -76,6 +78,8 @@ struct Job {
     timing: Timing,
     /// Read before the app started, and good until then or for this long at most. Nothing is asked before the time is known.
     rests: Option<Rest>,
+    /// There was an answer or a failure since the project was opened, or what was read before is still good.
+    is_told: bool,
     is_asking: bool,
     is_asking_past: bool,
     progress: Progress,
@@ -94,6 +98,8 @@ struct Book {
     ids: Vec<String>,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
+    /// On the clock that never jumps
+    opened_ms: i64,
 }
 
 pub struct Watch {
@@ -119,6 +125,11 @@ impl Watch {
 
     pub fn is_sure_of_the_time(&self, now: Moment) -> bool {
         self.hands.are_sure(now)
+    }
+
+    /// Whether something the first screen needs has neither answered nor failed yet
+    pub fn is_starting(&self, now: Moment) -> bool {
+        self.books.values().any(|book| book.is_starting(now.mono_ms))
     }
 
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
@@ -180,7 +191,7 @@ impl Watch {
         if is_past {
             job.is_asking_past = false
         } else {
-            job.is_asking = false
+            job.is_asking = false;
         }
         // What was asked about may not have happened yet, or be older than what the log keeps.
         let given_ms = now.wall_ms - (now.mono_ms - given.mono_ms);
@@ -196,6 +207,7 @@ impl Watch {
         if id == HEALTH {
             job.kept.memory = with_own_checks(&job.kept.memory, &answer, now.wall_ms);
         }
+        job.is_told |= !is_past;
         let result = answer
             .map_err(Trouble::Missed)
             .and_then(|reply| book.read(question.collector, &reply.bodies, (cells, is_past), given_ms, now).map_err(Trouble::Unread));
@@ -276,7 +288,17 @@ impl Job {
         let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
         let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
-        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, 0), rests, is_asking: false, is_asking_past: false, progress, kept, not_stored: 0 })
+        Ok(Self {
+            collector,
+            timing: Timing::start(collector, now.mono_ms, 0),
+            rests,
+            is_told: false,
+            is_asking: false,
+            is_asking_past: false,
+            progress,
+            kept,
+            not_stored: 0,
+        })
     }
 }
 
@@ -289,7 +311,7 @@ impl Book {
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false })
+        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false, opened_ms: now.mono_ms })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
@@ -310,6 +332,13 @@ impl Book {
         self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.reach.has_begun())
     }
 
+    fn is_starting(&self, mono_ms: i64) -> bool {
+        // The plain counts are not asked any more once the log has answered.
+        let is_awaited =
+            |job: &&Job| job.collector.schedule.phase == Phase::First && !job.is_told && !(job.collector.id == RECENT_COUNTS && self.is_log_read());
+        !self.is_refused && mono_ms - self.opened_ms < START_MS && self.jobs.values().any(|job| is_awaited(&job))
+    }
+
     // ── What is due ──────────────────────────────────────────
 
     /// Now that the time is known, what is read seldom learns how long it can still wait. More than its pause can't be true.
@@ -318,6 +347,7 @@ impl Book {
             let Some(rest) = job.rests.take() else { continue };
             let left_ms = Some(rest.until_ms - now.wall_ms).filter(|left| (0..=rest.pause_ms).contains(left)).unwrap_or(0);
             job.timing = Timing::start(job.collector, now.mono_ms, left_ms);
+            job.is_told = left_ms > 0;
         }
     }
 

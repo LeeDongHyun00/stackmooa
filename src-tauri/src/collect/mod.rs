@@ -5,6 +5,7 @@
 
 mod coverage;
 mod hands;
+mod picture;
 pub mod read;
 mod spans;
 #[cfg(test)]
@@ -26,9 +27,13 @@ use crate::events;
 use crate::state::AppState;
 use crate::store::{Store, StoredConnection};
 use crate::window;
+use picture::{Known, Picture};
 use watch::{Order, Watch};
 
+pub use picture::RightNow;
+
 const EVERY: Duration = Duration::from_secs(1);
+const OPEN_AGAIN: Duration = Duration::from_secs(5);
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 
@@ -36,26 +41,30 @@ type Answered = (Order, Result<Reply, Missed>);
 
 /// Runs as long as the app.
 pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
-    let Ok(store) = app.state::<AppState>().store() else {
-        log::warn!("nothing is read: the data can't be opened");
-        return;
-    };
+    let store = open_store(&app).await;
     let clock = SystemClock::new();
     let mut watch = Watch::new(Arc::clone(&store));
     let mut house = House::default();
+    let mut picture = Picture::default();
     let mut runs = JoinSet::new();
     loop {
         let end = Instant::now() + EVERY;
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }
-        if watch.knows_the_time(clock.now()) {
-            house.look_after(&store, watch.time(clock.now()).wall_ms, watch.is_sure_of_the_time(clock.now()));
+        // That the app is on is noted first, for the rules ask since when it is.
+        let now = clock.now();
+        if watch.knows_the_time(now) {
+            let right = watch.time(now);
+            house.look_after(&store, right.wall_ms, watch.is_sure_of_the_time(now));
+            app.state::<RightNow>().set(Known { ahead_ms: now.wall_ms - right.wall_ms, is_starting: watch.is_starting(now) });
+            picture.keep_up(&app, &store, now).await;
         }
         while let Ok(Some(done)) = timeout_at(end, runs.join_next()).await {
             // It can't have panicked: what could is caught in `carry_out`.
             let Ok((order, answer)) = done else { continue };
             let now = clock.now();
+            picture.changed();
             if let Some(connection) = watch.take(order, answer, now)
                 && let Some(changed) = refused(&app.state::<Connections>(), &store, &connection, watch.time(now).wall_ms).await
             {
@@ -63,6 +72,21 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
             }
         }
         sleep_until(end).await;
+    }
+}
+
+/// The first screen lets people try again if the data can't be opened, and what they connect then has to be read too.
+async fn open_store<R: Runtime>(app: &AppHandle<R>) -> Arc<Store> {
+    let mut is_told = false;
+    loop {
+        if let Ok(store) = app.state::<AppState>().store() {
+            return store;
+        }
+        if !is_told {
+            log::warn!("nothing is read until the data can be opened");
+            is_told = true;
+        }
+        tokio::time::sleep(OPEN_AGAIN).await;
     }
 }
 

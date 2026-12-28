@@ -104,6 +104,10 @@ fn pause_at(playing: &mut Playing, now: Instant) {
     playing.pause(now);
 }
 
+pub fn is_open<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<Demo>().stage().playing.is_some()
+}
+
 /// Ends the demo and forgets what was pressed.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
     let demo = app.state::<Demo>();

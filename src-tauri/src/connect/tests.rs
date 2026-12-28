@@ -713,10 +713,10 @@ fn a_new_key_brings_its_own_permissions() {
 #[test]
 fn a_look_at_one_item_forgets_nothing_about_the_others() {
     let setup = Setup::new();
-    let shut = |target: &str| target.contains("/functions") || target.contains("metrics");
+    let shut = |target: &str| target.contains("disk") || target.contains("readonly");
     setup.answers(move |target| shut(target).then(forbidden).flatten());
     let service = setup.service();
-    let lacking = || setup.items(&service, ItemId::Sb6).missing_permissions;
+    let lacking = || setup.items(&service, ItemId::Db6).missing_permissions;
     let before = lacking();
     assert!(before.len() >= 2, "{before:?}");
     block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb4], NOW + MINUTE)).unwrap();

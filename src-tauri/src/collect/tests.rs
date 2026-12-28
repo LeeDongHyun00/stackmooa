@@ -519,7 +519,7 @@ fn a_new_deployment_nobody_could_look_at_is_not_one_without_functions() {
     world.runs(10 * MINUTE_MS);
     assert_eq!(
         (world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)),
-        (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::ProviderError)))
+        (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)))
     );
 }
 
@@ -552,10 +552,9 @@ fn what_does_not_apply_ends_with_the_answer_it_rests_on() {
             world.passes(24 * HOUR_MS);
             world.runs(10 * MINUTE_MS);
         }
-        for item in [ItemId::Sb6, ItemId::Op4] {
-            let now = world.coverage(item);
-            assert_eq!((now.capability, now.reason), (Capability::NeedsSetup, Some(StatusReason::MissingPermission)), "{item:?}, swapped: {is_swapped}");
-        }
+        let now = [ItemId::Sb6, ItemId::Op4].map(|item| world.coverage(item)).map(|row| (row.capability, row.reason));
+        // The log decides about functions, and it still answers.
+        assert_eq!(now, [(Capability::On, None), (Capability::NeedsSetup, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
     }
 }
 
@@ -567,7 +566,7 @@ fn one_missed_answer_does_not_bring_back_what_does_not_apply() {
     world.runs(4 * MINUTE_MS + 15_000);
     assert_eq!((world.count("supabase.functions"), world.coverage(ItemId::Sb6).capability), (2, Capability::NotApplicable));
     world.runs(5 * MINUTE_MS);
-    assert_eq!(world.state(ItemId::Sb6), (Some(Reading::Unavailable), Some(StatusReason::Timeout)));
+    assert_eq!(world.state(ItemId::Sb6), (Some(Reading::Ok), None), "the log says how functions do, whether or not there is a list");
 }
 
 /// An Edge Function that is called once a minute and always fails
@@ -757,6 +756,73 @@ fn a_function_deployed_while_the_app_was_closed_is_looked_into_at_once() {
     world.restart();
     world.runs(MINUTE_MS);
     assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 0));
+}
+
+#[test]
+fn the_first_screen_waits_until_everything_it_needs_has_answered_or_failed() {
+    let mut world = World::new(|order, _| if is(order, "supabase.health") { miss(StatusReason::Timeout, None) } else { None });
+    let mut orders = world.watch.due(world.now, true);
+    assert!(world.watch.is_starting(world.now));
+    let last = orders.pop().unwrap();
+    world.answer(orders);
+    assert!(world.watch.is_starting(world.now), "one is missing");
+    let late = Moment { mono_ms: world.now.mono_ms + 2 * MINUTE_MS, ..world.now };
+    assert!(!world.watch.is_starting(late), "nobody waits for ever");
+    world.answer(vec![last]);
+    assert!(!world.watch.is_starting(world.now), "a failure is an answer too");
+    world.restart();
+    world.runs(5000);
+    assert!(!world.watch.is_starting(world.now));
+}
+
+#[test]
+fn what_was_read_becomes_the_picture_of_the_own_service() {
+    let mut world = World::new(busy);
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.now.wall_ms += 2 * HOUR_MS;
+    world.answers = Box::new(|order, now| busy(order, now - 2 * HOUR_MS));
+    world.runs(20 * MINUTE_MS);
+    world.store.alive(world.time()).unwrap();
+    let known = Known { ahead_ms: world.now.wall_ms - world.time(), is_starting: world.watch.is_starting(world.now) };
+    let picture = picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap();
+    assert_eq!((crate::store::millis(&picture.as_of), picture.monitor.clock_skew_sec), (Some(world.time()), Some(7200)));
+    assert!(picture.nodes.iter().any(|node| node.id.0 == "data_api@r1"), "{:?}", picture.nodes);
+    let ago = picture.monitor.last_checked_at.map(|at| world.time() - crate::store::millis(&at).unwrap());
+    assert!(ago.is_some_and(|ago| ago <= 5 * MINUTE_MS), "as old as what is asked the least often: {ago:?}");
+    assert!(picture::make(&world.store, "another", known, world.now.wall_ms).is_err());
+}
+
+/// One turn of the loop, and the one after it, which finds the picture finished
+fn makes(picture: &mut Picture, app: &tauri::AppHandle<tauri::test::MockRuntime>, world: &World) {
+    tauri::async_runtime::block_on(async {
+        picture.keep_up(app, &world.store, world.now).await;
+        picture.settle().await;
+    });
+}
+
+#[test]
+fn the_own_picture_waits_behind_a_demo_and_is_there_again_right_after_it() {
+    let app = tauri::test::mock_app();
+    app.manage(crate::home::Feed::default());
+    app.manage(crate::demo::Demo::default());
+    app.manage(crate::window::Visits::default());
+    app.manage(RightNow::default());
+    let app = app.handle();
+    let is_shown = || app.state::<crate::home::Feed>().subscribe(SERVICE, tauri::ipc::Channel::new(|_| Ok(()))).is_ok();
+    let mut world = World::new(busy);
+    world.runs(MINUTE_MS);
+    world.store.alive(world.time()).unwrap();
+    let mut picture = Picture::default();
+    makes(&mut picture, app, &world);
+    assert!(is_shown());
+    let demo = crate::demo::list().unwrap().remove(0).id;
+    crate::demo::start(app, &demo, false).unwrap();
+    picture.changed();
+    makes(&mut picture, app, &world);
+    assert!(!is_shown(), "the window belongs to the demo");
+    crate::demo::stop(app);
+    makes(&mut picture, app, &world);
+    assert!(is_shown(), "nothing new came in, and nobody has to wait for the next minute");
 }
 
 #[test]
