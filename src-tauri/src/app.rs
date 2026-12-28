@@ -60,6 +60,7 @@ fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::demo::demo_control,
             commands::demo::demo_stop,
             commands::home::home_subscribe,
+            commands::life::life_today,
             commands::home::target_detail,
             commands::findings::finding_fold,
             commands::findings::intent_answer,
