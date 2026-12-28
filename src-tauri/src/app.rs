@@ -166,6 +166,7 @@ mod tests {
     use super::{context, set_up};
     use crate::connect::Connections;
     use crate::demo::tests::{first_screen, scenes};
+    use crate::home::Feed;
     use crate::shape::{Remembered, Screen};
     use crate::state::AppState;
     use crate::testing::TempDir;
@@ -305,6 +306,35 @@ mod tests {
         });
         assert_ne!(in_korean, in_english, "it is written in the language of the window");
         assert_eq!(code(&call(&window, "link_open", json!({ "url": "https://example.com" }))), "invalid_input");
+        app.state::<AppState>().close();
+    }
+
+    #[test]
+    fn a_problem_of_the_own_service_can_be_written_down_for_an_ai_as_the_window_shows_it() {
+        let dir = TempDir::new();
+        let (app, window) = opened();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        let shop = crate::contracts::ipc::ServiceSummary { id: "shop".to_owned(), name: "Shop".to_owned() };
+        app.state::<AppState>().store().unwrap().create_service(&shop, &[], 1).unwrap();
+        let step = scenes().into_iter().find(|scene| scene.id == "deploy-regression").unwrap().steps.swap_remove(3).expected;
+        let (mut screen, finding) = (first_screen(), step.findings[0].clone());
+        screen.findings = step.findings;
+        app.state::<Feed>().publish("shop", screen);
+        let asked = |service: &str, id: &str, at: &str| {
+            let args = json!({ "serviceId": service, "findingId": id, "openedAt": at, "question": "mina@example.com 도 그래요", "logSampleIds": [] });
+            call(&window, "ai_preview", args)
+        };
+
+        let preview = asked("shop", &finding.id, &finding.started_at.0).unwrap();
+        let text = preview["text"].as_str().unwrap();
+        assert!(text.ends_with("[이메일] 도 그래요") && !text.contains("mina@"), "{text}");
+        assert!(!text.contains("@r"), "places have their names: {text}");
+        assert_eq!(preview["masked"], json!([{ "kind": "email", "count": 1 }]));
+        for (service, id, at) in
+            [("other", finding.id.as_str(), finding.started_at.0.as_str()), ("shop", "a", &finding.started_at.0), ("shop", &finding.id, "2026-01-01T00:00:00Z")]
+        {
+            assert_eq!(code(&asked(service, id, at)), "not_found", "{service} {id} {at}");
+        }
         app.state::<AppState>().close();
     }
 

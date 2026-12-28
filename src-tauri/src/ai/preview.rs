@@ -1,22 +1,31 @@
 //! Writes one finding down so that a person can paste it into an AI.
 
+use super::masked::Masker;
 use crate::contracts::common::MessageParam;
+use crate::contracts::ipc::MaskCount;
 use crate::contracts::screen::{Evidence, Finding};
+use crate::redact::KnownProject;
 use crate::texts::Speech;
 
 const EVIDENCE: &str = "ui.evidence";
 
-/// What happened, what it means, the numbers behind it, what it is about, and the question.
-pub fn write(finding: &Finding, question: Option<&str>, speech: &Speech) -> String {
-    let what = format!("{}\n{}", speech.say(&finding.title), speech.say(&finding.impact));
-    let proof = std::iter::once(format!("{}:", speech.word(EVIDENCE))).chain(finding.evidence.iter().map(|one| line(one, speech)));
-    let subjects = finding.question.iter().flat_map(|asked| &asked.subjects).map(|one| format!("- {}", one.label));
-    let parts = [what, joined(proof), joined(subjects), question.unwrap_or_default().trim().to_owned()];
-    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
+/// The text, and what was masked in it
+pub struct Written {
+    pub text: String,
+    pub masked: Vec<MaskCount>,
 }
 
-fn joined(lines: impl Iterator<Item = String>) -> String {
-    lines.collect::<Vec<_>>().join("\n")
+/// What happened, what it means, the numbers behind it, what it is about, and the question. Names and values come from outside,
+/// so every line is masked, and the question as well.
+pub fn write(finding: &Finding, question: Option<&str>, speech: &Speech, projects: &[KnownProject<'_>]) -> Written {
+    let mut masker = Masker::new(projects);
+    let what = vec![speech.say(&finding.title), speech.say(&finding.impact)];
+    let proof = std::iter::once(format!("{}:", speech.word(EVIDENCE))).chain(finding.evidence.iter().map(|one| line(one, speech))).collect();
+    let subjects = finding.question.iter().flat_map(|asked| &asked.subjects).map(|one| format!("- {}", one.label)).collect();
+    let parts = [what, proof, subjects].map(|lines: Vec<String>| lines.iter().map(|line| masker.line(line)).collect::<Vec<_>>().join("\n"));
+    let asked = masker.question(question.unwrap_or_default());
+    let text = parts.into_iter().chain([asked]).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+    Written { text, masked: masker.counts() }
 }
 
 /// A number never stands without the time it was counted over (10-7).
@@ -29,7 +38,7 @@ fn line(one: &Evidence, speech: &Speech) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::ipc::Locale;
+    use crate::contracts::ipc::{Locale, MaskKind};
     use crate::demo;
 
     fn finding(scene: &str, step: usize) -> Finding {
@@ -44,7 +53,8 @@ mod tests {
             let named =
                 || expected.groups.iter().map(|one| (one.id.0.as_str(), &one.label)).chain(expected.nodes.iter().map(|one| (one.id.0.as_str(), &one.label)));
             for (finding, locale) in expected.findings.iter().flat_map(|one| [(one, Locale::Ko), (one, Locale::En)]) {
-                let text = write(finding, Some("왜?"), &Speech::new(locale, named()));
+                let Written { text, masked } = write(finding, Some("왜?"), &Speech::new(locale, named()), &[]);
+                assert!(masked.is_empty(), "nothing personal is in the demo: {text}");
                 assert!(!text.contains(['{', '}']) && !text.contains("@r") && !text.contains("\n\n\n"), "{text}");
                 assert!(text.ends_with("\n\n왜?") && !text.contains(&finding.title.key), "{text}");
                 assert_eq!(
@@ -67,6 +77,25 @@ mod tests {
         }
         assert!(finding.evidence.iter().any(|one| one.window_sec.is_some()) && finding.evidence.iter().any(|one| one.compare.is_some()));
         finding.question = None;
-        assert!(!write(&finding, None, &speech).ends_with('\n'));
+        assert!(!write(&finding, None, &speech, &[]).text.ends_with('\n'));
+    }
+
+    /// A name of the own service can hold anything.
+    #[test]
+    fn what_is_personal_leaves_every_part_of_the_text() {
+        let id = "abcdefghijklmnopqrst";
+        let mut finding = finding("open-table", 1);
+        finding.title.params = Some([("count".to_owned(), MessageParam::Text(format!("https://{id}.supabase.co/x?key=1")))].into());
+        finding.evidence[0].value = MessageParam::Text("mina@example.com\n010-1234-5678".to_owned());
+        finding.question.as_mut().unwrap().subjects[0].label = "sb_secret_abcdefghijklmnopqrstuvwx".to_owned();
+        let known = [KnownProject { provider_id: id, alias: "r2" }];
+        let Written { text, masked } = write(&finding, Some("203.0.113.7 에서만 그래요"), &Speech::new(Locale::Ko, []), &known);
+        for personal in [id, "key=1", "mina@", "1234-5678", "sb_secret_", "203.0.113.7"] {
+            assert!(!text.contains(personal), "{personal} in {text}");
+        }
+        let kinds: Vec<MaskKind> = masked.iter().map(|one| one.kind).collect();
+        for kind in [MaskKind::Email, MaskKind::Token, MaskKind::Ip] {
+            assert!(kinds.contains(&kind), "{kind:?} in {kinds:?}");
+        }
     }
 }
