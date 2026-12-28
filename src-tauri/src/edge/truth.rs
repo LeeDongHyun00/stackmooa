@@ -95,7 +95,7 @@ fn is_of_now(snapshot: &HomeSnapshot, moment: Moment) -> bool {
     moment.came_ago_ms <= OLD_PICTURE_MS && is_new(made, OLD_PICTURE_MS) && is_new(read, OLD_READING_MS) && is_after_waking
 }
 
-/// A key that ran out or a lost connection counts even where the headline does not need the place.
+/// A key that ran out, a lost connection or a provider that does not answer counts even where the headline does not need the place.
 fn is_all_read(snapshot: &HomeSnapshot) -> bool {
     let is_cut_off = |reason: &StatusReason| {
         matches!(
@@ -103,6 +103,9 @@ fn is_all_read(snapshot: &HomeSnapshot) -> bool {
             StatusReason::TokenExpired
                 | StatusReason::TokenInvalid
                 | StatusReason::NetworkDown
+                | StatusReason::BlockedOnTheWay
+                | StatusReason::ProviderError
+                | StatusReason::Timeout
                 | StatusReason::PcSleep
                 | StatusReason::QuotaExceeded
                 | StatusReason::RateLimited

@@ -5,12 +5,15 @@ use super::place::{Area, Front, Screen, Spot, held_at, is_full, place, screen_of
 use super::size::{Happened, Size, Sizes};
 use super::truth::{Moment, Seen, State, Truth, judge};
 use super::values::{GROW_MS, JUMP, MEASURES};
+use crate::contracts::common::{Message, MessageParam};
 use crate::contracts::ipc::Locale;
-use crate::contracts::screen::HomeSnapshot;
+use crate::contracts::screen::{HeadlineLink, HomeSnapshot};
 use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.
 const SLEPT_MS: i64 = 20_000;
+/// Requests that came longer ago than this do not move the hand.
+const FRESH_SEC: usize = 900;
 const DEMO: &str = "ui.demo_badge";
 
 /// Everything around it, looked at once a second
@@ -60,6 +63,15 @@ struct Kept {
     is_from_before_sleep: bool,
 }
 
+/// What makes a trouble another one: the finding, or without one the sentence and its places. Numbers and times change all the while.
+#[derive(Debug, Clone, PartialEq)]
+struct Trouble {
+    state: State,
+    link: Option<HeadlineLink>,
+    key: String,
+    about: Vec<MessageParam>,
+}
+
 pub struct Small {
     sizes: Sizes,
     spot: Spot,
@@ -67,6 +79,8 @@ pub struct Small {
     wishes: Wishes,
     kept: Option<Kept>,
     truth: Truth,
+    /// The last trouble that opened the line
+    told: Option<Trouble>,
     sentence: String,
     is_covered: bool,
     /// The large window is in front.
@@ -90,6 +104,7 @@ impl Small {
             wishes,
             kept: None,
             truth: judge(&Seen::NoPicture, Moment { now_ms: 0, came_ago_ms: 0, woke_ms: None }),
+            told: None,
             sentence: String::new(),
             is_covered: false,
             is_open: false,
@@ -112,6 +127,8 @@ impl Small {
             // Its own time is that of the providers and may lie, so what came before is out in any case.
             self.kept.iter_mut().for_each(|kept| kept.is_from_before_sleep = true);
         }
+        // The clock may have been set back since.
+        self.woke_ms = self.woke_ms.map(|woke| woke.min(now_ms));
         self.last_look = Some((now_ms, steady_ms));
         self.screens = around.screens;
         let is_open = around.front.is_some_and(|front| front.is_ours);
@@ -136,22 +153,40 @@ impl Small {
         let came_ago_ms = self.kept.as_ref().map_or(0, |kept| if kept.is_from_before_sleep { i64::MAX } else { steady_ms - kept.came_ms });
         let truth = judge(&seen, Moment { now_ms, came_ago_ms, woke_ms: self.woke_ms });
         if truth != self.truth || is_new_wish {
-            self.believe(truth, steady_ms);
+            self.truth = truth;
+            self.speak();
         }
+        // The same sentence can be about another problem.
+        self.tell(steady_ms);
         self.move_hand(past_ms);
     }
 
     /// A trouble that is new opens the line. One that is only told again, or that nobody can see any more, does not.
-    fn believe(&mut self, truth: Truth, steady_ms: i64) {
-        let needs = |state: State| matches!(state, State::Warning | State::Failing);
-        let is_other = truth.sentence.key != self.truth.sentence.key || truth.state != self.truth.state;
-        self.truth = truth;
-        self.speak();
-        if !needs(self.truth.state) {
-            self.happened(Happened::IsOver, steady_ms);
-        } else if is_other {
-            self.happened(Happened::NeedsSomebody, steady_ms);
+    fn tell(&mut self, steady_ms: i64) {
+        let trouble = self.trouble();
+        if trouble.is_some() {
+            if trouble != self.told {
+                self.happened(Happened::NeedsSomebody, steady_ms);
+            }
+            self.told = trouble;
+            return;
         }
+        // Nobody knows whether a trouble is over while nothing can be seen. If nobody has read it, it is told again afterwards.
+        if self.truth.state != State::Unknown || self.sizes.has_news() {
+            self.told = None;
+        }
+        self.happened(Happened::IsOver, steady_ms);
+    }
+
+    fn trouble(&self) -> Option<Trouble> {
+        let Truth { state, sentence } = &self.truth;
+        if !matches!(state, State::Warning | State::Failing) {
+            return None;
+        }
+        // Another link leads only to a time, and that moves on.
+        let link = self.kept.as_ref().and_then(|kept| kept.snapshot.headline.link.clone()).filter(|link| matches!(link, HeadlineLink::Finding { .. }));
+        let (key, about) = if link.is_some() { Default::default() } else { (sentence.key.clone(), places_of(sentence)) };
+        Some(Trouble { state: *state, link, key, about })
     }
 
     fn speak(&mut self) {
@@ -185,6 +220,7 @@ impl Small {
 
     pub fn dragged_to(&mut self, mouse: (i32, i32)) {
         self.dragged = Some(mouse);
+        self.grows_since_ms = None;
     }
 
     /// Where it was let go. The new spot is to be remembered. The mouse still lies on it, but nobody asked for the line.
@@ -212,7 +248,10 @@ impl Small {
             let (area, screen) = held_at(mouse, &self.screens, MEASURES)?;
             return Some(scene(area, None, screen.scale));
         }
-        let screen = screen_of(&self.spot, &self.screens)?;
+        let Some(screen) = screen_of(&self.spot, &self.screens) else {
+            self.grows_since_ms = None;
+            return None;
+        };
         let point = (MEASURES.point, MEASURES.point);
         if self.sizes.size() == Size::Point {
             return Some(scene(place(&self.spot, screen, point, MEASURES), None, screen.scale));
@@ -242,14 +281,20 @@ impl Scene {
 /// How many requests came in the last minutes that were read
 fn requests_per_second(snapshot: &HomeSnapshot) -> Option<f32> {
     let hour = snapshot.glance.hour.as_ref()?;
-    let last = hour.requests.iter().rev().flatten().next()?;
-    (hour.step_sec > 0).then(|| *last as f32 / hour.step_sec as f32)
+    let step = usize::try_from(hour.step_sec).ok().filter(|step| *step > 0)?;
+    let last = hour.requests.iter().rev().take(FRESH_SEC.div_ceil(step)).flatten().next()?;
+    Some(*last as f32 / step as f32)
+}
+
+fn places_of(message: &Message) -> Vec<MessageParam> {
+    let is_place = |param: &&MessageParam| matches!(param, MessageParam::Node(_) | MessageParam::Text(_) | MessageParam::Term(_) | MessageParam::Message(_));
+    message.params.iter().flat_map(|params| params.values()).filter(is_place).cloned().collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::common::IsoTime;
+    use crate::contracts::common::{IsoTime, NodeId};
     use crate::contracts::ingest::SourceKind;
     use crate::contracts::screen::Tone;
     use crate::demo::tests::first_screen;
@@ -381,6 +426,97 @@ mod tests {
         run.look(picture(Tone::Calm, at_ms));
         let at_ms = run.at_ms;
         assert!(run.look(picture(Tone::Critical, at_ms)).growth.is_some(), "it is back");
+    }
+
+    /// Failures in this place, without a finding of its own
+    fn failing_in(place: &str, after_ms: i64, failed: f64) -> News {
+        let News::Picture(mut snapshot) = picture(Tone::Critical, after_ms) else { panic!("no picture") };
+        let params = [("node", MessageParam::Node(NodeId(place.to_owned()))), ("failed", MessageParam::Count(failed))];
+        snapshot.headline.link = None;
+        snapshot.headline.message =
+            Message { key: "headline.some_failing".to_owned(), params: Some(params.map(|(name, value)| (name.to_owned(), value)).into()) };
+        News::Picture(snapshot)
+    }
+
+    fn is_line(run: &mut Run, news: News) -> bool {
+        run.look(news).growth.is_some()
+    }
+
+    fn read_it(run: &mut Run) {
+        for happened in [Happened::PointedAt, Happened::LeftAlone] {
+            run.small.happened(happened, run.at_ms);
+        }
+    }
+
+    #[test]
+    fn the_same_sentence_about_another_place_is_a_new_trouble() {
+        let mut run = Run::new();
+        assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+        read_it(&mut run);
+        assert!(!is_line(&mut run, failing_in("one", 1000, 9.0)), "only the number is another");
+        assert!(is_line(&mut run, failing_in("two", 2000, 9.0)));
+    }
+
+    #[test]
+    fn the_same_problem_that_opened_again_is_a_new_trouble() {
+        let opened = |after_ms: i64, opened_ms: i64| {
+            let News::Picture(mut snapshot) = picture(Tone::Critical, after_ms) else { panic!("no picture") };
+            snapshot.headline.link = Some(HeadlineLink::Finding { id: "one".to_owned(), opened_at: iso(NOW_MS + opened_ms) });
+            News::Picture(snapshot)
+        };
+        let mut run = Run::new();
+        assert!(is_line(&mut run, opened(0, -9000)));
+        read_it(&mut run);
+        assert!(!is_line(&mut run, opened(1000, -9000)));
+        assert!(is_line(&mut run, opened(2000, 1500)));
+    }
+
+    #[test]
+    fn a_moment_without_knowing_does_not_tell_a_trouble_twice_and_does_not_swallow_it() {
+        for is_read in [true, false] {
+            let mut run = Run::new();
+            assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+            if is_read {
+                read_it(&mut run);
+            }
+            assert_eq!(run.look(News::NoPicture).shown.state, State::Unknown);
+            assert_eq!(is_line(&mut run, failing_in("one", 2000, 3.0)), !is_read);
+        }
+    }
+
+    #[test]
+    fn a_clock_that_is_set_back_after_waking_does_not_hide_the_state_for_long() {
+        const DAY_MS: i64 = 86_400_000;
+        let mut run = Run::new();
+        run.look_with(picture(Tone::Calm, 0), |around| around.now_ms += DAY_MS);
+        run.look_with(News::Same, |around| around.now_ms += DAY_MS + 60_000);
+        run.look(News::Same);
+        let at_ms = run.at_ms;
+        assert_eq!(run.look(picture(Tone::Calm, at_ms)).shown.state, State::Fine);
+    }
+
+    #[test]
+    fn no_frames_are_asked_for_while_it_is_dragged_or_has_no_screen() {
+        let mut run = Run::new();
+        run.look(picture(Tone::Calm, 0));
+        run.small.happened(Happened::PointedAt, run.at_ms);
+        run.small.dragged_to((300, 400));
+        run.look(News::Same);
+        assert!(!run.small.is_growing());
+        let mut run = Run::new();
+        assert_eq!(run.look_with(picture(Tone::Critical, 0), |around| around.screens.clear()), None);
+        assert!(!run.small.is_growing());
+    }
+
+    #[test]
+    fn requests_of_long_ago_move_nothing() {
+        let News::Picture(mut snapshot) = picture(Tone::Calm, 0) else { panic!("no picture") };
+        let hour = snapshot.glance.hour.as_mut().unwrap();
+        hour.step_sec = 300;
+        hour.requests = vec![Some(900), None, None, None];
+        assert_eq!(requests_per_second(&snapshot), None);
+        snapshot.glance.hour.as_mut().unwrap().requests = vec![Some(900), Some(600), None];
+        assert_eq!(requests_per_second(&snapshot), Some(2.0));
     }
 
     #[test]

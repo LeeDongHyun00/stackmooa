@@ -19,7 +19,7 @@ pub fn locale_from(system: Option<&str>) -> Locale {
 }
 
 pub fn defaults(system_locale: Option<&str>) -> Settings {
-    Settings { locale: locale_from(system_locale), theme: Theme::System, motion: Motion::System, autostart: true, os_notifications: true, edge_window: true }
+    Settings { locale: locale_from(system_locale), theme: Theme::System, motion: Motion::System, autostart: true, os_notifications: true, edge_window: false }
 }
 
 pub fn load(store: &Store, system_locale: Option<&str>) -> Result<Settings, StoreError> {
@@ -108,11 +108,11 @@ mod tests {
 
     /// The person may have switched it off.
     #[test]
-    fn the_small_window_is_there_unless_it_was_switched_off_or_nobody_knows() {
+    fn the_small_window_is_there_only_if_somebody_switched_it_on() {
         let dir = TempDir::new();
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let is_on = || load(&store, None).unwrap().edge_window;
-        assert!(is_on(), "never chosen");
+        assert!(!is_on(), "never chosen");
         for wanted in [false, true] {
             save(&store, &SettingsChange { edge_window: Some(wanted), ..SettingsChange::default() }).unwrap();
             assert_eq!(is_on(), wanted);

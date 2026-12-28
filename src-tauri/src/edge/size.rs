@@ -41,6 +41,11 @@ impl Sizes {
         }
     }
 
+    /// Something was told, and nobody has read it yet.
+    pub fn has_news(self) -> bool {
+        self.has_news
+    }
+
     pub fn size(self) -> Size {
         if self.is_pointed_at || self.has_news { Size::Line } else { Size::Point }
     }

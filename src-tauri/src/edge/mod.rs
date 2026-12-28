@@ -25,10 +25,10 @@ use self::native::{Heard, Owner, Window};
 use self::place::{Area, Screen};
 use self::size::Happened;
 use self::small::{Around, News, Scene, Small, Wishes};
-use self::wishes::{keep_spot, spot, wishes};
+use self::wishes::{Memory, spot};
 use crate::contracts::ipc::Locale;
 use crate::home::Feed;
-use crate::state::{AppState, now_ms};
+use crate::state::now_ms;
 use crate::window;
 
 /// The screens and the settings are asked for once in so many looks. Windows does not tell every change of the taskbar.
@@ -67,18 +67,22 @@ struct Keeper<R: Runtime> {
     looks: u32,
     /// The number of the last picture that was looked at
     picture: Option<u32>,
+    memory: Memory,
     has_service: bool,
     wishes: Wishes,
     /// Only the main thread may ask for them, and nobody waits for it.
     screens: Arc<Mutex<Vec<Screen>>>,
     seen: Option<Scene>,
     is_moving: bool,
+    /// Windows changed something, and may have moved or covered the small window.
+    is_to_renew: bool,
 }
 
 impl<R: Runtime> Keeper<R> {
     fn new(app: AppHandle<R>) -> Option<Self> {
-        let wishes = wishes(&app).unwrap_or(UNREAD);
-        let small = Small::new(spot(&app), wishes);
+        let mut memory = Memory::new(app.clone()).inspect_err(|error| log::error!("the small window can't read the store: {error}")).ok()?;
+        memory.ask();
+        let small = Small::new(spot(&app), UNREAD);
         let keeper = Self {
             app,
             pen: Pen::new()?,
@@ -86,11 +90,13 @@ impl<R: Runtime> Keeper<R> {
             began: Instant::now(),
             looks: 0,
             picture: None,
+            memory,
             has_service: true,
-            wishes,
+            wishes: UNREAD,
             screens: Arc::default(),
             seen: None,
             is_moving: false,
+            is_to_renew: false,
         };
         keeper.ask_for_screens();
         Some(keeper)
@@ -100,15 +106,21 @@ impl<R: Runtime> Keeper<R> {
         i64::try_from(self.began.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 
-    fn look(&mut self) {
+    fn look(&mut self, window: &Window) {
+        if std::mem::take(&mut self.is_to_renew) {
+            self.seen = None;
+            window.raise();
+        }
         if HAS_NEW_SETTINGS.swap(false, Ordering::Relaxed) {
             self.looks = 0;
         }
         if self.looks.is_multiple_of(SELDOM) {
             self.ask_for_screens();
-            self.wishes = wishes(&self.app).unwrap_or(self.wishes);
-            // A store that can't be read does not mean that nothing is connected.
-            self.has_service = self.app.state::<AppState>().store().and_then(|store| store.service()).map_or(true, |service| service.is_some());
+            self.memory.ask();
+        }
+        if let Some(stored) = self.memory.answer() {
+            self.wishes = stored.wishes.unwrap_or(self.wishes);
+            self.has_service = stored.has_service;
         }
         self.looks = self.looks.wrapping_add(1);
         let around = Around {
@@ -200,9 +212,9 @@ impl<R: Runtime> Keeper<R> {
 impl<R: Runtime> Owner for Keeper<R> {
     fn hear(&mut self, heard: Heard, window: &Window) {
         match heard {
-            Heard::Look => self.look(),
+            Heard::Look => self.look(window),
             // The next look asks for everything again. Windows tells one change many times.
-            Heard::Changed => self.looks = 0,
+            Heard::Changed => (self.looks, self.is_to_renew) = (0, true),
             Heard::Frame => {}
             Heard::PointedAt => self.small.happened(Happened::PointedAt, self.steady_ms()),
             Heard::LeftAlone => self.small.happened(Happened::LeftAlone, self.steady_ms()),
@@ -210,7 +222,7 @@ impl<R: Runtime> Owner for Keeper<R> {
             Heard::Dragged(x, y) => self.small.dragged_to((x, y)),
             Heard::Dropped => {
                 if let Some(spot) = self.small.dropped() {
-                    keep_spot(&self.app, &spot);
+                    self.memory.keep(spot);
                 }
             }
         }
