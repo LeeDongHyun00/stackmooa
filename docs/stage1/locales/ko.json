@@ -910,6 +910,8 @@
   "settings.autostart_note": "컴퓨터에 로그인하면 창 없이 조용히 켜져요.",
   "settings.autostart_turned_off": "시스템 설정에서 꺼져 있어 켜지 못했어요",
   "settings.check_update": "새 버전 확인하기",
+  "settings.edge_window": "화면 구석의 작은 창",
+  "settings.edge_window_note": "창을 닫아도 화면 구석에서 지금 상태를 보여 줘요. 끌어서 다른 가장자리로 옮길 수 있어요.",
   "settings.language": "언어",
   "settings.language.en": "English",
   "settings.language.ko": "한국어",

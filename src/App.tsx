@@ -12,7 +12,7 @@ import { Splash } from "./screens/Splash.tsx";
 import { StartFailed } from "./screens/StartFailed.tsx";
 
 /** 저장된 설정을 읽기 전과 읽지 못했을 때 쓴다. */
-const BEFORE_READING: Settings = { locale: guessLocale(navigator.language), theme: "system", motion: "system", autostart: false, osNotifications: false };
+const BEFORE_READING: Settings = { locale: guessLocale(navigator.language), theme: "system", motion: "system", autostart: false, osNotifications: false, edgeWindow: false };
 
 export function App() {
   const { state, retry } = useStart();
