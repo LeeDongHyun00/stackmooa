@@ -1,9 +1,9 @@
 # signs-of-life: submission 2
 
 - **Piece:** `signs-of-life`. Builder: connect. Risk: high.
-- **Branch:** `feat/signs-of-life` on `main` (`ee2c522`), **commit** `5976d98`
+- **Branch:** `feat/signs-of-life` on `main` (`ee2c522`), **commit** `655f022`
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/34
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52249597396 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52249597278. Still pending when this was written.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52254869012 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52254869122. Still pending when this was written. On `5976d98` one Rust test of 750 was red: `every_collector_of_the_files_gets_an_address` took the braces of a pattern in the question for a placeholder nobody had filled in. `655f022` changes only this test.
 - New since submission 1: `4542247` (texts) `f321540` (this repair) and `5976d98` (one point of "Can wait", see below).
 
 ## What stopped it
