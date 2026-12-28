@@ -63,6 +63,7 @@ For every screen, from the owner's own design standard (2026-12-28). Where it di
 |---|---|---|
 | **connect**, builder | what comes in, and the window: keys, permissions, projects, collecting, every screen, the documents | gives a verdict |
 | **judge**, builder | what it means: the model and its rules, the same rules in Rust, the picture for the home screen, the records | gives a verdict |
+| **corner**, builder | the small window at the edge of the screen, which it had tried before | gives a verdict |
 | **verifier** | reads what GitHub ran, calls reviewers and jurors as deep as the risk asks for, writes the verdict | builds, repairs or votes; repeats a run that GitHub has done |
 | **measuring** | asks the real services what no document says; tells the builders what is true in general | writes code of the app |
 | **coordinator** | splits the work, merges what has passed, looks at the run on `main` after it, at the real window when something visible has come in, and compares the app with the providers' pages. Reports to the owner, briefly: what matters and what the owner has to decide, always saying that AI judged and what was not checked | builds, or merges without a PASS |
@@ -75,6 +76,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | Builder | Writes in |
 |---|---|
 | **judge** | `scripts/stage1/`; in `docs/stage1/`: `rules/`, `registry/`, `demo/`, `02-data-format.md`, `03-rules.md`, `08-demo-scenarios.md`, `09-traceability.md`; in `src-tauri/`: `migrations/`, `src/rules/` and `src/probe/` (both new), `src/store/`, `src/home/`, `src/texts.rs`, `src/texts/`, `src/contracts/{rules,registry,screen,demo}.rs`, `src/commands/{home,findings}.rs` and new command files that only read records (timeline, charts, one finding) |
+| **corner** (since 2026-12-28, for `edge-window` only) | `src-tauri/src/edge/` (new) with its tests and pictures |
 | **connect** | everything else: `src/`, the rest of `src-tauri/`, `docs/`, `scripts/`, `.github/` and the root |
 
 - **For `own-details` alone, connect writes in judge's corner:** `src/commands/{home,findings}.rs`, and the new files `src/home/card.rs` and `src/home/trend.rs` with their tests. What they need from the rest of `src/home/` they call, and don't change.
@@ -106,6 +108,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
 | `signs-of-life` | what people did with the service: rows saved by table, sign-ins, new accounts, uploads, each with the time of the last one. Names of tables only, never a filter, an id or an address | connect | high | the measured facts |
 | `new-look` | the look the owner chose on 2026-12-28: a small ring at the edge of the screen that grows into a line, a card and the window, and in the window our map. First a draft, then cut into pieces for the app | a designer, then connect | visible | the owner's yes to the draft, a trial of the small window on Windows, `own-map`, `signs-of-life` |
+| `edge-window` | the small thing at the edge of the screen: point, line and card, drawn by Rust without a page; the key; the way into the large window | corner | high | the trial of 2026-12-28; the final look comes from `new-look` |
 | `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
 
 "Needs" is the order of the merges, not of the work: a builder goes on with the next piece on top of one that is submitted, and does not wait for its verdict. A piece with more than about 1,500 changed lines of program, tests not counted, is cut in two: nobody reviews more than that well.
