@@ -1030,7 +1030,7 @@
   "rule.sb-4.traffic-up.resolved": "The rush of {node} traffic has settled",
   "rule.sb-4.traffic-up.title": "{node} is getting {times} its usual traffic",
   "rule.sb-4.traffic-up.title_learning": "{node} is getting a lot of requests",
-  "rule.sb-5.login-failures.impact": "Someone may be guessing passwords. These attempts were blocked, so this is just for your information.",
+  "rule.sb-5.login-failures.impact": "Someone may be guessing passwords, or people can't sign in right now.",
   "rule.sb-5.login-failures.resolved": "The burst of failed sign-ins has settled",
   "rule.sb-5.login-failures.title": "A burst of failed sign-ins",
   "rule.sb-5.rate-limited.impact": "Real people may be unable to sign in or sign up.",
