@@ -59,7 +59,23 @@ size = (u.GetSystemMetrics(0), u.GetSystemMetrics(1))
 free = W.RECT(); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
 def corner(): return free.right - 14, free.bottom - 14
 
+def front():
+    h = u.GetForegroundWindow(); c = ctypes.create_unicode_buffer(200); u.GetClassNameW(W.HWND(h), c, 200); return c.value, rect(h) if h else None
+def shell(name, *keys):
+    """The start menu and Alt+Tab, held for a while"""
+    for k in keys: u.keybd_event(k, 0, 0, 0)
+    if name != "alt-tab":
+        for k in reversed(keys): u.keybd_event(k, 0, 2, 0)
+    seen, fronts = [], set()
+    for _ in range(30): time.sleep(.1); seen.append(visible()); fronts.add(str(front()))
+    if name == "alt-tab":
+        for k in reversed(keys): u.keybd_event(k, 0, 2, 0)
+    else: u.keybd_event(0x1B, 0, 0, 0); u.keybd_event(0x1B, 0, 2, 0)
+    time.sleep(.5); check(f"stays through {name}", all(seen), fronts)
+
 def run():
+    for exe in ("WWAHost.exe", "CloudExperienceHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"): subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
+    time.sleep(1)
     mouse(200, 200)
     typed = tkinter.Tk(); typed.geometry("500x200+100+100"); text = tkinter.Text(typed); text.pack(); typed.update(); typed.focus_force(); text.focus_set(); typed.update()
     before = u.GetForegroundWindow()
@@ -113,6 +129,8 @@ def run():
     check("still seen", visible()); setting("edge_window", False); check("switched off it goes", until(lambda: not visible()))
     setting("edge_window", True); check("switched on it comes", until(visible))
 
+    shell("the start menu", 0x5B); shell("the search", 0x5B, 0x53); shell("alt-tab", 0x12, 0x09); shell("all windows", 0x5B, 0x09)
+    typed.focus_force(); typed.update()
     # Full screen
     full = tkinter.Toplevel(typed); full.overrideredirect(True); full.geometry(f"{size[0]}x{size[1]}+0+0"); full.configure(bg="black"); full.update(); full.focus_force(); full.update()
     own = u.GetAncestor(full.winfo_id(), 2); u.SetForegroundWindow(own)
