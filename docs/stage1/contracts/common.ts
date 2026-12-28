@@ -63,6 +63,8 @@ export type Nature = (typeof NATURES)[number];
  * no_new_data: 수집이 조용히 멈춰 새 값이 오지 않음(1-4).
  * requests_stopped: 요청이 갑자기 끊김. no_rule: 실패는 보이는데 판단할 규칙이 없음. rule_off: 사용자가 규칙을 끔.
  * no_domain: 확인할 도메인이 없음.
+ * not_built: 이 버전에는 그것을 읽는 부분이 아직 없음. 기다려도 오지 않으므로 "모으고 있다"고 하지 않는다. capability는 unsupported다.
+ * not_connected: 사용자가 연결을 끊었거나 아직 잇지 않음. 아무도 읽지 않으므로 "읽기 시작했다"거나 "다시 읽는다"고 하지 않는다.
  * site_blocks_probe: 로그인 벽이나 봇 차단에 막혀 사이트가 열리는지 알 수 없음(10-3).
  */
 export const STATUS_REASONS = [
@@ -71,7 +73,7 @@ export const STATUS_REASONS = [
   "retention_expired", "stream_gap", "log_line_limit", "no_new_data", "low_traffic", "warming_up",
   "no_history", "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe",
   "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown",
-  "no_recent_deploy", "not_checked_yet",
+  "no_recent_deploy", "not_checked_yet", "not_connected", "not_built",
 ] as const;
 export type StatusReason = (typeof STATUS_REASONS)[number];
 

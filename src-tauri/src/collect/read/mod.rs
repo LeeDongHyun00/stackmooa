@@ -7,6 +7,7 @@ mod answer;
 mod gateway;
 mod house;
 mod items;
+pub mod life;
 mod lists;
 mod logs;
 mod metrics;
@@ -24,7 +25,8 @@ use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::{IngestItem, Provider};
 
 pub use house::days_left;
-pub use items::Cells;
+pub use items::{Cells, target};
+pub use metrics::{Written, written};
 pub use own::OwnChecks;
 pub use vercel::{about, has_no_functions as has_no_vercel_functions};
 
@@ -44,6 +46,8 @@ pub struct Asked<'a> {
     pub cells: Option<Cells>,
     /// The whole look-back was read without a gap, so whoever is not in it was not there.
     pub is_whole: bool,
+    /// What of the log is still to be read after this answer, or will be asked about again
+    pub open: &'a [(i64, i64)],
     /// The requests the app itself made
     pub own: &'a OwnChecks,
     /// What this collector remembers from the last time. Null at the beginning.
@@ -104,6 +108,7 @@ pub fn read(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         "logs_db_errors" => logs::db_errors(asked, &answer::json(body)?),
         "logs_auth" => logs::sign_ins(asked, &answer::json(body)?),
         "logs_repeats" => logs::repeats(asked, &answer::json(body)?),
+        "logs_life" => life::acts(asked, &answer::json(body)?),
         "logs_functions" => logs::boot_errors(asked, &answer::json(body)?),
         "vercel_project" => vercel::project(asked, &answer::json(body)?),
         "vercel_domains" => vercel::domains(asked, &answer::json(body)?),

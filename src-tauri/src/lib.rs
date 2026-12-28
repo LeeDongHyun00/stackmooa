@@ -11,7 +11,7 @@ mod dialog;
 mod edge;
 mod errors;
 mod events;
-mod home;
+pub mod home;
 mod link;
 mod logs;
 mod menu;

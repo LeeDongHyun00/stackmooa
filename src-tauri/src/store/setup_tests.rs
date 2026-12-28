@@ -108,7 +108,7 @@ fn the_settings_of_a_service_go_there_and_back() {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("a.db")).unwrap();
     store.create_service(&shop(), &[], 1).unwrap();
-    let empty = ServiceSettings { site_keyword: None, health_path: None, main_domain: None };
+    let empty = ServiceSettings { site_keyword: None, health_path: None, main_domain: None, saves_table: None };
     assert_eq!(store.service_settings("s").unwrap(), Some(empty.clone()));
     let filled = ServiceSettings { site_keyword: Some("장바구니".to_owned()), ..empty };
     assert!(store.save_service_settings("s", &filled).unwrap());

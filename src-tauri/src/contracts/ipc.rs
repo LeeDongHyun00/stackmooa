@@ -7,6 +7,7 @@ use ts_rs::TS;
 use super::common::{IsoTime, Message, StatusReason, TargetId};
 use super::demo::RecordingSize;
 use super::ingest::Provider;
+pub use super::life::{LifeAct, LifeKind, LifeStep, LifeTable, SavesToday, SignsOfLife};
 use super::screen::{ChannelKind, HomeSnapshot};
 
 // ── 오류 ─────────────────────────────────────────────────
@@ -117,6 +118,9 @@ pub struct ServiceSettings {
     pub health_path: Option<String>,
     /// 운영 도메인. null이면 앱이 고른다(03-rules.md 9장).
     pub main_domain: Option<String>,
+    /// The table whose saves the ordinary day shows. null: the app chooses one.
+    #[serde(default)]
+    pub saves_table: Option<String>,
 }
 
 /// 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다.
@@ -132,6 +136,9 @@ pub struct ServiceSettingsChange {
     #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string | null")]
     pub main_domain: Option<Option<String>>,
+    #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub saves_table: Option<Option<String>>,
 }
 
 /// 칸이 없는 것(그대로 둔다)과 null(지운다)을 가른다.

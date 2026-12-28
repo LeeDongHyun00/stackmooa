@@ -301,6 +301,7 @@ pub mod tests {
         let fields = wanted.as_object_mut().unwrap();
         fields.remove("touched");
         fields.remove("details");
+        fields.remove("life");
         fields.insert("schemaVersion".to_owned(), json!(1));
         fields.insert("mode".to_owned(), json!("demo"));
         fields.insert("asOf".to_owned(), step["asOf"].clone());

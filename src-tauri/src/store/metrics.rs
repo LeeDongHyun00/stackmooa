@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::StoreError;
-use super::cells::{Cell, Labels, Series, USUAL_STEP, labelled, length, part, whole};
+use super::cells::{Cell, Labels, STEPS as CELLS, Series, USUAL_STEP, every, labelled, length, part, whole};
 use super::convert::{DAY, MINUTE};
 use super::snapshot::Snapshot;
 use super::vocabulary::{Kind, kind_of};
@@ -150,6 +150,14 @@ impl Snapshot<'_> {
         Ok(KnownSum { sum: sum_of(&cells), known_ms: length(&cells) })
     }
 
+    /// The same for several spans of one length, one after the other. Reads only once.
+    pub fn known_sums(&self, service: &str, query: &MetricQuery, start: i64, step: i64, count: i64) -> Result<Vec<KnownSum>, StoreError> {
+        let cells = self.known_between(service, query, start, start + count * step)?;
+        let inside = |from: i64| cells.iter().filter(move |cell| cell.from >= from && cell.to <= from + step);
+        let sum = |from: i64| KnownSum { sum: inside(from).fold(0.0, |sum, cell| sum + cell.value), known_ms: inside(from).map(|cell| cell.known).sum() };
+        Ok((0..count).map(|index| sum(start + index * step)).collect())
+    }
+
     /// The sum of one part, for example of one caller, in what was read.
     pub fn known_part(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<f64, StoreError> {
         let (all, kind) = self.asked(service, &query.metric, &query.target)?;
@@ -159,6 +167,40 @@ impl Snapshot<'_> {
     /// How long the newest cell is. Some providers give only one value an hour.
     pub fn step_of(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
         Ok(self.newest_known(service, query, now)?.map(|cell| cell.step))
+    }
+
+    /// The longest cell that was read in this span. Whoever draws the span cell by cell must not cut a longer one.
+    pub fn longest_step(&self, service: &str, query: &MetricQuery, from: i64, to: i64) -> Result<Option<i64>, StoreError> {
+        Ok(self.known_between(service, query, from, to)?.iter().map(|cell| cell.step).max())
+    }
+
+    /// The stretches of time with a value that touch these two moments, in order. Unlike a sum this may use a cell that sticks out.
+    /// If nothing was read right at the start, the last cell before it comes first. `longest`: longer cells do not count.
+    pub fn read_spans(&self, service: &str, query: &MetricQuery, longest: i64, from: i64, to: i64) -> Result<Vec<(i64, i64)>, StoreError> {
+        let (all, kind) = self.asked(service, &query.metric, &query.target)?;
+        let known = whole(&all, kind, &query.dims);
+        let mut spans: Vec<(i64, i64)> = self.newest(&known, from)?.filter(|cell| cell.step <= longest).map(|cell| (cell.from, cell.to)).into_iter().collect();
+        for step in CELLS.into_iter().filter(|step| *step <= longest) {
+            spans.extend(self.rows(&known, &[step], from - step + 1, to + step - 1)?.into_iter().map(|cell| (cell.from, cell.to)));
+        }
+        spans.sort_unstable();
+        Ok(spans.into_iter().fold(Vec::new(), |mut merged: Vec<(i64, i64)>, (from, to)| {
+            match merged.last_mut().filter(|last| from <= last.1) {
+                Some(last) => last.1 = last.1.max(to),
+                None => merged.push((from, to)),
+            }
+            merged
+        }))
+    }
+
+    /// On how many earlier days this half hour of the day was read, whatever the labels.
+    pub fn days_seen(&self, service: &str, metric: &str, target: &str, now: i64) -> Result<usize, StoreError> {
+        let (all, kind) = self.asked(service, metric, target)?;
+        let slots = self.rows(&every(&all, kind), &[USUAL_STEP], i64::MIN, now)?;
+        let starts = slots.iter().map(|cell| if kind.is_count { cell.from } else { cell.to });
+        let half_hour = |time: i64| time.rem_euclid(DAY) / USUAL_STEP;
+        let days: BTreeSet<i64> = starts.filter(|at| half_hour(*at) == half_hour(now)).map(|at| at.div_euclid(DAY)).collect();
+        Ok(days.range(..now.div_euclid(DAY)).count())
     }
 
     /// Up to when the metric was read. Once nothing is known any more (`why_no_metric`) this is `now`.
@@ -204,6 +246,11 @@ impl Snapshot<'_> {
     fn asked(&self, service: &str, metric: &str, target: &str) -> Result<(Rc<[Series]>, &'static Kind), StoreError> {
         let kind = kind_of(metric)?.ok_or_else(|| StoreError::Other("a metric that is not registered was asked for".to_owned()))?;
         Ok((self.series(service, metric, target)?, kind))
+    }
+
+    /// The end of the newest value that is over by now. None if there is none.
+    pub fn last_end(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
+        Ok(self.newest_known(service, query, now)?.map(|cell| cell.to))
     }
 
     fn newest_known(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<Cell>, StoreError> {

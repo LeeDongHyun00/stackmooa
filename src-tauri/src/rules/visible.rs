@@ -16,7 +16,8 @@ fn rule_of<'a>(input: &Input<'a>, finding: &Finding) -> Option<&'a Rule> {
     input.rules.iter().find(|rule| rule.id == finding.rule_id).copied()
 }
 
-fn target_of(finding: &Finding) -> &str {
+/// The place a finding was found at. `targets` can hold others that it touches too.
+pub fn target_of(finding: &Finding) -> &str {
     parts_of(&finding.id).map_or("", |(_, target, _)| target)
 }
 

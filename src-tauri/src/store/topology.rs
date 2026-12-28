@@ -158,10 +158,19 @@ fn event(kind: EventKind, message: &str, place: &str, at: i64) -> Result<Monitor
     })
 }
 
+/// A project that the user connected is on the map before anybody has read it. Otherwise nobody would miss it. What the user connected is
+/// only written to the disk.
+fn add_connected(disk: &Connection, service: &str, memory: &mut Memory) -> Result<(), StoreError> {
+    let mut query = disk.prepare_cached("SELECT provider, alias FROM resource WHERE service_id = ?1 AND connection_id IS NOT NULL")?;
+    let ids = query.query_map([service], |row| Ok(format!("{}@{}", row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    ids.collect::<Result<Vec<_>, _>>()?.iter().try_for_each(|id| group_in(memory, id).map(|_| ()))
+}
+
 impl Snapshot<'_> {
-    /// The places and roads as far as they are known at `now`. Without any message there are only the users.
+    /// The places and roads as far as they are known at `now`. Without any project there are only the users.
     pub fn map(&self, service: &str, now: i64) -> Result<FlowMap, StoreError> {
-        let memory = read_memory(self.small(), service)?;
+        let mut memory = read_memory(self.small(), service)?;
+        add_connected(self.disk(), service, &mut memory)?;
         let mut changes = Vec::new();
         for kind in roads()?.places.iter().filter_map(|place| place.absent_until) {
             let mut query = self.small().prepare_cached("SELECT target_id, at_ms FROM event WHERE service_id = ?1 AND kind = ?2 AND at_ms <= ?3")?;

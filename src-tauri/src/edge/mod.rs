@@ -1,16 +1,18 @@
 //! The small window at the edge of the screen. It is drawn here and has no web page, so that it costs next to nothing and never takes the keyboard.
 //!
-//! `truth` says how it is, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
+//! `home::now` says how it is, `ring` how the last hour was, `told` what is new, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
 //! `native` is the window, and this file joins it to the app.
 #![cfg(windows)]
 
 mod draw;
 mod native;
 mod place;
+mod ring;
+mod sign;
 mod size;
 mod small;
 mod stage;
-mod truth;
+mod told;
 mod values;
 mod voice;
 mod wishes;
@@ -20,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager, Runtime};
+use time::UtcOffset;
 
 use self::draw::Pen;
 use self::native::{Heard, Owner, Window};
@@ -118,6 +121,7 @@ impl<R: Runtime> Keeper<R> {
         let around = Around {
             now_ms: now_ms(),
             steady_ms: self.steady_ms(),
+            ahead_min: ahead_min(),
             news: self.news(),
             wishes: self.known.wishes,
             screens: self.screens.lock().unwrap_or_else(PoisonError::into_inner).clone(),
@@ -206,6 +210,11 @@ impl<R: Runtime> Owner for Keeper<R> {
             log::info!("TRIAL {heard:?} looks {} on {} screens {:?} front {front:?}", self.looks, self.known.wishes.is_on, self.screens.lock().map(|s| s.clone()));
         }
     }
+}
+
+/// How far the clock of this PC is ahead of UTC
+fn ahead_min() -> i64 {
+    i64::from(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC).whole_minutes())
 }
 
 fn open<R: Runtime>(app: &AppHandle<R>) {

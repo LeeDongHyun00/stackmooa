@@ -76,6 +76,8 @@ export interface BlindSpotEntry {
   id: string;
   /** 언제 보기 시작하는가 */
   until: string;
+  /** 켜면 이것을 보게 되는 규칙. 앱이 아직 켜지 않은 규칙은 모두 어느 줄엔가 있다. */
+  rules: string[];
 }
 
 /** 화면마다의 설명. 여섯 화면이 모두 있어야 한다. */
@@ -177,6 +179,8 @@ export interface PlaceEntry {
   absentForSec: number | null;
   /** 이런 일이 있은 뒤에 다시 읽지 못했으면 "없다"를 더는 믿지 않는다. 배포에서 읽은 것은 다음 배포까지만 맞다. */
   absentUntil: EventKind | null;
+  /** 이 수집이 온전히 읽히는 동안은 `absentUntil`의 일이 없었던 것을 안다. 그래서 `absentForSec`를 이것이 마지막으로 읽힌 때부터 센다. */
+  absentWhile: string | null;
 }
 
 export interface CallerEntry {

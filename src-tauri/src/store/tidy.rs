@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::USUAL_STEP;
 use super::condense::Condensing;
-use super::convert::{DAY, MINUTE};
+use super::convert::{DAY, MINUTE, json_of, name_of};
+use super::map::roads;
 use super::metrics::usual_of;
 use super::vocabulary::kind_of;
 use super::{Store, StoreError, locked};
@@ -149,11 +150,14 @@ fn remove_old_points(connection: &Connection, series: i64, now: i64) -> Result<(
 
 /// What is still going on or still there has no end and stays.
 fn remove_old_records(connection: &Connection, now: i64) -> Result<(), StoreError> {
-    for (table, end, keep) in
-        [("event", "end_ms", KEEP), ("inventory_object", "gone_ms", KEEP), ("monitor_run", "alive_ms", KEEP), ("log_sample", "at_ms", KEEP_LOG_SAMPLES)]
-    {
+    for (table, end, keep) in [("inventory_object", "gone_ms", KEEP), ("monitor_run", "alive_ms", KEEP), ("log_sample", "at_ms", KEEP_LOG_SAMPLES)] {
         connection.execute(&format!("DELETE FROM {table} WHERE {end} < ?1"), [now - keep])?;
     }
+    // The newest deployment of a project stays however old it is: what was read of the one before says nothing about it.
+    let lasting = roads()?.places.iter().filter_map(|place| place.absent_until).map(|kind| name_of(&kind)).collect::<Result<Vec<_>, _>>()?;
+    const OLD: &str = "DELETE FROM event WHERE end_ms < ?1 AND NOT (kind IN (SELECT value FROM json_each(?2))
+        AND at_ms = (SELECT max(one.at_ms) FROM event one WHERE one.service_id = event.service_id AND one.kind = event.kind AND one.target_id = event.target_id))";
+    connection.execute(OLD, params![now - KEEP, json_of(&lasting)?])?;
     Ok(())
 }
 

@@ -3,16 +3,20 @@
 import { ITEM_IDS, type ItemId, type StatusReason } from "../../../docs/stage1/contracts/common.ts";
 import type { Caller, CoverageUpdate, IngestItem, MetricSeries, NodeKind } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
+import type { SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import { deployed, fact, iso, NODE, SUPABASE, VERCEL } from "./demo-data.ts";
 import { fromGatewayLog, fromUsage, listed, type Asked, type GatewayRow } from "./from-provider.ts";
 import type { GivenStep } from "./replay.ts";
 import { seconds } from "./world.ts";
 
+/** Requests of the fixtures are given for five minutes. */
 const STEP_SEC = 300;
 const STEPS = 24;
+const SPAN_SEC = STEPS * STEP_SEC;
+const MINUTE = 60;
 const DAY = 86400;
 const DAYS = 7;
-const READ_AGO_SEC = 10;
+export const READ_AGO_SEC = 10;
 const LONG_AGO_SEC = 30 * DAY;
 
 const ASKED: { vercel: Asked; supabase: Asked } = {
@@ -22,10 +26,14 @@ const ASKED: { vercel: Asked; supabase: Asked } = {
 
 /** yes and no: the list was read. unread: it could not be read. */
 type Listed = "yes" | "no" | "unread";
-export interface Call { caller: Caller; to: NodeKind; /** requests in 5 minutes */ requests: number; errors?: number; ms?: number }
+export interface Call { caller: Caller; to: NodeKind; /** requests in 5 minutes */ requests: number; errors?: number; ms?: number; /** The minutes before now in which one came each, where they are few. `requests` is then their average. */ minutesAgo?: number[] }
 export interface Service {
+  /** How long the cells of the requests are. A minute, as in the app; longer after a look back in time. */
+  stepSec?: 60 | 300;
+  /** What people did today, for `expected.life` */
+  life?: (now: number, readTo: number) => SignsOfLife;
   vercel?: { functions: Listed; requests?: number };
-  supabase?: { edgeFunctions: Listed; edgeRequests?: number; calls: Call[]; /** false: the logs can't be read. Only the totals of usage are known. */ logs?: boolean };
+  supabase?: { edgeFunctions: Listed; edgeRequests?: number; edgeMinutesAgo?: number[]; calls: Call[]; /** false: the logs can't be read. Only the totals of usage are known. */ logs?: boolean };
 }
 
 const PROBED_SEC = 1800;
@@ -35,17 +43,25 @@ const byTheMinute = (metric: string, target: string, value: number, from: number
 
 const flat = (value: number): number[] => Array.from({ length: STEPS }, () => value);
 
+/** So many of the requests of five minutes come in this cell. Whole numbers, and in five minutes as many as given. */
+const inCell = (requests: number, step: number, stepSec: number): number => Math.floor(((step + 1) * requests * stepSec) / STEP_SEC) - Math.floor((step * requests * stepSec) / STEP_SEC);
+const sparse = (minutesAgo: number[], step: number, stepSec: number): number =>
+  minutesAgo.filter((ago) => Math.floor((SPAN_SEC - ago * MINUTE) / stepSec) === step).length;
+const cellsOf = (requests: number, stepSec: number): number[] => Array.from({ length: SPAN_SEC / stepSec }, (_, step) => inCell(requests, step, stepSec));
+const counted = (metric: string, target: string, now: number, requests: number, stepSec: number): MetricSeries =>
+  ({ type: "metric", metric, target, start: iso(now - SPAN_SEC), stepSec, values: cellsOf(requests, stepSec), quality: "measured" });
+
 function series(metric: string, target: string, now: number, value: number, kind: "count" | "gauge", dims?: Record<string, string>): MetricSeries {
   const start = now - STEPS * STEP_SEC + (kind === "count" ? 0 : STEP_SEC);
   return { type: "metric", metric, target, ...(dims ? { dims } : {}), start: iso(start), stepSec: STEP_SEC, values: flat(value), quality: "measured" };
 }
 
-function fromVercel({ functions, requests = 0 }: NonNullable<Service["vercel"]>, now: number): IngestItem[] {
+function fromVercel({ functions, requests = 0 }: NonNullable<Service["vercel"]>, now: number, stepSec: number): IngestItem[] {
   return [
     listed("vercel.projects", ASKED.vercel, now, []),
     ...(functions === "unread" ? [] : [listed("vercel.deployment_detail", ASKED.vercel, now, functions === "yes" ? ["vercel.functions"] : [])]),
     deployed("fixture-1", now - LONG_AGO_SEC), fact("dns.status", NODE.site, "ok", now), byTheMinute("probe.ok", NODE.site, 1, now - PROBED_SEC, PROBED_SEC / 60), byTheMinute("probe.total_ms", NODE.site, 130, now - PROBED_SEC, PROBED_SEC / 60),
-    ...(functions === "yes" ? [series("http.requests", NODE.functions, now, requests, "count"), ...["http.server_errors", "http.client_errors", "http.timeouts"].map((metric) => series(metric, NODE.functions, now, 0, "count"))] : []),
+    ...(functions === "yes" ? [counted("http.requests", NODE.functions, now, requests, stepSec), ...["http.server_errors", "http.client_errors", "http.timeouts"].map((metric) => counted(metric, NODE.functions, now, 0, stepSec))] : []),
   ];
 }
 
@@ -57,12 +73,16 @@ function weekOf(calls: Call[], now: number): Partial<Record<NodeKind, number[]>>
 
 const REQUEST_PLACES: NodeKind[] = ["supabase.data_api", "supabase.auth", "supabase.storage", "supabase.realtime"];
 
-function fromSupabase({ edgeFunctions, edgeRequests = 0, calls, logs = true }: NonNullable<Service["supabase"]>, now: number): IngestItem[] {
+function fromSupabase({ edgeFunctions, edgeRequests = 0, edgeMinutesAgo, calls, logs = true }: NonNullable<Service["supabase"]>, now: number, stepSec: number): IngestItem[] {
   const group = ASKED.supabase;
-  const span = { from: now - STEPS * STEP_SEC, stepSec: STEP_SEC, steps: STEPS };
-  const rows = Array.from({ length: STEPS }, (_, step) => calls.map((one): GatewayRow =>
-    ({ step, place: one.to, caller: one.caller, requests: one.requests, serverErrors: one.errors ?? 0, ...(one.ms ? { p95Ms: one.ms } : {}) }))).flat();
-  const toFunctions = Array.from({ length: edgeFunctions === "yes" && edgeRequests > 0 ? STEPS : 0 }, (_, step): GatewayRow => ({ step, place: "supabase.edge_functions", caller: "browser", requests: edgeRequests, p95Ms: 210 }));
+  const span = { from: now - SPAN_SEC, stepSec, steps: SPAN_SEC / stepSec };
+  const rowsOf = ({ to, caller, requests, minutesAgo, errors = 0, ms }: Call): GatewayRow[] => Array.from({ length: span.steps }, (_, step): GatewayRow => {
+    const came = minutesAgo ? sparse(minutesAgo, step, stepSec) : inCell(requests, step, stepSec);
+    return { step, place: to, caller, requests: came, serverErrors: inCell(errors, step, stepSec), ...(ms && came ? { p95Ms: ms } : {}) };
+  });
+  const rows = calls.flatMap(rowsOf);
+  const toFunctions = edgeFunctions === "yes" && (edgeRequests > 0 || edgeMinutesAgo)
+    ? rowsOf({ to: "supabase.edge_functions", caller: "browser", requests: edgeRequests, ms: 210, ...(edgeMinutesAgo ? { minutesAgo: edgeMinutesAgo } : {}) }) : [];
   const minutes = { from: now - 3600, stepSec: 60, steps: 60 };
   const perMinute = Object.fromEntries(REQUEST_PLACES.filter((kind) => calls.some((one) => one.to === kind))
     .map((kind) => [kind, Array.from({ length: 60 }, () => Math.round(calls.filter((one) => one.to === kind).reduce((sum, one) => sum + one.requests, 0) / 5))]));
@@ -114,7 +134,7 @@ function coverageOf(registry: ItemRegistry, service: Service, now: number): Cove
 export function stepOf(registry: ItemRegistry, service: Service, now: number): GivenStep {
   return {
     atMs: 0, asOf: iso(now), caption: { key: "demo.fixture.title" },
-    ingest: [...(service.vercel ? fromVercel(service.vercel, now) : []), ...(service.supabase ? fromSupabase(service.supabase, now) : []), ...coverageOf(registry, service, now)],
+    ingest: [...(service.vercel ? fromVercel(service.vercel, now, service.stepSec ?? MINUTE) : []), ...(service.supabase ? fromSupabase(service.supabase, now, service.stepSec ?? MINUTE) : []), ...coverageOf(registry, service, now)],
   };
 }
 

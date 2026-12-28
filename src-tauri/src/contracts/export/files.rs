@@ -10,7 +10,7 @@ use ts_rs::{Config, TS};
 use super::typescript::{declaration, doc_comment, doc_lines, mentions};
 use super::{Generated, json::normalize};
 use crate::contracts::commands::{CommandDef, commands, events};
-use crate::contracts::{collectors, common, demo, ingest, ipc, registry, rules, screen};
+use crate::contracts::{collectors, common, demo, ingest, ipc, life, registry, rules, screen};
 
 struct TypeEntry {
     name: String,
@@ -70,8 +70,13 @@ fn data_modules(cfg: &Config) -> Vec<Module> {
             types: types!(cfg, screen:
                 Counts, EvidenceCompare, Evidence, Answer = "ANSWERS", QuestionSubject, QuestionMode, IntentQuestion, FindingStatus, Finding, FlowBasis, RoadProblem,
                 EdgeFlow, Health = "HEALTHS", TargetState, Tone = "TONES", HeadlineLink, Headline, FindingEventKind, TimelineKind, TimelineEntry,
-                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, PlaceHour, UnreadPlace, Glance, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
+                Backfill, OffGap, ChannelKind, BrokenChannel, CoverageCounts, MonitorStatus, ProviderCheck, PlaceHour, CountedHour, UnreadPlace, Glance, HomeSnapshot, Trend, CoverageRow, CardFact, CardGroup,
                 CardList, TargetDetail),
+        },
+        Module {
+            file: "life",
+            about: "What people did with the service today",
+            types: types!(cfg, life: LifeKind, LifeStep, LifeAct, SavesToday, LifeTable, SignsOfLife),
         },
         Module {
             file: "rules",

@@ -2,27 +2,29 @@
 
 use super::draw::{Growth, Pen, Picture, Shown};
 use super::place::{Area, Front, Screen, Spot, held_at, is_full, place, screen_of, spot_at};
+use super::ring::Ring;
 use super::size::{Happened, Size, Sizes};
-use super::truth::{Moment, Seen, State, Truth, judge};
-use super::values::{GROW_MS, JUMP, MEASURES};
-use crate::contracts::common::{Message, MessageParam};
+use super::told::Told;
+use super::values::{GROW_MS, MEASURES, TICK_MS};
+use crate::contracts::ingest::SourceKind;
 use crate::contracts::ipc::Locale;
-use crate::contracts::screen::{HeadlineLink, HomeSnapshot};
+use crate::contracts::screen::HomeSnapshot;
+use crate::home::now::{Moment, Seen, State, Truth, judge};
 use crate::texts::{Speech, text};
 
 /// It looks once a second. If it could not do so for this long, the PC slept.
 const SLEPT_MS: i64 = 20_000;
-/// A trouble that was away from the headline for longer than this is told again. Two that take turns are not.
-const TOLD_MS: i64 = 1_800_000;
-/// Requests that came longer ago than this do not move the hand.
-const FRESH_SEC: usize = 900;
 const DEMO: &str = "ui.demo_badge";
+/// The second sentence of the home screen that counts the other troubles
+const MORE: &str = "headline.more";
 
 /// Everything around it, looked at once a second
 pub struct Around {
     pub now_ms: i64,
     /// On a clock that nobody can set back
     pub steady_ms: i64,
+    /// How far the clock is ahead of UTC
+    pub ahead_min: i64,
     pub news: News,
     pub wishes: Wishes,
     pub screens: Vec<Screen>,
@@ -65,15 +67,6 @@ struct Kept {
     is_from_before_sleep: bool,
 }
 
-/// What makes a trouble another one: the finding, or without one the sentence and its places. Numbers and times change all the while.
-#[derive(Debug, Clone, PartialEq)]
-struct Trouble {
-    state: State,
-    link: Option<HeadlineLink>,
-    key: String,
-    about: Vec<MessageParam>,
-}
-
 pub struct Small {
     sizes: Sizes,
     spot: Spot,
@@ -81,15 +74,14 @@ pub struct Small {
     wishes: Wishes,
     kept: Option<Kept>,
     truth: Truth,
-    /// The troubles that opened the line, and when each last stood in the headline. When all is well they are forgotten.
-    told: Vec<(Trouble, i64)>,
+    told: Told,
     sentence: String,
     is_covered: bool,
     /// The large window is in front.
     is_open: bool,
-    turn: f32,
-    /// Requests that the hand has not shown yet
-    owed: f32,
+    ring: Ring,
+    /// New minutes come out of the ring.
+    ticks_since_ms: Option<i64>,
     last_look: Option<(i64, i64)>,
     woke_ms: Option<i64>,
     grows_since_ms: Option<i64>,
@@ -106,12 +98,12 @@ impl Small {
             wishes,
             kept: None,
             truth: judge(&Seen::NoPicture, Moment { now_ms: 0, came_ago_ms: 0, woke_ms: None }),
-            told: Vec::new(),
+            told: Told::default(),
             sentence: String::new(),
             is_covered: false,
             is_open: false,
-            turn: 0.0,
-            owed: 0.0,
+            ring: Ring::Dots,
+            ticks_since_ms: None,
             last_look: None,
             woke_ms: None,
             grows_since_ms: None,
@@ -160,45 +152,35 @@ impl Small {
             self.truth = truth;
             self.speak();
         }
+        if has_picture || self.kept.is_none() {
+            self.read_ring(around.ahead_min, steady_ms);
+        }
         // The same sentence can be about another problem.
-        self.tell(steady_ms);
-        self.move_hand(past_ms);
+        let snapshot = self.kept.as_ref().map(|kept| &*kept.snapshot);
+        if let Some(happened) = self.told.after(&self.truth, snapshot, self.sizes.has_news(), steady_ms) {
+            self.happened(happened, steady_ms);
+        }
     }
 
-    /// A trouble that is new opens the line. One that is only told again, or that nobody can see any more, does not.
-    fn tell(&mut self, steady_ms: i64) {
-        let trouble = self.trouble();
-        if let Some(trouble) = trouble {
-            self.told.retain(|(_, last_ms)| steady_ms - last_ms <= TOLD_MS);
-            if !self.told.iter().any(|(told, _)| *told == trouble) {
-                self.happened(Happened::NeedsSomebody, steady_ms);
-            }
-            self.told.retain(|(told, _)| *told != trouble);
-            self.told.push((trouble, steady_ms));
-            return;
-        }
-        // Nobody knows whether a trouble is over while nothing can be seen. If nobody has read it, it is told again afterwards.
-        if self.truth.state != State::Unknown || self.sizes.has_news() {
-            self.told.clear();
-        }
-        self.happened(Happened::IsOver, steady_ms);
-    }
-
-    fn trouble(&self) -> Option<Trouble> {
-        let Truth { state, sentence } = &self.truth;
-        if !matches!(state, State::Warning | State::Failing) {
-            return None;
-        }
-        // Another link leads only to a time, and that moves on.
-        let link = self.kept.as_ref().and_then(|kept| kept.snapshot.headline.link.clone()).filter(|link| matches!(link, HeadlineLink::Finding { .. }));
-        let (key, about) = if link.is_some() { Default::default() } else { (sentence.key.clone(), places_of(sentence)) };
-        Some(Trouble { state: *state, link, key, about })
+    fn read_ring(&mut self, ahead_min: i64, steady_ms: i64) {
+        self.ring = match &self.kept {
+            // The numbers of a demo are not those of the person's own service.
+            Some(kept) if kept.snapshot.mode == SourceKind::Live => Ring::of(&kept.snapshot, ahead_min, &self.ring),
+            _ => Ring::Dots,
+        };
+        self.ticks_since_ms = (self.ring.has_new() && !self.wishes.is_still).then_some(steady_ms);
     }
 
     fn speak(&mut self) {
         let groups = self.kept.iter().flat_map(|kept| &kept.snapshot.groups).map(|one| (one.id.0.as_str(), &one.label));
         let nodes = self.kept.iter().flat_map(|kept| &kept.snapshot.nodes).map(|one| (one.id.0.as_str(), &one.label));
-        let said = Speech::new(self.wishes.locale, groups.chain(nodes)).say(&self.truth.sentence);
+        let speech = Speech::new(self.wishes.locale, groups.chain(nodes));
+        let mut said = speech.say(&self.truth.sentence);
+        // One that begins while another holds the headline is only counted there.
+        let more = self.kept.as_ref().and_then(|kept| kept.snapshot.headline.detail.as_ref()).filter(|detail| detail.key == MORE);
+        if let Some(more) = more.filter(|_| matches!(self.truth.state, State::Warning | State::Failing)) {
+            said = format!("{}. {}", said.trim_end_matches('.'), speech.say(more));
+        }
         self.sentence = if self.truth.state == State::Demo { format!("{} · {said}", text(self.wishes.locale, DEMO)) } else { said };
     }
 
@@ -207,20 +189,6 @@ impl Small {
         self.sizes = self.sizes.after(happened);
         if self.sizes.size() != before {
             self.grows_since_ms = (self.sizes.size() == Size::Line && !self.wishes.is_still).then_some(steady_ms);
-        }
-    }
-
-    /// The hand jumps at most once a second, and only while it is known that requests come.
-    fn move_hand(&mut self, past_ms: i64) {
-        if !matches!(self.truth.state, State::Fine | State::Changed | State::Warning) || self.wishes.is_still {
-            self.owed = 0.0;
-            return;
-        }
-        let per_second = self.kept.as_ref().and_then(|kept| requests_per_second(&kept.snapshot)).unwrap_or(0.0);
-        self.owed += per_second * past_ms.clamp(0, 1500) as f32 / 1000.0;
-        if self.owed >= 1.0 {
-            self.owed = self.owed.fract();
-            self.turn = (self.turn + JUMP).fract();
         }
     }
 
@@ -239,35 +207,39 @@ impl Small {
     }
 
     pub fn is_growing(&self) -> bool {
-        self.grows_since_ms.is_some()
+        self.grows_since_ms.is_some() || self.ticks_since_ms.is_some()
     }
 
     /// None: nothing is to be seen.
     pub fn scene(&mut self, pen: &Pen, steady_ms: i64) -> Option<Scene> {
         if !self.wishes.is_on || self.is_covered {
-            self.grows_since_ms = None;
+            (self.grows_since_ms, self.ticks_since_ms) = (None, None);
             return None;
         }
-        let shown = Shown { state: self.truth.state, turn: self.turn, is_dark: self.wishes.is_dark };
+        let grown = part_of(self.ticks_since_ms, steady_ms, TICK_MS);
+        if grown >= 1.0 {
+            self.ticks_since_ms = None;
+        }
+        let shown = Shown { state: self.truth.state, ring: self.ring.clone(), grown: eased(grown), is_dark: self.wishes.is_dark };
         let scene = |area, growth, scale| Scene { area, shown: shown.clone(), sentence: self.sentence.clone(), growth, scale };
         if let Some(mouse) = self.dragged {
             let (area, screen) = held_at(mouse, &self.screens, MEASURES)?;
             return Some(scene(area, None, screen.scale));
         }
         let Some(screen) = screen_of(&self.spot, &self.screens) else {
-            self.grows_since_ms = None;
+            (self.grows_since_ms, self.ticks_since_ms) = (None, None);
             return None;
         };
         let point = (MEASURES.point, MEASURES.point);
         if self.sizes.size() == Size::Point {
             return Some(scene(place(&self.spot, screen, point, MEASURES), None, screen.scale));
         }
-        let part = self.grows_since_ms.map_or(1.0, |since| (steady_ms - since) as f32 / GROW_MS as f32).clamp(0.0, 1.0);
+        let part = part_of(self.grows_since_ms, steady_ms, GROW_MS);
         let area = place(&self.spot, screen, pen.line_size(&self.sentence), MEASURES);
         // The ring stays at the place where it stood as a point.
         let ring = place(&self.spot, screen, point, MEASURES);
         let is_ring_left = ring.left - area.left < area.right - ring.right;
-        let scene = scene(area, Some(Growth { part: 1.0 - (1.0 - part).powi(3), is_ring_left }), screen.scale);
+        let scene = scene(area, Some(Growth { part: eased(part), is_ring_left }), screen.scale);
         if part >= 1.0 {
             self.grows_since_ms = None;
         }
@@ -284,26 +256,22 @@ impl Scene {
     }
 }
 
-/// How many requests came in the last minutes that were read
-fn requests_per_second(snapshot: &HomeSnapshot) -> Option<f32> {
-    let hour = snapshot.glance.hour.as_ref()?;
-    let step = usize::try_from(hour.step_sec).ok().filter(|step| *step > 0)?;
-    let last = hour.requests.iter().rev().take(FRESH_SEC.div_ceil(step)).flatten().next()?;
-    Some(*last as f32 / step as f32)
+/// How far a movement has come, 0 to 1. Without a beginning it is over.
+fn part_of(since_ms: Option<i64>, steady_ms: i64, whole_ms: u64) -> f32 {
+    since_ms.map_or(1.0, |since| (steady_ms - since) as f32 / whole_ms as f32).clamp(0.0, 1.0)
 }
 
-fn places_of(message: &Message) -> Vec<MessageParam> {
-    let is_place = |param: &&MessageParam| matches!(param, MessageParam::Node(_) | MessageParam::Text(_) | MessageParam::Term(_) | MessageParam::Message(_));
-    message.params.iter().flat_map(|params| params.values()).filter(is_place).cloned().collect()
+fn eased(part: f32) -> f32 {
+    1.0 - (1.0 - part).powi(3)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::common::{IsoTime, Label, NodeId};
-    use crate::contracts::ingest::SourceKind;
-    use crate::contracts::screen::Tone;
-    use crate::demo::tests::first_screen;
+    use crate::contracts::common::{IsoTime, Label, Message, MessageParam, NodeId, Severity};
+    use crate::contracts::screen::{CountedHour, Finding, FindingStatus, HeadlineLink, Tone};
+    use crate::demo::tests::{first_screen, scenes};
+    use crate::edge::ring::tests::{hour_of, minutes};
 
     const NOW_MS: i64 = 1_800_000_000_000;
     const WISHES: Wishes = Wishes { is_on: true, locale: Locale::Ko, is_dark: false, is_still: false };
@@ -340,7 +308,8 @@ mod tests {
         }
 
         fn look_with(&mut self, news: News, change: impl FnOnce(&mut Around)) -> Option<Scene> {
-            let mut around = Around { now_ms: NOW_MS + self.at_ms, steady_ms: self.at_ms, news, wishes: WISHES, screens: vec![screen()], front: None };
+            let mut around =
+                Around { now_ms: NOW_MS + self.at_ms, steady_ms: self.at_ms, ahead_min: 0, news, wishes: WISHES, screens: vec![screen()], front: None };
             change(&mut around);
             self.small.look(around);
             let scene = self.small.scene(&self.pen, self.at_ms);
@@ -361,7 +330,7 @@ mod tests {
     fn stands_in_the_corner_as_a_ring() {
         let scene = Run::new().look(picture(Tone::Calm, 0));
         assert_eq!((scene.shown.state, scene.growth), (State::Fine, None));
-        assert_eq!((scene.area.right, scene.area.bottom), (1920 - 14, 1032 - 14));
+        assert_eq!((scene.area.right, scene.area.bottom), (1920 - 18, 1032 - 18));
     }
 
     #[test]
@@ -562,17 +531,6 @@ mod tests {
     }
 
     #[test]
-    fn requests_of_long_ago_move_nothing() {
-        let News::Picture(mut snapshot) = picture(Tone::Calm, 0) else { panic!("no picture") };
-        let hour = snapshot.glance.hour.as_mut().unwrap();
-        hour.step_sec = 300;
-        hour.requests = vec![Some(900), None, None, None];
-        assert_eq!(requests_per_second(&snapshot), None);
-        snapshot.glance.hour.as_mut().unwrap().requests = vec![Some(900), Some(600), None];
-        assert_eq!(requests_per_second(&snapshot), Some(2.0));
-    }
-
-    #[test]
     fn the_ring_stays_where_it_is_while_the_line_grows() {
         let mut run = Run::new();
         let point = run.look(picture(Tone::Calm, 0)).area;
@@ -593,8 +551,8 @@ mod tests {
         run.small.happened(Happened::PointedAt, run.at_ms);
         let line = run.look_with(News::Same, |around| around.wishes.is_still = true).unwrap();
         assert_eq!(line.growth.map(|growth| growth.part), Some(1.0));
-        let turns = (0..90).map(|_| run.look_with(News::Same, |around| around.wishes.is_still = true).unwrap().shown.turn);
-        assert!(turns.into_iter().all(|turn| turn == 0.0));
+        let next = run.look_with(read_until(61, 2000), |around| around.wishes.is_still = true).unwrap();
+        assert_eq!((next.shown.grown, run.small.is_growing()), (1.0, false));
     }
 
     #[test]
@@ -606,7 +564,7 @@ mod tests {
         assert_eq!(((held.area.left + held.area.right) / 2, (held.area.top + held.area.bottom) / 2), (300, 400));
         let spot = run.small.dropped().unwrap();
         let after = run.look(News::Same);
-        assert_eq!((after.area.left, after.area.top, after.growth), (14, held.area.top, None));
+        assert_eq!((after.area.left, after.area.top, after.growth), (18, held.area.top, None));
         let restarted = Small::new(spot, WISHES);
         assert_eq!(place(&restarted.spot, &screen(), (MEASURES.point, MEASURES.point), MEASURES), after.area, "also after a restart");
         assert_eq!(run.small.dropped(), None);
@@ -637,21 +595,109 @@ mod tests {
         assert!(run.look_with(News::Same, |around| around.front = Some(ours)).unwrap().growth.is_some(), "it can still be asked");
     }
 
-    /// 35 requests a minute are about one jump in two seconds. Without requests nothing is drawn.
+    /// The own service. Its hour ends with this minute.
+    fn read_until(minute: i64, after_ms: i64) -> News {
+        let News::Picture(mut snapshot) = picture(Tone::Calm, after_ms) else { panic!("no picture") };
+        let at = |minute: i64| iso(NOW_MS + minute * 60_000);
+        let hour = CountedHour { start: at(minute - 60), read_to: at(minute), ..hour_of(minutes(|_| Some(10))) };
+        snapshot.glance.ring = Some(hour.place.clone());
+        snapshot.glance.hours = vec![hour];
+        News::Picture(snapshot)
+    }
+
     #[test]
-    fn the_hand_jumps_with_the_requests_and_stands_still_without_them() {
-        let jumps = |per_minute: f64| {
-            let mut run = Run::new();
-            let News::Picture(mut snapshot) = picture(Tone::Calm, 0) else { panic!("no picture") };
-            let hour = snapshot.glance.hour.as_mut().unwrap();
-            let step = f64::from(hour.step_sec);
-            *hour.requests.last_mut().unwrap() = Some((per_minute * step / 60.0) as _);
-            let mut turn = run.look(News::Picture(snapshot)).shown.turn;
-            run.seconds(60).into_iter().filter(|scene| std::mem::replace(&mut turn, scene.shown.turn) != scene.shown.turn).count()
+    fn a_newly_read_minute_comes_out_once_and_then_nothing_moves() {
+        let mut run = Run::new();
+        assert_eq!(run.look(read_until(60, 0)).shown.grown, 1.0, "the first picture stands");
+        assert_eq!(run.look(read_until(61, 1000)).shown.grown, 0.0);
+        assert!(run.small.is_growing());
+        let after = run.seconds(50);
+        assert!(after.iter().all(|scene| *scene == after[0] && scene.shown.grown == 1.0), "nothing is drawn again");
+        assert!(!run.small.is_growing());
+        let at_ms = run.at_ms;
+        run.look(read_until(61, at_ms));
+        assert!(!run.small.is_growing(), "a picture without a new minute");
+    }
+
+    #[test]
+    fn the_numbers_of_a_demo_are_never_in_the_ring() {
+        let mut run = Run::new();
+        assert!(matches!(run.look(picture(Tone::Calm, 0)).shown.ring, Ring::Hour(_)));
+        assert_eq!(run.look(News::Picture(Box::new(first_screen()))).shown.ring, Ring::Dots);
+        assert_eq!(run.look(News::NoPicture).shown.ring, Ring::Dots);
+    }
+
+    /// The second one gets no headline, only "one more". Until now nobody was told.
+    #[test]
+    fn a_second_trouble_opens_the_line_again_and_the_line_says_that_there_is_one_more() {
+        let with = |after_ms: i64, ids: &[&str]| {
+            let News::Picture(mut snapshot) = picture(Tone::Critical, after_ms) else { panic!("no picture") };
+            snapshot.findings = ids.iter().map(|id| Finding { id: (*id).to_owned(), ..loud() }).collect();
+            snapshot.headline.link = Some(HeadlineLink::Finding { id: ids[0].to_owned(), opened_at: loud().started_at });
+            let count = MessageParam::Count(ids.len() as f64 - 1.0);
+            snapshot.headline.detail = (ids.len() > 1).then(|| Message { key: MORE.to_owned(), params: Some([("count".to_owned(), count)].into()) });
+            News::Picture(snapshot)
         };
-        assert_eq!(jumps(0.0), 0);
-        assert!((33..=36).contains(&jumps(35.0)));
-        assert_eq!(jumps(6000.0), 60, "at most one a second");
+        let mut run = Run::new();
+        assert!(is_line(&mut run, with(0, &["one"])));
+        read_it(&mut run);
+        assert!(!is_line(&mut run, with(1000, &["one"])));
+        let line = run.look(with(2000, &["one", "two"]));
+        assert!(line.growth.is_some() && line.sentence.ends_with("그 밖에 1개가 더 있어요"), "{}", line.sentence);
+        read_it(&mut run);
+        assert!(!is_line(&mut run, with(3000, &["two", "one"])), "they only changed places");
+        assert!(!is_line(&mut run, with(4000, &["two"])), "one is over");
+    }
+
+    fn loud() -> Finding {
+        let findings = scenes().into_iter().flat_map(|scene| scene.steps).flat_map(|step| step.expected.findings);
+        findings.into_iter().find(|one| one.severity == Severity::Critical && one.status == FindingStatus::Open).unwrap()
+    }
+
+    #[test]
+    fn a_trouble_that_nobody_can_see_any_more_does_not_vanish_without_a_word() {
+        let mut run = Run::new();
+        assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+        read_it(&mut run);
+        let lines = |scenes: Vec<Scene>| scenes.iter().filter(|scene| scene.growth.is_some()).count();
+        assert_eq!(lines(run.seconds(170)), 0);
+        let later = run.seconds(100);
+        let told = later.iter().find(|scene| scene.growth.is_some()).unwrap();
+        assert_eq!((told.shown.state, told.sentence.as_str()), (State::Unknown, text(Locale::Ko, "connect.home.late")));
+        read_it(&mut run);
+        assert_eq!(lines(run.seconds(600)), 0, "once is enough");
+    }
+
+    #[test]
+    fn a_trouble_that_can_be_seen_again_soon_closes_the_line_about_not_knowing() {
+        let mut run = Run::new();
+        assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+        read_it(&mut run);
+        run.look(News::NoPicture);
+        let lines: Vec<bool> = (0..70).map(|_| is_line(&mut run, News::NoPicture)).collect();
+        assert_eq!((lines[0], lines[69]), (false, true));
+        let at_ms = run.at_ms;
+        assert!(!is_line(&mut run, failing_in("one", at_ms, 3.0)), "it was told before");
+    }
+
+    #[test]
+    fn a_trouble_without_a_finding_that_was_away_unseen_is_told_again() {
+        let mut run = Run::new();
+        assert!(is_line(&mut run, failing_in("one", 0, 3.0)));
+        read_it(&mut run);
+        for _ in 0..301 {
+            run.look(News::NoPicture);
+        }
+        read_it(&mut run);
+        let at_ms = run.at_ms;
+        assert!(is_line(&mut run, failing_in("one", at_ms, 3.0)));
+    }
+
+    #[test]
+    fn not_knowing_is_no_news_where_nothing_was_wrong() {
+        let mut run = Run::new();
+        run.look(picture(Tone::Calm, 0));
+        assert!((0..400).all(|_| !is_line(&mut run, News::NoPicture)));
     }
 
     #[test]

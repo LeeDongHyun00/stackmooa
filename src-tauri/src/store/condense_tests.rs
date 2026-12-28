@@ -11,6 +11,7 @@ use super::take_in_tests::{NOON, SERVICE, batch, count, new_store, query, reques
 use super::tidy::tidied_day;
 use super::trouble_tests::many;
 use super::{Answer, Labels, MetricQuery, Span, Store, StoreError, TakeInError, Why};
+use crate::contracts::ingest::Presence;
 use crate::contracts::rules::{Aggregation, UsualPick};
 use crate::testing::TempDir;
 
@@ -221,6 +222,10 @@ fn a_condensed_cell_doesnt_claim_more_than_was_read() {
     let span = Span { agg: Aggregation::Avg, window: 5 * MINUTE, offset: 0, now, min_known: 0.0, split: None };
     let average = store.read(|view| view.metric(SERVICE, &query(), &span)).unwrap();
     assert_eq!(average, Answer::Unknown(Why::TooCoarse), "nor of how many cells a count was made");
+    let one = store.read(|view| view.known_sum(SERVICE, &query(), START, now)).unwrap();
+    let several = store.read(|view| view.known_sums(SERVICE, &query(), START, 5 * MINUTE, 1)).unwrap();
+    assert_eq!((one.sum, one.known_ms), (11.0, 2 * MINUTE));
+    assert_eq!((several[0].sum, several[0].known_ms), (11.0, 2 * MINUTE), "several spans at once say the same as one");
 }
 
 #[test]
@@ -735,4 +740,34 @@ fn a_list_from_the_future_is_refused() {
         take(&store, warnings(now, true, &["open"]), now);
         assert_eq!(warnings_now(&store, now), Some((true, 1)), "{day}");
     }
+}
+
+#[test]
+fn the_newest_deployment_of_a_project_is_never_too_old() {
+    let dir = TempDir::new();
+    let store = new_store(&dir);
+    let live = |id: &str, target: &str, at: i64| {
+        json!({ "type": "event", "id": id, "kind": "deployment.live", "sourceId": id, "at": iso(at).unwrap(), "endAt": iso(at).unwrap(), "target": target,
+            "itemId": null, "severity": "info", "confidence": "confirmed", "message": { "key": "event.deployment.live" } })
+    };
+    let read = |collector: &str, at: i64| {
+        json!({ "type": "topology", "collector": collector, "group": { "id": "vercel@r1", "provider": "vercel" }, "asOf": iso(at).unwrap(), "complete": true,
+            "places": [], "calls": [] })
+    };
+    let events = [live("old", "site@r1", START), live("new", "site@r1", START + 2 * DAY), live("other", "site@r3", START + DAY)];
+    // The functions of the first deployment were read, those of the second never.
+    take(&store, json!([read("vercel.deployment_detail", START + DAY), events[0], events[1], events[2]]), START + 3 * DAY);
+
+    for day in 90..=100 {
+        let now = START + day * DAY;
+        take(&store, json!([read("vercel.project", now)]), now);
+        tidy(&store, now);
+    }
+
+    let now = START + 100 * DAY;
+    let kept = store.read(|view| view.events_between(SERVICE, i64::MIN, now)).unwrap();
+    assert_eq!(kept.iter().map(|event| event.id.as_str()).collect::<Vec<_>>(), ["other", "new"]);
+    let map = store.read(|view| view.map(SERVICE, now)).unwrap();
+    let functions = map.nodes.iter().find(|node| node.id.0 == "functions@r1").unwrap();
+    assert_eq!(functions.presence, Presence::Unknown, "\"not in use\" does not come back");
 }

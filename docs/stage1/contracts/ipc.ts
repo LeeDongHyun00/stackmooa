@@ -4,6 +4,7 @@
 import type { IsoTime, ItemId, NodeId, EdgeId, TargetId, StatusReason, Message } from "./common.ts";
 import type { Provider } from "./ingest.ts";
 import type { Answer, Finding, TimelineEntry, ChannelKind, HomeSnapshot, Trend, CoverageRow, TargetDetail } from "./screen.ts";
+import type { SignsOfLife } from "./life.ts";
 import type { RecordingSize } from "./demo.ts";
 
 /**
@@ -62,6 +63,8 @@ export interface ServiceSettings {
   healthPath: string | null;
   /** 운영 도메인. null이면 앱이 고른다(03-rules.md 9장). */
   mainDomain: string | null;
+  /** The table whose saves the ordinary day shows. null: the app chooses one. */
+  savesTable: string | null;
 }
 
 /** 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다. */
@@ -69,6 +72,7 @@ export interface ServiceSettingsChange {
   siteKeyword?: string | null;
   healthPath?: string | null;
   mainDomain?: string | null;
+  savesTable?: string | null;
 }
 
 export type Platform = "windows" | "macos";
@@ -345,6 +349,11 @@ export interface Commands {
   coverage_recheck: Command<{ serviceId: string; itemIds: ItemId[] }, CoverageRow[]>;
   /** 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지). */
   home_subscribe: Command<{ serviceId: string; updates: Channel<HomeUpdate> }, null>;
+  /**
+   * What people did today: saves by table, sign-ins, new accounts, uploads. null if no Supabase project is connected.
+   * Names of tables stay on this PC: to an AI they go only after the preview.
+   */
+  life_today: Command<{ serviceId: string }, SignsOfLife | null>;
   target_detail: Command<{ serviceId: string; target: TargetId }, TargetDetail>;
   /** dims를 주면 그 꼬리표의 값만(예: 경로 하나) 돌려준다. */
   trend: Command<{ serviceId: string; metric: string; target: TargetId; dims: Record<string, string> | null; spanSec: number }, Trend>;

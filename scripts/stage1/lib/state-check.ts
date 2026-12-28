@@ -2,7 +2,7 @@
 
 import type { DemoDetail } from "../../../docs/stage1/contracts/demo.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
-import type { CoverageRow, EdgeFlow, Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { CoverageRow, EdgeFlow, Finding, Headline, TargetState } from "../../../docs/stage1/contracts/screen.ts";
 import type { EngineInput, EngineState } from "./engine.ts";
 import { readsRequests } from "./verdict.ts";
 import { readKnown, readUntil, seconds } from "./world.ts";
@@ -14,6 +14,29 @@ const SAYS_UNKNOWN = new Set(["summary.unavailable", "summary.place_unknown"]);
 export const falselyFine = (states: TargetState[]): string[] =>
   states.filter(({ summary, health, verdict }) => SAYS_UNKNOWN.has(summary.key) && (health !== "unknown" || verdict === "clear"))
     .map(({ target, health, verdict }) => `${target}: 확인하지 못했다고 하면서 health는 ${health}, verdict는 ${verdict}다`);
+
+/** Read, but too little to judge. The map has a mark of its own for these (src/features/state/placeState.ts). */
+const READ_BUT_UNDECIDED = ["requests_stopped", "no_rule", "warming_up", "not_checked_yet"];
+
+/** The places the map marks as "couldn't be checked", as placeState.ts decides it */
+export function markedUnread(states: TargetState[], nodes: FlowMap["nodes"]): string[] {
+  const isMarked = (state: TargetState | undefined): boolean => {
+    if (!state) return true;
+    const { health, verdict, reason, summary } = state;
+    if (health === "critical" || health === "warning") return false;
+    if (SAYS_UNKNOWN.has(summary.key)) return true;
+    if (verdict === "insufficient" || verdict === "learning" || (verdict === "unavailable" && READ_BUT_UNDECIDED.includes(reason!))) return false;
+    return verdict === "unavailable" || health === "unknown";
+  };
+  return nodes.filter((node) => node.presence !== "absent" && node.kind !== "client" && isMarked(states.find((one) => one.target === node.id))).map((node) => node.id);
+}
+
+/** Does the headline name another number of unread places than the map shows, or say so of all of them? */
+export function miscountedUnread({ message: { key, params } }: Headline, states: TargetState[], { nodes }: Pick<FlowMap, "nodes">): string[] {
+  if (key !== "headline.some_unread") return [];
+  const [said, all, marked] = [Number(params!["unread"]!.value), Number(params!["count"]!.value), markedUnread(states, nodes).length];
+  return said === marked && said < all ? [] : [`the headline says ${said} of ${all} places, the map marks ${marked}`];
+}
 
 /** Requests a place needs in one of these spans to be called fine. The site is judged by opening it, so it needs none. */
 const FINE_REQUESTS = 10;
