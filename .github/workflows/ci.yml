@@ -49,10 +49,16 @@ jobs:
         run: npm run tauri -- build --bundles nsis
 
   model:
-    name: 모델과 Rust
-    # 모든 장면을 모델과 Rust로 판단해 답이 같은지 본다. 오래 걸려서 app과 나눴다.
+    name: 모델과 Rust (${{ matrix.part.name }})
+    # 모든 장면을 모델과 Rust로 판단해 답이 같은지 본다. 오래 걸려서 app과 나누고 다시 둘로 나눴다.
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: 장면, run: "cargo test --locked --lib rules::model::the_scenes" }
+          - { name: 나머지, run: "cargo test --locked --lib rules::model -- --skip rules::model::the_scenes" }
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -66,7 +72,7 @@ jobs:
         working-directory: src-tauri
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: src-tauri }
-      - run: cargo test --locked --lib rules::model
+      - run: ${{ matrix.part.run }}
         working-directory: src-tauri
 
   screen:
