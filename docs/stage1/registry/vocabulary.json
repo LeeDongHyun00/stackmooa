@@ -15,7 +15,7 @@
     { "name": "http.own_checks", "kind": "count", "unit": "count", "on": ["supabase.data_api", "supabase.auth"], "dims": [], "uses": ["flow"], "note": "앱의 헬스 확인이 만들어 http.requests에서 뺀 요청 수. 더하면 공급자가 준 수가 된다" },
     { "name": "http.latency_ms", "kind": "gauge", "unit": "ms", "on": ["supabase.data_api", "supabase.auth", "supabase.storage", "supabase.edge_functions"], "dims": ["stat", "caller"], "splits": ["caller"], "uses": ["flow", "card", "rule"], "note": "stat: p95(로그). caller가 붙은 값은 그쪽의 요청만 잰 것이다" },
     { "name": "fn.boot_errors", "kind": "count", "unit": "count", "on": ["supabase.edge_functions"], "dims": [], "uses": ["card", "rule"], "note": "함수가 켜지지 못한 횟수" },
-    { "name": "auth.login_failures", "kind": "count", "unit": "count", "on": ["supabase.auth"], "dims": [], "uses": ["card", "rule"], "note": "비밀번호 로그인 실패 수" },
+    { "name": "auth.login_failures", "kind": "count", "unit": "count", "on": ["supabase.auth"], "dims": [], "uses": ["card", "rule"], "note": "거절된 로그인 수(비밀번호, ID 토큰, PKCE)" },
     { "name": "auth.token_refreshes", "kind": "count", "unit": "count", "on": ["supabase.auth"], "dims": [], "uses": ["card", "rule"], "note": "토큰 갱신 요청 수" },
     { "name": "db.errors", "kind": "count", "unit": "count", "on": ["supabase.database"], "dims": ["sqlstate", "constraint"], "uses": ["card", "rule"], "note": "심각도 ERROR 이상인 것만 센다" },
     { "name": "db.size_bytes", "kind": "gauge", "unit": "bytes", "on": ["supabase.database"], "dims": [], "uses": ["card", "rule"], "note": "DB 크기" },

@@ -13,22 +13,22 @@ use crate::contracts::screen::FindingStatus;
 use crate::store::{Answer, CoverageNow, Labels, MetricQuery, NewProject, Span, StoredConnection};
 use crate::testing::TempDir;
 
-const START: i64 = 1_796_083_200_000;
+pub(super) const START: i64 = 1_796_083_200_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
-const SERVICE: &str = "shop";
+pub(super) const SERVICE: &str = "shop";
 
-type Said = Result<Vec<Vec<u8>>, Missed>;
+pub(super) type Said = Result<Vec<Vec<u8>>, Missed>;
 type Answers = Box<dyn Fn(&Order, i64) -> Option<Said>>;
 
 /// The collector, when, and the span
-type Asked = (String, i64, Option<(i64, i64)>);
+pub(super) type Asked = (String, i64, Option<(i64, i64)>);
 
-struct World {
-    store: Arc<Store>,
-    watch: Watch,
-    now: Moment,
+pub(super) struct World {
+    pub(super) store: Arc<Store>,
+    pub(super) watch: Watch,
+    pub(super) now: Moment,
     answers: Answers,
-    asked: Vec<Asked>,
+    pub(super) asked: Vec<Asked>,
     /// How far the clock of the PC is ahead
     ahead_ms: Option<i64>,
     /// How often it was asked until an answer came
@@ -76,20 +76,20 @@ fn usual(id: &str) -> Value {
     }
 }
 
-fn say(body: &Value) -> Option<Said> {
+pub(super) fn say(body: &Value) -> Option<Said> {
     Some(Ok(vec![body.to_string().into_bytes()]))
 }
 
-fn miss(reason: StatusReason, status: Option<u16>) -> Option<Said> {
+pub(super) fn miss(reason: StatusReason, status: Option<u16>) -> Option<Said> {
     Some(Err(Missed { reason, status, sent: 1, ahead_ms: None }))
 }
 
 impl World {
-    fn new(answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
+    pub(super) fn new(answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
         Self::of(Provider::Supabase, answers)
     }
 
-    fn of(provider: Provider, answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
+    pub(super) fn of(provider: Provider, answers: impl Fn(&Order, i64) -> Option<Said> + 'static) -> Self {
         let dir = TempDir::new();
         let store = Arc::new(Store::open(&dir.path().join("a.db")).unwrap());
         store.add_connection(&StoredConnection { provider, ..connection("key", "secret-1") }, &[]).unwrap();
@@ -108,7 +108,7 @@ impl World {
     }
 
     /// Answers at once whatever is due, every five seconds.
-    fn runs(&mut self, for_ms: i64) {
+    pub(super) fn runs(&mut self, for_ms: i64) {
         let end = self.now.mono_ms + for_ms;
         while self.now.mono_ms < end {
             let orders = self.watch.due(self.now, true);
@@ -117,7 +117,7 @@ impl World {
         }
     }
 
-    fn answer(&mut self, orders: Vec<Order>) {
+    pub(super) fn answer(&mut self, orders: Vec<Order>) {
         for order in orders {
             let id = order.question.collector.id.clone();
             self.asked.push((id.clone(), self.now.wall_ms, order.question.span.map(|span| (span.start_ms, span.end_ms))));
@@ -135,7 +135,7 @@ impl World {
         }
     }
 
-    fn passes(&mut self, ms: i64) {
+    pub(super) fn passes(&mut self, ms: i64) {
         self.now = Moment { wall_ms: self.now.wall_ms + ms, mono_ms: self.now.mono_ms + ms };
     }
 
@@ -153,7 +153,7 @@ impl World {
     }
 
     /// The app is closed and opened again.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         self.watch = Watch::new(Arc::clone(&self.store));
         self.asked.clear();
     }
@@ -168,11 +168,11 @@ impl World {
     }
 
     /// Now, as whoever asks the records has to say it
-    fn time(&self) -> i64 {
+    pub(super) fn time(&self) -> i64 {
         self.watch.time(self.now).wall_ms
     }
 
-    fn sql(&self, text: &str) {
+    pub(super) fn sql(&self, text: &str) {
         rusqlite::Connection::open(self.dir.path().join("a.db")).unwrap().execute_batch(text).unwrap();
     }
 

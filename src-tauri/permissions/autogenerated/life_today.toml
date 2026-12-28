@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-life-today"
+description = "Enables the life_today command without any pre-configured scope."
+commands.allow = ["life_today"]
+
+[[permission]]
+identifier = "deny-life-today"
+description = "Denies the life_today command without any pre-configured scope."
+commands.deny = ["life_today"]

@@ -70,7 +70,7 @@ impl Looks {
     }
 
     /// Why nothing can be said now. None if the last reading still counts.
-    fn trouble(&self) -> Option<StatusReason> {
+    pub fn trouble(&self) -> Option<StatusReason> {
         let Some(reason) = self.reason else { return self.success_ms.is_none().then_some(StatusReason::NotCheckedYet) };
         let is_plain = matches!(reason, StatusReason::NotConnected | StatusReason::MissingPermission | StatusReason::TokenInvalid | StatusReason::TokenExpired);
         let is_sure = is_plain || self.failures >= ENOUGH_FAILURES || self.success_ms.is_none();
