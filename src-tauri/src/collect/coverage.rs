@@ -123,10 +123,13 @@ fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now
         return Ok(not_built(item, base.target));
     }
     if first == StatusReason::MissingPermission {
+        // What this key could read before is being watched and was lost. Only what it could never read waits to be set up.
+        let is_lost = parts.iter().any(|(_, looks)| looks.trouble() == Some(first) && looks.success_ms.is_some());
+        let (capability, reading) = if is_lost { (Capability::On, Some(Reading::Unavailable)) } else { (Capability::NeedsSetup, None) };
         let mut names: Vec<String> = parts.iter().flat_map(|(_, looks)| looks.missing.clone()).collect();
         names.sort();
         names.dedup();
-        return Ok(CoverageUpdate { capability: Capability::NeedsSetup, reason: Some(first), missing_permissions: Some(names), ..base });
+        return Ok(CoverageUpdate { capability, reading, reason: Some(first), missing_permissions: Some(names), ..base });
     }
     Ok(CoverageUpdate { reading: Some(Reading::Unavailable), reason: Some(first), ..base })
 }
@@ -196,10 +199,13 @@ mod tests {
 
     #[test]
     fn a_missing_permission_is_named_at_once() {
-        let missing = Looks::went_well(NOW).failed(NOW, StatusReason::MissingPermission, vec!["Logs".to_owned()]);
-        let update = seen(ItemId::Sb5, &[("supabase.logs.edge", missing.clone()), ("supabase.logs.auth", missing)]);
-        assert_eq!(state(&update), (Capability::NeedsSetup, None, Some(StatusReason::MissingPermission)));
-        assert_eq!(update.missing_permissions, Some(vec!["Logs".to_owned()]));
+        let (never, lost) = ((Capability::NeedsSetup, None), (Capability::On, Some(Reading::Unavailable)));
+        for (before, (capability, reading)) in [(Looks::default(), never), (Looks::went_well(NOW), lost)] {
+            let missing = before.failed(NOW, StatusReason::MissingPermission, vec!["Logs".to_owned()]);
+            let update = seen(ItemId::Sb5, &[("supabase.logs.edge", missing.clone()), ("supabase.logs.auth", missing)]);
+            assert_eq!(state(&update), (capability, reading, Some(StatusReason::MissingPermission)));
+            assert_eq!(update.missing_permissions, Some(vec!["Logs".to_owned()]));
+        }
     }
 
     #[test]

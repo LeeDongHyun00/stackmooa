@@ -550,7 +550,8 @@ fn what_does_not_apply_ends_with_the_answer_it_rests_on() {
         }
         let now = [ItemId::Sb6, ItemId::Op4].map(|item| world.coverage(item)).map(|row| (row.capability, row.reason));
         // The log decides about functions, and it still answers.
-        assert_eq!(now, [(Capability::On, None), (Capability::NeedsSetup, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
+        let capability = if is_swapped { Capability::NeedsSetup } else { Capability::On };
+        assert_eq!(now, [(Capability::On, None), (capability, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
     }
 }
 
@@ -1085,4 +1086,51 @@ fn a_look_that_had_to_be_repeated_is_no_visitor_either() {
     world.tries = 3;
     world.runs(4 * MINUTE_MS);
     assert_eq!(world.sum("http.requests", "auth@r1", 30 * MINUTE_MS), Some(0.0), "all three came from the app");
+}
+
+#[test]
+fn a_token_that_is_about_to_run_out_is_said_for_both_providers() {
+    for (provider, group) in [(Provider::Supabase, "supabase@r1"), (Provider::Vercel, "vercel@r1")] {
+        let mut world = World::of(provider, |_, _| None);
+        world.passes(28 * 24 * HOUR_MS);
+        world.runs(10 * MINUTE_MS);
+        let expiring: Vec<_> =
+            picture_of(&world).findings.into_iter().filter(|one| one.rule_id == "a-6.token-expiring").map(|one| one.targets[0].0.clone()).collect();
+        assert_eq!(expiring, [group]);
+    }
+}
+
+#[test]
+fn a_permission_that_was_lost_is_a_problem_and_one_that_was_never_there_is_not() {
+    let lost = |world: &World| picture_of(world).findings.into_iter().filter(|one| one.rule_id == "a-6.permission-lost").count();
+    let no = |order: &Order, _: i64| if is(order, "supabase.logs.edge") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(no);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.coverage(ItemId::Sb4).capability, lost(&world)), (Capability::NeedsSetup, 0));
+
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    world.answers = Box::new(no);
+    world.runs(5 * MINUTE_MS);
+    assert_eq!((world.state(ItemId::Sb4), lost(&world)), ((Some(Reading::Unavailable), Some(StatusReason::MissingPermission)), 1));
+}
+
+#[test]
+fn a_past_the_log_dropped_while_the_question_waited_is_no_silence() {
+    let mut world = World::new(|_, _| None);
+    // The plain counts know the last hour, so it is about an older part.
+    let is_past = |order: &Order| is(order, "supabase.logs.edge") && order.is_past && order.question.span.is_some_and(|span| span.end_ms <= START - HOUR_MS);
+    let mut waiting = None;
+    while waiting.is_none() {
+        let (past, other): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(is_past);
+        world.answer(other);
+        world.passes(5000);
+        waiting = past.into_iter().next();
+    }
+    world.passes(24 * HOUR_MS);
+    let order = waiting.unwrap();
+    let span = order.question.span.unwrap();
+    world.answer(vec![order]);
+    let query = MetricQuery { metric: "http.requests".to_owned(), target: "data_api@r1".to_owned(), dims: Labels::new() };
+    assert_eq!(world.store.read(|view| view.known_sum(SERVICE, &query, span.start_ms, span.end_ms)).unwrap().known_ms, 0);
 }

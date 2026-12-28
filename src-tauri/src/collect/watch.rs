@@ -50,7 +50,7 @@ pub struct Order {
     pub question: Question,
     /// The minutes of a log question
     cells: Option<Cells>,
-    is_past: bool,
+    pub(super) is_past: bool,
     /// When it was given out
     given: Moment,
 }
@@ -260,6 +260,11 @@ impl Watch {
         if is_answer && cells.is_some_and(|cells| cells.to_ms() > asked_ms || (asked_ms - given.wall_ms).abs() >= SLACK_MS) {
             log::warn!("{id}: the clock of this PC was wrong, so it is asked again about the right minutes");
             job.timing = job.timing.at_once(now.mono_ms);
+            return None;
+        }
+        let is_gone = |cells| question.collector.backfill.as_ref().is_some_and(|plan| spans::is_gone(cells, now.wall_ms, plan));
+        if is_answer && is_past && cells.is_some_and(is_gone) {
+            log::warn!("{id}: the log no longer keeps all of what was asked about, so the answer says nothing");
             return None;
         }
         // The log was faster, and it knows more.
@@ -497,8 +502,13 @@ impl Book {
 
     fn read(&self, collector: &Collector, bodies: &[Vec<u8>], (cells, is_past): (Option<Cells>, bool), given_ms: i64, now: Moment) -> Result<Found, Unread> {
         let kept = self.jobs.get(collector.id.as_str()).map(|job| &job.kept);
-        let after =
-            |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref()) };
+        let after = |kept: &Kept, cells| {
+            if is_past {
+                kept.reach.read_past(cells, now.wall_ms, collector.backfill.as_ref())
+            } else {
+                kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref())
+            }
+        };
         let asked = Asked {
             collector,
             provider: self.project.provider,
@@ -549,7 +559,7 @@ impl Book {
         if cells.is_some() && job.kept.reach.is_behind(now.wall_ms) {
             job.timing = job.timing.at_once(now.mono_ms);
         }
-        let days_left = (collector.id == HEALTH).then(|| self.days_left(now.wall_ms)).flatten();
+        let days_left = [HEALTH, VERCEL_PROJECT].contains(&collector.id.as_str()).then(|| self.days_left(now.wall_ms)).flatten();
         let items = found.items.into_iter().chain(days_left).collect();
         match self.keep(store, collector, items, now) {
             Ok(()) => self.look_sooner(&reasons, now),
@@ -577,7 +587,7 @@ impl Book {
     fn past_went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Cells, now: Moment) {
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         let before = job.kept.reach.clone();
-        job.kept.reach = before.read_past(cells);
+        job.kept.reach = before.read_past(cells, now.wall_ms, collector.backfill.as_ref());
         let looks = job.kept.looks.clone();
         if let Err(error) = self.keep(store, collector, found.items, now)
             && let Some(job) = self.jobs.get_mut(collector.id.as_str())
@@ -711,7 +721,7 @@ impl Book {
     }
 
     fn days_left(&self, now_ms: i64) -> Option<IngestItem> {
-        read::days_left(&self.project.alias, self.connection.expires_ms?, now_ms).ok().flatten()
+        read::days_left((self.project.provider, &self.project.alias), self.connection.expires_ms?, now_ms).ok().flatten()
     }
 }
 
