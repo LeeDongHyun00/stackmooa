@@ -155,7 +155,9 @@ The criteria stand and have been tried (`criteria/`). They are tried again only 
 
 ## 2. Submit
 
-The builder merges `main` into the branch, runs the quick checks, pushes, and writes `pieces/<piece>/submission-<n>.md`, half a page: branch and commit, the run on GitHub, what is different, the test that proves each promise that matters most, **what could not be checked** and known weaknesses. Nothing has to be broken on purpose for it. If GitHub turns red, the builder repairs that first. Then the next piece begins.
+The builder runs the quick checks, pushes, and writes `pieces/<piece>/submission-<n>.md`, half a page: branch and commit, the run on GitHub, what is different, the test that proves each promise that matters most, **what could not be checked** and known weaknesses. Nothing has to be broken on purpose for it. If GitHub turns red, the builder repairs that first. Then the next piece begins.
+
+**Push only what you submit.** Every push starts 10 to 18 jobs of half an hour to an hour, GitHub runs 20 at a time for all pieces together, and a new push throws the running ones away. Unfinished work stays local. `main` is merged in only if something other than the five generated pages in `docs/stage1/design/` conflicts; the coordinator makes those again. Two pieces of which only one is called by the app may be submitted in one commit, with one run.
 
 New pieces need promises only for what a user would notice, and for secrets, loss and false comfort: ten lines at most. The promises that exist stay as they are.
 
@@ -204,7 +206,7 @@ The coordinator takes only commits that passed, several at once where they fit, 
 
 - If `main` has moved since the run on GitHub, the merged state is compiled on the PC before the push (type check, `cargo check`).
 - If a piece that passed no longer merges without conflicts, its builder takes `main` in, resolves only that, pushes, and tells the coordinator the commit. GitHub's run on it is the check, and the coordinator reads how the conflicts were resolved. It needs no new submission and no new verdict.
-- **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
+- **GitHub runs everything on `main` after the push: that is the complete check after the merge.** If the merged content is exactly what GitHub has tested on the branch, that run is the check, and the one on `main` is taken out of the queue. If it turns red, the merge is taken back with a revert. The builder then merges `main`, first reverts the revert, repairs, and submits again; only the repair is looked at.
 - After a merge or revert the coordinator tells the builder whose work builds on it: the piece and the new commit of `main`.
 
 ## 7. With the owner's account
