@@ -875,6 +875,16 @@ test("the timeline tells what was filled in later from what never was", () => {
   assert.deepEqual(linesAfter({}, []), []);
 });
 
+test("an outage first seen when it was over keeps its line once it is filled in", () => {
+  const hole = screenAt(steadyWorld({ api: cut(traffic(1080), 10, 26) }), 0, 40).input;
+  const seen = rememberUnread([], hole);
+  assert.deepEqual(unreadEntries(hole, seen).map((one) => [one.message.key, seconds(one.at)]), [["event.unread", timeOf(10)]]);
+  const still = rememberUnread(seen, hole);
+  assert.deepEqual(still, [{ target: DATA_API, from: timeOf(10), to: timeOf(26) }], "it is one outage, however often it is seen");
+  const full = screenAt(steadyWorld(), 0, 45).input;
+  assert.deepEqual(unreadEntries(full, rememberUnread(still, full)).map((one) => [one.message.key, seconds(one.at)]), [["event.unread_filled", timeOf(10)]]);
+});
+
 test("nothing is called filled in before it was read, and one place is counted once", () => {
   const api = cut(traffic(1080), 20, 400);
   const at = (minute: number, isBlocked: boolean) => {

@@ -586,6 +586,20 @@ test("a problem that comes back later leaves its earlier time in the timeline", 
   assert.deepEqual(shown[4]!.map(([kind]) => kind), ["finding.opened", "finding.resolved", "finding.opened"]);
 });
 
+test("a problem that stood behind another one is not told later as if it had been shown", () => {
+  const given = (at: number, ingest: IngestItem[]) => ({ atMs: 0, asOf: stamp(at), caption: { ko: "", en: "" }, ingest });
+  const at = (minute: number, status: string, healthy: number): IngestItem[] => [
+    fact("supabase.project_status", SUPABASE, status, timeOf(minute)),
+    { type: "metric", metric: "service.healthy", target: NODE.auth, start: stamp(minute - 15), stepSec: 300, values: [healthy, healthy, healthy], quality: "measured" },
+  ];
+  const { coverage } = steady();
+  const first = [...baseline(design.registry, timeOf(-10), false), ...coverage.map(({ since: _, ...row }): IngestItem => ({ ...row, staleAfter: null }))];
+  // The project stands still, and so does the sign-in. Much later only the sign-in fails.
+  const steps = [given(0, [...first, ...at(0, "INACTIVE", 0)]), given(20, at(20, "ACTIVE_HEALTHY", 1)), given(150, at(150, "ACTIVE_HEALTHY", 0)), given(160, [])] as never;
+  const shown = momentsOf(steps, design).map((moment) => shownAt(moment).timeline.filter((one) => one.findingId?.startsWith("sb-1.service-down")).map((one) => one.kind));
+  assert.deepEqual(shown, [[], [], ["finding.opened"], ["finding.opened"]]);
+});
+
 // ── Several collectors, one item ────────────────────────────
 
 const itemOf = (id: string) => design.registry.items.find((one) => one.id === id)!;

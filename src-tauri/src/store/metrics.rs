@@ -240,6 +240,11 @@ impl Snapshot<'_> {
         Ok((self.series(service, metric, target)?, kind))
     }
 
+    /// The end of the newest value that is over by now. None if there is none.
+    pub fn last_end(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<i64>, StoreError> {
+        Ok(self.newest_known(service, query, now)?.map(|cell| cell.to))
+    }
+
     fn newest_known(&self, service: &str, query: &MetricQuery, now: i64) -> Result<Option<Cell>, StoreError> {
         let (all, kind) = self.asked(service, &query.metric, &query.target)?;
         self.newest(&whole(&all, kind, &query.dims), now)

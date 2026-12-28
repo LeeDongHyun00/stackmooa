@@ -169,3 +169,23 @@ fn a_rule_that_is_switched_off_in_the_store_says_nothing() {
     assert!(home.findings.iter().all(|one| one.status != FindingStatus::Open), "both rules about failing requests are off");
     assert_ne!(home.headline.tone, Tone::Calm, "nobody looks at the failures any more");
 }
+
+/// The hour was read before the clock was set back into it. It must not hide that nothing can be read now.
+#[test]
+fn an_hour_that_is_not_over_yet_hides_no_outage() {
+    let dir = TempDir::new();
+    let store = open(&dir);
+    let stopped = NOON + 10 * MINUTE;
+    let [all, failed] = requests(stopped, 0.0);
+    take(&store, stopped, json!([project(stopped), read(stopped), all, failed]));
+    let hour = json!({ "type": "metric", "metric": "http.requests", "target": FUNCTIONS, "start": iso(NOON).unwrap(), "stepSec": 3600, "values": [1200.0], "quality": "measured" });
+    take(&store, NOON + 60 * MINUTE, json!([hour]));
+    let unread = json!({ "type": "coverage", "itemId": "AP-4", "target": FUNCTIONS, "capability": "on", "reading": "unavailable", "reason": "timeout",
+        "lastSuccessAt": iso(stopped).unwrap(), "lastAttemptAt": iso(stopped).unwrap(), "staleAfter": null });
+    take(&store, NOON + 60 * MINUTE, json!([unread]));
+    let told = |now| -> Vec<_> {
+        let entries = screen(&store, now).timeline.into_iter().filter(|one| one.id.starts_with("unread:"));
+        entries.map(|one| (one.at, one.end_at)).collect()
+    };
+    assert_eq!(told(NOON + 30 * MINUTE), [(iso(stopped).unwrap(), None)]);
+}

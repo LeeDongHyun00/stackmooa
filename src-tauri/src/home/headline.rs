@@ -171,14 +171,14 @@ impl Home<'_> {
         finding.severity == Severity::Critical && self.input.rules.iter().any(|one| covers(&one.id) && reads(one, metrics))
     }
 
-    /// The places whose failures the user answered. With the problem of a project come the places inside it that are judged by the rules
+    /// The places whose failures, as these metrics show them, the user answered. With the problem of a project come the places inside it that are judged by the rules
     /// it covers.
-    fn answered_places<'f>(&'f self, open: &[&'f Finding]) -> BTreeSet<&'f str> {
+    fn answered_places<'f>(&'f self, open: impl IntoIterator<Item = &'f Finding>, metrics: &[&str]) -> BTreeSet<&'f str> {
         let mut places = BTreeSet::new();
-        for finding in open.iter().filter(|one| one.acknowledged_at.is_some() && one.nature == Nature::Incident) {
+        for finding in open.into_iter().filter(|one| one.acknowledged_at.is_some()) {
             let own = target_of(finding);
             let Some(mine) = self.input.rules.iter().find(|rule| rule.id == finding.rule_id) else { continue };
-            if !self.speaks_of_failure(finding, &FAILURE_METRICS) {
+            if !self.speaks_of_failure(finding, metrics) {
                 continue;
             }
             places.insert(own);
@@ -190,13 +190,13 @@ impl Home<'_> {
     }
 
     /// An address the app opened itself fails, and nobody answered that yet. The first page failing is news even if the health address
-    /// was answered.
+    /// was answered. An answer about another site is none about this one.
     fn new_probe_trouble(&self, looked: Looked<'_>, answered: &BTreeSet<&str>) -> Result<Option<ProbeTrouble>, StoreError> {
-        let is_site_known = looked.open.iter().any(|one| one.acknowledged_at.is_some() && self.speaks_of_failure(one, &["probe.ok"]));
+        let known_sites = self.answered_places(looked.open.iter().copied(), &["probe.ok"]);
         for state in looked.states {
             let target = state.target.0.as_str();
             let trouble = self.probe_trouble(target)?;
-            if trouble.is_some() && (!answered.contains(target) || (trouble == Some(ProbeTrouble::Site) && !is_site_known)) {
+            if trouble.is_some() && (!answered.contains(target) || (trouble == Some(ProbeTrouble::Site) && !known_sites.contains(target))) {
                 return Ok(trouble);
             }
         }
@@ -206,7 +206,7 @@ impl Home<'_> {
     /// Failures that can be seen where nobody answered them. Even if no rule calls them a problem, neither "all is fine" nor "nothing
     /// new" is said while they show. The numbers are looked at whatever was decided: a rule may be off, or there may be none.
     fn visible_headline(&self, looked: Looked<'_>) -> Result<Option<Headline>, StoreError> {
-        let answered = self.answered_places(looked.open);
+        let answered = self.answered_places(looked.open.iter().copied().filter(|one| one.nature == Nature::Incident), &FAILURE_METRICS);
         let others: Vec<&TargetState> = looked.states.iter().filter(|state| !answered.contains(state.target.0.as_str())).collect();
         for state in others.iter().filter(|state| self.is_few(state)) {
             if self.trouble_of(&state.target.0)?.is_some() {
