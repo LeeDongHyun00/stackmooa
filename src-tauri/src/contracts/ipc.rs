@@ -112,6 +112,9 @@ pub struct ServiceSettings {
     pub health_path: Option<String>,
     /// 운영 도메인. null이면 앱이 고른다(03-rules.md 9장).
     pub main_domain: Option<String>,
+    /// The table whose saves the ordinary day shows. null: the app chooses one.
+    #[serde(default)]
+    pub saves_table: Option<String>,
 }
 
 /// 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다.
@@ -127,6 +130,9 @@ pub struct ServiceSettingsChange {
     #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string | null")]
     pub main_domain: Option<Option<String>>,
+    #[serde(default, deserialize_with = "written", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub saves_table: Option<Option<String>>,
 }
 
 /// 칸이 없는 것(그대로 둔다)과 null(지운다)을 가른다.
@@ -409,6 +415,95 @@ pub struct StillOpen {}
 pub struct HomeUpdate {
     pub picture: u32,
     pub snapshot: HomeSnapshot,
+}
+
+// ── What people did today ───────────────────────────────────
+
+/// - saved: a request that put new rows into a table. One request can save many rows, so these are saves and not rows.
+/// - changed, removed: a request that changed or removed rows
+/// - sign_in: name is password, anonymous, passkey, link_or_code or provider. A token that is renewed is no sign-in.
+/// - new_account: name is empty, or by_admin. Accounts that begin with a code by SMS can't be told from sign-ins and are missing.
+/// - upload: a file. name is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LifeKind {
+    Saved,
+    Changed,
+    Removed,
+    SignIn,
+    NewAccount,
+    Upload,
+}
+
+/// So many in the five minutes from `at` on. A step without any is not in the list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LifeStep {
+    pub at: IsoTime,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LifeAct {
+    pub kind: LifeKind,
+    /// The name of the table. "(other)" stands for names that looked like an id or an address.
+    pub name: String,
+    /// How many today, as far as it was read (`readTo`). null if none was seen but not all of today is known.
+    pub count: Option<u32>,
+    /// The last one of the last thirty days, also if it was before today
+    pub last_at: IsoTime,
+    /// Only a server with its own key wrote here, and no person or visitor. Nobody may call that something people did.
+    pub is_by_server: bool,
+    pub steps: Vec<LifeStep>,
+}
+
+/// What can be said about saving today. Never "0 saved" by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum SavesToday {
+    /// `acts` says into which tables.
+    Seen,
+    /// Nothing new was saved, but rows were changed or removed.
+    OnlyChanges,
+    /// The code calls functions in the database. Which table they write to is not known, nor whether they save anything. How many calls
+    /// there were is not told: one visit makes about a hundred.
+    OnlyFunctions,
+    /// The counter of the database rose while nobody signed in, stayed signed in, made an account or uploaded, because that moves it too.
+    /// So something was written, but not through the data API. Nobody knows whether it was a person: it can be
+    /// a job, or a code for a sign-in that was sent and not used.
+    WrittenElsewhere { last_at: IsoTime },
+    /// None was seen through the data API. `counterFrom`: since when the counter of the database stood still too. Before that
+    /// it may have risen, for example because somebody signed in. null if that isn't known.
+    NoneSeen { counter_from: Option<IsoTime> },
+    /// The question failed, was not asked yet, or not all of today was read.
+    Unknown { reason: StatusReason },
+}
+
+/// The table to show
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LifeTable {
+    pub name: String,
+    /// Chosen by the person (`savesTable` in the settings of the service) and not by the app
+    pub is_chosen: bool,
+}
+
+/// What people did with the service today. "Today" begins at midnight of this PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SignsOfLife {
+    pub day_start: IsoTime,
+    /// Up to when the log was read. null if never
+    pub read_to: Option<IsoTime>,
+    /// Everything from the beginning of the day to `readTo` was read.
+    pub is_whole: bool,
+    /// The list was as long as it can be, so some names are missing today.
+    pub some_missing: bool,
+    pub saves: SavesToday,
+    pub acts: Vec<LifeAct>,
+    /// null if there is none to choose
+    pub table: Option<LifeTable>,
 }
 
 // ── 데모 (DM-1 ~ DM-5) ──────────────────────────────────────

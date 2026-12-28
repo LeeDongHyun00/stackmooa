@@ -14,7 +14,7 @@ use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
 use crate::connect::{Missed, Question, Reply, collectors, status_pages};
 use crate::contracts::SchemaVersion;
-use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest};
+use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest, Phase};
 use crate::contracts::common::{ItemId, StatusReason};
 use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
 use crate::contracts::ipc::ConnectionStatus;
@@ -30,6 +30,9 @@ const RECENT_COUNTS: &str = "supabase.usage_recent";
 const DAILY_COUNTS: &str = "supabase.usage_daily";
 const FUNCTIONS: &str = "supabase.functions";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
+pub(super) const LIFE: &str = "supabase.logs.life";
+pub(super) const METRICS: &str = "supabase.metrics";
+pub(super) const AUTH: &str = "supabase.logs.auth";
 const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
 const VERCEL_PROJECT: &str = "vercel.project";
@@ -54,12 +57,12 @@ pub struct Order {
 /// What a collector remembers over a restart. It is stored together with what was read.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Kept {
+pub(super) struct Kept {
     /// Where the key lies in the vault. What another key could read says nothing about this one.
-    key: String,
-    looks: Looks,
-    memory: Value,
-    reach: Reach,
+    pub(super) key: String,
+    pub(super) looks: Looks,
+    pub(super) memory: Value,
+    pub(super) reach: Reach,
     /// The first minute the plain counts wrote about, while the log had not answered yet
     counted_from_ms: Option<i64>,
 }
@@ -94,6 +97,8 @@ struct Book {
     ids: Vec<String>,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
+    /// Somebody opened the window, and what people did is older than a minute.
+    is_looked_at: bool,
 }
 
 pub struct Watch {
@@ -101,11 +106,12 @@ pub struct Watch {
     /// By our own id of the project
     books: BTreeMap<String, Book>,
     hands: Hands,
+    was_visible: bool,
 }
 
 impl Watch {
     pub fn new(store: Arc<Store>) -> Self {
-        Self { store, books: BTreeMap::new(), hands: Hands::default() }
+        Self { store, books: BTreeMap::new(), hands: Hands::default(), was_visible: false }
     }
 
     /// Now, on the clock of the provider. Whoever asks the records about now has to use it too.
@@ -123,6 +129,7 @@ impl Watch {
 
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_timed = self.knows_the_time(now);
+        let has_looked = !std::mem::replace(&mut self.was_visible, is_visible) && is_visible;
         let was_told = self.hands.have_heard(now);
         let now = self.time(now);
         if let Err(error) = self.look_for_projects(now) {
@@ -133,6 +140,9 @@ impl Watch {
         for book in self.books.values_mut().filter(|book| !book.is_refused) {
             if was_told {
                 book.wake(now);
+            }
+            if has_looked {
+                book.look_at_life(now);
             }
             orders.extend(book.due(now, is_visible, is_timed));
         }
@@ -289,7 +299,7 @@ impl Book {
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false })
+        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false, is_looked_at: false })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
@@ -321,8 +331,38 @@ impl Book {
         }
     }
 
+    /// After a failure it waits its time as always: looking again and again must not ask again and again.
+    fn look_at_life(&mut self, now: Moment) {
+        let Some(job) =
+            self.jobs.get_mut(LIFE).filter(|job| !job.is_asking && job.kept.looks.failures == 0 && job.timing.is_older_than(MINUTE_MS, now.mono_ms))
+        else {
+            return;
+        };
+        job.timing = job.timing.at_once(now.mono_ms);
+        self.is_looked_at = true;
+    }
+
+    /// The other questions to the log find trouble, and all share a few places a minute. So what people did waits until none of
+    /// them is due or on its way, and its past until theirs was read.
+    fn turn_of_life(&self, now: Moment, is_visible: bool) -> (bool, bool) {
+        let others = || {
+            let is_other = |job: &&Job| matches!(job.collector.request, CollectorRequest::Logs { .. }) && job.collector.id != LIFE;
+            self.jobs.values().filter(is_other)
+        };
+        let is_due = |job: &Job| job.rests.is_none() && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms);
+        let is_quiet = others().all(|job| !job.is_asking && !is_due(job) && (job.timing.has_begun() || job.collector.schedule.phase == Phase::Demand));
+        let is_past_read = others().all(|job| {
+            let is_missing = job.collector.backfill.as_ref().is_some_and(|plan| job.kept.reach.past(now.wall_ms, plan).is_some());
+            !job.is_asking_past && !is_missing
+        });
+        (is_quiet, is_quiet && is_past_read)
+    }
+
     fn due(&mut self, now: Moment, is_visible: bool, is_timed: bool) -> Vec<Order> {
         let is_log_read = self.is_log_read();
+        let (is_turn_of_life, is_turn_of_its_past) = self.turn_of_life(now, is_visible);
+        let life_share = if self.is_looked_at { Share::Demand } else { Share::Backfill };
+        let mut is_life_asked = false;
         let is_placed = project_is_placed(self);
         let mut orders = Vec::new();
         let (project, connection, ids) = (&self.project, &self.connection, &self.ids);
@@ -334,6 +374,7 @@ impl Book {
             let each = match *id {
                 // The plain counts only stand in until the log answers for the first time. Later they would write over what it knows.
                 RECENT_COUNTS if is_log_read => continue,
+                LIFE if !is_turn_of_life => continue,
                 ORGANIZATION if project.organization.is_none() => continue,
                 // Without the region nobody can tell whom an incident is about.
                 // The page doesn't tell the time either, and when trouble was first seen can't be put right later.
@@ -360,17 +401,19 @@ impl Book {
             if !job.is_asking && job.rests.is_none() && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
                 let cells = if is_log { job.kept.reach.recent(now.wall_ms) } else { None };
                 if cells.is_some() || !is_log {
-                    orders.push(ask(share_of(id), cells, false));
+                    orders.push(ask(if *id == LIFE { life_share } else { share_of(id) }, cells, false));
+                    is_life_asked |= *id == LIFE;
                     job.is_asking = true;
                     job.timing = Timing::started(now.mono_ms);
                 }
             }
-            let past = job.collector.backfill.as_ref().filter(|_| is_log && !job.is_asking_past);
+            let past = job.collector.backfill.as_ref().filter(|_| is_log && !job.is_asking_past && (*id != LIFE || is_turn_of_its_past));
             if let Some(cells) = past.and_then(|plan| job.kept.reach.past(now.wall_ms, plan)) {
                 orders.push(ask(Share::Backfill, Some(cells), true));
                 job.is_asking_past = true;
             }
         }
+        self.is_looked_at &= !is_life_asked;
         orders
     }
 
@@ -457,21 +500,23 @@ impl Book {
     /// Only what was found and how far it goes. That the past was read says nothing about now.
     fn past_went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Cells, now: Moment) {
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
-        let before = job.kept.reach.clone();
-        job.kept.reach = before.read_past(cells);
-        let looks = job.kept.looks.clone();
+        let before = job.kept.clone();
+        let memory = if found.memory.is_null() { before.memory.clone() } else { found.memory };
+        job.kept = Kept { reach: before.reach.read_past(cells), memory, ..before.clone() };
         if let Err(error) = self.keep(store, collector, found.items, now)
             && let Some(job) = self.jobs.get_mut(collector.id.as_str())
         {
             log::error!("{}: the past could not be stored: {error}", collector.id);
-            job.kept = Kept { looks, reach: before.past_failed(cells, now.wall_ms), ..job.kept.clone() };
+            job.kept = Kept { reach: before.reach.past_failed(cells, now.wall_ms), ..before };
         }
     }
 
     fn past_failed(&mut self, id: &str, trouble: &Trouble, cells: Cells, now: Moment) {
         log::warn!("{id}: a part of the past could not be read: {:?}", trouble.reason());
         if let Some(job) = self.jobs.get_mut(id) {
-            job.kept.reach = job.kept.reach.past_failed(cells, now.wall_ms);
+            let is_slow = id == LIFE && trouble.reason() == StatusReason::Timeout;
+            let reach = &job.kept.reach;
+            job.kept.reach = if is_slow { reach.past_was_slow(cells, now.wall_ms) } else { reach.past_failed(cells, now.wall_ms) };
         }
     }
 

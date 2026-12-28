@@ -59,6 +59,8 @@ export interface ServiceSettings {
   healthPath: string | null;
   /** 운영 도메인. null이면 앱이 고른다(03-rules.md 9장). */
   mainDomain: string | null;
+  /** The table whose saves the ordinary day shows. null: the app chooses one. */
+  savesTable: string | null;
 }
 
 /** 바꿀 칸만 적는다. null이면 적어 둔 것을 지운다. */
@@ -66,6 +68,7 @@ export interface ServiceSettingsChange {
   siteKeyword?: string | null;
   healthPath?: string | null;
   mainDomain?: string | null;
+  savesTable?: string | null;
 }
 
 export type Platform = "windows" | "macos";
@@ -233,6 +236,62 @@ export type StillOpen = Record<symbol, never>;
 /** 창으로 가는 홈 화면. 번호는 새 그림마다 늘고, 앱을 켜 둔 동안 되돌아가지 않는다. */
 export type HomeUpdate = { picture: number; snapshot: HomeSnapshot };
 
+/**
+ * - saved: a request that put new rows into a table. One request can save many rows, so these are saves and not rows.
+ * - changed, removed: a request that changed or removed rows
+ * - sign_in: name is password, anonymous, passkey, link_or_code or provider. A token that is renewed is no sign-in.
+ * - new_account: name is empty, or by_admin. Accounts that begin with a code by SMS can't be told from sign-ins and are missing.
+ * - upload: a file. name is empty.
+ */
+export type LifeKind = "saved" | "changed" | "removed" | "sign_in" | "new_account" | "upload";
+
+/** So many in the five minutes from `at` on. A step without any is not in the list. */
+export type LifeStep = { at: IsoTime; count: number };
+
+export interface LifeAct {
+  kind: LifeKind;
+  /** The name of the table. "(other)" stands for names that looked like an id or an address. */
+  name: string;
+  /** How many today, as far as it was read (`readTo`). null if none was seen but not all of today is known. */
+  count: number | null;
+  /** The last one of the last thirty days, also if it was before today */
+  lastAt: IsoTime;
+  /** Only a server with its own key wrote here, and no person or visitor. Nobody may call that something people did. */
+  isByServer: boolean;
+  steps: LifeStep[];
+}
+
+/** What can be said about saving today. Never "0 saved" by itself. */
+export type SavesToday =
+  | { kind: "seen" }
+  | { kind: "only_changes" }
+  | { kind: "only_functions" }
+  | { kind: "written_elsewhere"; lastAt: IsoTime }
+  | { kind: "none_seen"; counterFrom: IsoTime | null }
+  | { kind: "unknown"; reason: StatusReason };
+
+/** The table to show */
+export interface LifeTable {
+  name: string;
+  /** Chosen by the person (`savesTable` in the settings of the service) and not by the app */
+  isChosen: boolean;
+}
+
+/** What people did with the service today. "Today" begins at midnight of this PC. */
+export interface SignsOfLife {
+  dayStart: IsoTime;
+  /** Up to when the log was read. null if never */
+  readTo: IsoTime | null;
+  /** Everything from the beginning of the day to `readTo` was read. */
+  isWhole: boolean;
+  /** The list was as long as it can be, so some names are missing today. */
+  someMissing: boolean;
+  saves: SavesToday;
+  acts: LifeAct[];
+  /** null if there is none to choose */
+  table: LifeTable | null;
+}
+
 export interface DemoSummary {
   id: string;
   title: Message;
@@ -342,6 +401,11 @@ export interface Commands {
   coverage_recheck: Command<{ serviceId: string; itemIds: ItemId[] }, CoverageRow[]>;
   /** 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지). */
   home_subscribe: Command<{ serviceId: string; updates: Channel<HomeUpdate> }, null>;
+  /**
+   * What people did today: saves by table, sign-ins, new accounts, uploads. null without a Supabase project.
+   * Names of tables stay on this PC: to an AI they go only after the preview.
+   */
+  life_today: Command<{ serviceId: string }, SignsOfLife | null>;
   target_detail: Command<{ serviceId: string; target: TargetId }, TargetDetail>;
   /** dims를 주면 그 꼬리표의 값만(예: 경로 하나) 돌려준다. */
   trend: Command<{ serviceId: string; metric: string; target: TargetId; dims: Record<string, string> | null; spanSec: number }, Trend>;

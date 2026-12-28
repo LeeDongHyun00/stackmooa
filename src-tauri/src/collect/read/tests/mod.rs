@@ -2,6 +2,7 @@
 
 mod counted;
 mod gateway;
+mod life;
 mod lists;
 mod metrics;
 mod samples;
