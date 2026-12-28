@@ -43,13 +43,13 @@ function lengthOf(count: number, usual: number): number {
 }
 
 /** isUnread: the place can't be read now. What is missing at its end is lost, not on its way. */
-export function ticksOf({ start, stepSec, requests, failed, readTo, usualPerMinute }: CountedHour, isUnread: boolean): Tick[] {
+export function ticksOf({ start, stepSec, requests, failed, readTo, usualPerMinute, isAsUsual }: CountedHour, isUnread: boolean): Tick[] {
   const [first, read] = [Date.parse(start), Date.parse(readTo)];
   // One value an hour: only the last whole one fills the ring.
   const shown = stepSec * 1000 >= MINUTES * MINUTE ? requests.slice(0, 1) : requests;
   const step = stepSec * 1000;
   const wide = step / MINUTE;
-  const usual = Math.max(1, usualPerMinute === null ? average(shown.filter((one) => one !== null && one > 0) as number[]) : usualPerMinute * wide);
+  const usual = Math.max(1, usualPerMinute === null || !isAsUsual ? average(shown.filter((one) => one !== null && one > 0) as number[]) : usualPerMinute * wide);
   const slot = TURN / (MINUTES + GAP);
   const zero = -TURN / 4 + (new Date(first).getMinutes() / MINUTES) * TURN + GAP * slot;
   return shown.flatMap((count, i): Tick[] => {

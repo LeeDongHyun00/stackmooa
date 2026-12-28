@@ -17,9 +17,9 @@ const WING = 1.4;
 const [FORK, FORK_LEVEL, COLUMN, LAST] = [1.78, 2.3, 2.45, 2.2];
 /** Three rows at most right of the street */
 const ROWS = 3;
-/** In pixels: letters of a name and its second line, its mark, and the name of a provider */
+/** In pixels: letters of a name and its second line, its mark with the dot for something to do, and the name of a provider */
 export const NAME_SIZE = 16;
-const [NAME, SECOND_LINE, MARK, FIELD_NAME] = [30, 20, 34, 30];
+const [NAME, SECOND_LINE, MARK, FIELD_NAME] = [30, 20, 41, 30];
 const [SIDE, SIDE_LEAST, GAP] = [14, 80, 8];
 
 const BOTTOM = ["client", "vercel.site", "vercel.functions", "supabase.data_api", "supabase.database"];
@@ -58,10 +58,8 @@ interface Cast { main: TownPlace[]; right: TownPlace[]; left: TownPlace[]; /** I
 /** Who stands in which row, before anything is measured */
 function castOf({ places, roads }: TownContent): Cast {
   const main = places.filter(({ kind }) => BOTTOM.includes(kind)).toSorted(byKind(BOTTOM));
-  const kindOf = new Map(places.map(({ id, kind }) => [id, kind]));
-  // Functions that ask the Data API stand lowest: from there it is one bend to it.
-  const isAsking = roads.some(({ from, to }) => kindOf.get(from) === EDGE && kindOf.get(to) === "supabase.data_api");
-  const upper = places.filter(({ kind }) => !BOTTOM.includes(kind)).toSorted(byKind(isAsking ? [EDGE, ...UPPER.slice(0, -1)] : UPPER));
+  // Edge functions stand highest: the way up to them is theirs alone, and beside them is room for what they send.
+  const upper = places.filter(({ kind }) => !BOTTOM.includes(kind)).toSorted(byKind(UPPER));
   const isFull = upper.length > ROWS;
   const standsLeft = (one: TownPlace, i: number): boolean => isFull && (upper.some(({ kind }) => kind === EDGE) && upper.length === ROWS + 1 ? one.kind === EDGE : i >= ROWS);
   const firstBack = main.findIndex(({ kind }) => BACK.has(kind));
@@ -148,7 +146,8 @@ function planAt(content: TownContent, cast: Cast, room: Room, R: number): TownPl
   const back = xOf("supabase.data_api") ?? end - STEP * R;
   // Without Supabase nothing forks.
   const fork = firstBack < 0 ? Infinity : back - (isLevel ? FORK_LEVEL : FORK) * R;
-  const column = Math.min(fork + COLUMN * R, end - LAST * R);
+  // Edge functions alone beside the street need two signs on the piece between.
+  const column = right.length === 1 && right[0]!.kind === EDGE ? end - LAST * R : Math.min(fork + COLUMN * R, end - LAST * R);
   const spotOf = (one: TownPlace, x: number, y: number, nameWidth: number): Spot => ({ ...one, x, y, nameWidth, nameHeight: NAME + (isLong(one.name, nameWidth) ? SECOND_LINE : 0) });
   const nameRoom = Math.min(2 * side, ...steps) - GAP;
   const spots = [

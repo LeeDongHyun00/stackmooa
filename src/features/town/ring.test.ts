@@ -48,6 +48,12 @@ describe("ticks of an hour", () => {
     expect(ticksOf(hourOf(few, { failed: few, usualPerMinute: 0.05 }), false).filter(({ failed }) => failed === 1)).toHaveLength(3);
   });
 
+  test("nothing is held against a usual that the hour isn't known to keep to", () => {
+    const half = hourOf(minutes(() => 5), { usualPerMinute: 10, isAsUsual: false });
+    expect(ticksOf(half, false).every(({ length }) => length === 1)).toBe(true);
+    expect(ticksOf({ ...half, isAsUsual: true }, false).every(({ length }) => length < 1)).toBe(true);
+  });
+
   test("the ring closes but for the piece that parts now from an hour ago", () => {
     const ticks = ticksOf(hourOf(minutes(() => 10)), false);
     expect(ticks.at(-1)!.to - ticks[0]!.from).toBeCloseTo((Math.PI * 2 * 60) / 64);

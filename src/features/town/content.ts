@@ -17,7 +17,7 @@ export interface TownRoadContent extends RoadContent {
   paint: Paint;
   /** What is unusual on it. Everything else is told when it is pointed at. */
   tag: string | null;
-  /** Its requests were counted, so its arrows run when a new minute was read. */
+  /** Requests were counted on it, so its arrows run when a new minute was read. Where nobody came, nothing runs. */
   isCounted: boolean;
 }
 export interface TownPlaceContent extends PlaceContent { plate: Plate }
@@ -29,6 +29,13 @@ export interface TownWords {
   isAsking: boolean;
 }
 
+/** Which road a sign speaks of where several leave on one piece: trouble first, then what is unusual, then what nobody knows */
+export function weightOf({ paint, tag, arrows }: TownRoadContent): number {
+  if (paint) return paint === "failing" ? 5 : 4;
+  if (tag) return 3;
+  return arrows === "unknown" ? 2 : arrows ? 1 : 0;
+}
+
 /** More or fewer requests than usual: then the number of them is the news. */
 const UNUSUAL = new Set(["sb-4.traffic-up", "sb-4.traffic-down"]);
 /** Nobody can count what these send to the database, on no service. An empty road says so better than a "?" for ever. */
@@ -36,28 +43,35 @@ const NEVER_COUNTED = new Set(["supabase.storage", "supabase.realtime", "supabas
 
 const PLATE: Record<PlaceContent["clay"], Plate> = { ok: "plain", undecided: "plain", warning: "warning", critical: "critical", exposed: "critical", unknown: "unknown" };
 
+/** The failure was counted on this road, and not only passed on from behind it. */
+const isOwnFailure = (flow: EdgeFlow | undefined): boolean => flow !== undefined && flow.failing && (flow.errorRatio !== null || flow.lasting === true);
+
 function arrowsOf(snapshot: HomeSnapshot, road: RoadContent, flow: EdgeFlow | undefined, isUnread: (id: string) => boolean): SignKind | null {
   // Arrows tell the direction, so a road stays marked while nobody comes.
   if (road.sign === null) return flow?.perMinute === 0 && road.look !== "blind" ? "ok" : null;
   // It only passes on what fails behind it: the site itself opens.
-  if (road.sign === "failing" && road.look !== "failing") return "ok";
+  if (road.sign === "failing" && !isOwnFailure(flow)) return "ok";
   if (road.sign !== "unknown") return road.sign;
+  // The first values are on their way: that nothing is known yet is said by the headline.
+  if (snapshot.headline.tone === "starting") return null;
   const kindOf = (id: string): string => snapshot.nodes.find((one) => one.id === id)?.kind ?? "";
   if (NEVER_COUNTED.has(kindOf(road.from)) && kindOf(road.to) === "supabase.database") return null;
   if (road.look === "unsure") return "unknown";
-  return isUnread(road.from) || isUnread(road.to) ? "unknown" : null;
+  // Visits to a site without functions are never counted either.
+  return kindOf(road.to) !== "vercel.site" || isUnread(road.from) || isUnread(road.to) ? "unknown" : null;
 }
 
 function roadOf(snapshot: HomeSnapshot, road: RoadContent, isUnread: (id: string) => boolean): TownRoadContent {
   const flow = snapshot.flows.find((one) => one.edge === road.id);
-  const paint = road.look === "failing" || road.look === "slow" ? road.look : null;
+  const arrows = arrowsOf(snapshot, road, flow, isUnread);
+  // Also on a road that is only our best guess: what fails on it was counted.
+  const paint = arrows === "failing" || arrows === "slow" ? arrows : null;
   const isUnusual = snapshot.findings.some((one) => one.status === "open" && UNUSUAL.has(one.ruleId) && one.targets.includes(road.from) && one.targets.includes(road.to));
   const loud = paint && road.label.find((one) => one.isLoud)?.text;
   return {
-    ...road, paint,
-    arrows: arrowsOf(snapshot, road, flow, isUnread),
+    ...road, arrows, paint,
     tag: loud ?? (isUnusual && flow?.perMinute != null ? road.volume : null),
-    isCounted: flow !== undefined && flow.perMinute !== null && flow.basis !== "unknown",
+    isCounted: flow !== undefined && (flow.perMinute ?? 0) > 0 && flow.basis !== "unknown",
   };
 }
 

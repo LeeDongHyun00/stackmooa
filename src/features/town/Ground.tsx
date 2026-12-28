@@ -10,7 +10,7 @@ const FIELD_ROUND = 22;
 const CLIFF = 0.045;
 const BEND = 0.75;
 
-interface GroundProps { plan: TownPlan; places: Map<string, TownPlaceContent>; roads: Map<string, TownRoadContent> }
+interface GroundProps { plan: TownPlan; /** Roads whose own piece shows their trouble */ painted: ReadonlySet<string>; places: Map<string, TownPlaceContent>; roads: Map<string, TownRoadContent> }
 
 function FieldPicture({ field: { left, right, top, bottom, wing } }: { field: Field }) {
   return (
@@ -48,11 +48,11 @@ function Maybe({ spots, roads, firm, R }: { spots: Spot[]; roads: TownPlan["road
 }
 
 /** Roads and plates are one piece of clay: first its foot, then its edge, then its top. */
-export const Ground = memo(function Ground({ plan: { R, spots, roads, fields }, places, roads: contents }: GroundProps) {
+export const Ground = memo(function Ground({ plan: { R, spots, roads, fields }, painted, places, roads: contents }: GroundProps) {
   const width = ROAD * R;
   const isSure = ({ id }: { id: string }): boolean => contents.get(id)?.look !== "unsure";
   const isThere = ({ id }: Spot): boolean => places.get(id)?.isUnsure === false;
-  const firm = roads.filter(isSure).map(({ id, line, own }) => ({ id, d: pathThrough(line.map(ground), BEND * R), own: pathThrough(own.map(ground), BEND * R), paint: contents.get(id)?.paint ?? null }));
+  const firm = roads.filter(isSure).map(({ id, line, own }) => ({ id, d: pathThrough(line.map(ground), BEND * R), own: pathThrough(own.map(ground), BEND * R), paint: painted.has(id) ? contents.get(id)?.paint ?? null : null }));
   const layer = (name: string, more: number) => (
     <>
       {firm.map(({ id, d }) => <path key={id} className={`town-road ${name}`} d={d} strokeWidth={width + 2 * more} />)}

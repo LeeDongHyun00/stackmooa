@@ -1,8 +1,10 @@
 // The new map beside today's screen, until the window is switched over to it. Opened as /town.html?demo=normal&step=1&locale=en&theme=dark.
+// `case` changes the picture into one that no demo has (features/town/cases.ts).
 // `next` in the address or the button at the foot goes to the following step, as a new picture from Rust would.
 
 import { StrictMode, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { CASES } from "../features/town/cases.ts";
 import { Town } from "../features/town/Town.tsx";
 import type { Opened } from "../features/sheet/opened.ts";
 import { useLook } from "../hooks/useLook.ts";
@@ -22,7 +24,7 @@ export function TownPreview({ search }: { search: string }) {
   const [step, setStep] = useState(view.step);
   const [opened, setOpened] = useState<Opened | null>(null);
   useLook(view);
-  const snapshot = useMemo(() => homeOf(stepOf(view.demo, step - 1)), [view.demo, step]);
+  const snapshot = useMemo(() => (CASES[new URLSearchParams(search).get("case") ?? ""] ?? ((home) => home))(homeOf(stepOf(view.demo, step - 1))), [view.demo, step, search]);
   const speech = useMemo(() => withNames(speechFor(view.locale), [...snapshot.groups, ...snapshot.nodes]), [view.locale, snapshot]);
   const rows = snapshot.states.filter(({ target }) => snapshot.nodes.some(({ id, presence, kind }) => id === target && presence === "present" && kind !== "client")).slice(0, ROWS);
   return (

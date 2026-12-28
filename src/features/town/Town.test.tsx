@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import { type HomeSnapshot, TONES } from "../../../docs/stage1/contracts/screen.ts";
 import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
 import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import type { Opened } from "../sheet/opened.ts";
+import { CASES } from "./cases.ts";
 import { townWords } from "./content.ts";
 import { thingOf } from "./things.ts";
 import { Town } from "./Town.tsx";
@@ -33,7 +34,7 @@ describe("what can be opened", () => {
           const { unmount } = render(picture(home, undefined, locale));
           const present = home.nodes.filter(({ presence }) => presence !== "absent");
           expect(all(".town-place"), id).toHaveLength(present.length);
-          for (const one of all("button, [role=button]")) {
+          for (const one of all("button:not([aria-hidden]), [role=button]")) {
             expect(one.getAttribute("aria-label")?.trim(), `${id} ${one.className}`).toBeTruthy();
             expect((one as HTMLElement).tabIndex).toBe(0);
           }
@@ -142,6 +143,59 @@ describe("what the picture tells apart", () => {
   });
 });
 
+describe("roads that share their way", () => {
+  const FUNCTIONS = "functions@r1>auth@r2";
+  const USERS = "client>auth@r2";
+  const crossed = (): (string | null)[] => all('.town-trip[data-kind="failing"]').map((one) => one.getAttribute("data-road"));
+  const show = (name: string, onOpen?: (target: Opened) => void) => render(picture(CASES[name]!(scene("normal")), onOpen));
+
+  test("whose requests fail can be seen, and is what opens", () => {
+    for (const [name, expected] of [["functions", [FUNCTIONS]], ["users", [USERS]], ["both", [USERS, FUNCTIONS]]] as const) {
+      const onOpen = vi.fn();
+      const { unmount } = show(name, onOpen);
+      expect(crossed().toSorted(), name).toEqual(expected.toSorted());
+      for (const id of expected) fireEvent.click(document.querySelector(`.town-tag[data-road="${id}"]`)!);
+      expect(onOpen.mock.calls.map(([target]) => (target as { id: string }).id)).toEqual([...expected]);
+      unmount();
+    }
+  });
+
+  test("under each sign lies the road it speaks of, and no other", () => {
+    for (const id of ["normal", "all-places"]) {
+      for (const [name, change] of Object.entries(CASES)) {
+        const { unmount } = render(picture(change(scene(id))));
+        const hits = all(".town-hits .hit").map((one) => ({ road: one.closest("[role=button]")!.getAttribute("data-focus")!.replace("road ", ""), d: one.getAttribute("d") }));
+        expect(new Set(hits.map(({ d }) => d)).size, `${id} ${name}`).toBe(hits.length);
+        for (const sign of all(".town-trip[data-road]")) expect(hits.map(({ road }) => road), `${id} ${name}`).toContain(sign.getAttribute("data-road"));
+        unmount();
+      }
+    }
+  });
+
+  test("two troubles that leave on one piece have a label each", () => {
+    show("two");
+    expect(all(".town-tag").map((one) => one.getAttribute("data-road"))).toEqual([FUNCTIONS, "functions@r1>storage@r2"]);
+  });
+
+  test("a road that can't be counted has its ?, though others on the way can", () => {
+    show("uncounted");
+    expect(document.querySelector('.town-trip[data-kind="unknown"]')?.getAttribute("data-road")).toBe(FUNCTIONS);
+  });
+
+  test("no colour lies on a piece that others use too", () => {
+    show("data");
+    const { d } = { d: document.querySelector('.town-road.paint')!.getAttribute("d")! };
+    const plate = document.querySelectorAll(".town-place")[3] as HTMLElement;
+    const ends = [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(([, x]) => Number(x));
+    expect(Math.max(...ends)).toBeLessThan(Number.parseFloat(plate.style.left));
+  });
+});
+
+test("every tone that a headline can have has its colours", () => {
+  const css = readFileSync("src/features/town/town.css", "utf8");
+  for (const tone of TONES) expect(css).toMatch(new RegExp(`\\[data-tone="${tone}"\\][^{]*\\{ --ground:`));
+});
+
 describe("what moves", () => {
   const moving = (): number => all('[data-new="true"], [data-running="true"]').length;
   test("nothing at first, then each new minute once, then nothing", () => {
@@ -155,6 +209,9 @@ describe("what moves", () => {
     const still = all('.town-trip[data-running="false"]').length;
     expect(all('.town-trip[data-running="true"]').length).toBeGreaterThan(0);
     expect(still).toBe(0);
+    // Where nobody came, nothing runs.
+    const unused = townWords({ ...second, flows: second.flows.map((one) => ({ ...one, perMinute: 0 })) }, speechFor("ko"));
+    expect([...unused.roads.values()].some(({ isCounted }) => isCounted)).toBe(false);
     // Asked again, and nothing new was read.
     rerender(picture({ ...second, asOf: minuteLater(second).asOf, glance: { ...second.glance, hours: structuredClone(second.glance.hours) } }));
     expect(moving()).toBe(0);

@@ -4,27 +4,37 @@ import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { speechFor, withNames } from "../../i18n/texts.ts";
 import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import { inkWidth, type Point } from "../flow/geometry.ts";
-import { townWords } from "./content.ts";
+import { CASES } from "./cases.ts";
+import { type TownWords, townWords } from "./content.ts";
 import { FLAT, PLAZA, ROAD, TALL } from "./path.ts";
 import { NAME_SIZE, planOf, type Room, type Spot, type TownContent, type TownPlan, wordsRoom } from "./plan.ts";
 
-const contentOf = (snapshot: HomeSnapshot, locale: Locale = "ko"): TownContent => townWords(snapshot, withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes])).plan;
+const wordsOf = (snapshot: HomeSnapshot, locale: Locale): TownWords => townWords(snapshot, withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes]));
+const contentOf = (snapshot: HomeSnapshot, locale: Locale = "ko"): TownContent => wordsOf(snapshot, locale).plan;
 
 /** What the four windows of the plan leave for the map, below the head and above the bar; beside a headline and five rows */
 const WORDS = 216;
+/** Height of the line that explains the "?" */
+const FOOT = 30;
 const ROOMS = [[960, 464], [960, 528], [1260, 548], [1280, 688], [1900, 900]] as const;
 /** As the map itself does it: first the width of the words, then the room around them */
-const roomOf = (content: TownContent, [width, height]: (typeof ROOMS)[number]): Room => ({ width, height, words: { width: wordsRoom(content, width, height), height: WORDS } });
+const roomOf = (content: TownContent, [width, full]: (typeof ROOMS)[number], isAsking = false): Room => {
+  const height = full - (isAsking ? FOOT : 0);
+  return { width, height, words: { width: wordsRoom(content, width, height), height: WORDS } };
+};
 const seen = new Set<string>();
 const CONTENTS = TESTED.flatMap(({ id, steps }) => steps.flatMap((step, i) => (["ko", "en"] as const).flatMap((locale) => {
-  const content = contentOf(homeOf(step), locale);
-  const key = JSON.stringify([content.places.map(({ id: place, name }) => [place, name]), content.roads.map((one) => one.id)]);
+  const { plan: content, isAsking } = wordsOf(homeOf(step), locale);
+  const key = JSON.stringify([isAsking, content.places.map(({ id: place, name }) => [place, name]), content.roads.map((one) => one.id)]);
   if (seen.has(key)) return [];
   seen.add(key);
-  return [{ name: `${id} ${i + 1} ${locale}`, content }];
-})));
-const PLANS = CONTENTS.flatMap(({ name, content }) => ROOMS.map((size) => {
-  const room = roomOf(content, size);
+  return [{ name: `${id} ${i + 1} ${locale}`, content, isAsking }];
+}))).concat(["normal", "all-places"].map((id) => {
+  const { plan: content, isAsking } = wordsOf(CASES["shared"]!(homeOf(stepOf(id, 0))), "en");
+  return { name: `${id} with all roads`, content, isAsking };
+}));
+const PLANS = CONTENTS.flatMap(({ name, content, isAsking }) => ROOMS.map((size) => {
+  const room = roomOf(content, size, isAsking);
   return { name: `${name} ${size.join("x")}`, room, plan: planOf(content, room) };
 }));
 
@@ -78,7 +88,6 @@ describe("the plan of the town", () => {
 
   test("a sign stands on its own road, between the plates", () => {
     expect(wrongOf(({ plan }) => plan.roads.flatMap(({ id, sign, line }) => {
-      if (!sign) return [];
       const [[ax, ay], [bx, by]] = sign;
       const isOn = piecesOf(line).some(([[px, py], [qx, qy]]) => [[ax, ay], [bx, by]].every(([x, y]) => x! >= Math.min(px, qx) - 1 && x! <= Math.max(px, qx) + 1 && y! >= Math.min(py, qy) - 1 && y! <= Math.max(py, qy) + 1));
       const middle = { left: (ax + bx) / 2, right: (ax + bx) / 2 + 1, top: (ay + by) / 2, bottom: (ay + by) / 2 + 1 };

@@ -1,8 +1,10 @@
 // How a road runs from one place to the next: only level and upright pieces, never across a place.
 
 import type { Point } from "../flow/geometry.ts";
-import { PLAZA, ROAD } from "./path.ts";
+import { FLAT, PLAZA, ROAD, TALL } from "./path.ts";
 import type { Spot } from "./plan.ts";
+
+const EDGE = "supabase.edge_functions";
 
 /** What the roads of one map have in common */
 export interface Streets {
@@ -19,15 +21,17 @@ export interface Streets {
   row: number;
 }
 
+type Piece = readonly [Point, Point];
+
 export interface Routed {
   /** Middle of the road, from place to place */
   line: Point[];
-  /** The piece that no other road uses. Only it takes the colour of trouble. */
+  /** The piece that belongs to who sends on it. Only it takes the colour of trouble: what others use too would blame them. */
   own: Point[];
-  /** Where its sign may stand, free of plates and crossings. Null where it has no piece of its own that can be seen. */
-  sign: readonly [Point, Point] | null;
-  /** Where its sign stands when something is wrong on it, though the piece is shared with a road that has its sign there */
-  stub: readonly [Point, Point] | null;
+  /** Where its sign stands on that piece, free of plates and crossings */
+  sign: Piece;
+  /** Its sign stands far from where it leads, so its label says where that is. */
+  isFar: boolean;
   isOnStreet: boolean;
 }
 
@@ -41,53 +45,59 @@ function tidy(line: readonly Point[]): Point[] {
   });
 }
 
+/** It stands in the row at the street. */
+const isNext = ({ y }: Spot, lane: number): boolean => Math.abs(y - lane) < 0.5;
+
+/**
+ * Each sender has pieces of its own: the server functions the way up behind them, the edge functions the one beside them,
+ * the users the last one before a place. What a sender sends to several places leaves on one piece.
+ */
 export function route(from: Spot, to: Spot, spots: readonly Spot[], { R, fork, lane, base, end, row }: Streets): Routed {
   const [a, b]: [Point, Point] = [[from.x, from.y], [to.x, to.y]];
   const [edge, half] = [PLAZA * R, (ROAD * R) / 2];
+  const near = { isFar: false, isOnStreet: false };
   const isBetween = spots.some(({ x, y, id }) => y === base && id !== from.id && id !== to.id && x > Math.min(from.x, to.x) && x < Math.max(from.x, to.x));
   if (from.y === base && to.y === base && !isBetween) {
     const crosses = from.x < fork && to.x > fork;
-    // Where the street is the main road, the piece behind the fork is the own one. Otherwise the sign stands before the street comes down.
-    if (crosses && lane === base) return { line: [a, b], own: [[fork, base], b], sign: [[fork + half, base], [to.x - edge, base]], stub: null, isOnStreet: true };
-    return { line: [a, b], own: [a, b], sign: [[from.x + edge, base], [crosses ? fork - half : to.x - edge, base]], stub: null, isOnStreet: false };
+    // Where the street is the main road, the piece behind the fork is the own one. Otherwise it ends where the street comes down.
+    if (crosses && lane === base) return { line: [a, b], own: [[fork, base], b], sign: [[fork + half, base], [to.x - edge, base]], isFar: false, isOnStreet: true };
+    const stop = crosses ? fork - half : to.x - edge;
+    return { ...near, line: [a, b], own: [a, crosses ? [stop, base] : b], sign: [[from.x + edge, base], [stop, base]] };
   }
   if (to.kind === "supabase.database" && from.x > fork && from.y !== base) {
-    const line = tidy([a, [end, from.y], b]);
-    return { line, own: [a, [end, from.y]], sign: [[from.x + edge, from.y], [end - half, from.y]], stub: null, isOnStreet: false };
+    return { ...near, line: tidy([a, [end, from.y], b]), own: [a, [end, from.y]], sign: [[from.x + edge, from.y], [end - half, from.y]] };
   }
   const isFromStreet = from.y === base && from.x < fork;
   const out: Point[] = isFromStreet ? [a, [from.x, lane], [fork, lane]] : [a, [fork, from.y]];
   const line = tidy([...out, [fork, to.y], b]);
-  const isUsers = from.kind === "client";
-  if (to.y === base && from.y !== base) {
-    // From a row down to the Data API. Its own piece is the one to the street, where the users come in too.
+  if (from.kind !== "client") {
+    // Upwards behind the thing itself, so the sign stands above it.
+    if (isFromStreet) return { line, own: [a, [from.x, lane + half * FLAT]], sign: [[from.x, base - TALL * R], [from.x, lane + half * FLAT]], isFar: true, isOnStreet: true };
     const side = from.x < fork ? -1 : 1;
-    const stub = [[from.x - side * edge, from.y], [fork + side * half, from.y]] as const;
-    return { line, own: [a, [fork + side * half, from.y]], sign: Math.abs(from.y - lane) < 0.5 ? null : stub, stub, isOnStreet: false };
+    const [plate, street] = [from.x - side * edge, fork + side * half];
+    // Beside the street the users come in on the same piece. They keep the half at the street.
+    const stop = isNext(from, lane) ? (plate + street) / 2 : street;
+    return { line, own: [a, [stop, from.y]], sign: [[plate, from.y], [stop, from.y]], isFar: true, isOnStreet: false };
   }
-  if (to.y === base) {
-    const down = [[fork, lane + half], [fork, base - half]] as const;
-    return { line, own: [[fork, lane + half], [fork, base], b], sign: isUsers ? down : null, stub: down, isOnStreet: isFromStreet };
-  }
+  if (to.y === base) return { line, own: [[fork, lane + half * FLAT], [fork, base - half * FLAT]], sign: [[fork, lane + half * FLAT], [fork, base - half * FLAT]], isFar: false, isOnStreet: isFromStreet };
   const side = to.x < fork ? -1 : 1;
-  const own: Point[] = [[fork + side * half, to.y], b];
-  const stub = [[fork + side * half, to.y], [to.x - side * edge, to.y]] as const;
-  // What the server functions send takes the same way as what the users send.
-  if (!isUsers) return { line, own, sign: null, stub, isOnStreet: isFromStreet };
-  // Beside the street itself there is only the short piece to the place. Further up its own upright piece begins at the row below.
-  const isNext = Math.abs(to.y - lane) < 0.5;
-  return { line, own, sign: isNext ? stub : [[fork, to.y + half + 0.1 * R], [fork, to.y + row - half]], stub, isOnStreet: isFromStreet };
+  const [street, plate] = [fork + side * half, to.x - side * edge];
+  if (to.kind !== EDGE) return { line, own: [[street, to.y], b], sign: [[street, to.y], [plate, to.y]], isFar: false, isOnStreet: isFromStreet };
+  if (isNext(to, lane)) {
+    const stop = (street + plate) / 2;
+    return { line, own: [[street, to.y], [stop, to.y]], sign: [[street, to.y], [stop, to.y]], isFar: false, isOnStreet: isFromStreet };
+  }
+  const up: Piece = [[fork, to.y + half * FLAT], [fork, to.y + row - half * FLAT]];
+  return { line, own: [...up], sign: up, isFar: true, isOnStreet: isFromStreet };
 }
 
-type Piece = readonly [Point, Point];
+export interface Mark { piece: Piece; /** The road that its sign and its colour speak of, and that it opens */ id: string; /** All roads that leave on this piece, the heaviest first */ ids: string[] }
 
-/** The piece on which each road has its sign. One in trouble comes first, and then no other sign stands on that piece. */
-export function piecesOf(roads: readonly (Routed & { id: string })[], isTrouble: (id: string) => boolean): Map<string, Piece> {
-  const [loud, calm] = [roads.filter(({ id }) => isTrouble(id)), roads.filter(({ id }) => !isTrouble(id))];
-  const wanted = [...loud.map(({ id, sign, stub }) => [id, sign ?? stub] as const), ...calm.map(({ id, sign }) => [id, sign] as const)];
-  const middle = ([[ax, ay], [bx, by]]: Piece): Point => [(ax + bx) / 2, (ay + by) / 2];
-  return wanted.reduce((taken, [id, piece]) => {
-    const isFree = piece && ![...taken.values()].some((one) => isSame(middle(one), middle(piece)));
-    return isFree ? new Map([...taken, [id, piece]]) : taken;
-  }, new Map<string, Piece>());
+/** One sign stands on each piece. It speaks of the road that weighs most. */
+export function marksOf(roads: readonly (Routed & { id: string })[], weightOf: (id: string) => number): Mark[] {
+  const middle = ({ sign: [[ax, ay], [bx, by]] }: Routed): string => `${Math.round(ax + bx)} ${Math.round(ay + by)}`;
+  return [...Map.groupBy(roads, middle).values()].map((group) => {
+    const ids = group.map(({ id }) => id).toSorted((one, other) => weightOf(other) - weightOf(one));
+    return { piece: group[0]!.sign, id: ids[0]!, ids };
+  });
 }
