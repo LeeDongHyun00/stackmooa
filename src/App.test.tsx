@@ -156,7 +156,7 @@ describe("설정", () => {
     await waitFor(() => expect(asked).toContainEqual({ name: "settings_set", args: { change: { locale: "en" } } }));
   });
 
-  test.each([["로그인하면 켜기", "autostart"], ["운영체제 알림", "osNotifications"]] as const)("%s 스위치는 제 칸만 바꾼다", async (name, field) => {
+  test.each([["로그인하면 켜기", "autostart"], ["운영체제 알림", "osNotifications"], ["화면 구석의 작은 창", "edgeWindow"]] as const)("%s 스위치는 제 칸만 바꾼다", async (name, field) => {
     const asked = answer();
     const { user, panel } = await openSettings();
     const one = panel.getByRole<HTMLInputElement>("switch", { name });

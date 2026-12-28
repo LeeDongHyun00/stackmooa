@@ -3,6 +3,8 @@
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::contracts::ipc::{AppError, Settings, SettingsChange};
+#[cfg(windows)]
+use crate::edge;
 use crate::state::AppState;
 use crate::{autostart, menu, settings, tray, window};
 
@@ -28,6 +30,8 @@ pub async fn settings_set<R: Runtime>(app: AppHandle<R>, state: State<'_, AppSta
 
 /// 값은 이미 저장했다. 트레이나 창에 바로 보이지 못해도 다시 켜면 맞으므로, 저장하지 못했다고 답하지 않고 로그에만 적는다.
 fn show_change<R: Runtime>(app: &AppHandle<R>, change: &SettingsChange, now: &Settings) {
+    #[cfg(windows)]
+    edge::follow_settings();
     if change.locale.is_some()
         && let Err(error) = tray::set_locale(app, now.locale).and_then(|()| menu::set_locale(app, now.locale))
     {

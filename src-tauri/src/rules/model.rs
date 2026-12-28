@@ -22,7 +22,7 @@ use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSo
 use crate::contracts::rules::Rule;
 use crate::contracts::screen::Answer;
 use crate::home::{ALL_OF_IT, Moment, details, look};
-use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Lost, Remembered, States, Store, iso, millis};
+use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Lost, Remembered, States, Store, connect_test_project, iso, millis};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
@@ -60,6 +60,8 @@ struct ToldAnswer {
 #[serde(rename_all = "camelCase")]
 struct Step {
     now: f64,
+    /// Projects the user connects now
+    connected: Vec<String>,
     batches: Vec<Vec<IngestItem>>,
     rules: Vec<usize>,
     rules_off: BTreeSet<String>,
@@ -278,6 +280,7 @@ fn play(model: &Answers, case: &Case, halfway: Halfway) -> Result<usize, String>
     for (index, place) in case.steps.iter().enumerate() {
         let step = read_step(&mut file, *place);
         let now = ms(step.now);
+        step.connected.iter().for_each(|id| connect_test_project(&store, SERVICE, id));
         match halfway {
             _ if index != change_at => {}
             Halfway::Nothing => {}

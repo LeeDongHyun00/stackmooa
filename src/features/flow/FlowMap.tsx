@@ -131,7 +131,7 @@ export function FlowMap({ snapshot, opened, onOpen, isStill, room, homeWidth }: 
     <section className="flow" ref={host} aria-label={speech.t("home.map")}>
       <div className="flow-map" data-trouble={roads.some((one) => one.content.isLoud)} style={{ width: map.width, height: map.height }}>
         <RoadPicture map={map} roads={roads} isFar={isFar} />
-        <Things map={map} contents={contents} />
+        <div className="flow-things"><Things map={map} contents={contents} /></div>
         {!isStill && <Beads roads={roads} isFar={isFar} />}
         <RoadLabels map={map} roads={roads} isFar={isFar} />
         {map.places.map((place) => <PlaceButton key={place.id} place={place} map={map} content={contents.get(place.id)!} isOpen={isSame(opened, { kind: "place", id: place.id })} onOpen={onOpen} onSpot={setSpot} />)}

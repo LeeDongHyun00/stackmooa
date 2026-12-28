@@ -59,9 +59,14 @@ function nameOf(before: Named | null, { asOf, group }: TopologyUpdate): Named | 
   return Date.parse(asOf) === Date.parse(before.asOf) && JSON.stringify([given.label, given.region]) > JSON.stringify([before.label, before.region]) ? given : before;
 }
 
+const nothingYet = (id: string, provider: Provider): GroupMemory => ({ id, provider, named: null, places: {}, calls: {}, reads: {} });
+
+/** A project that the user connected is on the map before anybody has read it. Otherwise nobody would miss it. */
+export const withProject = (memory: MapMemory, id: string, provider: Provider): MapMemory => (memory[id] ? memory : { ...memory, [id]: nothingYet(id, provider) });
+
 export function remembered(memory: MapMemory, message: TopologyUpdate): MapMemory {
   const { group, collector, asOf, complete } = message;
-  const before: GroupMemory = memory[group.id] ?? { id: group.id, provider: group.provider, named: null, places: {}, calls: {}, reads: {} };
+  const before: GroupMemory = memory[group.id] ?? nothingYet(group.id, group.provider);
   const byProject = ROADS.places.filter((one) => one.decidedBy === "project" && one.provider === group.provider).map(({ kind }) => ({ kind, firstSeenAt: asOf, lastSeenAt: asOf }));
   const places = [...byProject, ...message.places].reduce((all, { kind, firstSeenAt, lastSeenAt }) => ({ ...all, [kind]: widen(all[kind], firstSeenAt, lastSeenAt) }), before.places);
   const calls = message.calls.reduce((all, { caller, to, firstSeenAt, lastSeenAt }) =>

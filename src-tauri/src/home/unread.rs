@@ -132,12 +132,16 @@ impl Home<'_> {
 
     /// Logs can be read again later, and then the data no longer shows that anything was missing. The app keeps what it said at the
     /// time, so the timeline can tell what was filled in afterwards. That includes an outage first seen when it was over.
+    ///
+    /// With a clock that was set back, an outage can begin later than now. It stays as it is until the clock gets there: nothing ends
+    /// before it begins.
     pub fn remember_unread(&self, before: &[Unread]) -> Result<Vec<Unread>, StoreError> {
         let now = self.world.now;
         let found = self.unread_times()?;
         let goes_on = |one: &Unread| found.iter().any(|new| new.to.is_none() && new.target == one.target && (one.to.is_none() || new.from == one.from));
         let past = before.iter().filter(|one| one.to.unwrap_or(now) > now - DAY && !goes_on(one));
-        let kept: Vec<Unread> = past.map(|one| Unread { to: Some(one.to.unwrap_or(now)), ..one.clone() }).collect();
+        let ended = past.map(|one| if one.from < now { Unread { to: Some(one.to.unwrap_or(now)), ..one.clone() } } else { one.clone() });
+        let kept: Vec<Unread> = ended.filter(|one| one.to.is_none_or(|to| to - one.from >= LEAST)).collect();
         let is_known = |hole: &Unread| kept.iter().any(|one| overlaps(hole, one, now));
         let new: Vec<Unread> = found.iter().filter(|one| one.to.is_none() || !is_known(one)).cloned().collect();
         Ok(kept.into_iter().chain(new).collect())
@@ -209,7 +213,7 @@ impl Home<'_> {
         let found = self.unread_times()?;
         let is_on_map = |target: &str| self.roads.node(target).is_some_and(|node| node.presence == Presence::Present);
         let (mut filled, mut open) = (Vec::new(), found.to_vec());
-        for one in before.iter().filter(|one| one.to.is_some() && is_on_map(&one.target) && !is_told(one)) {
+        for one in before.iter().filter(|one| one.to.is_some() && one.from < now && is_on_map(&one.target) && !is_told(one)) {
             if found.iter().any(|hole| overlaps(hole, one, now)) {
                 continue;
             }
