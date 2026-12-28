@@ -108,10 +108,13 @@ fn listen_to_time(wnd: &gui::WindowMain, desk: &Rc<Desk>, press: Press) {
     for (timer, heard) in [(LOOK, Heard::Look), (FRAME, Heard::Frame)] {
         let mine = Rc::clone(desk);
         on.wm_timer(timer, move || {
+            mine.miss_mouse();
             mine.hear(heard);
             Ok(())
         });
     }
+    // Only the app and its setting close it.
+    on.wm_close(|| Ok(()));
     let mine = Rc::clone(desk);
     on.wm(co::WM::GETOBJECT, move |asked| Ok(mine.window.voice.get().map_or(0, |voice| voice.object(asked.wparam, asked.lparam))));
     // The corner is somewhere else now. Not every change is told, so the usual look finds the rest.
@@ -200,6 +203,19 @@ impl Desk {
         if let Some(own) = self.window.wnd.hwnd().GetAncestor(co::GA::ROOT) {
             ask.hwndTrack = own;
             note("whether the mouse leaves", w::TrackMouseEvent(&mut ask));
+        }
+    }
+
+    /// The mouse went away and nobody told, for example because the window was hidden meanwhile.
+    fn miss_mouse(&self) {
+        if !self.is_pointed_at.get() || self.grip.try_borrow().is_ok_and(|grip| grip.is_some()) {
+            return;
+        }
+        let (Ok(mouse), Ok(area)) = (w::GetCursorPos(), self.window.wnd.hwnd().GetWindowRect()) else { return };
+        let is_inside = (area.left..area.right).contains(&mouse.x) && (area.top..area.bottom).contains(&mouse.y);
+        if !is_inside || !self.window.is_seen.get() {
+            self.is_pointed_at.set(false);
+            self.hear(Heard::LeftAlone);
         }
     }
 
