@@ -9,6 +9,7 @@ mod native;
 mod place;
 mod size;
 mod small;
+mod stage;
 mod truth;
 mod values;
 mod voice;
@@ -24,18 +25,15 @@ use self::draw::Pen;
 use self::native::{Heard, Owner, Window};
 use self::place::{Area, Screen};
 use self::size::Happened;
-use self::small::{Around, News, Scene, Small, Wishes};
-use self::wishes::{Memory, spot};
-use crate::contracts::ipc::Locale;
+use self::small::{Around, News, Small};
+use self::stage::Stage;
+use self::wishes::{Known, Memory, spot};
 use crate::home::Feed;
 use crate::state::now_ms;
 use crate::window;
 
 /// The screens and the settings are asked for once in so many looks. Windows does not tell every change of the taskbar.
 const SELDOM: u32 = 5;
-
-/// Until the settings can be read. It may have been switched off.
-const UNREAD: Wishes = Wishes { is_on: false, locale: Locale::En, is_dark: false, is_still: true };
 
 static HAS_NEW_SETTINGS: AtomicBool = AtomicBool::new(false);
 
@@ -68,12 +66,10 @@ struct Keeper<R: Runtime> {
     /// The number of the last picture that was looked at
     picture: Option<u32>,
     memory: Memory,
-    has_service: bool,
-    wishes: Wishes,
+    known: Known,
     /// Only the main thread may ask for them, and nobody waits for it.
     screens: Arc<Mutex<Vec<Screen>>>,
-    seen: Option<Scene>,
-    is_moving: bool,
+    stage: Stage,
     /// Windows changed something, and may have moved or covered the small window.
     is_to_renew: bool,
 }
@@ -82,7 +78,7 @@ impl<R: Runtime> Keeper<R> {
     fn new(app: AppHandle<R>) -> Option<Self> {
         let mut memory = Memory::new(app.clone()).inspect_err(|error| log::error!("the small window can't read the store: {error}")).ok()?;
         memory.ask();
-        let small = Small::new(spot(&app), UNREAD);
+        let small = Small::new(spot(&app), Known::default().wishes);
         let keeper = Self {
             app,
             pen: Pen::new()?,
@@ -91,11 +87,9 @@ impl<R: Runtime> Keeper<R> {
             looks: 0,
             picture: None,
             memory,
-            has_service: true,
-            wishes: UNREAD,
+            known: Known::default(),
             screens: Arc::default(),
-            seen: None,
-            is_moving: false,
+            stage: Stage::default(),
             is_to_renew: false,
         };
         keeper.ask_for_screens();
@@ -108,8 +102,7 @@ impl<R: Runtime> Keeper<R> {
 
     fn look(&mut self, window: &Window) {
         if std::mem::take(&mut self.is_to_renew) {
-            self.seen = None;
-            window.raise();
+            self.stage.renew(window);
         }
         if HAS_NEW_SETTINGS.swap(false, Ordering::Relaxed) {
             self.looks = 0;
@@ -119,15 +112,14 @@ impl<R: Runtime> Keeper<R> {
             self.memory.ask();
         }
         if let Some(stored) = self.memory.answer() {
-            self.wishes = stored.wishes.unwrap_or(self.wishes);
-            self.has_service = stored.has_service;
+            self.known = self.known.after(&stored);
         }
         self.looks = self.looks.wrapping_add(1);
         let around = Around {
             now_ms: now_ms(),
             steady_ms: self.steady_ms(),
             news: self.news(),
-            wishes: self.wishes,
+            wishes: self.known.wishes,
             screens: self.screens.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             front: native::front(),
         };
@@ -144,7 +136,7 @@ impl<R: Runtime> Keeper<R> {
         self.picture = newest.as_ref().map(|newest| newest.picture);
         match newest {
             Some(newest) => News::Picture(Box::new(newest.snapshot)),
-            None if self.has_service => News::NoPicture,
+            None if self.known.has_service => News::NoPicture,
             None => News::Nothing,
         }
     }
@@ -168,25 +160,7 @@ impl<R: Runtime> Keeper<R> {
 
     fn show(&mut self, window: &Window) {
         let scene = self.small.scene(&self.pen, self.steady_ms());
-        if self.small.is_growing() != self.is_moving {
-            self.is_moving = !self.is_moving;
-            window.set_moving(self.is_moving);
-        }
-        if scene == self.seen {
-            return;
-        }
-        match &scene {
-            Some(scene) => {
-                window.say(&scene.sentence);
-                if !window.show(&scene.draw(&self.pen), scene.area) {
-                    // The next look tries again.
-                    self.seen = None;
-                    return;
-                }
-            }
-            None => window.hide(),
-        }
-        self.seen = scene;
+        self.stage.show(scene, self.small.is_growing(), &self.pen, window);
     }
 }
 
