@@ -1,7 +1,7 @@
 // How a road runs from one place to the next: only level and upright pieces, never across a place.
 
 import type { Point } from "../flow/geometry.ts";
-import { FLAT, PLAZA, ROAD, TALL } from "./path.ts";
+import { FLAT, PLAZA, type Piece, ROAD, TALL } from "./path.ts";
 import type { Spot } from "./plan.ts";
 
 const EDGE = "supabase.edge_functions";
@@ -20,8 +20,6 @@ export interface Streets {
   /** From one row to the next */
   row: number;
 }
-
-type Piece = readonly [Point, Point];
 
 export interface Routed {
   /** Middle of the road, from place to place */

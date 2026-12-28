@@ -1,0 +1,36 @@
+/* The way to the map. All times are shares of --ride, and at its end everything stands where it stands without it.
+   With less motion base.css takes every animation away, so the map simply is there. */
+.town[data-arriving] { --ride: 400ms; } .town[data-arriving][data-first="true"] { --ride: 1000ms; }
+
+/* The rings leave from one point, tip over and come to lie at their places. */
+.town[data-arriving] .town-lying { animation: town-away calc(.48 * var(--ride)) calc(.04 * var(--ride)) var(--motion-roll) backwards, town-tip calc(.44 * var(--ride)) calc(.08 * var(--ride)) var(--motion-roll) backwards; }
+.town[data-arriving] .town-lying[data-lead="false"] { animation: town-away calc(.48 * var(--ride)) calc(.04 * var(--ride)) var(--motion-roll) backwards, town-tip calc(.44 * var(--ride)) calc(.08 * var(--ride)) var(--motion-roll) backwards, town-show calc(.3 * var(--ride)) calc(.1 * var(--ride)) linear backwards; }
+@keyframes town-away { from { translate: var(--away); } }
+@keyframes town-tip { from { scale: var(--size); } }
+@keyframes town-show { from { opacity: 0; } }
+@keyframes town-leave { from { opacity: 1; } }
+/* On the way a ring has the ground behind it and not its plate. */
+.town[data-arriving] .town-ring { animation: town-ink var(--ride) linear backwards; }
+@keyframes town-ink { from { --new: var(--town-tick); --old: var(--tick-old); --red: var(--failed); --gone: var(--unread); } }
+.town-ring-before { display: none; }
+.town[data-arriving] .town-ring-before { display: inline; opacity: 0; animation: town-leave calc(.25 * var(--ride)) calc(.25 * var(--ride)) linear backwards; }
+.town[data-arriving] .town-lying[data-lead="true"] .town-ring-now { animation: town-show calc(.25 * var(--ride)) calc(.12 * var(--ride)) linear backwards; }
+
+/* Under them comes the ground, then the things rise and the roads run. */
+.town[data-arriving] :is(.town-field, .town-maybe) { animation: town-show calc(.35 * var(--ride)) calc(.42 * var(--ride)) linear backwards; }
+.town[data-arriving] .town-plate { animation: town-show calc(.16 * var(--ride)) calc(.42 * var(--ride)) linear backwards; }
+.town[data-arriving] .town-road { animation: town-run calc(.36 * var(--ride)) calc(.56 * var(--ride)) var(--motion-settle) backwards; }
+.town[data-arriving] .town-road.paint { animation: town-show calc(.14 * var(--ride)) calc(.86 * var(--ride)) linear backwards; }
+.town[data-arriving] .town-thing { animation: town-rise calc(.3 * var(--ride)) calc((.5 + .2 * var(--turn)) * var(--ride)) cubic-bezier(.3, 1.4, .5, 1) backwards; }
+@keyframes town-run { from { stroke-dasharray: 1.01 1.01; stroke-dashoffset: 1.01; } to { stroke-dasharray: 1.01 1.01; stroke-dashoffset: 0; } }
+@keyframes town-rise { from { opacity: 0; scale: 1 0; } 40% { opacity: 1; } }
+/* What can be read of the map comes last. The words at the top left stand from the start. */
+.town[data-arriving] :is(.town-trip, .town-name, .town-field-name, .town-tag, .town-foot) { animation: town-show calc(.28 * var(--ride)) calc(.72 * var(--ride)) linear backwards; }
+.town[data-arriving="waiting"] * { animation-play-state: paused !important; }
+
+/* A place that was only a guess: its plate, then its thing and its ring, and its roads close. */
+.town-plate[data-risen="true"], .town-lying[data-risen="true"] { animation: town-show 240ms calc(400ms * var(--turn, 0)) linear backwards; }
+.town-thing[data-risen="true"] { animation: town-rise 400ms calc(120ms + 400ms * var(--turn)) cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.town-road[data-risen="true"] { animation: town-run 480ms 280ms var(--motion-settle) backwards; }
+.town-trip[data-risen="true"] { animation: town-show 240ms 640ms linear backwards; }
+.town-leaving { opacity: 0; animation: town-leave 240ms 640ms linear backwards; }

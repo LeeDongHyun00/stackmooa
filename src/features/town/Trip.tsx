@@ -22,16 +22,18 @@ interface TripProps {
   paint: "failing" | "slow" | null;
   /** A new minute was read: the arrows run once. */
   isRunning: boolean;
+  /** Its road was only a guess until now, so it comes after the road. */
+  isNew: boolean;
 }
 
-export function Trip({ road, kind, piece, R, paint, isRunning }: TripProps) {
+export function Trip({ road, kind, piece, R, paint, isRunning, isNew }: TripProps) {
   const [[ax, ay], [bx, by]] = [ground(piece[0]), ground(piece[1])];
   const length = Math.hypot(bx - ax, by - ay);
   if (length < SHORTEST * R) return null;
   const [x, y] = [(ax + bx) / 2, (ay + by) / 2];
   if (kind === "unknown") {
     const size = Math.max(14, Math.min(20, R * 0.24)) / 14;
-    return <g className="town-trip" data-road={road} data-kind="unknown" transform={`translate(${x} ${y * FLAT}) scale(${size})`}>{signShapes(kind, 0).map(({ d }) => <path key={d} d={d} />)}</g>;
+    return <g className="town-trip" data-road={road} data-kind="unknown" data-risen={isNew} transform={`translate(${x} ${y * FLAT}) scale(${size})`}>{signShapes(kind, 0).map(({ d }) => <path key={d} d={d} />)}</g>;
   }
   const isUpright = Math.abs(by - ay) > Math.abs(bx - ax);
   const shape = isUpright ? UPRIGHT : kind === "ok" ? LEVEL : LEVEL_ODD;
@@ -43,7 +45,7 @@ export function Trip({ road, kind, piece, R, paint, isRunning }: TripProps) {
   const [u, v] = [(-TURN / 2 + 0.9) * scale, LANE * scale];
   const cross = kind === "failing" ? [x + Math.cos(angle) * u - Math.sin(angle) * v, (y + Math.sin(angle) * u + Math.cos(angle) * v) * FLAT] : null;
   return (
-    <g className="town-trip" data-road={road} data-kind={kind} data-paint={paint} data-running={isRunning}>
+    <g className="town-trip" data-road={road} data-kind={kind} data-paint={paint} data-running={isRunning} data-risen={isNew}>
       <g transform={`scale(1 ${FLAT}) translate(${x} ${y}) rotate(${(angle * 180) / Math.PI}) scale(${scale})`}>
         {strokes.filter(({ role }) => role !== "back cross").map(({ d, role }) => <path key={d} className={role} d={d} />)}
       </g>

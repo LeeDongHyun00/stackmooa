@@ -1,6 +1,6 @@
 // What lies on the ground: the fields of the providers, the roads with their plates, and what may not exist.
 
-import { memo, useId } from "react";
+import { type CSSProperties, memo, useId } from "react";
 import type { TownPlaceContent, TownRoadContent } from "./content.ts";
 import { edgesOf, FLAT, ground, pathThrough, PLAZA, ROAD } from "./path.ts";
 import type { Field, Spot, TownPlan } from "./plan.ts";
@@ -10,7 +10,7 @@ const FIELD_ROUND = 22;
 const CLIFF = 0.045;
 const BEND = 0.75;
 
-interface GroundProps { plan: TownPlan; /** Roads whose own piece shows their trouble */ painted: ReadonlySet<string>; places: Map<string, TownPlaceContent>; roads: Map<string, TownRoadContent> }
+interface GroundProps { plan: TownPlan; /** Roads whose own piece shows their trouble */ painted: ReadonlySet<string>; places: Map<string, TownPlaceContent>; roads: Map<string, TownRoadContent>; /** Places that have just become certain, and when their turn is */ risen: ReadonlyMap<string, number> }
 
 function FieldPicture({ field: { left, right, top, bottom, wing } }: { field: Field }) {
   return (
@@ -48,22 +48,25 @@ function Maybe({ spots, roads, firm, R }: { spots: Spot[]; roads: TownPlan["road
 }
 
 /** Roads and plates are one piece of clay: first its foot, then its edge, then its top. */
-export const Ground = memo(function Ground({ plan: { R, spots, roads, fields }, painted, places, roads: contents }: GroundProps) {
+export const Ground = memo(function Ground({ plan: { R, spots, roads, fields }, painted, places, roads: contents, risen }: GroundProps) {
   const width = ROAD * R;
   const isSure = ({ id }: { id: string }): boolean => contents.get(id)?.look !== "unsure";
   const isThere = ({ id }: Spot): boolean => places.get(id)?.isUnsure === false;
-  const firm = roads.filter(isSure).map(({ id, line, own }) => ({ id, d: pathThrough(line.map(ground), BEND * R), own: pathThrough(own.map(ground), BEND * R), paint: painted.has(id) ? contents.get(id)?.paint ?? null : null }));
+  const firm = roads.filter(isSure).map(({ id, line, own, from, to }) => ({ id, isNew: risen.has(from) || risen.has(to), d: pathThrough(line.map(ground), BEND * R), own: pathThrough(own.map(ground), BEND * R), paint: painted.has(id) ? contents.get(id)?.paint ?? null : null }));
   const layer = (name: string, more: number) => (
     <>
-      {firm.map(({ id, d }) => <path key={id} className={`town-road ${name}`} d={d} strokeWidth={width + 2 * more} />)}
+      {firm.map(({ id, d, isNew }) => <path key={id} className={`town-road ${name}`} data-risen={isNew} pathLength={1} d={d} strokeWidth={width + 2 * more} />)}
       {name === "top" && firm.filter(({ paint, own }) => paint && own).map(({ id, own, paint }) => <path key={`own ${id}`} className="town-road paint" data-paint={paint} d={own} strokeWidth={width + 2 * more} />)}
-      {spots.filter(isThere).map(({ id, x, y }) => <circle key={id} className={`town-plate ${name}`} data-plate={places.get(id)?.plate} cx={x} cy={y / FLAT} r={PLAZA * R + more} />)}
+      {spots.filter(isThere).map(({ id, x, y }) => <circle key={id} className={`town-plate ${name}`} data-plate={places.get(id)?.plate} data-risen={risen.has(id)} style={{ "--turn": risen.get(id) ?? 0 } as CSSProperties} cx={x} cy={y / FLAT} r={PLAZA * R + more} />)}
     </>
   );
+  // What has just become certain keeps its dots until its own clay covers them.
+  const [newSpots, newRoads] = [spots.filter(({ id }) => risen.has(id)), roads.filter(({ from, to }) => risen.has(from) || risen.has(to))];
   return (
     <>
       {fields.map((one) => <FieldPicture key={one.id} field={one} />)}
       <g transform={`scale(1 ${FLAT})`}><Maybe spots={spots.filter((one) => !isThere(one))} roads={roads.filter((one) => !isSure(one))} firm={firm.map(({ d }) => d)} R={R} /></g>
+      {newSpots.length > 0 && <g className="town-leaving" transform={`scale(1 ${FLAT})`}><Maybe spots={newSpots} roads={newRoads} firm={[]} R={R} /></g>}
       <g transform={`translate(0 ${CLIFF * R}) scale(1 ${FLAT})`}>{layer("foot", 1.2)}</g>
       <g transform={`scale(1 ${FLAT})`}>{layer("edge", 0.8)}</g>
       <g transform={`scale(1 ${FLAT})`}>{layer("top", -0.6)}</g>
