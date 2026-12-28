@@ -94,16 +94,17 @@ fn what_nobody_asked_for_is_left_out_and_what_nobody_knows_is_an_error() {
 }
 
 #[test]
-fn who_called_the_functions_is_told_but_how_many_calls_there_were_is_left_to_the_statistics() {
+fn the_functions_are_counted_like_every_other_place_but_have_one_road() {
     const FUNCTIONS: &str = "edge_functions@r2";
-    let found = ask(&[with(row(3, "functions", "browser", 4), &json!({"server_errors": 1, "p95_ms": 80}))]);
-    let browser = [("caller", "browser")];
-    assert_eq!(values(&found, "http.requests", FUNCTIONS, &browser)[3], Some(4.0));
-    assert_eq!(values(&found, "http.server_errors", FUNCTIONS, &browser)[3], Some(1.0));
-    assert_eq!(values(&found, "http.latency_ms", FUNCTIONS, &[("stat", "p95"), ("caller", "browser")])[3], Some(80.0));
-    for (metric, dims) in [("http.requests", &[][..]), ("http.server_errors", &[]), ("http.client_errors", &[]), ("http.latency_ms", &[("stat", "p95")])] {
-        assert_eq!(series(&found, metric, FUNCTIONS, dims), None, "{metric}");
-    }
+    let failed = with(row(3, "functions", "browser", 3), &json!({"server_errors": 1, "client_errors": 1, "p95_ms": 80}));
+    let found = ask(&[failed, with(row(3, "functions", "phone", 1), &json!({"p95_ms": 480}))]);
+    let four = |value: f64| (0..10).map(|cell| Some(if cell == 3 { value } else { 0.0 })).collect::<Vec<_>>();
+    assert_eq!(values(&found, "http.requests", FUNCTIONS, &[]), four(4.0));
+    assert_eq!(values(&found, "http.server_errors", FUNCTIONS, &[]), four(1.0));
+    assert_eq!(values(&found, "http.client_errors", FUNCTIONS, &[]), four(1.0));
+    assert_eq!(values(&found, "http.latency_ms", FUNCTIONS, &[("stat", "p95")])[3], Some(180.0), "weighted by requests");
+    assert_eq!(values(&found, "http.requests", FUNCTIONS, &[("caller", "browser")]), four(3.0));
     assert_eq!(places(&found), [NodeKind::SupabaseEdgeFunctions]);
     assert!(map_of(&found).calls.is_empty());
+    assert_eq!(values(&ask(&[]), "http.requests", FUNCTIONS, &[]), some(&[0.0; 10]), "nobody called them");
 }

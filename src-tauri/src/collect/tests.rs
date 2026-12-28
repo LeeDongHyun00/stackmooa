@@ -79,7 +79,7 @@ fn say(body: &Value) -> Option<Said> {
 }
 
 fn miss(reason: StatusReason, status: Option<u16>) -> Option<Said> {
-    Some(Err(Missed { reason, status, sent: 1 }))
+    Some(Err(Missed { reason, status, sent: 1, ahead_ms: None }))
 }
 
 impl World {
@@ -123,11 +123,10 @@ impl World {
             let usual = || {
                 if id == "supabase.metrics" { Ok(vec![page]) } else { Ok(order.question.each.iter().map(|_| usual(&id).to_string().into_bytes()).collect()) }
             };
-            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual).map(|bodies| Reply {
-                sent: self.tries * bodies.len(),
-                bodies,
-                ahead_ms: self.ahead_ms,
-            });
+            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual);
+            let answer = answer.map(|bodies| Reply { sent: self.tries * bodies.len(), bodies, ahead_ms: self.ahead_ms });
+            // Whoever says no says when, and a timeout says nothing.
+            let answer = answer.map_err(|missed| Missed { ahead_ms: self.ahead_ms.filter(|_| missed.status.is_some()), ..missed });
             if let Some(refused) = self.watch.take(order, answer, self.now) {
                 self.store.refuse_connection(&refused.id, self.now.wall_ms).unwrap();
             }
@@ -200,7 +199,7 @@ fn everything_is_read_within_a_minute_and_says_so() {
     }
     assert_eq!((world.coverage(ItemId::Sb6).capability, world.state(ItemId::Sb6).1), (Capability::NotApplicable, Some(StatusReason::NoEdgeFunctions)));
     assert_eq!((world.coverage(ItemId::Op4).capability, world.state(ItemId::Op4).1), (Capability::NotApplicable, Some(StatusReason::PlanFree)));
-    assert_eq!((world.count("supabase.function_stats"), world.count("supabase.logs.functions")), (0, 0));
+    assert_eq!(world.count("supabase.logs.functions"), 0);
 }
 
 #[test]
@@ -254,7 +253,7 @@ fn an_answer_to_an_old_key_says_nothing_about_the_new_one() {
     world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], START).unwrap();
     let fresh = world.watch.due(world.now, true);
     assert!(!fresh.is_empty(), "the new key is tried at once");
-    let refused = Err(Missed { reason: StatusReason::TokenInvalid, status: Some(401), sent: 1 });
+    let refused = Err(Missed { reason: StatusReason::TokenInvalid, status: Some(401), sent: 1, ahead_ms: None });
     assert_eq!(world.watch.take(old, refused, world.now), None);
     world.answer(fresh);
     world.runs(MINUTE_MS);
@@ -328,11 +327,10 @@ fn what_was_found_makes_others_look_sooner() {
     let world = World::new(|order, now| {
         let later = now >= START + 20 * MINUTE_MS;
         let version = if later { 2 } else { 1 };
-        let row = json!({"timestamp": now.div_euclid(MINUTE_MS) * MINUTE_MS - 5 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 1, "avg_execution_time": 5});
         let error = json!({"minute": now.div_euclid(MINUTE_MS) * MINUTE_MS - 2 * MINUTE_MS, "sqlstate": "25006", "constraint_name": null, "errors": 1});
         match order.question.collector.id.as_str() {
             "supabase.functions" => say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": version, "updated_at": START}])),
-            "supabase.function_stats" if later => say(&json!({"result": [row]})),
+            "supabase.logs.edge" if later => failing(order, now),
             "supabase.logs.db_errors" if later => say(&json!({"result": [error]})),
             _ => None,
         }
@@ -385,13 +383,15 @@ fn nothing_is_asked_without_a_service() {
 fn the_records_are_told_every_minute_that_the_app_is_on() {
     let world = World::new(|_, _| None);
     let mut house = House::default();
-    house.look_after(&world.store, START);
+    house.look_after(&world.store, START, false);
+    assert_eq!((house.alive_ms, house.tidy_ms), (Some(START), None), "nothing is deleted before the provider told the time");
+    house.look_after(&world.store, START, true);
     assert_eq!((house.alive_ms, house.tidy_ms), (Some(START), Some(START)));
-    house.look_after(&world.store, START + MINUTE_MS - 1);
+    house.look_after(&world.store, START + MINUTE_MS - 1, false);
     assert_eq!(house.alive_ms, Some(START));
-    house.look_after(&world.store, START + MINUTE_MS);
+    house.look_after(&world.store, START + MINUTE_MS, false);
     assert_eq!((house.alive_ms, house.tidy_ms), (Some(START + MINUTE_MS), Some(START)));
-    house.look_after(&world.store, START - HOUR_MS);
+    house.look_after(&world.store, START - HOUR_MS, false);
     assert_eq!(house.alive_ms, Some(START - HOUR_MS), "also after the clock was set back");
 }
 
@@ -447,34 +447,14 @@ fn a_no_to_a_question_about_the_past_counts_as_well() {
 
 #[test]
 fn answers_that_take_long_are_no_zeros_for_what_happened_meanwhile() {
-    let world = World::new(|order, _| {
-        let row = json!({"timestamp": START - 30 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 0, "avg_execution_time": 5});
-        let near = json!({"timestamp": START - 29 * MINUTE_MS, "request_count": 3, "client_err_count": 0, "server_err_count": 0, "avg_execution_time": 5});
-        match order.question.collector.id.as_str() {
-            "supabase.functions" => say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START}])),
-            "supabase.function_stats" => say(&json!({"result": [row, near]})),
-            _ => None,
-        }
-    });
-    let mut world = world;
+    let mut world = World::new(|order, _| if is(order, "supabase.logs.edge") { miss(StatusReason::Timeout, None) } else { None });
     world.runs(5000);
-    let orders = world.watch.due(world.now, true);
-    assert!(orders.iter().any(|order| is(order, "supabase.function_stats")));
-    world.passes(10 * MINUTE_MS);
+    let orders = world.watch.due(Moment { wall_ms: world.now.wall_ms + HOUR_MS, mono_ms: world.now.mono_ms + HOUR_MS }, true);
+    assert!(orders.iter().any(|order| is(order, "supabase.usage_recent")));
+    world.passes(HOUR_MS + 10 * MINUTE_MS);
     world.answer(orders);
-    assert_eq!(world.known_minutes("http.requests", "edge_functions@r1", 10), 0);
-    assert!(world.known_minutes("http.requests", "edge_functions@r1", 30) > 15);
-}
-
-#[test]
-fn a_part_of_so_many_functions_is_not_shown_as_all_of_them() {
-    let world = World::new(|order, _| {
-        let one = |id: usize| json!({"id": format!("f{id}"), "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START});
-        is(order, "supabase.functions").then(|| say(&json!((0..101).map(one).collect::<Vec<_>>()))).flatten()
-    });
-    let mut world = world;
-    world.runs(5 * MINUTE_MS);
-    assert_eq!((world.count("supabase.function_stats"), world.state(ItemId::Sb6)), (0, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
+    assert_eq!(world.known_minutes("http.requests", "auth@r1", 10), 0);
+    assert!(world.known_minutes("http.requests", "auth@r1", 30) > 15);
 }
 
 #[test]
@@ -592,14 +572,16 @@ fn one_missed_answer_does_not_bring_back_what_does_not_apply() {
 
 /// An Edge Function that is called once a minute and always fails
 fn failing(order: &Order, provider_ms: i64) -> Option<Said> {
-    let minute = provider_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
-    let row =
-        |ago: i64| json!({"timestamp": minute - ago * MINUTE_MS, "request_count": 1, "client_err_count": 0, "server_err_count": 1, "avg_execution_time": 5});
-    match order.question.collector.id.as_str() {
-        "supabase.functions" => say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START}])),
-        "supabase.function_stats" => say(&json!({"result": (0..60).map(row).collect::<Vec<_>>()})),
-        _ => busy(order, provider_ms),
+    if is(order, "supabase.functions") {
+        return say(&json!([{"id": "f1", "slug": "pay", "status": "ACTIVE", "version": 1, "updated_at": START}]));
     }
+    let Ok(bodies) = busy(order, provider_ms)? else { return None };
+    let calls: Value = serde_json::from_slice(&bodies[0]).unwrap();
+    let failed = calls["result"].as_array()?.iter().map(|row| {
+        let failed = json!({"minute": row["minute"], "service": "functions", "caller": "browser", "requests": row["requests"], "server_errors": row["requests"], "client_errors": 0, "rate_limited": 0, "p95_ms": 9});
+        [row.clone(), failed]
+    });
+    say(&json!({ "result": failed.flatten().collect::<Vec<_>>() }))
 }
 
 #[test]
@@ -723,6 +705,68 @@ fn trouble_on_the_status_page_begins_at_the_right_time_after_a_restart_with_a_wr
     let told = world.store.read(|view| view.events_between(SERVICE, START, START + DAY_MS)).unwrap();
     assert_eq!(told.len(), 1);
     assert!(crate::store::millis(&told[0].at).unwrap() < START + 10 * MINUTE_MS);
+}
+
+#[test]
+fn an_outage_is_noted_at_the_right_time_also_if_nobody_else_answers_well() {
+    for status in [Some(503), None] {
+        for ahead in [2 * HOUR_MS, -2 * HOUR_MS] {
+            let mut world = World::new(|_, _| None);
+            world.runs(MINUTE_MS);
+            world.answers = Box::new(move |order, _| match order.question.collector.id.as_str() {
+                "status.supabase_components" => say(&json!({"components": [{"name": "eu-west-1", "status": "major_outage"}]})),
+                id if id.starts_with("status.") => None,
+                _ => miss(StatusReason::Timeout, status),
+            });
+            world.restart();
+            world.now.wall_ms += ahead;
+            world.ahead_ms = Some(ahead);
+            world.runs(8 * MINUTE_MS);
+            let told = world.store.read(|view| view.events_between(SERVICE, START - DAY_MS, START + DAY_MS)).unwrap();
+            let at: Vec<_> = told.iter().map(|one| crate::store::millis(&one.at).unwrap()).collect();
+            assert_eq!(at.len(), 1, "{status:?} {ahead}");
+            assert!((START..START + 10 * MINUTE_MS).contains(&at[0]), "{status:?} {ahead}: {}", at[0] - START);
+        }
+    }
+}
+
+#[test]
+fn what_is_read_seldom_is_read_in_time_whatever_the_clock_says_at_the_start() {
+    for ahead in [0, 5 * HOUR_MS, -5 * HOUR_MS, 40 * DAY_MS, -40 * DAY_MS] {
+        let mut world = World::new(|_, _| None);
+        world.runs(MINUTE_MS);
+        world.restart();
+        world.now.wall_ms += ahead;
+        world.ahead_ms = Some(ahead);
+        world.runs(MINUTE_MS);
+        assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (0, 0), "{ahead}: still good");
+        world.passes(DAY_MS);
+        world.restart();
+        world.runs(MINUTE_MS);
+        assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 1), "{ahead}: a day later");
+    }
+}
+
+#[test]
+fn what_was_to_wait_longer_than_it_ever_does_is_asked_at_once() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.sql("UPDATE collector_state SET next_ms = next_ms + 9000000000;");
+    world.restart();
+    world.runs(MINUTE_MS);
+    assert_eq!(world.count("supabase.advisors"), 1);
+}
+
+#[test]
+fn a_failed_deployment_is_kept_from_a_list_that_does_not_count_as_read() {
+    let mut world = World::of(Provider::Vercel, |order, _| {
+        let row = |id: &str, target: &str| json!({"uid": id, "createdAt": START - MINUTE_MS, "readyState": "ERROR", "target": target});
+        if is(order, "vercel.deployments") { say(&json!({"deployments": [row("dpl_8", "elsewhere"), row("dpl_9", "production")]})) } else { None }
+    });
+    world.runs(15 * MINUTE_MS);
+    let all = world.store.read(|view| view.events_between(SERVICE, START - DAY_MS, world.time())).unwrap();
+    assert_eq!(all.iter().filter(|one| one.kind == crate::contracts::ingest::EventKind::DeploymentFailed).count(), 1);
+    assert_eq!(world.state(ItemId::Op1), (Some(Reading::Unavailable), Some(StatusReason::FormatChanged)));
 }
 
 #[test]

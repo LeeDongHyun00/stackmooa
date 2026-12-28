@@ -4,7 +4,7 @@ import { ITEM_IDS, type ItemId, type StatusReason } from "../../../docs/stage1/c
 import type { Caller, CoverageUpdate, IngestItem, MetricSeries, NodeKind } from "../../../docs/stage1/contracts/ingest.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import { deployed, fact, iso, NODE, SUPABASE, VERCEL } from "./demo-data.ts";
-import { fromFunctionStats, fromGatewayLog, fromUsage, listed, type Asked, type GatewayRow } from "./from-provider.ts";
+import { fromGatewayLog, fromUsage, listed, type Asked, type GatewayRow } from "./from-provider.ts";
 import type { GivenStep } from "./replay.ts";
 import { seconds } from "./world.ts";
 
@@ -62,6 +62,7 @@ function fromSupabase({ edgeFunctions, edgeRequests = 0, calls, logs = true }: N
   const span = { from: now - STEPS * STEP_SEC, stepSec: STEP_SEC, steps: STEPS };
   const rows = Array.from({ length: STEPS }, (_, step) => calls.map((one): GatewayRow =>
     ({ step, place: one.to, caller: one.caller, requests: one.requests, serverErrors: one.errors ?? 0, ...(one.ms ? { p95Ms: one.ms } : {}) }))).flat();
+  const toFunctions = Array.from({ length: edgeFunctions === "yes" && edgeRequests > 0 ? STEPS : 0 }, (_, step): GatewayRow => ({ step, place: "supabase.edge_functions", caller: "browser", requests: edgeRequests, p95Ms: 210 }));
   const minutes = { from: now - 3600, stepSec: 60, steps: 60 };
   const perMinute = Object.fromEntries(REQUEST_PLACES.filter((kind) => calls.some((one) => one.to === kind))
     .map((kind) => [kind, Array.from({ length: 60 }, () => Math.round(calls.filter((one) => one.to === kind).reduce((sum, one) => sum + one.requests, 0) / 5))]));
@@ -70,9 +71,8 @@ function fromSupabase({ edgeFunctions, edgeRequests = 0, calls, logs = true }: N
     listed("supabase.projects", group, now, []),
     ...(edgeFunctions === "unread" ? [] : [listed("supabase.functions", group, now, edgeFunctions === "yes" ? ["supabase.edge_functions"] : [])]),
     ...fromUsage("supabase.usage_daily", { group, asOf: now, span: { from: day - DAYS * DAY, stepSec: DAY, steps: DAYS + 1 }, rows: weekOf(calls, now), healthChecks: [], complete: true }),
-    ...(logs ? fromGatewayLog({ group, asOf: now, span, rows, complete: true })
+    ...(logs ? fromGatewayLog({ group, asOf: now, span, rows: [...rows, ...toFunctions], complete: true })
       : fromUsage("supabase.usage_recent", { group, asOf: now, span: minutes, rows: perMinute, healthChecks: [], complete: true })),
-    ...(edgeFunctions === "yes" ? fromFunctionStats(group, now, span, [{ requests: flat(edgeRequests), serverErrors: flat(0), clientErrors: flat(0), averageMs: flat(210) }]) : []),
     fact("supabase.project_status", SUPABASE, "ACTIVE_HEALTHY", now),
     ...[NODE.api, NODE.auth, NODE.storage, NODE.database, NODE.realtime].map((target) => series("service.healthy", target, now, 1, "gauge")),
     series("disk.used_ratio", NODE.database, now, 0.19, "gauge"), series("db.connection_ratio", NODE.database, now, 0.2, "gauge"), series("host.cpu_ratio", NODE.database, now, 0.1, "gauge"),
@@ -93,7 +93,7 @@ function readingOf(service: Service, itemId: ItemId): Reading {
   const functions = service.vercel?.functions;
   const edge = service.supabase?.edgeFunctions;
   if (itemId === "AP-4") return functions === "no" ? unused("no_functions") : functions === "unread" ? { capability: "on", reading: "unavailable", reason: "provider_error" } : fine;
-  if (itemId === "SB-6") return edge === "no" ? unused("no_edge_functions") : edge === "unread" ? { capability: "needs_setup", reading: null, reason: "missing_permission" } : fine;
+  if (itemId === "SB-6") return edge === "no" ? unused("no_edge_functions") : edge === "unread" || service.supabase?.logs === false ? { capability: "needs_setup", reading: null, reason: "missing_permission" } : fine;
   // Everything the gateway log tells: the Data API, login and errors in the database.
   if (service.supabase?.logs === false && ["SB-4", "SB-5", "DB-5"].includes(itemId)) return { capability: "needs_setup", reading: null, reason: "missing_permission" };
   return fine;

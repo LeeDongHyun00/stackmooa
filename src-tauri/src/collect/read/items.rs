@@ -93,11 +93,6 @@ pub fn counts(metric: &str, target: TargetId, dims: Labels, cells: Cells, values
     series(metric, target, dims, (cells.from_ms, cells.step_sec), values)
 }
 
-/// Counts of which some are not known
-pub fn partly_counted(metric: &str, target: TargetId, cells: Cells, values: Vec<Option<f64>>) -> Result<Option<IngestItem>, Unread> {
-    series(metric, target, Labels::new(), (cells.from_ms, cells.step_sec), values)
-}
-
 /// Values measured over whole cells. A measured value carries the end of its cell.
 pub fn measured(metric: &str, target: TargetId, dims: Labels, cells: Cells, values: Vec<Option<f64>>) -> Result<Option<IngestItem>, Unread> {
     series(metric, target, dims, (cells.from_ms + cells.step_ms(), cells.step_sec), values)

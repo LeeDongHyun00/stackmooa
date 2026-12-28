@@ -233,35 +233,6 @@
       "evidence": { "level": "measured", "note": "0단계에서 200. version이 오르면 새 배포로 본다. 목록을 끝까지 읽었으면 topology의 complete가 true다. 권한이 없으면 Edge Functions가 있는지 알 수 없다(unknown)" }
     },
     {
-      "id": "supabase.function_stats",
-      "items": ["SB-6"],
-      "auth": "supabase_token",
-      "permissions": ["Usage analytics"],
-      "budget": "supabase.function_stats",
-      "request": {
-        "kind": "http",
-        "host": "supabase_api",
-        "path": "/v1/projects/{ref}/analytics/endpoints/functions.combined-stats",
-        "query": { "interval": "1hr", "function_id": "{functionId}" }
-      },
-      "schedule": { "phase": "second", "visibleSec": 120, "hiddenSec": 300 },
-      "timeoutSec": 10, "tries": 3,
-      "parser": "supabase_function_stats",
-      "fields": {
-        "rows": "result",
-        "time": "timestamp",
-        "requests": "request_count",
-        "serverErrors": "server_err_count",
-        "clientErrors": "client_err_count",
-        "latencyAvg": "avg_execution_time"
-      },
-      "outputs": { "metrics": ["http.requests", "http.server_errors", "http.client_errors", "http.latency_ms"], "topology": true },
-      "backfill": { "spanSec": 86400, "stepSec": 3600, "query": {"interval": "1day"} },
-      "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
-      "stability": "stable",
-      "evidence": { "level": "measured", "note": "0단계에서 1day 간격으로 200. 함수마다 한 번씩 부른다. 1hr 간격의 칸 크기는 확인하지 못했다. 함수를 모두 더해 한 곳의 값으로 보내고, 응답 시간은 요청 수로 무게를 둔 평균이다. 칸이 5분보다 길면 연결선도 그 길이를 windowSec에 적는다" }
-    },
-    {
       "id": "supabase.backups",
       "items": ["OP-4"],
       "auth": "supabase_token",

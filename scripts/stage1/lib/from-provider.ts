@@ -87,7 +87,9 @@ export function fromUsage(collector: "supabase.usage_recent" | "supabase.usage_d
 export interface GatewayRow { step: number; place: NodeKind; caller: Caller; requests: number; serverErrors?: number; clientErrors?: number; rateLimited?: number; p95Ms?: number }
 export interface GatewayAnswer { group: Asked; asOf: number; span: Span; rows: GatewayRow[]; /** The whole look-back of one day has been read. */ complete: boolean }
 
-const GATEWAY_PLACES = ROADS.places.filter((one) => one.decidedBy === "request").map((one) => one.kind);
+const FUNCTIONS: NodeKind = "supabase.edge_functions";
+/** Whether there are Edge Functions is for their list to say. How they are called is in the log like everything else. */
+const GATEWAY_PLACES = [...ROADS.places.filter((one) => one.decidedBy === "request").map((one) => one.kind), FUNCTIONS];
 const CALLERS = ROADS.callers.map((one) => one.caller);
 type Counted = "requests" | "serverErrors" | "clientErrors" | "rateLimited";
 /** The places whose limits a rule watches (vocabulary.json). */
@@ -126,7 +128,8 @@ export function fromGatewayLog({ group, asOf, span, rows, complete }: GatewayAns
         ? [series("http.latency_ms", target, measured, timed(), { stat: "p95" }), ...heard.map(({ caller }) => series("http.latency_ms", target, measured, timed(caller), { stat: "p95", caller }))] : []),
     ];
   });
-  const calls = read.flatMap(({ kind, byCaller }) => byCaller.flatMap(({ caller, requests }): SeenCall[] => {
+  // One road leads to the functions, whoever calls them.
+  const calls = read.filter((one) => one.kind !== FUNCTIONS).flatMap(({ kind, byCaller }) => byCaller.flatMap(({ caller, requests }): SeenCall[] => {
     const seen = whenSeen(requests, span);
     return seen ? [{ caller, to: kind, ...seen }] : [];
   }));
@@ -135,33 +138,4 @@ export function fromGatewayLog({ group, asOf, span, rows, complete }: GatewayAns
     return seen ? [{ kind, ...seen }] : [];
   });
   return [seenMessage("supabase.logs.edge", group, asOf, complete, places, calls), ...withoutUnfinished(values, span, asOf)];
-}
-
-/** Statistics of one Edge Function. */
-export interface FunctionStats { requests: number[]; serverErrors: number[]; clientErrors: number[]; averageMs: (number | null)[] }
-
-/**
- * All functions together are one place. A function that is called more weighs more in the time.
- * null: this function could not be read. A sum without it would say "no failures" of something nobody saw, so there is no sum.
- */
-export function fromFunctionStats(group: Asked, asOf: number, span: Span, answers: (FunctionStats | null)[]): IngestItem[] {
-  const functions = answers.filter((one) => one !== null);
-  const isWhole = functions.length === answers.length;
-  const target = targetOf("supabase.edge_functions", group);
-  const steps = Array.from({ length: span.steps }, (_, i) => i);
-  const sum = (field: "requests" | "serverErrors" | "clientErrors") => steps.map((i) => functions.reduce((total, one) => total + one[field][i]!, 0));
-  const averages = steps.map((i) => {
-    const timed = functions.filter((one) => one.averageMs[i] !== null && one.requests[i]! > 0);
-    const requests = timed.reduce((total, one) => total + one.requests[i]!, 0);
-    return requests ? Math.round(timed.reduce((total, one) => total + one.averageMs[i]! * one.requests[i]!, 0) / requests) : null;
-  });
-  const seen = whenSeen(sum("requests"), span);
-  const values = [
-    series("http.requests", target, span, sum("requests")), series("http.server_errors", target, span, sum("serverErrors")), series("http.client_errors", target, span, sum("clientErrors")),
-    ...(averages.some((one) => one !== null) ? [series("http.latency_ms", target, { ...span, from: span.from + span.stepSec }, averages, { stat: "avg" })] : []),
-  ];
-  return [
-    seenMessage("supabase.function_stats", group, asOf, false, seen ? [{ kind: "supabase.edge_functions", ...seen }] : []),
-    ...(isWhole ? withoutUnfinished(values, span, asOf) : values.map((one) => ({ ...one, values: one.values.map(() => null) }))),
-  ];
 }

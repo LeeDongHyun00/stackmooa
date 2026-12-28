@@ -11,7 +11,6 @@ mod lists;
 mod logs;
 mod metrics;
 mod own;
-mod stats;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -27,7 +26,6 @@ use crate::contracts::ingest::{IngestItem, Provider};
 pub use house::days_left;
 pub use items::Cells;
 pub use own::OwnChecks;
-pub use stats::has_failures;
 pub use vercel::{about, has_no_functions as has_no_vercel_functions};
 
 /// What a parser has to know besides the answer
@@ -57,11 +55,12 @@ pub struct Found {
     pub items: Vec<IngestItem>,
     /// To be remembered until the next time
     pub memory: Value,
-    /// What another collector needs for its path: the Edge Functions of a list, or the deployment that is live. These are ids
-    /// of the provider, so they are never stored.
+    /// What another collector needs for its path: the deployment that is live. It is an id of the provider, so it is never stored.
     pub ids: Vec<String>,
     /// There is nothing to watch here, and why.
     pub absent: Option<StatusReason>,
+    /// A part of the answer could not be understood, so this is not all there is and does not count as read.
+    pub but: Option<Unread>,
     /// Something that was there is missing, and only a second look can tell whether it is gone.
     pub is_doubtful: bool,
 }
@@ -114,12 +113,6 @@ pub fn read(asked: &Asked<'_>, body: &[u8]) -> Result<Found, Unread> {
         "statuspage_components" => status::components(asked, &answer::json(body)?),
         _ => Err(Unread::Shape("parser")),
     }
-}
-
-/// The statistics of all Edge Functions are one place, so they are read together or not at all.
-pub fn read_stats(asked: &Asked<'_>, bodies: &[Vec<u8>]) -> Result<Found, Unread> {
-    let answers = bodies.iter().map(|body| answer::json(body)).collect::<Result<Vec<_>, _>>()?;
-    stats::functions(asked, &answers)
 }
 
 /// Whether the last list of Edge Functions was empty. False if there was no list yet.

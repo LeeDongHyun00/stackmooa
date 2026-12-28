@@ -7,6 +7,8 @@ use crate::budget::Moment;
 pub const SLACK_MS: i64 = 60_000;
 /// Without an answer for so long the clock of this PC has to do.
 const PATIENCE_MS: i64 = 60_000;
+/// The pages everybody can read come from a cache that may be minutes old. They only show that a clock is wrong by hours.
+const ROUGH_MS: i64 = 60 * 60_000;
 
 #[derive(Debug, Clone, Copy)]
 struct Heard {
@@ -14,6 +16,8 @@ struct Heard {
     ahead_ms: i64,
     /// Between the clock of this PC and the one that never jumps. If it changes, somebody set the clock.
     apart_ms: i64,
+    /// The provider itself said what time it is.
+    is_sure: bool,
 }
 
 #[derive(Debug, Default)]
@@ -27,8 +31,16 @@ impl Hands {
     /// An answer came. `ahead_ms`: the difference, if the answer carried a date
     pub fn hear(&mut self, ahead_ms: Option<i64>, now: Moment) {
         let before = self.ahead_ms(now).unwrap_or(0);
+        let is_sure = ahead_ms.is_some() || self.are_sure(now);
         let ahead_ms = ahead_ms.filter(|ahead| (ahead - before).abs() >= SLACK_MS).unwrap_or(before);
-        *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now) }), waiting_since_ms: None };
+        *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure }), waiting_since_ms: None };
+    }
+
+    /// A page from a cache came. It counts only as long as nobody better told the time, and only against a clock that is far off.
+    pub fn hear_roughly(&mut self, ahead_ms: Option<i64>, now: Moment) {
+        if let Some(ahead_ms) = ahead_ms.filter(|ahead| ahead.abs() >= ROUGH_MS && self.ahead_ms(now).is_none()) {
+            *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure: false }), ..*self };
+        }
     }
 
     /// Now, on the clock of the provider. As long as nobody told it, on the one of this PC.
@@ -45,8 +57,22 @@ impl Hands {
         now.mono_ms - *self.waiting_since_ms.get_or_insert(now.mono_ms) >= PATIENCE_MS
     }
 
+    /// Whether somebody told the time since the start, or since somebody set the clock
+    pub fn have_heard(&self, now: Moment) -> bool {
+        self.ahead_ms(now).is_some()
+    }
+
+    /// Whether the provider itself told the time. Only then may something be deleted because it is old.
+    pub fn are_sure(&self, now: Moment) -> bool {
+        self.still_heard(now).is_some_and(|heard| heard.is_sure)
+    }
+
     fn ahead_ms(&self, now: Moment) -> Option<i64> {
-        self.heard.filter(|heard| (apart_ms(now) - heard.apart_ms).abs() < SLACK_MS).map(|heard| heard.ahead_ms)
+        self.still_heard(now).map(|heard| heard.ahead_ms)
+    }
+
+    fn still_heard(&self, now: Moment) -> Option<Heard> {
+        self.heard.filter(|heard| (apart_ms(now) - heard.apart_ms).abs() < SLACK_MS)
     }
 }
 
@@ -82,6 +108,33 @@ mod tests {
         hands.hear(None, later(60_000));
         assert!(hands.are_set(later(HOUR)));
         assert!(!hands.are_set(Moment { wall_ms: NOW.wall_ms, ..later(HOUR) }), "somebody set the clock");
+    }
+
+    #[test]
+    fn a_page_from_a_cache_only_puts_a_clock_right_that_is_wrong_by_hours() {
+        let after = |ahead| {
+            let mut hands = Hands::default();
+            hands.hear_roughly(Some(ahead), NOW);
+            (hands.right(NOW).wall_ms - NOW.wall_ms, hands.have_heard(NOW), hands.are_sure(NOW))
+        };
+        assert_eq!([2 * HOUR, -2 * HOUR].map(after), [(-2 * HOUR, true, false), (2 * HOUR, true, false)]);
+        assert_eq!(after(HOUR - 1), (0, false, false), "the page may be that old");
+        let mut hands = Hands::default();
+        hands.hear(Some(0), NOW);
+        hands.hear_roughly(Some(2 * HOUR), NOW);
+        assert!(hands.right(NOW) == NOW && hands.are_sure(NOW), "the provider knows better");
+    }
+
+    #[test]
+    fn only_a_date_of_the_provider_makes_sure_what_time_it_is() {
+        let mut hands = Hands::default();
+        assert!(!hands.are_sure(NOW));
+        hands.hear(None, NOW);
+        assert!(hands.have_heard(NOW) && !hands.are_sure(NOW));
+        hands.hear(Some(0), NOW);
+        hands.hear(None, NOW);
+        assert!(hands.are_sure(NOW));
+        assert!(!hands.are_sure(Moment { wall_ms: NOW.wall_ms + HOUR, ..NOW }), "somebody set the clock");
     }
 
     #[test]

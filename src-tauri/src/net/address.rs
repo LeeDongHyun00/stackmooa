@@ -25,7 +25,6 @@ pub const PATHS: &[(Host, &str)] = &[
     (Host::SupabaseApi, "/v1/projects"),
     (Host::SupabaseApi, "/v1/projects/{ref}"),
     (Host::SupabaseApi, "/v1/projects/{ref}/advisors/security"),
-    (Host::SupabaseApi, "/v1/projects/{ref}/analytics/endpoints/functions.combined-stats"),
     (Host::SupabaseApi, "/v1/projects/{ref}/analytics/endpoints/usage.api-counts"),
     (Host::SupabaseApi, "/v1/projects/{ref}/analytics/metrics"),
     (Host::SupabaseApi, "/v1/projects/{ref}/config/disk/util"),
@@ -239,12 +238,6 @@ fn fill(text: &str, values: &Values) -> Result<String, Refusal> {
 fn fits(name: &str, value: &str) -> bool {
     match name {
         "ref" => value.len() == 20 && value.bytes().all(|byte| byte.is_ascii_lowercase()),
-        "functionId" => is_uuid(value),
         _ => (1..=LONGEST_VALUE).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
     }
-}
-
-fn is_uuid(value: &str) -> bool {
-    let groups: Vec<&str> = value.split('-').collect();
-    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|group| group.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }

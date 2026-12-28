@@ -119,7 +119,7 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let rows = answer.as_array().ok_or(Unread::Shape("list"))?;
     let before = asked.memory.get(SEEN).and_then(Value::as_object);
     let place = items::target(NodeKind::SupabaseEdgeFunctions, asked.alias);
-    let (mut versions, mut events, mut ids) = (Map::new(), Vec::new(), Vec::new());
+    let (mut versions, mut events) = (Map::new(), Vec::new());
     for row in rows.iter().filter(|row| row.get("status").and_then(Value::as_str) != Some("REMOVED")) {
         let id = text(asked, row, "id")?;
         let version = field(asked, row, "version").and_then(Value::as_u64).ok_or(Unread::Shape("version"))?;
@@ -131,7 +131,6 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
             events.push(items::event(EventKind::FunctionDeployed, source, place.clone(), at_ms, items::message("event.function.deployed", BTreeMap::new()))?);
         }
         versions.insert(print, json!(version));
-        ids.push(id.to_owned());
     }
     let is_empty = versions.is_empty();
     let seen = if is_empty { Vec::new() } else { vec![items::place(NodeKind::SupabaseEdgeFunctions, (asked.as_of_ms, asked.as_of_ms))?] };
@@ -140,7 +139,7 @@ pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         items::fact("supabase.has_edge_functions", items::group(asked.alias), Some(Scalar::Bool(!is_empty)), asked.as_of_ms)?,
     ];
     found.extend(events);
-    Ok(Found { items: found, memory: json!({ SEEN: versions }), ids, absent: is_empty.then_some(StatusReason::NoEdgeFunctions), ..Found::default() })
+    Ok(Found { items: found, memory: json!({ SEEN: versions }), absent: is_empty.then_some(StatusReason::NoEdgeFunctions), ..Found::default() })
 }
 
 /// Ids of the provider are never stored in an event. The same id always gives the same text.

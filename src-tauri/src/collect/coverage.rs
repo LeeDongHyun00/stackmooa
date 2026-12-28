@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn what_is_read_only_on_demand_counts_once_it_was_asked() {
         let well = Looks::went_well(NOW);
-        let usual = [("supabase.functions", well.clone()), ("supabase.function_stats", well)];
+        let usual = [("supabase.functions", well.clone()), ("supabase.logs.edge", well)];
         assert_eq!(state(&seen(ItemId::Sb6, &usual)), READ);
         let failed = Looks::default().failed(NOW, StatusReason::Timeout, vec![]);
         let asked = [usual[0].clone(), usual[1].clone(), ("supabase.logs.functions", failed)];

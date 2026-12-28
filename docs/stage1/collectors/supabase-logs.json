@@ -3,7 +3,7 @@
   "collectors": [
     {
       "id": "supabase.logs.edge",
-      "items": ["SB-4", "SB-5"],
+      "items": ["SB-4", "SB-5", "SB-6"],
       "auth": "supabase_token",
       "permissions": ["Logs"],
       "budget": "supabase.logs",
@@ -20,7 +20,7 @@
       "backfill": { "spanSec": 86400, "stepSec": 300, "chunkSec": 10800 },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "measured", "note": "실제 로그에서 한 번 돌려 손으로 센 것과 맞았다(계정 키가 아니라 대시보드로). 부른 쪽은 꼬리표로 나눈다. supabase-js는 2.107부터 2.119까지 runtime=, 그 뒤로 platform=을 보낸다. Edge Functions로 온 요청은 function_edge_logs에만 있다. Supabase가 스스로 보낸 요청(@supabase-infra)과 OPTIONS는 뺀다. 부른 쪽마다의 값과 꼬리표 없는 합계를 함께 보낸다. 합계의 응답 시간은 요청 수로 무게를 둔다. 앱의 헬스 확인도 @supabase-infra로 남아 이미 빠지므로 아무것도 더 빼지 않는다. 소급은 3시간씩 나눠 1,000행 안에 든다. 하루를 다 거슬러 읽었으면 topology의 complete가 true이고, 그 뒤로 빈틈없이 이어 읽는 동안에도 true다" }
+      "evidence": { "level": "measured", "note": "실제 로그에서 한 번 돌려 손으로 센 것과 맞았다(계정 키가 아니라 대시보드로). 부른 쪽은 꼬리표로 나눈다. supabase-js는 2.107부터 2.119까지 runtime=, 그 뒤로 platform=을 보낸다. Edge Functions로 온 요청은 function_edge_logs에만 있다. 공급자의 함수 통계(functions.combined-stats)는 OPTIONS까지 세어 요청은 많게, 실패율은 낮게 나오므로 쓰지 않는다(실제 서비스에서 확인). Supabase가 스스로 보낸 요청(@supabase-infra)과 OPTIONS는 뺀다. 부른 쪽마다의 값과 꼬리표 없는 합계를 함께 보낸다. 합계의 응답 시간은 요청 수로 무게를 둔다. 앱의 헬스 확인도 @supabase-infra로 남아 이미 빠지므로 아무것도 더 빼지 않는다. 소급은 3시간씩 나눠 1,000행 안에 든다. 하루를 다 거슬러 읽었으면 topology의 complete가 true이고, 그 뒤로 빈틈없이 이어 읽는 동안에도 true다" }
     },
     {
       "id": "supabase.logs.db_errors",
@@ -104,7 +104,7 @@
       "outputs": { "metrics": ["fn.boot_errors"] },
       "onStatus": { "401": "token_invalid", "402": "quota_exceeded", "403": "missing_permission", "404": "missing_permission", "429": "rate_limited" },
       "stability": "stable",
-      "evidence": { "level": "assumed", "note": "event_type 필드가 있는 것만 실측했다. 켜지지 못했을 때의 값은 확인하지 못했다. 통계(combined-stats)에 에러가 보일 때만 부른다" }
+      "evidence": { "level": "assumed", "note": "event_type 필드가 있는 것만 실측했다. 켜지지 못했을 때의 값은 확인하지 못했다. 로그(supabase.logs.edge)에 함수의 5xx가 보일 때만 부른다" }
     }
   ]
 }

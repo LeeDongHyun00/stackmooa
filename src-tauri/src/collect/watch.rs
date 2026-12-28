@@ -29,7 +29,6 @@ const EDGE_LOG: &str = "supabase.logs.edge";
 const RECENT_COUNTS: &str = "supabase.usage_recent";
 const DAILY_COUNTS: &str = "supabase.usage_daily";
 const FUNCTIONS: &str = "supabase.functions";
-const FUNCTION_STATS: &str = "supabase.function_stats";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
 const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
@@ -38,8 +37,6 @@ const DEPLOYMENT: &str = "vercel.deployment_detail";
 const ADVISORS: &str = "supabase.advisors";
 /// The newest cells of a count still grow. So much of the end is not taken for final.
 const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
-/// Their statistics take a request each. A part of them would look like all of them, so of more than that none is read.
-const MOST_FUNCTIONS: usize = 100;
 /// What is read less often than this is not read again at every start of the app.
 const RARE_MS: i64 = HOUR_MS;
 
@@ -67,9 +64,18 @@ struct Kept {
     counted_from_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Rest {
+    /// On the clock of the provider
+    until_ms: i64,
+    pause_ms: i64,
+}
+
 struct Job {
     collector: &'static Collector,
     timing: Timing,
+    /// Read before the app started, and good until then or for this long at most. Nothing is asked before the time is known.
+    rests: Option<Rest>,
     is_asking: bool,
     is_asking_past: bool,
     progress: Progress,
@@ -84,7 +90,7 @@ struct Book {
     project: StoredProject,
     connection: StoredConnection,
     jobs: BTreeMap<&'static str, Job>,
-    /// The ids of the Edge Functions or of the live deployment, only here and never in the records
+    /// The id of the live deployment, only here and never in the records
     ids: Vec<String>,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
@@ -111,14 +117,26 @@ impl Watch {
         self.hands.are_set(now)
     }
 
+    pub fn is_sure_of_the_time(&self, now: Moment) -> bool {
+        self.hands.are_sure(now)
+    }
+
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_timed = self.knows_the_time(now);
+        let was_told = self.hands.have_heard(now);
         let now = self.time(now);
         if let Err(error) = self.look_for_projects(now) {
             log::warn!("the projects can't be read: {error}");
             return Vec::new();
         }
-        self.books.values_mut().filter(|book| !book.is_refused).flat_map(|book| book.due(now, is_visible, is_timed)).collect()
+        let mut orders = Vec::new();
+        for book in self.books.values_mut().filter(|book| !book.is_refused) {
+            if was_told {
+                book.wake(now);
+            }
+            orders.extend(book.due(now, is_visible, is_timed));
+        }
+        orders
     }
 
     /// Opens a book for what is new, and for a project whose key was swapped. Closes those of projects that can't be read any more.
@@ -149,10 +167,7 @@ impl Watch {
     /// Takes in what came back. Gives the connection if the provider said no to its key.
     pub fn take(&mut self, order: Order, answer: Result<Reply, Missed>, now: Moment) -> Option<StoredConnection> {
         let Order { question, cells, is_past, given } = order;
-        // The status pages come from a cache, so their date says little.
-        if let Some(reply) = answer.as_ref().ok().filter(|_| question.collector.auth != CollectorAuth::None) {
-            self.hands.hear(reply.ahead_ms, now);
-        }
+        self.hear(question.collector, &answer, now);
         let now = self.time(now);
         let book = self.books.get_mut(&question.project.id)?;
         // The answer to a question with an old key: the new book has its own.
@@ -187,15 +202,27 @@ impl Watch {
         let deployment = question.each.first().and_then(|values| values.get("deploymentId"));
         let result = result.map(|found| if let Some(id) = deployment { read::about(found, id) } else { found });
         match (result, cells, is_past) {
+            (Ok(Found { items, but: Some(unread), .. }), _, false) => book.failed(&self.store, question.collector, &Trouble::Unread(unread), items, now),
             (Ok(found), _, false) => book.went_well(&self.store, question.collector, found, cells, now),
             (Ok(found), Some(cells), true) => book.past_went_well(&self.store, question.collector, found, cells, now),
             (Err(Trouble::Unread(Unread::Cut)), Some(cells), _) if book.halve(id, (cells, is_past), now) => {}
             (Err(trouble), _, _) if trouble.reason() == StatusReason::TokenInvalid => return Some(book.refused(&self.store, now)),
             (Err(trouble), Some(cells), true) => book.past_failed(id, &trouble, cells, now),
-            (Err(trouble), _, false) => book.failed(&self.store, question.collector, &trouble, now),
+            (Err(trouble), _, false) => book.failed(&self.store, question.collector, &trouble, Vec::new(), now),
             (_, None, true) => {}
         }
         None
+    }
+
+    /// What time it is, by whoever answered
+    fn hear(&mut self, collector: &Collector, answer: &Result<Reply, Missed>, now: Moment) {
+        let is_cached = collector.auth == CollectorAuth::None;
+        match answer {
+            Ok(Reply { ahead_ms, .. }) | Err(Missed { ahead_ms, .. }) if is_cached => self.hands.hear_roughly(*ahead_ms, now),
+            Ok(reply) => self.hands.hear(reply.ahead_ms, now),
+            Err(Missed { ahead_ms: Some(ahead_ms), .. }) => self.hands.hear(Some(*ahead_ms), now),
+            Err(_) => {}
+        }
     }
 }
 
@@ -247,11 +274,9 @@ impl Job {
         let kept: Kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
         let is_same_key = kept.key == key;
         let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
-        // The ids of the functions are not stored, so their list is read at every start.
-        let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0 && collector.id != FUNCTIONS;
-        let rest = longest_pause(&collector.schedule).filter(is_rare);
-        let rest_ms = rest.map_or(0, |pause| (progress.next_ms - now.wall_ms).clamp(0, pause));
-        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, rest_ms), is_asking: false, is_asking_past: false, progress, kept, not_stored: 0 })
+        let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
+        let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
+        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, 0), rests, is_asking: false, is_asking_past: false, progress, kept, not_stored: 0 })
     }
 }
 
@@ -287,6 +312,15 @@ impl Book {
 
     // ── What is due ──────────────────────────────────────────
 
+    /// Now that the time is known, what is read seldom learns how long it can still wait. More than its pause can't be true.
+    fn wake(&mut self, now: Moment) {
+        for job in self.jobs.values_mut() {
+            let Some(rest) = job.rests.take() else { continue };
+            let left_ms = Some(rest.until_ms - now.wall_ms).filter(|left| (0..=rest.pause_ms).contains(left)).unwrap_or(0);
+            job.timing = Timing::start(job.collector, now.mono_ms, left_ms);
+        }
+    }
+
     fn due(&mut self, now: Moment, is_visible: bool, is_timed: bool) -> Vec<Order> {
         let is_log_read = self.is_log_read();
         let is_placed = project_is_placed(self);
@@ -304,8 +338,7 @@ impl Book {
                 // Without the region nobody can tell whom an incident is about.
                 // The page doesn't tell the time either, and when trouble was first seen can't be put right later.
                 _ if job.collector.auth == CollectorAuth::None && !(is_placed && is_timed) => continue,
-                FUNCTION_STATS | DEPLOYMENT if ids.is_empty() || ids.len() > MOST_FUNCTIONS => continue,
-                FUNCTION_STATS => ids.iter().map(|id| Values::from([("functionId".to_owned(), id.clone())])).collect(),
+                DEPLOYMENT if ids.is_empty() => continue,
                 DEPLOYMENT => ids.iter().map(|id| Values::from([("deploymentId".to_owned(), id.clone())])).collect(),
                 _ => vec![Values::new()],
             };
@@ -324,7 +357,7 @@ impl Book {
                 given: now,
             };
             let is_log = matches!(job.collector.request, CollectorRequest::Logs { .. });
-            if !job.is_asking && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
+            if !job.is_asking && job.rests.is_none() && job.timing.is_due(&job.collector.schedule, is_visible, now.mono_ms) {
                 let cells = if is_log { job.kept.reach.recent(now.wall_ms) } else { None };
                 if cells.is_some() || !is_log {
                     orders.push(ask(share_of(id), cells, false));
@@ -360,7 +393,6 @@ impl Book {
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),
         };
         match bodies {
-            _ if collector.id == FUNCTION_STATS => read::read_stats(&asked, bodies),
             [body] => read::read(&asked, body),
             _ => Err(Unread::Shape("answers")),
         }
@@ -369,7 +401,7 @@ impl Book {
     fn went_well(&mut self, store: &Store, collector: &'static Collector, found: Found, cells: Option<Cells>, now: Moment) {
         let reasons = sooner(&found);
         let is_replaced = collector.id == VERCEL_PROJECT && self.ids != found.ids;
-        if collector.id == FUNCTIONS || collector.id == VERCEL_PROJECT {
+        if collector.id == VERCEL_PROJECT {
             self.ids.clone_from(&found.ids);
         }
         if is_replaced && let Some(job) = self.jobs.get_mut(DEPLOYMENT) {
@@ -414,7 +446,7 @@ impl Book {
     fn not_stored(&mut self, store: &Store, collector: &'static Collector, error: &TakeInError, now: Moment) {
         log::error!("{}: what was read could not be stored: {error}", collector.id);
         if matches!(error, TakeInError::Invalid(_)) {
-            self.failed(store, collector, &Trouble::Unread(Unread::Shape("batch")), now);
+            self.failed(store, collector, &Trouble::Unread(Unread::Shape("batch")), Vec::new(), now);
         } else if let Some(job) = self.jobs.get_mut(collector.id.as_str()) {
             job.not_stored = job.not_stored.saturating_add(1);
             job.timing = job.timing.failed(&collector.schedule, job.not_stored, StatusReason::NotCheckedYet, now.mono_ms);
@@ -453,7 +485,8 @@ impl Book {
         true
     }
 
-    fn failed(&mut self, store: &Store, collector: &'static Collector, trouble: &Trouble, now: Moment) {
+    /// `items`: what could be understood all the same
+    fn failed(&mut self, store: &Store, collector: &'static Collector, trouble: &Trouble, items: Vec<IngestItem>, now: Moment) {
         if let Trouble::Unread(unread) = trouble {
             log::warn!("{}: the answer can't be used: {unread:?}", collector.id);
         }
@@ -462,7 +495,11 @@ impl Book {
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         job.kept.looks = job.kept.looks.failed(now.wall_ms, reason, missing);
         job.timing = job.timing.failed(&collector.schedule, job.kept.looks.failures, reason, now.mono_ms);
-        if let Err(error) = self.keep(store, collector, Vec::new(), now) {
+        let has_items = !items.is_empty();
+        let kept = self.keep(store, collector, items, now);
+        // That it failed has to be known, whatever is wrong with the rest.
+        let kept = if has_items && matches!(kept, Err(TakeInError::Invalid(_))) { self.keep(store, collector, Vec::new(), now) } else { kept };
+        if let Err(error) = kept {
             log::error!("{}: that it failed could not be stored: {error}", collector.id);
         }
     }
@@ -567,13 +604,12 @@ fn share_of(id: &str) -> Share {
     }
 }
 
-/// The cells a count that names no stretch of time is about: `1hr` is the last hour, `7day` the last seven days. With many
-/// functions the answers come minutes apart, so what all of them know goes from the last answer to when they were asked for.
+/// The cells a count that names no stretch of time is about: `1hr` is the last hour, `7day` the last seven days. An answer can
+/// take long, so what it knows goes from when it came to when it was asked for.
 fn counted_cells(id: &str, (given_ms, now_ms): (i64, i64)) -> Option<Cells> {
     match id {
         // It writes about the same as the log, whose past is read in longer cells.
         RECENT_COUNTS => Some(Cells::between(spans::seam_after(now_ms - HOUR_MS), given_ms - UNSETTLED_MS, 60)),
-        FUNCTION_STATS => Some(Cells::between(now_ms - HOUR_MS + MINUTE_MS, given_ms - UNSETTLED_MS, 60)),
         // The first of the seven may have begun before the answer does, and today is not over.
         DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, given_ms, 86_400)),
         _ => None,
@@ -589,9 +625,12 @@ fn sooner(found: &Found) -> Vec<&'static str> {
     let is_deployed = found.items.iter().any(|item| matches!(item, IngestItem::Event(event) if event.kind == EventKind::FunctionDeployed));
     let asked = collectors().iter().filter(|one| one.id.starts_with("supabase.") && one.schedule.sooner_when.is_some());
     let by_file = asked.filter(|one| found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_wanted(one, series))));
-    let fails = read::has_failures(found)
-        && found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if series.target.0.starts_with("edge_functions@")));
+    let fails = found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_failing_function(series)));
     by_file.map(|one| one.id.as_str()).chain(is_deployed.then_some(ADVISORS)).chain(fails.then_some(FUNCTION_LOG)).collect()
+}
+
+fn is_failing_function(series: &MetricSeries) -> bool {
+    series.metric == "http.server_errors" && series.target.0.starts_with("edge_functions@") && series.values.iter().flatten().any(|value| *value > 0.0)
 }
 
 fn is_wanted(collector: &Collector, series: &MetricSeries) -> bool {

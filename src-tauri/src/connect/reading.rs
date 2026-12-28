@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::Connections;
 use super::calls::send;
 use super::check::values_of;
-use crate::budget::Share;
+use crate::budget::{Clock, Share};
 use crate::contracts::collectors::{Collector, CollectorAuth};
 use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::Provider;
@@ -51,11 +51,13 @@ pub struct Missed {
     pub status: Option<u16>,
     /// How many requests may have reached the provider
     pub sent: usize,
+    /// As in `Reply`: an answer that says no carries a date as well.
+    pub ahead_ms: Option<i64>,
 }
 
 impl Missed {
     /// The app didn't get as far as asking.
-    pub const NOT_ASKED: Self = Self { reason: StatusReason::NotCheckedYet, status: None, sent: 0 };
+    pub const NOT_ASKED: Self = Self { reason: StatusReason::NotCheckedYet, status: None, sent: 0, ahead_ms: None };
 }
 
 impl Connections {
@@ -73,7 +75,7 @@ impl Connections {
     async fn ask(&self, store: &Arc<Store>, question: &Question) -> Result<Reply, Missed> {
         let way = self.way_out(store).map_err(|_| Missed::NOT_ASKED)?;
         if question.collector.auth == CollectorAuth::None {
-            return from_status_page(&way.net, question).await;
+            return from_status_page(&way.net, question, way.gate.clock()).await;
         }
         let now_ms = way.gate.clock().now().wall_ms;
         let key = self.key_of(store, &question.connection, now_ms).await.map_err(|error| no_key(&error))?;
@@ -104,12 +106,15 @@ async fn until_unused(store: &Store, connection: &StoredConnection) {
 }
 
 /// Everybody may read these pages, so no key is taken from the vault.
-async fn from_status_page(net: &Net, question: &Question) -> Result<Reply, Missed> {
+async fn from_status_page(net: &Net, question: &Question, clock: &dyn Clock) -> Result<Reply, Missed> {
     let call = Call { collector: question.collector, values: &Values::new(), share: question.share, span: None, next_run_ms: None };
     net.status_pages
         .get(&call)
         .await
-        .map(|answer| Reply { sent: 1 + answer.earlier, bodies: vec![answer.body], ahead_ms: None })
+        .map(|answer| {
+            let ahead_ms = answer.date_ms.map(|date| clock.now().wall_ms.saturating_sub(date));
+            Reply { sent: 1 + answer.earlier, bodies: vec![answer.body], ahead_ms }
+        })
         .map_err(|failure| missed(&failure))
 }
 
@@ -125,7 +130,9 @@ fn missed(failure: &Failure) -> Missed {
             log::error!("nothing was asked: {refusal}");
             Missed::NOT_ASKED
         }
-        Failure::Failed(failed) => Missed { reason: failed.reason, status: failed.status, sent: if failed.online == Online::No { 0 } else { failed.tries } },
+        Failure::Failed(failed) => {
+            Missed { reason: failed.reason, status: failed.status, sent: if failed.online == Online::No { 0 } else { failed.tries }, ahead_ms: failed.ahead_ms }
+        }
     }
 }
 

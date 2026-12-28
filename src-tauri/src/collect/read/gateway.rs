@@ -121,16 +121,12 @@ fn series_of(asked: &Asked<'_>, kind: NodeKind, heard: &[Heard], cells: Cells) -
         count("http.server_errors", Labels::new(), &sum(heard, cells, |one| &one.server_errors))?,
         count("http.client_errors", Labels::new(), &sum(heard, cells, |one| &one.client_errors))?,
     ];
-    // The statistics of the functions already tell how many calls there were. Here only who made them is new.
-    if kind == NodeKind::SupabaseEdgeFunctions {
-        found.clear();
-    }
     if LIMITED.contains(&kind) {
         found.push(count("http.rate_limited", Labels::new(), &sum(heard, cells, |one| &one.rate_limited))?);
     }
     // A connection that stays open has no answer time.
     let is_timed = kind != NodeKind::SupabaseRealtime;
-    if is_timed && kind != NodeKind::SupabaseEdgeFunctions {
+    if is_timed {
         found.push(time(labels(&[("stat", "p95")]), latency(heard, cells))?);
     }
     for one in heard.iter().filter(|one| one.requests.iter().any(|count| *count > 0.0)) {

@@ -47,14 +47,7 @@ fn hurried() -> Collector {
 }
 
 fn values() -> Values {
-    let pairs = [
-        ("ref", REF),
-        ("functionId", "0b0e7c5e-1111-4222-8333-444455556666"),
-        ("projectId", "prj_made_up"),
-        ("from", "ABC234"),
-        ("deploymentId", "dpl_made_up"),
-        ("organization", "my-org"),
-    ];
+    let pairs = [("ref", REF), ("projectId", "prj_made_up"), ("from", "ABC234"), ("deploymentId", "dpl_made_up"), ("organization", "my-org")];
     pairs.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
 }
 
@@ -197,11 +190,24 @@ fn a_log_question_carries_its_sql_its_step_and_its_span() {
 }
 
 #[test]
+fn an_answer_that_says_no_tells_the_time_as_well() {
+    let server = Server::start(|_, _| reply(403, &[("date", "Thu, 24 Dec 2026 01:00:00 GMT")], b"{}"));
+    let setup = Setup::online(&server);
+    let date_ms = crate::budget::Heard { date: Some("Thu, 24 Dec 2026 01:00:00 GMT".to_owned()), ..Default::default() }.date_ms().unwrap();
+    let failed = setup.fail(&collector("supabase.projects"));
+    let ahead_ms = setup.gate.clock().now().wall_ms - date_ms;
+    assert!(failed.ahead_ms.is_some_and(|ahead| (ahead - ahead_ms).abs() < 60_000), "{:?}", failed.ahead_ms);
+    let silent = Setup::online(&Server::start(|_, _| reply(403, &[], b"{}")));
+    assert_eq!(silent.fail(&collector("supabase.projects")).ahead_ms, None);
+}
+
+#[test]
 fn a_backfill_uses_the_query_the_file_has_for_the_past() {
     let server = Server::answering(200, "{}");
     let setup = Setup::online(&server);
-    let with_query = collectors().into_iter().find(|one| one.backfill.as_ref().is_some_and(|backfill| backfill.query.is_some())).unwrap();
-    setup.send(&Call { share: Share::Backfill, ..setup.call(&with_query) }, Token::Supabase(&setup.token)).unwrap();
+    let mut daily = collector("supabase.usage_daily");
+    daily.backfill.as_mut().unwrap().query = Some([("interval".to_owned(), "1day".to_owned())].into());
+    setup.send(&Call { share: Share::Backfill, ..setup.call(&daily) }, Token::Supabase(&setup.token)).unwrap();
     assert!(server.seen()[0].target.contains("interval=1day"), "{}", server.seen()[0].target);
     let without = collector("supabase.projects");
     let call = Call { share: Share::Backfill, ..setup.call(&without) };
@@ -305,7 +311,6 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         ("ref", "ABCDEFGHIJKLMNOPQRST"),
         ("ref", "abc"),
         ("ref", ""),
-        ("functionId", "0b0e7c5e"),
         ("projectId", ""),
         ("projectId", ".."),
         ("projectId", "a/b"),

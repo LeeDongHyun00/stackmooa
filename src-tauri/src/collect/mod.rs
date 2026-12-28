@@ -49,9 +49,8 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }
-        // Tidying by a wrong clock can't be taken back.
         if watch.knows_the_time(clock.now()) {
-            house.look_after(&store, watch.time(clock.now()).wall_ms);
+            house.look_after(&store, watch.time(clock.now()).wall_ms, watch.is_sure_of_the_time(clock.now()));
         }
         while let Ok(Some(done)) = timeout_at(end, runs.join_next()).await {
             // It can't have panicked: what could is caught in `carry_out`.
@@ -98,7 +97,8 @@ struct House {
 }
 
 impl House {
-    fn look_after(&mut self, store: &Arc<Store>, now_ms: i64) {
+    /// `is_sure`: tidying by a wrong clock can't be taken back, so without that it waits.
+    fn look_after(&mut self, store: &Arc<Store>, now_ms: i64, is_sure: bool) {
         // Also after a clock that was set back.
         let is_due = |last: Option<i64>, pause| last.is_none_or(|last| !(0..pause).contains(&(now_ms - last)));
         if is_due(self.alive_ms, MINUTE_MS) {
@@ -109,7 +109,7 @@ impl House {
                 Err(error) => log::warn!("the time the app was on could not be noted: {error}"),
             }
         }
-        if is_due(self.tidy_ms, HOUR_MS) {
+        if is_sure && is_due(self.tidy_ms, HOUR_MS) {
             self.tidy_ms = Some(now_ms);
             let store = Arc::clone(store);
             tauri::async_runtime::spawn_blocking(move || {

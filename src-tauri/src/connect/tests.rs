@@ -300,7 +300,8 @@ fn no_internet_no_answer_and_nobody_knows_are_told_apart_and_blame_no_key() {
     assert_eq!(setup.check(Provider::Supabase, &made_up_token()).unwrap_err().code, ErrorCode::RateLimited);
 
     use crate::net::{Failed, Failure, Online};
-    let failed = |online| Failure::Failed(Failed { reason: StatusReason::Timeout, online, status: None, missing_permissions: Vec::new(), tries: 1 });
+    let failed =
+        |online| Failure::Failed(Failed { reason: StatusReason::Timeout, online, status: None, missing_permissions: Vec::new(), tries: 1, ahead_ms: None });
     assert_eq!(calls::not_read(failed(Online::No)).code, ErrorCode::NetworkDown);
     let unknown = calls::not_read(failed(Online::Unknown));
     assert_eq!((unknown.code, unknown.reason), (ErrorCode::ReadFailed, None), "nobody is blamed");
@@ -712,7 +713,7 @@ fn a_new_key_brings_its_own_permissions() {
 #[test]
 fn a_look_at_one_item_forgets_nothing_about_the_others() {
     let setup = Setup::new();
-    let shut = |target: &str| target.contains("/functions") || target.contains("usage.");
+    let shut = |target: &str| target.contains("/functions") || target.contains("metrics");
     setup.answers(move |target| shut(target).then(forbidden).flatten());
     let service = setup.service();
     let lacking = || setup.items(&service, ItemId::Sb6).missing_permissions;

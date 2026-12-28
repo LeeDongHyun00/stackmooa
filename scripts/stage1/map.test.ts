@@ -9,7 +9,7 @@ import type { EdgeFlow, TargetState } from "../../docs/stage1/contracts/screen.t
 import { baseline, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { cardNotes } from "./lib/card.ts";
 import { flowOf } from "./lib/flow.ts";
-import { fromFunctionStats, fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow, type HealthCheck } from "./lib/from-provider.ts";
+import { fromGatewayLog, fromUsage, listed, seenMessage, type GatewayRow, type HealthCheck } from "./lib/from-provider.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, readJson } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type FlowMap, type MapMemory } from "./lib/map.ts";
@@ -32,6 +32,7 @@ const healthy = { from: -240, to: 60, functions: traffic(720), api: traffic(1080
 // ── Messages ────────────────────────────────────────────────────────
 
 const deployment = (time: number, hasFunctions: boolean, complete = true) => listed("vercel.deployment_detail", vercel, time, hasFunctions ? ["vercel.functions"] : [], complete);
+const EDGE_CALL = { place: "supabase.edge_functions", caller: "browser" } as const;
 const functionList = (time: number, hasSome: boolean, complete = true) => listed("supabase.functions", supabase, time, hasSome ? ["supabase.edge_functions"] : [], complete);
 const usage = (time: number, kinds: NodeKind[] = [], complete = true) => listed("supabase.usage_daily", supabase, time, kinds, complete);
 const logs = (time: number, calls: [Caller, NodeKind][] = [], complete = true) =>
@@ -134,21 +135,10 @@ test("no functions is only true until the next deployment", () => {
   assert.equal(after([live(T + DAY, "site@r9")], T + 9 * DAY), "absent", "a deployment of another project");
 });
 
-test("one function that could not be read leaves no sum behind", () => {
-  const one = { requests: [5, 5, 5, 5], serverErrors: [0, 0, 0, 0], clientErrors: [0, 0, 0, 0], averageMs: [100, 100, 100, 100] };
-  const span = { from: T, stepSec: 60, steps: 4 };
-  const valuesOf = (answers: (typeof one | null)[]) => fromFunctionStats(supabase, T + 240, span, answers).flatMap((item) => (item.type === "metric" && item.metric !== "http.latency_ms" ? [item.values] : []));
-  assert.deepEqual(valuesOf([one, one])[0], [10, 10, 10, 10]);
-  assert.deepEqual(valuesOf([one, null]), Array(3).fill([null, null, null, null]));
-  assert.deepEqual(valuesOf([]), Array(3).fill([0, 0, 0, 0]), "a project without calls was read");
-  const seen = fromFunctionStats(supabase, T + 240, span, [one, null]).find((item) => item.type === "topology");
-  assert.equal(seen?.places.length, 1, "what was seen was seen");
-});
-
 test("a step that is not over yet is not counted", () => {
   const span = { from: T, stepSec: 3600, steps: 2 };
-  const stats = fromFunctionStats(supabase, T + 3600 + 900, span, [{ requests: [60, 9], serverErrors: [3, 1], clientErrors: [0, 0], averageMs: [100, 100] }]);
-  assert.deepEqual(stats.flatMap((item) => (item.type === "metric" ? [item.values] : [])), [[60, null], [3, null], [0, null], [100, null]]);
+  const hours = fromGatewayLog({ group: supabase, asOf: T + 3600 + 900, span, rows: [{ step: 0, ...EDGE_CALL, requests: 60, serverErrors: 3, p95Ms: 100 }, { step: 1, ...EDGE_CALL, requests: 9, serverErrors: 1, p95Ms: 100 }], complete: true });
+  assert.deepEqual(hours.flatMap((item) => (item.type === "metric" && item.target === EDGE && !item.dims?.["caller"] ? [item.values] : [])), [[60, null], [3, null], [0, null], [100, null]]);
   const minutes = { from: T, stepSec: 60, steps: 2 };
   const requests = (items: IngestItem[]) => items.flatMap((item) => (item.type === "metric" && item.metric === "http.requests" && !item.dims && item.target === API ? [item.values] : []));
   const rows = [0, 1].map((step): GatewayRow => ({ step, place: "supabase.data_api", caller: "browser", requests: 4 }));
@@ -283,11 +273,8 @@ function withCalls(functions: boolean, edge: boolean, rows: GatewayRow[], more: 
   return addItems(EMPTY, [...items, ...lists, ...fromGatewayLog({ group: supabase, asOf: T + 3600, span: SPAN, rows, complete: true }), ...more]);
 }
 function withEdge(perMinute: number): World {
-  const list = (value: number) => Array.from({ length: SPAN.steps }, () => value);
   const rows = design.registry.items.map((item) => item.id).includes("SB-6") ? baseline(design.registry, T, false).flatMap((item): IngestItem[] => (item.type === "coverage" && item.itemId === "SB-6" ? [{ ...item, capability: "on", reading: "ok", reason: null }] : [])) : [];
-  return withCalls(false, true, [], [...rows, ...fromFunctionStats(supabase, T + 3600, SPAN, [
-    { requests: list(perMinute), serverErrors: list(0), clientErrors: list(0), averageMs: list(100) }, { requests: list(perMinute * 3), serverErrors: list(0), clientErrors: list(0), averageMs: list(300) },
-  ])]);
+  return withCalls(false, true, perMinute ? everyMinute({ ...EDGE_CALL, requests: perMinute, p95Ms: 100 }, { ...EDGE_CALL, caller: "phone", requests: perMinute * 3, p95Ms: 300 }) : [], rows);
 }
 const API_CALL = { place: "supabase.data_api" as const };
 
@@ -541,14 +528,17 @@ test("realtime is one lasting line without a number, and may fail", () => {
 
 // ── 12. Users to Edge Functions ─────────────────────────────────────
 
-test("all Edge Functions are added up, and the time is weighted by requests", () => {
-  const found = flow(flowsOf(withEdge(1)), CLIENT, EDGE);
+test("all calls of Edge Functions are added up into one road, and the time is weighted by requests", () => {
+  const world = withEdge(1);
+  const found = flow(flowsOf(world), CLIENT, EDGE);
+  assert.equal(world.topology.edges.filter((one) => one.to === EDGE).length, 1);
   assert.deepEqual([found.perMinute, found.latencyMs, found.basis, found.windowSec], [4, 250, "estimated", 300]);
 });
 
 test("a road says how long its value really is", () => {
   const hours = { from: T - 3 * 3600, stepSec: 3600, steps: 4 };
-  const stats = fromFunctionStats(supabase, T + 3600, hours, [{ requests: [60, 60, 60, 120], serverErrors: [0, 0, 0, 30], clientErrors: [0, 0, 0, 0], averageMs: [100, 100, 100, 100] }]);
+  const rows = [60, 60, 60, 120].map((requests, step): GatewayRow => ({ step, ...EDGE_CALL, requests, serverErrors: step === 3 ? 30 : 0, p95Ms: 100 }));
+  const stats = fromGatewayLog({ group: supabase, asOf: T + 3600, span: hours, rows, complete: true });
   const base = withEdge(0);
   const world = { ...addItems({ ...base, series: base.series.filter((one) => one.target !== EDGE) }, stats) };
   const found = flow(flowsOf(world), CLIENT, EDGE);

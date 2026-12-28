@@ -71,10 +71,6 @@ impl Try {
     pub fn text(&self, body: &str) -> Result<Found, Unread> {
         read(&self.asked(), body.as_bytes())
     }
-
-    pub fn stats(&self, bodies: &[Value]) -> Result<Found, Unread> {
-        read_stats(&self.asked(), &bodies.iter().map(|body| body.to_string().into_bytes()).collect::<Vec<_>>())
-    }
 }
 
 pub fn series<'a>(found: &'a Found, metric: &str, target: &str, dims: &[(&str, &str)]) -> Option<&'a MetricSeries> {
@@ -128,8 +124,7 @@ fn no_parser_takes_an_error_or_another_shape_for_nothing() {
         let id: &'static str = &one.id;
         let ask = Try::of(id).cells(T, 60, 5);
         for wrong in ["", "[1", "{}", "null", "7", r#"{"result":[],"error":"no"}"#, r#"{"message":"x"}"#] {
-            let answer = if id == "supabase.function_stats" { read_stats(&ask.asked(), &[wrong.as_bytes().to_vec()]) } else { ask.text(wrong) };
-            assert!(answer.is_err(), "{id}: {wrong}");
+            assert!(ask.text(wrong).is_err(), "{id}: {wrong}");
         }
     }
     // The details of a deployment may say nothing about functions, and then that is not known.

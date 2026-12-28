@@ -69,33 +69,46 @@ fn live_since(asked: &Asked<'_>, answer: &Value, print: &str) -> Option<i64> {
     Some(said.filter(|at| *at > seen_ms).unwrap_or(asked.as_of_ms))
 }
 
+struct Row<'a> {
+    print: String,
+    at_ms: i64,
+    state: &'a str,
+    is_staged: bool,
+}
+
+fn row<'a>(asked: &Asked<'_>, row: &'a Value) -> Result<Row<'a>, Unread> {
+    // Only those were asked for. Another one means that the question was not understood, or that the word has changed.
+    if text(asked, row, "target")? != "production" {
+        return Err(Unread::Shape("target"));
+    }
+    let print = fingerprint(text(asked, row, "id")?);
+    let at_ms = moment(field(asked, row, "createdAt")).ok_or(Unread::Shape("createdAt"))?.min(asked.as_of_ms);
+    let state = text(asked, row, "state")?;
+    if ![&HELD[..], &ON_THE_WAY, &GIVEN_UP].concat().contains(&state) {
+        return Err(Unread::Shape("state"));
+    }
+    let substate = field(asked, row, "substate").filter(|_| state == "READY").map(|one| one.as_str().unwrap_or_default());
+    if substate.is_some_and(|one| !SUBSTATES.contains(&one)) {
+        return Err(Unread::Shape("substate"));
+    }
+    Ok(Row { print, at_ms, state, is_staged: substate == Some(STAGED) })
+}
+
 /// Failed ones, and the newest if it waits. Many can be held back at once, and one word about them is enough.
 pub fn deployments(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
-    let (mut found, mut newest) = (Vec::new(), None);
-    for row in list(asked, answer, "rows")? {
-        // Only those were asked for. Another one means that the question was not understood, or that the word has changed.
-        if text(asked, row, "target")? != "production" {
-            return Err(Unread::Shape("target"));
-        }
-        let print = fingerprint(text(asked, row, "id")?);
-        let at_ms = moment(field(asked, row, "createdAt")).ok_or(Unread::Shape("createdAt"))?.min(asked.as_of_ms);
-        let state = text(asked, row, "state")?;
-        if ![&HELD[..], &ON_THE_WAY, &GIVEN_UP].concat().contains(&state) {
-            return Err(Unread::Shape("state"));
-        }
-        if state == FAILED && at_ms > asked.as_of_ms - LOOK_BACK_MS {
-            found.push(deployment(EventKind::DeploymentFailed, (&print, at_ms), asked, Some(at_ms), "event.deployment.failed")?);
-        }
-        let substate = field(asked, row, "substate").filter(|_| state == "READY").map(|one| one.as_str().unwrap_or_default());
-        if substate.is_some_and(|one| !SUBSTATES.contains(&one)) {
-            return Err(Unread::Shape("substate"));
-        }
-        let is_staged = substate == Some(STAGED);
-        if !GIVEN_UP.contains(&state) && newest.as_ref().is_none_or(|(at, _, _)| at_ms > *at) {
-            newest = Some((at_ms, print, is_staged || HELD.contains(&state)));
-        }
+    let (rows, unread): (Vec<_>, Vec<_>) = list(asked, answer, "rows")?.iter().map(|one| row(asked, one)).partition(Result::is_ok);
+    let rows: Vec<Row<'_>> = rows.into_iter().flatten().collect();
+    let failed = rows.iter().filter(|one| one.state == FAILED && one.at_ms > asked.as_of_ms - LOOK_BACK_MS);
+    let mut found = failed
+        .map(|one| deployment(EventKind::DeploymentFailed, (&one.print, one.at_ms), asked, Some(one.at_ms), "event.deployment.failed"))
+        .collect::<Result<Vec<_>, _>>()?;
+    // A row that can't be read hides none that failed. But what is newest and whether it waits nobody knows then.
+    if let Some(but) = unread.into_iter().find_map(Result::err) {
+        return Ok(Found { items: found, but: Some(but), ..Found::default() });
     }
-    let waiting = newest.filter(|(_, _, waits)| *waits).map(|(at_ms, print, _)| (print, at_ms));
+    // Of two at the same moment the first in the list.
+    let newest = rows.iter().rev().filter(|one| !GIVEN_UP.contains(&one.state)).max_by_key(|one| one.at_ms);
+    let waiting = newest.filter(|one| one.is_staged || HELD.contains(&one.state)).map(|one| (one.print.clone(), one.at_ms));
     let before = asked.memory.get("waiting").and_then(|one| Some((one.get(0)?.as_str()?.to_owned(), one.get(1)?.as_i64()?)));
     if let Some((print, at_ms)) = before.filter(|before| Some(before) != waiting.as_ref()) {
         found.push(pending(asked, &print, at_ms, Some(asked.as_of_ms))?);

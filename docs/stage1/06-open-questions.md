@@ -17,7 +17,7 @@
 
 **확인 못 함**
 
-- `usage.api-counts`, `functions.combined-stats`, `config/disk/util`이 OAuth 토큰으로 열리는지. 명세에 범위 표시가 없다.
+- `usage.api-counts`, `config/disk/util`이 OAuth 토큰으로 열리는지. 명세에 범위 표시가 없다.
 - `http://127.0.0.1` 되돌림 주소를 받는지, secret 없는 공개 클라이언트를 받을 계획이 있는지
 
 **확인하는 방법:** 테스트 조직에 OAuth 앱을 등록해(사용자 결정) 위 세 API를 불러 본다. 공개 클라이언트는 Supabase에 문의한다.

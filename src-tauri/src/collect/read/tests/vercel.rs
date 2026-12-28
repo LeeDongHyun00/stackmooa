@@ -93,17 +93,22 @@ fn only_what_is_needed_is_taken_from_the_project() {
 }
 
 #[test]
-fn a_failed_deployment_is_told_and_a_list_with_others_is_not_read() {
+fn a_failed_deployment_is_told_also_beside_one_nobody_can_read() {
     let rows = json!({"deployments": [
         row("d1", T, "ERROR", "", Some("production")),
         row("d4", T - 40 * DAY, "ERROR", "", Some("production")), row("d5", T - DAY, "CANCELED", "", Some("production")),
     ]});
     assert_eq!(told(&Try::of(LIST).read(&rows).unwrap()), [(EventKind::DeploymentFailed, T, Some(T))]);
     for target in [None, Some("PRODUCTION"), Some("staging")] {
-        let mixed = json!({"deployments": [row("d1", T, "READY", "PROMOTED", Some("production")), row("d2", T, "ERROR", "", target)]});
-        assert_eq!(Try::of(LIST).read(&mixed), Err(Unread::Shape("target")), "{target:?}: nobody would hear that it failed");
+        let mixed = json!({"deployments": [row("d2", T, "ERROR", "", target), row("d1", T, "ERROR", "", Some("production"))]});
+        let found = Try::of(LIST).read(&mixed).unwrap();
+        assert_eq!((told(&found), found.but), (vec![(EventKind::DeploymentFailed, T, Some(T))], Some(Unread::Shape("target"))), "{target:?}");
     }
-    assert_eq!(Try::of(LIST).read(&json!({"deployments": [row("d1", T, "MELTED", "", Some("production"))]})), Err(Unread::Shape("state")));
+    let waits = row("d3", T, "READY", "STAGED", Some("production"));
+    for (state, substate, part) in [("MELTED", "", "state"), ("READY", "MELTED", "substate")] {
+        let found = Try::of(LIST).read(&json!({"deployments": [waits, row("d1", T + MIN, state, substate, Some("production"))]})).unwrap();
+        assert_eq!((told(&found), found.but), (vec![], Some(Unread::Shape(part))), "which one is the newest is not known");
+    }
 }
 
 #[test]
@@ -183,9 +188,9 @@ fn a_finished_deployment_in_a_state_nobody_knows_is_not_passed_over() {
         let one = json!({"uid": "d1", "createdAt": T, "readyState": "READY", "readySubstate": substate, "target": "production"});
         Try::of(LIST).read(&json!({ "deployments": [one] }))
     };
-    assert_eq!(ask(json!("HELD_BACK")), Err(Unread::Shape("substate")));
-    assert!(["ROLLING", "PROMOTED"].iter().all(|one| ask(json!(one)).is_ok_and(|found| events(&found).is_empty())));
-    assert!(ask(Value::Null).is_ok(), "an older one has none");
+    assert_eq!(ask(json!("HELD_BACK")).unwrap().but, Some(Unread::Shape("substate")));
+    assert!(["ROLLING", "PROMOTED"].iter().all(|one| ask(json!(one)).is_ok_and(|found| events(&found).is_empty() && found.but.is_none())));
+    assert!(ask(Value::Null).is_ok_and(|found| found.but.is_none()), "an older one has none");
 }
 
 #[test]
