@@ -17,7 +17,7 @@
 
 **확인 못 함**
 
-- `usage.api-counts`, `functions.combined-stats`, `config/disk/util`이 OAuth 토큰으로 열리는지. 명세에 범위 표시가 없다.
+- `usage.api-counts`, `config/disk/util`이 OAuth 토큰으로 열리는지. 명세에 범위 표시가 없다.
 - `http://127.0.0.1` 되돌림 주소를 받는지, secret 없는 공개 클라이언트를 받을 계획이 있는지
 
 **확인하는 방법:** 테스트 조직에 OAuth 앱을 등록해(사용자 결정) 위 세 API를 불러 본다. 공개 클라이언트는 Supabase에 문의한다.
@@ -60,7 +60,7 @@ Supabase가 공개한 점검 SQL(`supabase/splinter`)을 읽어 확인했다.
 | 0013, 0007, 0010, 0023, 0002, 0008(테이블·뷰) | 스키마, 이름 | 해당 없음 |
 | 0024(허용 범위가 넓은 정책) | 스키마, 이름, 정책 이름 | 해당 없음 |
 
-**대상 키:** `점검 이름 : 스키마.이름(인자)[:정책]`. 응답의 `metadata`에서 만든다. `cache_key`는 비교용으로만 저장한다(`provider_key`). `metadata`에 이름이 없는 점검은 `cache_key`를 대신 쓴다.
+**대상 키:** 함수는 `점검 이름 : 스키마.이름(인자)`, 나머지는 `점검 이름 : 스키마.이름 : cache_key`. 이름은 응답의 `metadata`에서 만든다. 한 테이블에 정책이 여럿일 수 있는데 정책 이름은 `cache_key`에만 있고, 그 값은 바뀌지 않는다. 함수에는 붙이지 않는다. 0011의 `cache_key`는 본문을 고칠 때마다 바뀌고 인자도 알려 주지 않으므로, 이름이 같은 함수들은 하나로 본다. 다른 것이 생기거나 사라져도 키는 그대로다. `metadata`에 이름이 없는 점검은 `cache_key`를 대신 쓴다.
 
 이 키는 본문을 고쳐도 "의도했어요"를 유지한다. 함수의 위험이 본문 때문에 바뀌었을 수도 있지만, Advisors가 보는 것은 권한이지 본문이 아니므로 다시 물을 까닭이 없다.
 
@@ -88,7 +88,7 @@ Supabase가 공개한 점검 SQL(`supabase/splinter`)을 읽어 확인했다.
 | **부른 쪽의 꼬리표.** `X-Client-Info`와 `User-Agent`에 [roads.json](registry/roads.json)의 `labels`가 그대로 오는지 | **4단계에서 가장 먼저.** 공개된 코드에서 읽었을 뿐 실제 로그에서 본 적이 없다. 브라우저, 전화 앱, 서버에서 만드는 화면, Edge Function에서 한 번씩 부르고 Edge 로그의 두 값을 본다. 다르면 표와 SQL을 함께 고친다. 흐름도의 길이 여기에 걸려 있다 |
 | `aliasAssigned`가 서비스에 연결된 시각인지 | 4단계에서 새로 배포하고, 이전 배포로 되돌려 보고 값이 바뀌는지 비교한다(8-1, 8-6) |
 | Vercel 런타임 로그 줄의 실물 | 함수가 있는 테스트 배포에서 4단계 전에 |
-| 헬스 조회 한 번이 요청 수를 얼마나 늘리는지 | 4단계에서 헬스를 부르기 전과 뒤의 `usage.api-counts`와 Edge 로그를 비교한다. 지금은 로그인 1건, 요청 수 합계에는 Data API 1건까지로 본다(`roads.json`의 `ownChecks`). PC-15와 로그인을 쓰는지의 판단이 여기에 걸려 있다 |
+| 헬스 조회 한 번이 요청 수를 얼마나 늘리는지 | 확인했다. `usage.api-counts`에는 로그인과 Data API 1건씩 더해져 뺀다(`roads.json`의 `ownChecks`). Edge 로그에는 부른 쪽이 `@supabase-infra`인 두 줄이 남고 쿼리가 거르므로 빼지 않는다 |
 | 실시간 연결을 여는 요청이 Edge 로그에 어떤 경로와 상태로 남는지 | 4단계. `/realtime/v1/websocket`만 센다 |
 | Tauri가 넣는 nonce와 `style-src-attr`이 함께 먹는지 | 2단계의 빈 뼈대에서 |
 | Supabase 플랜 응답(`plan`) | 조직 권한이 있는 토큰으로 4단계에서 |

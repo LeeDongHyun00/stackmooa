@@ -72,8 +72,13 @@ impl Heard {
         rest::told_ms(self.retry_after.as_deref()?, self.provider_ms(wall_ms))
     }
 
+    /// The time on the clock of the provider
+    pub fn date_ms(&self) -> Option<i64> {
+        self.date.as_deref().and_then(rest::date_ms)
+    }
+
     fn provider_ms(&self, wall_ms: i64) -> i64 {
-        self.date.as_deref().and_then(rest::date_ms).unwrap_or(wall_ms)
+        self.date_ms().unwrap_or(wall_ms)
     }
 }
 
