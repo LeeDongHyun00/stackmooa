@@ -15,6 +15,10 @@ const LIB = "scripts/stage1/lib/";
 interface Mutant { name: string; file: string; from: string; to: string }
 const MUTANTS: Mutant[] = [
   { name: "요청이 끊기면 회복이라고 한다", file: `${LIB}engine.ts`, from: "if (open && rule.recoveredBySuccess && !sawSuccess(context, clearSince))", to: "if (Boolean(0) && open)" },
+  { name: "a failed deployment that was seen stays hidden while nobody can read", file: `${LIB}engine.ts`, from: 'const seen = blocked.verdict === "unavailable" && !open &&', to: 'const seen = Boolean(0) && blocked.verdict === "unavailable" && !open &&' },
+  { name: "an event from before counts as confirmed while nobody can read", file: `${LIB}engine.ts`, from: 'blocked.verdict === "unavailable" && !open && isAboutEvents', to: 'blocked.verdict === "unavailable" && isAboutEvents' },
+  { name: "no event seen counts as fine although nobody can read", file: `${LIB}engine.ts`, from: 'return seen?.verdict === "firing" ? seen :', to: "return seen ? seen :" },
+  { name: "numbers from before are judged although nobody can read", file: `${LIB}engine.ts`, from: "!open && isAboutEvents(context.rule) ?", to: "!open && (isAboutEvents(context.rule) || !Boolean(0)) ?" },
   { name: "판단하지 못해도 괜찮다고 한다", file: `${LIB}verdict.ts`, from: 'return { verdict: entry.verdict, reason: entry.reason };', to: 'return { verdict: "clear", reason: null };' },
   { name: "못 읽는 동안을 조용했던 시간으로 센다", file: `${LIB}engine.ts`, from: "if (isBlind) {", to: "if (isBlind && !open) {" },
   { name: "수집이 멈춰도 마지막 상태를 믿는다", file: `${LIB}world.ts`, from: "  if (!world.coverage.some(isExpired)) return topology", to: "  if (world.coverage.length >= 0 || isExpired) return topology" },

@@ -90,6 +90,28 @@ test("an item nobody said anything about is not fine, and another project's read
   assert.equal(deployments(besides(start, silent), inSecond(NODE.site)).verdict, "unavailable");
 });
 
+test("a failed deployment that was seen is told although the deployments can't be read any more", () => {
+  const FAILURE = `op-1.deploy-failed|${NODE.site}`;
+  const failure: IngestItem = { ...deploy(0), id: "deployment.failed:f1", kind: "deployment.failed", severity: "warning", message: { key: "event.deployment.failed" } } as IngestItem;
+  const unread = (world: World): World => ({ ...world, coverage: world.coverage.map((row) => (row.itemId === "OP-1" ? { ...row, reading: "unavailable", reason: "timeout" } : row)) });
+  const after = (world: World, minute: number, before?: EngineState) => play(world, minute, minute, before ? { before } : {}).state;
+
+  const told = after(unread(steady([failure])), 1);
+  assert.deepEqual([told[FAILURE]!.verdict, told[FAILURE]!.finding?.status, told[FAILURE]!.finding?.unconfirmedSince], ["firing", "open", null]);
+  // It happened, but nobody can say how it stands now.
+  const later = after(unread(steady([failure])), 2, told)[FAILURE]!;
+  assert.deepEqual([later.verdict, later.reason, later.finding?.status, later.finding?.unconfirmedSince], ["unavailable", "timeout", "open", stamp(1)]);
+
+  // Nothing seen is still nothing known, and one that worked out doesn't make it fine.
+  for (const more of [[], [deploy(0)]]) assert.equal(after(unread(steady(more)), 1)[FAILURE]!.verdict, "unavailable");
+  // Numbers that stopped coming are no event.
+  const failingWorld = worldOf({ from: -240, to: 120, functions: traffic(720, { ratio: 0.5, from: -5 }) });
+  const failing = `a-10.failing-now|${FUNCTIONS}`;
+  assert.equal(after(failingWorld, 1)[failing]!.verdict, "firing");
+  const blind: World = { ...failingWorld, coverage: failingWorld.coverage.map((row) => ({ ...row, reading: "unavailable", reason: "timeout" })) };
+  assert.equal(after(blind, 1)[failing]!.verdict, "unavailable");
+});
+
 // ── Right on the second ─────────────────────────────────────────────
 
 test("an outage of a provider that ends now has ended", () => {
