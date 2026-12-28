@@ -447,6 +447,18 @@ impl Home<'_> {
         unread.is_some_and(|state| state.reason == Some(NetworkDown))
     }
 
+    /// What nobody can see for want of a key stands below a failure that shows, even one no rule names.
+    fn failing_before_key(&self, looked: Looked<'_>, warning: &Finding) -> Result<Option<Headline>, StoreError> {
+        if self.starting || self.is_offline()? {
+            return Ok(None);
+        }
+        Ok(self.failing_now(looked, &warning.title)?.map(|failing| {
+            // Where few requests come nothing can be decided, so the warning stays above and the line below holds how many failed.
+            let message = if failing.message.key == UNDECIDED { warning.title.clone() } else { failing.message };
+            Headline { tone: Tone::Warning, message, detail: failing.detail, link: failing.link.or_else(|| Some(link_to(warning))) }
+        }))
+    }
+
     pub fn headline_of(&self, findings: &[Finding], states: &[TargetState]) -> Result<Headline, StoreError> {
         let open: Vec<&Finding> = findings.iter().filter(|one| is_open(one) && one.folded_at.is_none()).collect();
         let is_loud = |one: &&&Finding| {
@@ -466,6 +478,12 @@ impl Home<'_> {
                 todo,
             ));
         };
+        let looked = Looked { states, open: &open, later: later.as_ref(), over: None };
+        if top.source == SourceId::System(SystemId::A6)
+            && let Some(failing) = self.failing_before_key(looked, top)?
+        {
+            return Ok(failing);
+        }
         Ok(Headline {
             tone: if top.severity == Severity::Critical { Tone::Critical } else { Tone::Warning },
             message: top.title.clone(),

@@ -267,7 +267,8 @@ function aggregate(all: Cell[], agg: Aggregation): Value {
     case "max": return Math.max(...values);
     case "min": return Math.min(...values);
     case "last": return values.at(-1)!;
-    case "minutes": return all.some((cell) => cell.step > 60) ? undefined : values.filter((value) => value > 0).length;
+    case "minutes": case "checks": case "misses":
+      return all.some((cell) => cell.step > 60) ? undefined : values.filter((value) => agg === "checks" || (agg === "misses" ? value === 0 : value > 0)).length;
   }
 }
 

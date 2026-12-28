@@ -41,11 +41,13 @@ const FILES: [&str; 7] = [
 
 /// Failures, reachability, deployments, keys, the state of the project, and a database that refuses. The others follow in stage 5 (docs/gap-plan.md):
 /// until then the app has to say that it does not look at them.
-const IN_USE: [&str; 14] = [
+const IN_USE: [&str; 16] = [
     "a-10.errors-up",
     "a-10.failing-now",
     "in-1.site-down",
     "in-1.health-failing",
+    "in-1.site-flapping",
+    "in-1.health-flapping",
     "op-1.deploy-failed",
     "a-6.reconnect",
     "a-6.no-data",

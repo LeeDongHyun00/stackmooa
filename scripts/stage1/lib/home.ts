@@ -444,6 +444,13 @@ export function headlineOf(given: HomeInput, findings: Finding[], states: Target
     // 꺼져 있던 동안 찾은 문제는 지금 무엇을 못 읽는지보다 먼저 알아야 한다.
     return input.offGap?.found && quiet.tone === "unknown" ? { ...quiet, detail: gapMessage(input) } : quiet;
   }
+  // What nobody can see for want of a key stands below a failure that shows, even one no rule names.
+  if (top.source === "A-6" && !input.starting && !isOffline(input)) {
+    const failing = failingNow(input, states, open, top.title);
+    // Where few requests come nothing can be decided, so the warning stays above and the line below holds how many failed.
+    if (failing?.message.key === "headline.undecided") return { tone: "warning", message: top.title, detail: failing.detail, link: linkTo(top) };
+    if (failing) return { ...failing, tone: "warning", link: failing.link ?? linkTo(top) };
+  }
   const detail = loud.length > 1 ? counted("headline.more", loud.length - 1) : later;
   return { tone: top.severity === "critical" ? "critical" : "warning", message: top.title, detail, link: linkTo(top) };
 }

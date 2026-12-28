@@ -24,7 +24,7 @@
       "recoveredWhen": {"value": "up", "eq": 1},
       "decides": ["vercel.site"],
       "recoverSec": 120,
-      "covers": ["in-1.slow", "in-1.health-failing"],
+      "covers": ["in-1.slow", "in-1.health-failing", "in-1.site-flapping", "in-1.health-flapping"],
       "title": { "key": "rule.in-1.site-down.title" },
       "impact": { "key": "rule.in-1.site-down.impact" },
       "evidence": [{"label": {"key": "evidence.failure"}, "value": {"type": "term", "value": "$failure"}}],
@@ -53,6 +53,7 @@
       "levels": [{"severity": "critical", "when": {"all": [{"value": "healthy", "eq": 0}, {"value": "online", "eq": 1}]}, "forSec": 0}],
       "holdWhen": { "value": "healthy", "eq": 0 },
       "recoverSec": 120,
+      "covers": ["in-1.health-flapping"],
       "title": { "key": "rule.in-1.health-failing.title" },
       "impact": { "key": "rule.in-1.health-failing.impact" },
       "evidence": [{"label": {"key": "evidence.health_address"}, "value": {"type": "term", "value": "status"}}],
@@ -60,6 +61,65 @@
       "docs": [{"labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime"}],
       "notify": { "from": "warning", "repeatSec": 3600, "recovered": true },
       "basis": { "level": "assumed", "note": "사용자가 적은 헬스 체크 주소가 1분 간격으로 두 번 이어서 2xx가 아닐 때. 첫 화면이 열려도 알린다" }
+    },
+    {
+      "id": "in-1.site-flapping",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "values": {
+        "checks": { "metric": "probe.ok", "agg": "checks", "windowSec": 600, "minKnown": 0.3 },
+        "misses": { "metric": "probe.ok", "agg": "misses", "windowSec": 600, "minKnown": 0.3 },
+        "missesOfAll": { "metric": "probe.ok", "agg": "misses", "windowSec": 600 },
+        "online": { "metric": "probe.control_ok", "agg": "last", "windowSec": 600, "on": {"kind": "client"} }
+      },
+      "levels": [{ "severity": "warning", "when": { "all": [{"value": "misses", "gte": 3}, {"value": "online", "eq": 1}] }, "forSec": 0 }],
+      "holdWhen": { "value": "missesOfAll", "gte": 1 },
+      "recoveredWhen": { "all": [{"value": "missesOfAll", "eq": 0}, {"value": "checks", "gte": 10}] },
+      "recoverSec": 0,
+      "covers": ["in-1.health-flapping"],
+      "title": { "key": "rule.in-1.site-flapping.title", "params": {"failed": {"type": "count", "value": "$misses"}, "count": {"type": "count", "value": "$checks"}} },
+      "impact": { "key": "rule.in-1.site-flapping.impact" },
+      "evidence": [{"label": {"key": "evidence.failed_checks"}, "value": {"type": "count", "value": "$misses"}}],
+      "highlight": [{"kind": "client"}, "self"],
+      "docs": [
+        { "labelKey": "doc.vercel_errors", "url": "https://vercel.com/docs/errors" },
+        { "labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "1분마다 연 최근 10번 가운데 3번 이상 실패하면 알리고, 10번을 이어서 열리면 끝난다. 3번과 10번은 가정이다. 그 10분에 빠진 확인이 있으면 문제는 닫되 다시 열린다고 말하지 않는다. 이 PC의 인터넷이 끊긴 때의 확인은 값으로 적지 않으므로 세지 않는다. 정한 글자가 없던 것도 실패로 센다" }
+    },
+    {
+      "id": "in-1.health-flapping",
+      "source": "IN-1",
+      "nature": "incident",
+      "confidence": "confirmed",
+      "scope": { "kinds": ["vercel.site"] },
+      "requires": ["IN-1"],
+      "appliesWhen": { "value": "isSet", "eq": true },
+      "notApplicableReason": "not_checked_yet",
+      "values": {
+        "isSet": { "fact": "probe.has_health_url" },
+        "checks": { "metric": "probe.health_ok", "agg": "checks", "windowSec": 600, "minKnown": 0.3 },
+        "misses": { "metric": "probe.health_ok", "agg": "misses", "windowSec": 600, "minKnown": 0.3 },
+        "missesOfAll": { "metric": "probe.health_ok", "agg": "misses", "windowSec": 600 },
+        "online": { "metric": "probe.control_ok", "agg": "last", "windowSec": 600, "on": {"kind": "client"} }
+      },
+      "levels": [{ "severity": "warning", "when": { "all": [{"value": "misses", "gte": 3}, {"value": "online", "eq": 1}] }, "forSec": 0 }],
+      "holdWhen": { "value": "missesOfAll", "gte": 1 },
+      "recoveredWhen": { "all": [{"value": "missesOfAll", "eq": 0}, {"value": "checks", "gte": 10}] },
+      "recoverSec": 0,
+      "title": { "key": "rule.in-1.health-flapping.title", "params": {"failed": {"type": "count", "value": "$misses"}, "count": {"type": "count", "value": "$checks"}} },
+      "impact": { "key": "rule.in-1.health-flapping.impact" },
+      "evidence": [{"label": {"key": "evidence.failed_checks"}, "value": {"type": "count", "value": "$misses"}}],
+      "highlight": ["self"],
+      "docs": [
+        { "labelKey": "doc.vercel_logs", "url": "https://vercel.com/docs/logs/runtime" }
+      ],
+      "notify": { "from": "warning", "repeatSec": 21600, "recovered": true },
+      "basis": { "level": "assumed", "note": "첫 화면(in-1.site-flapping)과 같은 기준이다. 3번과 10번은 가정이다" }
     },
     {
       "id": "in-1.wrong-content",
@@ -72,6 +132,7 @@
       "levels": [{"severity": "warning", "when": {"all": [{"value": "up", "eq": 0}, {"value": "failure", "eq": "keyword"}]}, "forSec": 0}],
       "recoveredWhen": {"value": "up", "eq": 1},
       "recoverSec": 120,
+      "covers": ["in-1.site-flapping"],
       "title": { "key": "rule.in-1.wrong-content.title" },
       "impact": { "key": "rule.in-1.wrong-content.impact" },
       "evidence": [{"label": {"key": "evidence.failure"}, "value": {"type": "term", "value": "$failure"}}],
@@ -144,7 +205,7 @@
       "values": { "problem": {"fact": "tls.problem"} },
       "levels": [{"severity": "critical", "when": {"value": "problem", "ne": null}, "forSec": 0}],
       "recoverSec": 120,
-      "covers": ["in-1.site-down", "in-1.slow"],
+      "covers": ["in-1.site-down", "in-1.site-flapping", "in-1.slow"],
       "title": { "key": "rule.in-2.cert-problem.title" },
       "impact": { "key": "rule.in-2.cert-problem.impact" },
       "evidence": [{"label": {"key": "evidence.problem"}, "value": {"type": "term", "value": "$problem"}}],
@@ -166,7 +227,7 @@
         { "severity": "warning", "when": {"value": "status", "in": ["wrong_target", "unverified"]}, "forSec": 300 }
       ],
       "recoverSec": 300,
-      "covers": ["in-1.site-down", "in-1.slow"],
+      "covers": ["in-1.site-down", "in-1.site-flapping", "in-1.slow"],
       "title": { "key": "rule.in-3.dns-problem.title" },
       "impact": { "key": "rule.in-3.dns-problem.impact" },
       "evidence": [{"label": {"key": "evidence.problem"}, "value": {"type": "term", "value": "$status"}}],

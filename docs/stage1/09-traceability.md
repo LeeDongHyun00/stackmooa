@@ -14,7 +14,7 @@ P0 감시 항목 17개와 점검 5개가 설계 안에서 어떻게 이어지는
 <!-- items:start -->
 | 항목 | 수집(`collectors/`) | 저장(`schema.sql`) | 규칙(`rules/`) | 화면 |
 |---|---|---|---|---|
-| **IN-1** 사이트 접속 | `probe.site`<br>`probe.control`<br>`vercel.domains` | `metric_point`<br>`fact` | `in-1.site-down`<br>`in-1.health-failing`<br>`in-1.wrong-content`<br>`in-1.slow` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
+| **IN-1** 사이트 접속 | `probe.site`<br>`probe.control`<br>`vercel.domains` | `metric_point`<br>`fact` | `in-1.site-down`<br>`in-1.health-failing`<br>`in-1.site-flapping`<br>`in-1.health-flapping`<br>`in-1.wrong-content`<br>`in-1.slow` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **IN-2** 보안 인증서 | `probe.site` | `metric_point`<br>`fact` | `in-2.cert-expiring`<br>`in-2.cert-problem` | 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **IN-3** 도메인 연결 | `probe.dns`<br>`vercel.domains` | `fact` | `in-3.dns-problem` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |
 | **AP-4** 서버 함수 에러 | `vercel.deployment_detail`<br>`vercel.runtime_logs` | `metric_point`<br>`fact`<br>`event`<br>`topology_group`<br>`topology_seen`<br>`topology_read` | `pc-5.duplicate-requests`<br>`pc-7.deploy-regression`<br>`a-10.errors-up`<br>`a-10.failing-now`<br>`ap-4.timeouts` | 홈의 흐름도, 노드를 누르면 열리는 카드, 홈의 문제 카드, 권한 점검 |

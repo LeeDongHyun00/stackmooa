@@ -305,8 +305,12 @@ fn aggregate(cells: &[Cell], agg: Aggregation, is_count: bool) -> Answer {
         Aggregation::Min if cells.iter().any(|cell| cell.peak.is_some_and(|peak| is_count || peak > cell.value)) => return Answer::Unknown(Why::TooCoarse),
         Aggregation::Min => values.fold(f64::INFINITY, f64::min),
         Aggregation::Last => cells.last().map_or(0.0, |cell| cell.value),
-        Aggregation::Minutes if cells.iter().any(|cell| cell.step > MINUTE) => return Answer::Unknown(Why::TooCoarse),
+        Aggregation::Minutes | Aggregation::Checks | Aggregation::Misses if cells.iter().any(|cell| cell.step > MINUTE) => {
+            return Answer::Unknown(Why::TooCoarse);
+        }
         Aggregation::Minutes => values.filter(|value| *value > 0.0).map(|_| 1.0).sum(),
+        Aggregation::Checks => values.map(|_| 1.0).sum(),
+        Aggregation::Misses => values.filter(|value| *value == 0.0).map(|_| 1.0).sum(),
     })
 }
 

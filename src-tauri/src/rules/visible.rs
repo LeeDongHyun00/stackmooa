@@ -4,10 +4,12 @@ use std::cmp::Reverse;
 
 use super::engine::Input;
 use super::seen::is_long;
-use crate::contracts::common::{Nature, Verdict};
-use crate::contracts::rules::{Rule, SourceId, ValueDef};
+use super::values::query;
+use super::world::World;
+use crate::contracts::common::{Nature, SystemId, Verdict};
+use crate::contracts::rules::{Aggregation, Rule, SourceId, SplitSide, ValueDef};
 use crate::contracts::screen::{Finding, FindingStatus};
-use crate::store::{States, StoreError, parts_of, time};
+use crate::store::{Answer, Span, States, StoreError, parts_of, time};
 
 /// After what covered it closed, a problem stays hidden this long: the same failure must not come back under another name.
 const COVER_AFTER: i64 = 30 * 60_000;
@@ -55,7 +57,37 @@ impl Shown<'_> {
         Ok(!self.counts_long(finding) || self.input.world.trouble_now(target_of(finding), entry.at)?.is_some())
     }
 
+    /// The checks whose failures the rule counts, each with the span it looks at.
+    fn checks_of(&self, finding: &Finding) -> Vec<(&str, u32)> {
+        let values = rule_of(self.input, finding).into_iter().flat_map(|rule| rule.values.values());
+        values
+            .filter_map(|def| match def {
+                ValueDef::Metric { metric, agg: Aggregation::Misses, window_sec, .. } => Some((metric.as_str(), *window_sec)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Did one of the checks this problem counts fail after this time?
+    fn missed_since(&self, finding: &Finding, windows: &[(&str, u32)], since: i64) -> Result<bool, StoreError> {
+        let Some(entry) = self.states.get(&finding.id) else { return Ok(false) };
+        let World { view, service, .. } = *self.input.world;
+        for (metric, window_sec) in windows {
+            let split = Some((since, SplitSide::After));
+            let span = Span { agg: Aggregation::Misses, window: i64::from(*window_sec) * 1000, offset: 0, now: entry.at, min_known: 0.0, split };
+            if matches!(view.metric(service, &query(metric, target_of(finding), None), &span)?, Answer::Known(misses) if misses > 0.0) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn stays_covered(&self, finding: &Finding, cover_end: i64) -> Result<bool, StoreError> {
+        // The checks of an outage are counted for ten minutes. Only one that failed after it ended is news.
+        let checks = self.checks_of(finding);
+        if is_open(finding) && !checks.is_empty() && !self.missed_since(finding, &checks, cover_end)? {
+            return Ok(true);
+        }
         if self.is_still_happening(finding)? {
             return Ok(false);
         }
@@ -109,7 +141,9 @@ pub fn visible(input: &Input<'_>, states: &States) -> Result<Vec<Finding>, Store
     left.sort_by_cached_key(|(started, finding)| {
         // A check binds several signals together, so it stands before a single one.
         let is_check = matches!(finding.source, SourceId::Check(_));
-        let kind = (Reverse(is_open(finding)), Reverse(finding.severity), Reverse(finding.nature == Nature::Incident), Reverse(is_check));
+        // First what happens to the service, then what our own keys keep us from seeing.
+        let is_own_key = finding.source == SourceId::System(SystemId::A6);
+        let kind = (Reverse(is_open(finding)), Reverse(finding.severity), Reverse(finding.nature == Nature::Incident), is_own_key, Reverse(is_check));
         (kind, Reverse(*started), finding.id.clone())
     });
     Ok(left.into_iter().map(|(_, finding)| finding).collect())

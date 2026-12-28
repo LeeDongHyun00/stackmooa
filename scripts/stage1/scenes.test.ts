@@ -612,7 +612,7 @@ test("9-3 답한 장애가 이어지는 동안 요청이 적어 모르겠다고 
 });
 
 test("1-5 요청이 적어도 열리지 않는 사이트를 먼저 말한다", () => {
-  const { moments } = play(worldOf({ from: -240, to: 60, functions: traffic(3), api: traffic(3), isUp: (minute) => minute < 0 }), 0, 30, { rulesOff: ["in-1.site-down"] });
+  const { moments } = play(worldOf({ from: -240, to: 60, functions: traffic(3), api: traffic(3), isUp: (minute) => minute < 0 }), 0, 30, { rulesOff: ["in-1.site-down", "in-1.site-flapping"] });
   assert.equal(moments[20]!.headlineKey, "headline.site_failing");
 });
 
@@ -692,7 +692,7 @@ test("9-3 끈 규칙이 있는 노드는 문제 없다고 하지 않고, 감시�
 test("9-3 끈 규칙이 볼 장애가 나도 첫 문장이 괜찮다고 하지 않는다", () => {
   const broken = play(steadyWorld({ functions: traffic(720, { ratio: 1, from: 0 }) }), 0, 60, { rulesOff: ["a-10.failing-now", "a-10.errors-up"] }).moments;
   assertNeverFine(broken.slice(2), "functions");
-  const down = play(steadyWorld({ isUp: (minute) => minute < 0 }), 0, 60, { rulesOff: ["in-1.site-down"] }).moments;
+  const down = play(steadyWorld({ isUp: (minute) => minute < 0 }), 0, 60, { rulesOff: ["in-1.site-down", "in-1.site-flapping"] }).moments;
   assert.deepEqual(calmAt(down.slice(3)), []);
   assert.equal(stateOf(down.at(-1)!, NODE.site).summary.key, "summary.site_failing");
 });

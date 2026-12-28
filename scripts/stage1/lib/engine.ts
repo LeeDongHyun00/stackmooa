@@ -10,7 +10,7 @@ import {
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
-import { byText, expireCoverage, readKnown, related, rowsNear, seconds, targetsOf, type Value, type World } from "./world.ts";
+import { byText, expireCoverage, readKnown, readMetric, related, rowsNear, seconds, targetsOf, type Value, type World } from "./world.ts";
 
 const RELATED_DEPLOY_SEC = 1800;
 const COVER_AFTER_SEC = 1800;
@@ -543,6 +543,7 @@ function urgency(finding: Finding): number[] {
     finding.status === "open" ? 0 : 1,
     -SEVERITY_RANK[finding.severity],
     finding.nature === "incident" ? 0 : 1,
+    finding.source === "A-6" ? 1 : 0, // First what happens to the service, then what our own keys keep us from seeing.
     finding.source.startsWith("PC-") ? 0 : 1, // 여러 신호를 묶은 점검을 낱개 항목보다 먼저 보여 준다.
   ];
 }
@@ -559,6 +560,16 @@ const valuesOf = (input: EngineInput, finding: Finding) => Object.values(input.r
 const countsLong = (input: EngineInput, finding: Finding): boolean =>
   valuesOf(input, finding).some((value) => "metric" in value && value.metric.startsWith("http.") && value.windowSec > LAGGING_SEC);
 
+const missesIn = (input: EngineInput, finding: Finding) => valuesOf(input, finding).flatMap((value) => ("metric" in value && value.agg === "misses" ? [value] : []));
+
+/** Did one of the checks this problem counts fail after this time? */
+function missedSince(input: EngineInput, state: EngineState, finding: Finding, since: number): boolean {
+  const { at } = state[finding.id]!;
+  const target = finding.id.split("|")[1]!;
+  return missesIn(input, finding).some(({ metric, windowSec }) =>
+    Number(readMetric(input.world, input.vocabulary, { metric, target }, { agg: "misses", windowSec, offsetSec: 0, now: at, minKnown: 0, split: { at: since, side: "after" } }) ?? 0) > 0);
+}
+
 /** 덮던 문제가 닫힌 뒤에도 이 문제가 정말 이어지고 있는가. 요청을 길게 세는 규칙은 첫 문장과 같은 기준으로 지금 실패하는지 따로 보고, 하루에 몇 번 읽는 목록은 지난 일로 본다. */
 function isStillHappening(input: EngineInput, state: EngineState, finding: Finding): boolean {
   const { verdict, at } = state[finding.id]!;
@@ -568,6 +579,8 @@ function isStillHappening(input: EngineInput, state: EngineState, finding: Findi
 
 /** 덮던 문제가 닫힌 뒤에도 계속 숨길까. 30분까지이고, 덮인 동안 시작해 이미 끝난 에러를 길게 세고 있을 뿐이면 그 뒤에도 숨긴다. */
 function staysCovered(input: EngineInput, state: EngineState, finding: Finding, coverEnd: number): boolean {
+  // The checks of an outage are counted for ten minutes. Only one that failed after it ended is news.
+  if (finding.status === "open" && missesIn(input, finding).length && !missedSince(input, state, finding, coverEnd)) return true;
   if (isStillHappening(input, state, finding)) return false;
   const isLeftover = finding.status === "open" && countsLong(input, finding) && seconds(finding.startedAt) <= coverEnd;
   return isLeftover || seconds(finding.updatedAt) - coverEnd <= COVER_AFTER_SEC;

@@ -97,7 +97,7 @@ test("an answered outage of one site is no answer to the new failures of another
   const site = (isUp: (minute: number) => boolean, more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), isUp, more });
   const { moments } = play(besides(site(isDown), site((minute) => minute < 60 || minute % 3 !== 0, health)), 0, 100, { acknowledgeAt: 20 });
   assert.equal(moments[50]!.headlineKey, "headline.acknowledged");
-  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["headline.site_failing"]);
+  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["rule.in-1.site-flapping.title"]);
 });
 
 // ── Nobody can tell ──────────────────────────────────────────────────
