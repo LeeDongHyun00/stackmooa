@@ -57,6 +57,7 @@ pub struct Scene {
 struct Kept {
     snapshot: Box<HomeSnapshot>,
     came_ms: i64,
+    is_from_before_sleep: bool,
 }
 
 pub struct Small {
@@ -108,6 +109,8 @@ impl Small {
         let past_ms = self.last_look.map_or(0, |(wall, steady)| (now_ms - wall).max(steady_ms - steady));
         if past_ms > SLEPT_MS {
             self.woke_ms = Some(now_ms);
+            // Its own time is that of the providers and may lie, so what came before is out in any case.
+            self.kept.iter_mut().for_each(|kept| kept.is_from_before_sleep = true);
         }
         self.last_look = Some((now_ms, steady_ms));
         self.screens = around.screens;
@@ -123,14 +126,14 @@ impl Small {
         match around.news {
             News::Nothing | News::NoPicture => self.kept = None,
             News::Same => {}
-            News::Picture(snapshot) => self.kept = Some(Kept { snapshot, came_ms: steady_ms }),
+            News::Picture(snapshot) => self.kept = Some(Kept { snapshot, came_ms: steady_ms, is_from_before_sleep: false }),
         }
         let seen = match &self.kept {
             Some(kept) => Seen::Picture(&kept.snapshot),
             None if is_nothing => Seen::Nothing,
             None => Seen::NoPicture,
         };
-        let came_ago_ms = self.kept.as_ref().map_or(0, |kept| steady_ms - kept.came_ms);
+        let came_ago_ms = self.kept.as_ref().map_or(0, |kept| if kept.is_from_before_sleep { i64::MAX } else { steady_ms - kept.came_ms });
         let truth = judge(&seen, Moment { now_ms, came_ago_ms, woke_ms: self.woke_ms });
         if truth != self.truth || is_new_wish {
             self.believe(truth, steady_ms);
@@ -200,6 +203,7 @@ impl Small {
     /// None: nothing is to be seen.
     pub fn scene(&mut self, pen: &Pen, steady_ms: i64) -> Option<Scene> {
         if !self.wishes.is_on || self.is_covered {
+            self.grows_since_ms = None;
             return None;
         }
         let shown = Shown { state: self.truth.state, turn: self.turn, is_dark: self.wishes.is_dark };
@@ -332,6 +336,15 @@ mod tests {
         assert_eq!(run.look(picture(Tone::Calm, at_ms)).shown.state, State::Fine);
     }
 
+    #[test]
+    fn a_picture_from_before_the_sleep_is_out_even_if_its_time_lies() {
+        let mut run = Run::new();
+        run.look(picture(Tone::Calm, 0));
+        run.look(picture(Tone::Calm, 100_000));
+        run.at_ms += 60_000;
+        assert_eq!(run.look(News::Same).shown.state, State::Unknown);
+    }
+
     /// Some PCs stop the steady clock while they sleep, and the other one can be set.
     #[test]
     fn notices_sleep_on_either_clock() {
@@ -417,6 +430,10 @@ mod tests {
         let film = Front { area: screen().whole, is_ours: false, is_desktop: false, is_maximized: false, has_title: false };
         assert_eq!(run.look_with(News::Same, |around| around.front = Some(film)), None);
         assert!(run.look_with(News::Same, |_| {}).is_some());
+        let at_ms = run.at_ms;
+        assert_eq!(run.look_with(picture(Tone::Critical, at_ms), |around| around.front = Some(film)), None);
+        assert!(!run.small.is_growing(), "no frames are drawn for nobody");
+        assert_eq!(run.look(News::Same).growth.map(|growth| growth.part), Some(1.0), "but the trouble is told afterwards");
         assert_eq!(run.look_with(News::Same, |around| around.wishes.is_on = false), None);
         assert_eq!(run.look_with(News::Same, |around| around.screens.clear()), None, "no screen is there yet");
     }

@@ -14,6 +14,7 @@ mod values;
 mod voice;
 mod wishes;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -25,12 +26,23 @@ use self::place::{Area, Screen};
 use self::size::Happened;
 use self::small::{Around, News, Scene, Small, Wishes};
 use self::wishes::{keep_spot, spot, wishes};
+use crate::contracts::ipc::Locale;
 use crate::home::Feed;
 use crate::state::{AppState, now_ms};
 use crate::window;
 
 /// The screens and the settings are asked for once in so many looks. Windows does not tell every change of the taskbar.
 const SELDOM: u32 = 5;
+
+/// Until the settings can be read. It may have been switched off.
+const UNREAD: Wishes = Wishes { is_on: false, locale: Locale::En, is_dark: false, is_still: true };
+
+static HAS_NEW_SETTINGS: AtomicBool = AtomicBool::new(false);
+
+/// The next look, within a second, reads the settings again.
+pub fn follow_settings() {
+    HAS_NEW_SETTINGS.store(true, Ordering::Relaxed);
+}
 
 /// Without the small window the app goes on. The tray is still there.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -65,7 +77,7 @@ struct Keeper<R: Runtime> {
 
 impl<R: Runtime> Keeper<R> {
     fn new(app: AppHandle<R>) -> Option<Self> {
-        let wishes = wishes(&app);
+        let wishes = wishes(&app).unwrap_or(UNREAD);
         let small = Small::new(spot(&app), wishes);
         let keeper = Self {
             app,
@@ -89,9 +101,12 @@ impl<R: Runtime> Keeper<R> {
     }
 
     fn look(&mut self) {
+        if HAS_NEW_SETTINGS.swap(false, Ordering::Relaxed) {
+            self.looks = 0;
+        }
         if self.looks.is_multiple_of(SELDOM) {
             self.ask_for_screens();
-            self.wishes = wishes(&self.app);
+            self.wishes = wishes(&self.app).unwrap_or(self.wishes);
             // A store that can't be read does not mean that nothing is connected.
             self.has_service = self.app.state::<AppState>().store().and_then(|store| store.service()).map_or(true, |service| service.is_some());
         }
@@ -151,7 +166,11 @@ impl<R: Runtime> Keeper<R> {
         match &scene {
             Some(scene) => {
                 window.say(&scene.sentence);
-                window.show(&scene.draw(&self.pen), scene.area);
+                if !window.show(&scene.draw(&self.pen), scene.area) {
+                    // The next look tries again.
+                    self.seen = None;
+                    return;
+                }
             }
             None => window.hide(),
         }

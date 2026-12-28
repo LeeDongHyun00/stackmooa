@@ -1,6 +1,6 @@
 //! The window itself. This is the only file that knows `winsafe`, and it uses only what stands in this file. A Mac gets a file of its own beside it.
 //!
-//! winsafe ends the whole window when a handler answers with an error, so every error ends in the log and no handler returns one.
+//! winsafe ends the whole window when a handler answers with an error, so every error ends in the log. Only a window without a clock is given up.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
@@ -98,8 +98,9 @@ fn listen_to_time(wnd: &gui::WindowMain, desk: &Rc<Desk>, press: Press) {
         if let Some(press) = press.take() {
             mine.window.voice.get_or_init(|| Voice::new(mine.window.wnd.hwnd().ptr(), press));
         }
-        note("the clock of the small window", mine.window.wnd.hwnd().SetTimer(LOOK, LOOK_MS, None).map(|_| ()));
-        mine.hear(Heard::Look);
+        // Without its clock it could never take back what it says, so then there is no window. The first look comes with the clock: winsafe hides
+        // the window once more after this.
+        mine.window.wnd.hwnd().SetTimer(LOOK, LOOK_MS, None)?;
         Ok(0)
     });
     for (timer, heard) in [(LOOK, Heard::Look), (FRAME, Heard::Frame)] {
@@ -218,9 +219,13 @@ impl Desk {
 }
 
 impl Window {
-    /// Place, size and picture change in one step.
-    pub fn show(&self, picture: &Picture, area: Area) {
-        note("the picture of the small window", present(self.wnd.hwnd(), picture, area));
+    /// Place, size and picture change in one step. False if Windows refused: then nothing is to be seen, for the picture before is no longer true.
+    pub fn show(&self, picture: &Picture, area: Area) -> bool {
+        if let Err(error) = present(self.wnd.hwnd(), picture, area) {
+            log::warn!("Windows refused the picture of the small window: {error}");
+            self.hide();
+            return false;
+        }
         if !self.is_seen.replace(true) {
             self.wnd.hwnd().ShowWindow(co::SW::SHOWNOACTIVATE);
             // Meanwhile another window may have become the highest one.
@@ -228,6 +233,7 @@ impl Window {
             let placed = self.wnd.hwnd().SetWindowPos(w::HwndPlace::Place(co::HWND_PLACE::TOPMOST), w::POINT::default(), w::SIZE::default(), stay);
             note("the place above all windows", placed);
         }
+        true
     }
 
     /// For those who don't see the picture
