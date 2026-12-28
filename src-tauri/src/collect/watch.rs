@@ -216,7 +216,7 @@ impl Trouble {
 /// A look at the health is a request to the sign-in service, also if it failed. What the management API itself refused never got there.
 fn with_own_checks(memory: &Value, answer: &Result<Reply, Missed>, now_ms: i64) -> Value {
     let count = match answer {
-        Ok(_) => 1,
+        Ok(reply) => reply.sent,
         Err(missed) if missed.status.is_some_and(|status| status < 500) => 0,
         Err(missed) => missed.sent,
     };

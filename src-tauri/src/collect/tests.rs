@@ -29,6 +29,8 @@ struct World {
     asked: Vec<Asked>,
     /// How far the clock of the PC is ahead
     ahead_ms: Option<i64>,
+    /// How often it was asked until an answer came
+    tries: usize,
     dir: TempDir,
 }
 
@@ -89,7 +91,7 @@ impl World {
         };
         assert!(store.create_service(&ServiceSummary { id: SERVICE.to_owned(), name: "Shop".to_owned() }, &[project], START).unwrap());
         let now = Moment { wall_ms: START, mono_ms: 0 };
-        Self { watch: Watch::new(Arc::clone(&store)), store, now, answers: Box::new(answers), asked: Vec::new(), ahead_ms: None, dir }
+        Self { watch: Watch::new(Arc::clone(&store)), store, now, answers: Box::new(answers), asked: Vec::new(), ahead_ms: None, tries: 1, dir }
     }
 
     /// Answers at once whatever is due, every five seconds.
@@ -110,7 +112,11 @@ impl World {
             let usual = || {
                 if id == "supabase.metrics" { Ok(vec![page]) } else { Ok(order.question.each.iter().map(|_| usual(&id).to_string().into_bytes()).collect()) }
             };
-            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual).map(|bodies| Reply { bodies, ahead_ms: self.ahead_ms });
+            let answer = (self.answers)(&order, self.now.wall_ms).unwrap_or_else(usual).map(|bodies| Reply {
+                sent: self.tries * bodies.len(),
+                bodies,
+                ahead_ms: self.ahead_ms,
+            });
             if let Some(refused) = self.watch.take(order, answer, self.now) {
                 self.store.refuse_connection(&refused.id, self.now.wall_ms).unwrap();
             }
@@ -671,4 +677,19 @@ fn an_empty_answer_about_a_day_the_log_no_longer_keeps_is_no_silence() {
     let query = MetricQuery { metric: "http.requests".to_owned(), target: "data_api@r1".to_owned(), dims: Labels::new() };
     let read = world.store.read(|view| view.known_sum(SERVICE, &query, START, START + 25 * MINUTE_MS)).unwrap();
     assert!((read.sum - 25.0).abs() < 0.1, "{read:?}");
+}
+
+#[test]
+fn a_look_that_had_to_be_repeated_is_no_visitor_either() {
+    let mut world = World::new(|order, _| {
+        if is(order, "supabase.logs.edge") {
+            return miss(StatusReason::Timeout, None);
+        }
+        let time = crate::store::iso(START).unwrap().0;
+        let row = json!({"timestamp": time, "total_rest_requests": 3, "total_auth_requests": 3, "total_storage_requests": 1, "total_realtime_requests": 0});
+        if is(order, "supabase.usage_recent") { say(&json!({"result": [row]})) } else { None }
+    });
+    world.tries = 3;
+    world.runs(4 * MINUTE_MS);
+    assert_eq!(world.sum("http.requests", "auth@r1", 30 * MINUTE_MS), Some(0.0), "all three came from the app");
 }
