@@ -118,12 +118,13 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 |---|---|---|---|---|
 | `edge-window` | the small thing at the edge of the screen, drawn by Rust without a page: window, dragging, places, hiding, Narrator. Goes in with its switch off | corner | high | the trial of 2026-12-28 |
 | `home-facts` | what the new look needs and the home picture lacks: the last hour of every place in minutes, since when a place is unread, the last look for each provider, what people did in the demos, three more headlines | judge | high | `home-rust`, `signs-of-life` |
+| `now-and-then` | a site that opens only now and then is a problem with numbers, and alerts; what happens to the service is told before what the app can't see | judge | high | `home-facts`, `own-site` |
 | `new-map` | the map with rings, roads and signs; preview only | designer | middle | the contract of `home-facts` |
 | `new-words` | the sentences, the bar at the foot, the question and the pages behind the bar; preview only | connect | middle | the contract of `home-facts` |
 | `own-ai-text` | the text for an AI about a problem of the own service, with everything personal masked | judge | high | `own-details` |
 | `new-place` | an opened place in the new look; preview only | designer | middle | `new-map`, `own-details` |
 | `edge-ring` | the ring and the line with real minutes and the sentence of the home screen. Its look is judged by the jurors of `new-home`, with questions; the switch goes on after that | corner | high | `home-facts`, `edge-window` |
-| `new-home` | the switch: the window shows the new look, the old parts go | connect | visible | `home-facts`, `new-map`, `new-words`, `new-place`, `own-ai-text` |
+| `new-home` | the switch: the window shows the new look, the old parts go | connect | visible | `home-facts`, `now-and-then`, `new-map`, `new-words`, `new-place`, `own-ai-text` |
 | `lying-down` | the rings tip over and become the map; shown as a film | designer | middle | `new-map` |
 | `from-corner` | the way between the small window and the large one, "read again", a pause for alerts | connect | high | `new-home`, `edge-ring`, `lying-down` |
 | `edge-card` | the card, the key, and the movement into the window | corner | visible, high | `from-corner` |
