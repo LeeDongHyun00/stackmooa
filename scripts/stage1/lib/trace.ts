@@ -24,8 +24,8 @@ function namesFrom(collector: Collector): string[] {
   return [...metrics, ...facts, ...events, ...objects];
 }
 
-/** What was seen and read, and the map worked out from it. */
-const MAP_TABLES = ["topology_seen", "topology_read", "node", "edge"];
+/** What was seen and read. The map is worked out from it at every reading. */
+const MAP_TABLES = ["topology_group", "topology_seen", "topology_read"];
 
 function tablesFor(collectors: Collector[]): string[] {
   const has = (field: "metrics" | "facts" | "events" | "objects" | "topology") => collectors.some((one) => one.outputs[field]);

@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use super::SchemaVersion;
 use super::common::{CheckId, ItemId, StatusReason};
-use super::ingest::{Caller, EdgeEvidence, NodeKind, Provider};
+use super::ingest::{Caller, EdgeEvidence, EventKind, NodeKind, Provider};
 use super::rules::{BasisLevel, TargetKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
@@ -228,6 +228,8 @@ pub struct ItemEntry {
     pub id: ItemId,
     /// 권한 점검(C-7)과 "확인 불가"를 기록하는 대상의 종류. 항목마다 하나다.
     pub coverage_on: TargetKind,
+    /// 이 수집을 모두 읽어야 항목을 읽은 것이다. 하나라도 못 읽으면 항목이 "확인 불가"다. 그 밖의 수집은 자기 값만 모르게 된다.
+    pub read_by: Vec<String>,
     /// 이 항목을 못 읽으면 "확인 불가"로 보여 줄 대상. 대상마다 대표 항목은 하나뿐이다.
     pub main_for: Vec<TargetKind>,
     /// 결과가 보이는 대상
@@ -286,8 +288,10 @@ pub struct PlaceEntry {
     pub decided_by: DecidedBy,
     /// 이 수집이 모두 온전히 읽고도 못 찾아야 "없다"고 한다. 그 밖의 수집은 있다는 것만 알려 줄 수 있다.
     pub collectors: Vec<String>,
-    /// 온전히 읽은 지 이만큼 지나면 "없다"를 더는 믿지 않고 "알 수 없다"고 한다. null이면 다음 배포까지 그대로다.
+    /// 온전히 읽은 지 이만큼 지나면 "없다"를 더는 믿지 않고 "알 수 없다"고 한다. null이면 시간으로는 바뀌지 않는다.
     pub absent_for_sec: Option<u32>,
+    /// 이런 일이 있은 뒤에 다시 읽지 못했으면 "없다"를 더는 믿지 않는다. 배포에서 읽은 것은 다음 배포까지만 맞다.
+    pub absent_until: Option<EventKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]

@@ -6,7 +6,7 @@ import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { isOff, type EngineInput, type EngineState } from "./engine.ts";
 import { ROADS } from "./map.ts";
 import { allRejected, hasFailingCaller, seen, share, troubleIn, worstOf, type Trouble } from "./seen.ts";
-import { lastSeenAt, nearest, readKnown, readUntil, readUsual } from "./world.ts";
+import { lastSeenAt, nearest, readKnown, readPart, readUntil, readUsual, stepOf } from "./world.ts";
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -49,17 +49,10 @@ function hasDatabaseErrors(input: VerdictInput, target: string): boolean {
   const end = readUntil(input.world, input.vocabulary, { metric: "db.errors", target }, input.now);
   const sum = (windowSec: number, dims?: Record<string, string>) => {
     const query = { metric: "db.errors", target, dims };
-    return dims ? sumOf(input, query, end - windowSec, end) : readKnown(input.world, input.vocabulary, query, end - windowSec, end).sum;
+    return dims ? readPart(input.world, input.vocabulary, query, end - windowSec, end) : readKnown(input.world, input.vocabulary, query, end - windowSec, end).sum;
   };
   const others = (windowSec: number) => sum(windowSec) - sum(windowSec, { sqlstate: "23505" });
   return others(RECENT_SEC) >= 50 || others(HOUR) >= 300;
-}
-
-function sumOf(input: VerdictInput, query: { metric: string; target: string; dims?: Record<string, string> | undefined }, from: number, to: number): number {
-  const matches = input.world.series.filter((one) => one.metric === query.metric && one.target === query.target
-    && Object.entries(query.dims ?? {}).every(([name, value]) => one.dims?.[name] === value));
-  const cells = matches.flatMap((one) => one.values.map((value, i) => ({ at: Date.parse(one.start) / 1000 + i * one.stepSec, step: one.stepSec, value: value ?? 0 })));
-  return cells.filter((cell) => cell.at >= from && cell.at + cell.step <= to).reduce((total, cell) => total + cell.value, 0);
 }
 
 /**
@@ -69,7 +62,8 @@ function sumOf(input: VerdictInput, query: { metric: string; target: string; dim
 function hasStopped(input: VerdictInput, target: string): boolean {
   const query = { metric: "http.requests", target };
   const end = readUntil(input.world, input.vocabulary, query, input.now);
-  return SILENCE_WINDOWS_SEC.some((windowSec) => {
+  const step = stepOf(input.world, input.vocabulary, query, input.now) ?? 0;
+  return SILENCE_WINDOWS_SEC.map((windowSec) => Math.max(windowSec, step)).some((windowSec) => {
     const recent = readKnown(input.world, input.vocabulary, query, end - windowSec, end);
     if (recent.sum > 0 || recent.knownSec < windowSec * MIN_KNOWN) return false;
     const usual = readUsual(input.world, input.vocabulary, query, { windowSec, now: input.now, pick: "min" });

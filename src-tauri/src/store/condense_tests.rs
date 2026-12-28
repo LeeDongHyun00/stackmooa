@@ -355,7 +355,8 @@ fn a_late_minute_hides_nothing_while_the_disk_is_full() {
         take(&store, json!([requests(START, 60, &[Some(1.0); 60])]), START);
         tidy(&store, now);
         store.fill_up();
-        take(&store, json!([requests(START, 60, &[Some(1.0)])]), now);
+        // One late minute alone may still fit into a page that is there. Ten hours of others don't.
+        take(&store, json!([requests(START, 60, &[Some(1.0)]), requests(now - 10 * HOUR, 60, &[Some(1.0); 600])]), now);
         assert!(store.waiting_since().is_some());
         assert_eq!(known(&store, START, START + HOUR), (60.0, HOUR));
     }
