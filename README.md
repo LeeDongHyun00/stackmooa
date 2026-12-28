@@ -108,7 +108,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | `collect-vercel` | project, domains, deployments, rollback, planned jobs | connect | middle | `collect-supabase` |
 | `signs-of-life` | what people did with the service: rows saved by table, sign-ins, new accounts, uploads, each with the time of the last one. Names of tables only, never a filter, an id or an address | connect | high | the measured facts |
 | `own-site` | the site from outside: answer, certificate, name, files that should not be public. In two pieces: one look and what it says; when it looks and what the records get. Without it the site is never read, and nobody's service can be called fine | judge | high | `own-map` |
-| **the first real picture** | the owner's own service in the app, still in the old look (chapter 7) | coordinator | | all above |
+| **the first real picture** | the owner's own service in the app, still in the old look (chapter 7) | coordinator | | all above, and `own-ai-text` from the table below |
 | `vercel-stream` | requests and errors of functions from the live log | connect | high | real lines of a function; the owner's service has none, so the owner is asked after the first real picture |
 | `look-back` | what happened while the app was off | judge, with connect | high | the first real picture |
 
