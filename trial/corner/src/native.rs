@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use ab_glyph::FontVec;
+use tauri::AppHandle;
 use tiny_skia::Pixmap;
 use winsafe::{self as w, co, gui, prelude::*};
 
@@ -32,6 +33,13 @@ impl Look {
     }
 }
 
+thread_local! { static APP: RefCell<Option<AppHandle>> = const { RefCell::new(None) }; }
+
+/// Windows does not tell this window its scale, so the screen is asked at every drawing.
+fn scale() -> f32 {
+    APP.with(|app| app.borrow().as_ref().and_then(|app| app.primary_monitor().ok().flatten()).map_or(1.0, |screen| screen.scale_factor() as f32))
+}
+
 thread_local! { static LOOK: RefCell<Option<Rc<Look>>> = const { RefCell::new(None) }; }
 
 const BEAT: usize = 1;
@@ -50,7 +58,8 @@ fn work() -> w::AnyResult<w::RECT> {
 fn present(hwnd: &w::HWND, picture: &Pixmap) -> w::AnyResult<()> {
     let area = work()?;
     let size = w::SIZE::with(picture.width() as i32, picture.height() as i32);
-    let place = w::POINT::with(area.right - 16 - size.cx, area.bottom - 16 - size.cy);
+    let edge = draw::px(16, scale()) as i32;
+    let place = w::POINT::with(area.right - edge - size.cx, area.bottom - edge - size.cy);
     let mut bytes = Vec::with_capacity(picture.data().len());
     for pixel in picture.data().chunks_exact(4) {
         bytes.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
@@ -74,8 +83,9 @@ fn present(hwnd: &w::HWND, picture: &Pixmap) -> w::AnyResult<()> {
 }
 
 impl Ring {
-    pub fn start(ready: Sender<Ring>) {
+    pub fn start(app: AppHandle, ready: Sender<Ring>) {
         std::thread::spawn(move || {
+            APP.with(|one| *one.borrow_mut() = Some(app));
             let wnd = gui::WindowMain::new(gui::WindowMainOpts {
                 title: "corner-native",
                 size: (draw::RING as i32, draw::RING as i32),
@@ -89,7 +99,7 @@ impl Ring {
             ring.listen(look);
             let sent = ring.clone();
             ring.wnd.on().wm_create(move |_| {
-                present(sent.wnd.hwnd(), &draw::ring(0.0).ok_or("no picture")?)?;
+                present(sent.wnd.hwnd(), &draw::ring(0.0, scale()).ok_or("no picture")?)?;
                 let _ = ready.send(sent.clone());
                 Ok(0)
             });
@@ -107,7 +117,7 @@ impl Ring {
             let (wnd, seen) = (self.wnd.clone(), look.clone());
             self.wnd.on().wm(message, move |sent| {
                 note(&format!("native heard: {what} {:#x}, scale {}", sent.wparam, wnd.hwnd().GetDpiForWindow()));
-                present(wnd.hwnd(), &draw::ring(seen.turn.get()).ok_or("no picture")?)?;
+                present(wnd.hwnd(), &draw::ring(seen.turn.get(), scale()).ok_or("no picture")?)?;
                 Ok(0)
             });
         }
@@ -118,14 +128,14 @@ impl Ring {
                 wnd.hwnd().SetTimer(FRAME, FRAME_MS, None)?;
             } else {
                 seen.turn.set(seen.turn.get() + 10.0);
-                present(wnd.hwnd(), &draw::ring(seen.turn.get()).ok_or("no picture")?)?;
+                present(wnd.hwnd(), &draw::ring(seen.turn.get(), scale()).ok_or("no picture")?)?;
             }
             Ok(())
         });
         let (wnd, seen) = (self.wnd.clone(), look.clone());
         self.wnd.on().wm_timer(FRAME, move || {
             let part = seen.moving.get().map_or(1.0, |since| (since.elapsed().as_secs_f32() / 0.3).min(1.0));
-            present(wnd.hwnd(), &draw::ring(seen.turn.get() + 10.0 * part).ok_or("no picture")?)?;
+            present(wnd.hwnd(), &draw::ring(seen.turn.get() + 10.0 * part, scale()).ok_or("no picture")?)?;
             if part >= 1.0 {
                 seen.turn.set(seen.turn.get() + 10.0);
                 wnd.hwnd().KillTimer(FRAME)?;
@@ -135,7 +145,7 @@ impl Ring {
         let wnd = self.wnd.clone();
         self.wnd.on().wm_timer(GROW, move || {
             let part = look.card.borrow().map_or(1.0, |since| (since.elapsed().as_secs_f32() / 0.26).min(1.0));
-            present(wnd.hwnd(), &draw::card(look.font(), 1.0 - (1.0 - part).powi(3)).ok_or("no picture")?)?;
+            present(wnd.hwnd(), &draw::card(look.font(), 1.0 - (1.0 - part).powi(3), scale()).ok_or("no picture")?)?;
             if part >= 1.0 { wnd.hwnd().KillTimer(GROW)?; }
             Ok(())
         });
@@ -158,12 +168,12 @@ impl Ring {
             let _ = wnd.hwnd().KillTimer(GROW);
             let started = Instant::now();
             if !is_open {
-                present(wnd.hwnd(), &draw::ring(look.turn.get()).ok_or("no picture")?)?;
+                present(wnd.hwnd(), &draw::ring(look.turn.get(), scale()).ok_or("no picture")?)?;
             } else if grow {
                 *look.card.borrow_mut() = Some(started);
                 wnd.hwnd().SetTimer(GROW, 10, None)?;
             } else {
-                present(wnd.hwnd(), &draw::card(look.font(), 1.0).ok_or("no picture")?)?;
+                present(wnd.hwnd(), &draw::card(look.font(), 1.0, scale()).ok_or("no picture")?)?;
                 note(&format!("native card drawn in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
             }
             Ok(())

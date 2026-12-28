@@ -18,6 +18,8 @@ struct State {
     native: Mutex<Option<native::Ring>>,
     /// What the held key shows: alive, asleep, gone, native
     held: Mutex<String>,
+    /// What the page of the large window has said about itself
+    page: Mutex<Vec<String>>,
 }
 
 pub fn note(what: &str) {
@@ -28,12 +30,48 @@ pub fn note(what: &str) {
 }
 
 #[tauri::command(rename = "note")]
-fn note_from_page(what: String) { note(&what) }
+fn note_from_page(state: tauri::State<'_, State>, what: String) {
+    note(&what);
+    if let Ok(mut page) = state.page.lock() { page.push(what); }
+}
+
+fn page_said(app: &AppHandle, what: &str, at_most: Duration) -> bool {
+    let end = Instant::now() + at_most;
+    while Instant::now() < end {
+        if app.state::<State>().page.lock().is_ok_and(|page| page.iter().any(|one| one == what)) { return true; }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    false
+}
+
+/// The large window as the app makes it, but out of sight. Its own colour is loud: whoever sees it has seen an unpainted window.
+fn make_large(app: &AppHandle) -> Any {
+    if let Ok(mut page) = app.state::<State>().page.lock() { page.clear(); }
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("large.html".into())).title("corner-main").decorations(false)
+        .background_color(tauri::window::Color(255, 0, 255, 255)).inner_size(900.0, 600.0).position(60.0, 40.0).visible(false).focused(false).build()?;
+    Ok(())
+}
+
+/// The drawn card stays until the page has painted, and until it has painted once more where people see it.
+fn hand_over(app: &AppHandle) -> Any {
+    let state = app.state::<State>();
+    note(&format!("handover begins, painted out of sight: {}", page_said(app, "large painted", Duration::from_secs(10))));
+    let window = app.get_webview_window("main").ok_or("no window")?;
+    if let Ok(mut page) = state.page.lock() { page.retain(|one| one != "large shown"); }
+    AsRef::<tauri::Webview>::as_ref(&window).show()?;
+    window.show()?;
+    window.set_focus()?;
+    window.eval("shown()")?;
+    note(&format!("handover, painted in sight: {}", page_said(app, "large shown", Duration::from_secs(5))));
+    if let Some(ring) = &*state.native.lock().map_err(|_| "lock")? { ring.card(false, false); }
+    Ok(())
+}
 
 fn place(window: &WebviewWindow, width: u32, height: u32) -> Any {
     let screen = window.primary_monitor()?.ok_or("no screen")?;
+    let (width, height, edge) = (draw::px(width, screen.scale_factor() as f32), draw::px(height, screen.scale_factor() as f32), draw::px(16, screen.scale_factor() as f32) as i32);
     let area = screen.work_area();
-    let (right, bottom) = (area.position.x + area.size.width as i32 - 16, area.position.y + area.size.height as i32 - 16);
+    let (right, bottom) = (area.position.x + area.size.width as i32 - edge, area.position.y + area.size.height as i32 - edge);
     window.set_size(PhysicalSize::new(width, height))?;
     window.set_position(PhysicalPosition::new(right - width as i32, bottom - height as i32))?;
     Ok(())
@@ -143,12 +181,14 @@ fn obey(app: &AppHandle, line: &str) -> Any {
         ["web-beat", rate, smooth] => app.get_webview_window("ring").ok_or("no ring")?.eval(format!("beat({rate},{})", *smooth == "smooth"))?,
         ["native"] => {
             let (ready, comes) = mpsc::channel();
-            native::Ring::start(ready);
+            native::Ring::start(app.clone(), ready);
             *state.native.lock().map_err(|_| "lock")? = Some(comes.recv_timeout(Duration::from_secs(10))?);
         }
         ["native-beat", rate, smooth] => state.native.lock().map_err(|_| "lock")?.as_ref().ok_or("no ring")?.beat(rate.parse()?, *smooth == "smooth"),
         ["native-card", how] => state.native.lock().map_err(|_| "lock")?.as_ref().ok_or("no ring")?.card(*how != "shut", *how == "grow"),
         ["main"] => { WebviewWindowBuilder::new(app, "main", WebviewUrl::App("main.html".into())).title("corner-main").inner_size(900.0, 600.0).position(0.0, 0.0).focused(false).build()?; }
+        ["large"] => make_large(app)?,
+        ["hand-over"] => hand_over(app)?,
         ["hide", label] => { let window = app.get_webview_window(label).ok_or("no window")?; window.hide()?; AsRef::<tauri::Webview>::as_ref(&window).hide()?; }
         ["drop", label] => app.get_webview_window(label).ok_or("no window")?.destroy()?,
         ["card", page, seen] => { open(app, "card", &format!("card.html{}", if *page == "small" { "#small" } else { "" }), draw::CARD, *seen == "seen")?; }

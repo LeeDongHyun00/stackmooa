@@ -6,33 +6,36 @@ pub const RING: u32 = 64;
 pub const CARD: (u32, u32) = (380, 240);
 const TEAL: (u8, u8, u8) = (0x1d, 0x9a, 0x8f);
 
+pub fn px(size: u32, scale: f32) -> u32 { (size as f32 * scale).round() as u32 }
+
 fn paint(red: u8, green: u8, blue: u8) -> Paint<'static> {
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.set_color(Color::from_rgba8(red, green, blue, 255));
     paint
 }
 
-fn dial(picture: &mut Pixmap, x: f32, y: f32, turn: f32) {
+fn dial(picture: &mut Pixmap, x: f32, y: f32, turn: f32, scale: f32) {
     let stroke = Stroke { width: 5.0, ..Stroke::default() };
     if let Some(circle) = PathBuilder::from_circle(x, y, 17.0) {
-        picture.stroke_path(&circle, &paint(TEAL.0, TEAL.1, TEAL.2), &stroke, Transform::identity(), None);
+        picture.stroke_path(&circle, &paint(TEAL.0, TEAL.1, TEAL.2), &stroke, Transform::from_scale(scale, scale), None);
     }
     if let Some(hand) = Rect::from_xywh(x - 1.5, y - 20.0, 3.0, 9.0) {
-        picture.fill_path(&PathBuilder::from_rect(hand), &paint(0x0b, 0x4f, 0x4a), FillRule::Winding, Transform::from_rotate_at(turn, x, y), None);
+        picture.fill_path(&PathBuilder::from_rect(hand), &paint(0x0b, 0x4f, 0x4a), FillRule::Winding, Transform::from_rotate_at(turn, x, y).post_scale(scale, scale), None);
     }
 }
 
-pub fn ring(turn: f32) -> Option<Pixmap> {
-    let mut picture = Pixmap::new(RING, RING)?;
+/// `scale` is that of the screen: everything is drawn anew and nothing stretched.
+pub fn ring(turn: f32, scale: f32) -> Option<Pixmap> {
+    let mut picture = Pixmap::new(px(RING, scale), px(RING, scale))?;
     let plate = PathBuilder::from_circle(32.0, 32.0, 28.0)?;
-    picture.fill_path(&plate, &paint(255, 255, 255), FillRule::Winding, Transform::identity(), None);
-    dial(&mut picture, 32.0, 32.0, turn);
+    picture.fill_path(&plate, &paint(255, 255, 255), FillRule::Winding, Transform::from_scale(scale, scale), None);
+    dial(&mut picture, 32.0, 32.0, turn, scale);
     Some(picture)
 }
 
 /// The card on its way from the ring (0) to its full size (1). The picture always has the full size.
-pub fn card(font: Option<&FontVec>, part: f32) -> Option<Pixmap> {
-    let mut picture = Pixmap::new(CARD.0, CARD.1)?;
+pub fn card(font: Option<&FontVec>, part: f32, scale: f32) -> Option<Pixmap> {
+    let mut picture = Pixmap::new(px(CARD.0, scale), px(CARD.1, scale))?;
     let (width, height) = (56.0 + (372.0 - 56.0) * part, 56.0 + (232.0 - 56.0) * part);
     let (right, bottom, round) = (CARD.0 as f32 - 4.0, CARD.1 as f32 - 4.0, 28.0 - 14.0 * part);
     let (left, top) = (right - width, bottom - height);
@@ -48,13 +51,13 @@ pub fn card(font: Option<&FontVec>, part: f32) -> Option<Pixmap> {
     path.line_to(left, top + round);
     path.cubic_to(left, top + bend, left + bend, top, left + round, top);
     path.close();
-    picture.fill_path(&path.finish()?, &paint(255, 255, 255), FillRule::Winding, Transform::identity(), None);
-    dial(&mut picture, right - 28.0, bottom - 28.0, 0.0);
+    picture.fill_path(&path.finish()?, &paint(255, 255, 255), FillRule::Winding, Transform::from_scale(scale, scale), None);
+    dial(&mut picture, right - 28.0, bottom - 28.0, 0.0, scale);
     if let Some(font) = font {
-        write(&mut picture, font, "All is well", 28.0, 28.0, 30.0, left);
-        write(&mut picture, font, "Orders   36 saved, the last 2 minutes ago", 28.0, 84.0, 20.0, left);
-        write(&mut picture, font, "Deployed   10:15, nothing wrong since", 28.0, 114.0, 20.0, left);
-        write(&mut picture, font, "지금은 괜찮아요. 마지막 주문은 2분 전", 28.0, 144.0, 20.0, left);
+        write(&mut picture, font, "All is well", 28.0 * scale, 28.0 * scale, 30.0 * scale, left * scale);
+        write(&mut picture, font, "Orders   36 saved, the last 2 minutes ago", 28.0 * scale, 84.0 * scale, 20.0 * scale, left * scale);
+        write(&mut picture, font, "Deployed   10:15, nothing wrong since", 28.0 * scale, 114.0 * scale, 20.0 * scale, left * scale);
+        write(&mut picture, font, "지금은 괜찮아요. 마지막 주문은 2분 전", 28.0 * scale, 144.0 * scale, 20.0 * scale, left * scale);
     }
     Some(picture)
 }

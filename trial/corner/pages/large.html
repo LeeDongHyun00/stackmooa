@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Large</title><style>html,body{margin:0;height:100%;background:#cfe6df}h1{font:28px "Segoe UI";margin:0;padding:24px;color:#0b4f4a}</style><h1>The large window</h1>
+<script>
+const say=(what)=>window.__TAURI__.core.invoke('note',{what});const painted=(what)=>requestAnimationFrame(()=>requestAnimationFrame(()=>say(what)));
+window.shown=()=>painted('large shown');painted('large painted');
+</script>
