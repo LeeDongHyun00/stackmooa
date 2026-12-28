@@ -8,7 +8,7 @@ use super::picture::{self, Known, RightNow};
 use crate::contracts::common::{TargetId, Verdict};
 use crate::contracts::ipc::{AppError, FindingRef};
 use crate::contracts::screen::{Answer, Finding, FindingStatus, HomeSnapshot, IntentQuestion, QuestionMode, QuestionSubject, TargetDetail};
-use crate::home::{self, JudgeError};
+use crate::home::{self, Feed, JudgeError};
 use crate::rules::World;
 use crate::state::now_ms;
 use crate::store::{IntentAnswers, Judged, Remembered, Store, StoreError, Subject, iso};
@@ -33,7 +33,10 @@ pub fn answer<R: Runtime>(app: &AppHandle<R>, store: &Store, which: &FindingRef,
 fn press<R: Runtime>(app: &AppHandle<R>, store: &Store, which: &FindingRef, write: impl FnOnce(i64) -> Result<(), AppError>) -> Result<Finding, AppError> {
     let right_now = app.state::<RightNow>();
     let _turn = right_now.turn();
-    let (finding, picture) = pressed(store, which, right_now.known(), now_ms(), write)?;
+    let Pressed { finding, picture, has_unreadable } = pressed(store, which, right_now.known(), now_ms(), write)?;
+    if has_unreadable {
+        app.state::<Feed>().note_left_out(&which.service_id);
+    }
     if let Some(picture) = picture {
         picture::publish(app, store, &which.service_id, |feed| feed.publish_now(&which.service_id, picture));
     }
@@ -69,26 +72,29 @@ fn set_of(finding: &Finding) -> Result<Option<&'static str>, StoreError> {
     Ok(rules::all()?.iter().find(|rule| rule.id == finding.rule_id).and_then(home::set_of))
 }
 
+struct Pressed {
+    finding: Finding,
+    picture: Option<HomeSnapshot>,
+    /// Some of what was stored could not be read and was left out.
+    has_unreadable: bool,
+}
+
 /// Writes what was pressed, and gives the problem and the picture as they look after it. Once it is written nothing that fails is told as an
 /// error, or the person would think that it doesn't count. Without a picture the next one shows it, within a minute.
-fn pressed(
-    store: &Store,
-    which: &FindingRef,
-    known: Known,
-    wall_ms: i64,
-    write: impl FnOnce(i64) -> Result<(), AppError>,
-) -> Result<(Finding, Option<HomeSnapshot>), AppError> {
+fn pressed(store: &Store, which: &FindingRef, known: Known, wall_ms: i64, write: impl FnOnce(i64) -> Result<(), AppError>) -> Result<Pressed, AppError> {
     if store.service()?.is_none_or(|service| service.id != which.service_id) {
         return Err(errors::not_found());
     }
-    let before = remembered(store, which)?;
+    let stored = store.read(|view| view.remembered(&which.service_id))?;
+    let before = found(&stored, which).ok_or_else(errors::not_found)?;
     write(known.moment(wall_ms).now)?;
     let written = as_written(store, which);
     let picture = picture::make(store, &which.service_id, known, wall_ms).inspect_err(|error| log::error!("no picture after a press: {error}")).ok();
     let shown = picture.as_ref().and_then(|judged| judged.home.findings.iter().find(|finding| is_it(finding, which)).cloned());
     // It may be gone from the picture in this very moment, for example behind another one. The press was written all the same.
     let finding = shown.or_else(|| as_written(store, which)).or(written).unwrap_or(before);
-    Ok((finding, picture.map(|judged| judged.home)))
+    let has_unreadable = !stored.not_understood.is_empty() || picture.as_ref().is_some_and(|judged| !judged.not_understood.is_empty());
+    Ok(Pressed { finding, picture: picture.map(|judged| judged.home), has_unreadable })
 }
 
 /// The problem as it is written down, with all answers there are
@@ -202,9 +208,8 @@ mod tests {
     use crate::contracts::screen::{CardFact, CardList, CoverageRow, TargetState, Trend};
     use crate::demo::Demo;
     use crate::demo::tests::scenes;
-    use crate::home::Feed;
     use crate::rules::Input;
-    use crate::store::{Incoming, add_test_service, millis};
+    use crate::store::{Incoming, add_test_service, millis, run_test_sql};
     use crate::testing::TempDir;
 
     const SERVICE: &str = "service-1";
@@ -400,7 +405,7 @@ mod tests {
         let keys = [played.step.expected.findings[0].question.as_ref().unwrap().subjects[0].key.clone()];
         let press = |answer, now| {
             pressed(&played.store, &which, SURE, now, |now| write_answer(&played.store, &which, &keys, answer, now))
-                .map(|(finding, picture)| (finding, picture.unwrap()))
+                .map(|done| (done.finding, done.picture.unwrap()))
                 .unwrap()
         };
         let answers = || played.store.read(|view| view.remembered(SERVICE)).unwrap().answers.len();
@@ -415,6 +420,48 @@ mod tests {
         assert!(is_it(&finding, &which) && !is_shown(&picture));
         assert_eq!(finding.question.unwrap().subjects[0].answer, None);
         assert_eq!(answers(), 0);
+    }
+
+    #[test]
+    fn a_picture_that_fails_after_a_press_is_no_error() {
+        let played = Played::of("pause-risk", 0);
+        let which = played.which(|_| true);
+        let write = |now| {
+            write_fold(&played.store, &which, true, now)?;
+            run_test_sql(&played.store, "ALTER TABLE coverage RENAME TO gone");
+            Ok(())
+        };
+        let Pressed { finding, picture, .. } = pressed(&played.store, &which, SURE, played.now, write).unwrap();
+        assert_eq!((finding.folded_at, picture), (iso(played.now).ok(), None));
+    }
+
+    #[test]
+    fn a_press_tells_that_something_stored_could_not_be_read() {
+        for (sql, expected) in [("", false), ("UPDATE rule_state SET pending_json = '\"x\"' WHERE rule_id = 'sb-1.service-down'", true)] {
+            let played = Played::of("pause-risk", 0);
+            let which = played.which(|_| true);
+            run_test_sql(&played.store, sql);
+            let write = |now| write_fold(&played.store, &which, true, now);
+            assert_eq!(pressed(&played.store, &which, SURE, played.now, write).unwrap().has_unreadable, expected, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_not_read_any_more_is_not_the_current_one() {
+        let played = Played::of("pause-risk", 0);
+        let current = |now| -> Vec<(String, u32)> {
+            let card = home::open(&played.store, SERVICE, &every_rule(), SURE.moment(now), "database@r2").unwrap().unwrap();
+            card.trends.into_iter().filter(|trend| trend.current.is_some()).map(|trend| (trend.metric, trend.step_sec)).collect()
+        };
+        let now: Vec<_> = current(played.now);
+        assert!(now.iter().any(|(_, step)| *step < 3600), "{now:?}");
+        // The items still count as being read, but the values are three hours old.
+        // Only what is read once a day is still the newest there can be.
+        let later = current(played.now + 180 * MINUTE);
+        assert!(later.iter().all(|(_, step)| *step == 24 * 3600), "{later:?}");
+        // The values are new, but nobody could read the items any more.
+        run_test_sql(&played.store, "UPDATE coverage SET reading = 'unavailable', reason = 'timeout'");
+        assert_eq!(current(played.now), []);
     }
 
     #[test]

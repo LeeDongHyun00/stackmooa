@@ -63,6 +63,11 @@ impl Feed {
         picture
     }
 
+    /// Some of what was stored could not be read when a person pressed. The press writes over it, so the next picture knows nothing of it.
+    pub fn note_left_out(&self, service_id: &str) {
+        self.line().is_left_out(service_id, true, Instant::now());
+    }
+
     /// A screen that a person asked for by a press. It is new even if it looks the same, and it does not wait for the second.
     pub fn publish_now(&self, service_id: &str, snapshot: HomeSnapshot) -> u32 {
         let mut line = self.line();
@@ -353,6 +358,12 @@ mod tests {
         feed.publish_own("shop", at(2), false);
         feed.subscribe("shop", window).unwrap();
         assert_eq!(*told.lock().unwrap(), [true], "nobody listened to the first one");
+        let pressed = Feed::default();
+        pressed.publish_now("shop", at(1));
+        assert!(!pressed.newest().unwrap().has_unreadable);
+        pressed.note_left_out("shop");
+        pressed.publish_now("shop", at(1));
+        assert!(pressed.newest().unwrap().has_unreadable, "a press wrote over what could not be read");
         let (mut line, start) = (Line::default(), Instant::now());
         assert!(!line.is_left_out("shop", false, start) && line.is_left_out("shop", true, start));
         assert!(!line.is_left_out("blog", false, start), "another service");
