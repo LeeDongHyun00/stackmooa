@@ -56,6 +56,14 @@ class Talk:
         except Exception: self.process.kill()
         time.sleep(1)
 App = lambda env=None: Talk([os.environ['CORNER_EXE']], env)
+def clear():
+    """A new Windows 11 opens a set-up page over everything. It goes, or nothing can be seen."""
+    for _ in range(8):
+        window = user.GetForegroundWindow(); name = ctypes.create_unicode_buffer(99); user.GetClassNameW(window, name, 99)
+        if name.value != 'Windows.UI.Core.CoreWindow': break
+        for exe in ('WWAHost.exe', 'CloudExperienceHost.exe', 'UserOOBEBroker.exe', 'CloudExperienceHostBroker.exe', 'SearchHost.exe', 'StartMenuExperienceHost.exe', 'ShellExperienceHost.exe'): subprocess.run(['taskkill', '/f', '/im', exe], capture_output=True)
+        time.sleep(1)
+    return front()
 Editor = lambda *more: Talk([sys.executable, os.path.join(HERE, 'editor.py'), *more])
 
 class KEY(ctypes.Structure): _fields_ = [('vk', t.WORD), ('scan', t.WORD), ('flags', t.DWORD), ('time', t.DWORD), ('extra', ctypes.c_size_t)]
@@ -94,3 +102,5 @@ def front():
 def where():
     v = sys.getwindowsversion(); dc = user.GetDC(None)
     return f'{platform.machine()} build {v.build}, {os.cpu_count()} cores, {user.GetSystemMetrics(0)}x{user.GetSystemMetrics(1)}, {user.GetDpiForSystem()} dpi, explorer {"runs" if user.FindWindowW("Shell_TrayWnd", None) else "MISSING"}'
+
+print('in front at the start:', clear(), flush=True)

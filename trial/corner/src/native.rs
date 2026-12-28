@@ -21,7 +21,15 @@ pub struct Look {
     turn: Cell<f32>,
     moving: Cell<Option<Instant>>,
     card: RefCell<Option<Instant>>,
-    font: Option<FontVec>,
+    /// Read when the card opens for the first time: the file is large.
+    font: std::cell::OnceCell<Option<FontVec>>,
+}
+
+impl Look {
+    fn font(&self) -> Option<&FontVec> {
+        let read = || ["malgun.ttf", "segoeui.ttf"].iter().find_map(|name| FontVec::try_from_vec(std::fs::read(format!("C:/Windows/Fonts/{name}")).ok()?).ok());
+        self.font.get_or_init(read).as_ref()
+    }
 }
 
 thread_local! { static LOOK: RefCell<Option<Rc<Look>>> = const { RefCell::new(None) }; }
@@ -58,7 +66,10 @@ fn present(hwnd: &w::HWND, picture: &Pixmap) -> w::AnyResult<()> {
     info.bmiHeader.biCompression = co::BI::RGB;
     screen.SetDIBits(&bitmap, 0, size.cy as u32, &bytes, &info, co::DIB::RGB_COLORS)?;
     let _chosen = memory.SelectObject(&*bitmap)?;
-    hwnd.UpdateLayeredWindow(None, Some(&place), Some(&size), Some(&memory), Some(&w::POINT::with(0, 0)), w::COLORREF::from_rgb(0, 0, 0), &w::BLENDFUNCTION::default(), co::ULW::ALPHA)?;
+    // The default of winsafe is wholly see-through.
+    let mut blend = w::BLENDFUNCTION::default();
+    blend.SourceConstantAlpha = 255;
+    hwnd.UpdateLayeredWindow(None, Some(&place), Some(&size), Some(&memory), Some(&w::POINT::with(0, 0)), w::COLORREF::from_rgb(0, 0, 0), &blend, co::ULW::ALPHA)?;
     Ok(())
 }
 
@@ -72,8 +83,7 @@ impl Ring {
                 ex_style: co::WS_EX::LAYERED | co::WS_EX::NOACTIVATE | co::WS_EX::TOPMOST | co::WS_EX::TOOLWINDOW,
                 ..Default::default()
             });
-            let font = ["malgun.ttf", "segoeui.ttf"].iter().find_map(|name| FontVec::try_from_vec(std::fs::read(format!("C:/Windows/Fonts/{name}")).ok()?).ok());
-            let look = Rc::new(Look { beat: Cell::new(0), smooth: Cell::new(true), turn: Cell::new(0.0), moving: Cell::new(None), card: RefCell::new(None), font });
+            let look = Rc::new(Look { beat: Cell::new(0), smooth: Cell::new(true), turn: Cell::new(0.0), moving: Cell::new(None), card: RefCell::new(None), font: std::cell::OnceCell::new() });
             LOOK.with(|one| *one.borrow_mut() = Some(look.clone()));
             let ring = Ring { wnd };
             ring.listen(look);
@@ -92,8 +102,15 @@ impl Ring {
     fn listen(&self, look: Rc<Look>) {
         self.wnd.on().wm_l_button_down(|_| { note("native clicked"); Ok(()) });
         self.wnd.on().wm(co::WM::MOUSEACTIVATE, |_| Ok(3)); // MA_NOACTIVATE
-        self.wnd.on().wm_display_change(|_| { note("native heard: the screen changed"); Ok(()) });
-        self.wnd.on().wm(co::WM::WININICHANGE, |_| { note("native heard: a setting changed"); Ok(0) });
+        // The corner is somewhere else when the screen, its scale or the taskbar changes.
+        for (what, message) in [("the screen changed", co::WM::DISPLAYCHANGE), ("a setting changed", co::WM::WININICHANGE), ("the scale changed", co::WM::DPICHANGED)] {
+            let (wnd, seen) = (self.wnd.clone(), look.clone());
+            self.wnd.on().wm(message, move |sent| {
+                note(&format!("native heard: {what} {:#x}, scale {}", sent.wparam, wnd.hwnd().GetDpiForWindow()));
+                present(wnd.hwnd(), &draw::ring(seen.turn.get()).ok_or("no picture")?)?;
+                Ok(0)
+            });
+        }
         let (wnd, seen) = (self.wnd.clone(), look.clone());
         self.wnd.on().wm_timer(BEAT, move || {
             if seen.smooth.get() {
@@ -118,7 +135,7 @@ impl Ring {
         let wnd = self.wnd.clone();
         self.wnd.on().wm_timer(GROW, move || {
             let part = look.card.borrow().map_or(1.0, |since| (since.elapsed().as_secs_f32() / 0.26).min(1.0));
-            present(wnd.hwnd(), &draw::card(look.font.as_ref(), 1.0 - (1.0 - part).powi(3)).ok_or("no picture")?)?;
+            present(wnd.hwnd(), &draw::card(look.font(), 1.0 - (1.0 - part).powi(3)).ok_or("no picture")?)?;
             if part >= 1.0 { wnd.hwnd().KillTimer(GROW)?; }
             Ok(())
         });
@@ -146,7 +163,7 @@ impl Ring {
                 *look.card.borrow_mut() = Some(started);
                 wnd.hwnd().SetTimer(GROW, 10, None)?;
             } else {
-                present(wnd.hwnd(), &draw::card(look.font.as_ref(), 1.0).ok_or("no picture")?)?;
+                present(wnd.hwnd(), &draw::card(look.font(), 1.0).ok_or("no picture")?)?;
                 note(&format!("native card drawn in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
             }
             Ok(())

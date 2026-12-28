@@ -7,7 +7,7 @@ ways = {
  'tray': [('tray only', [], None)],
  'web': [('web still', ['web'], None), ('web 35 smooth', ['web', 'web-beat 35 smooth'], None), ('web 35 jump', ['web', 'web-beat 35 jump'], None)],
  'web-tuned': [('web tuned still', ['web'], GPU_OFF), ('web tuned 35 smooth', ['web', 'web-beat 35 smooth'], GPU_OFF)],
- 'native': [('native still', ['native'], None), ('native 35 smooth', ['native', 'native-beat 35 smooth'], None), ('native 35 jump', ['native', 'native-beat 35 jump'], None)],
+ 'native': [('native still', ['native'], None), ('native 35 smooth', ['native', 'native-beat 35 smooth'], None), ('native 35 jump', ['native', 'native-beat 35 jump'], None), ('native after a card', ['native', 'native-card open', 'native-card shut'], None)],
  'main': [('main hidden', ['main', 'hide main'], None), ('main hidden + web 35 smooth', ['main', 'hide main', 'web', 'web-beat 35 smooth'], None), ('main dropped + native 35 smooth', ['native', 'native-beat 35 smooth', 'main', 'drop main'], None), ('card asleep', ['card full unseen', 'hide card'], None)],
 }
 tell('where', where())

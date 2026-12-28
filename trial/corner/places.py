@@ -7,6 +7,10 @@ def step(what):
         try: tell(what, work())
         except Exception as error: traceback.print_exc(); tell(what, f'NOT TRIED: {error!r}')
     return run
+def taskbar():
+    l, top, r, b = (lambda x: (x.left, x.top, x.right, x.bottom))(bar()); area = t.RECT(); user.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0); return {'bar': [l, top, r, b], 'work': [area.left, area.top, area.right, area.bottom]}
+def bar():
+    r = t.RECT(); user.GetWindowRect(user.FindWindowW('Shell_TrayWnd', None), ctypes.byref(r)); return r
 app = App(); app.do('native'); app.do('web'); time.sleep(3); sense = lambda: next(w for w in app.do('sense') if w.startswith('sense'))
 def ring_seen(title):
     """Is it the ring that one sees and hits at its middle?"""
@@ -36,6 +40,12 @@ def _():
     user.EnumDisplaySettingsW(None, -1, ctypes.byref(mode)); mode.w, mode.h = size; mode.fields = 0x180000; code = user.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2)
     found = {'code': code, 'from': old, 'to': (user.GetSystemMetrics(0), user.GetSystemMetrics(1)), 'ring': ring_seen('corner-native'), 'heard': [w for _, w in app.heard('native heard')]}
     mode.w, mode.h = old; user.ChangeDisplaySettingsW(ctypes.byref(mode), 0); time.sleep(2); return found
+@step('another scale (1920x1080 first)')
+def _():
+    subprocess.run(['powershell', '-NoProfile', '-Command', 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'], capture_output=True, timeout=30); time.sleep(2)
+    own = lambda: {'screen': (user.GetSystemMetrics(0), user.GetSystemMetrics(1)), 'ring scale': user.GetDpiForWindow(user.FindWindowW(None, 'corner-native')), 'ring': ring_seen('corner-native'), **taskbar()}
+    mark = len(app.lines); before = own(); code = user.SystemParametersInfoW(0x9F, 2, None, 1); time.sleep(3); after = own(); shot('places-scale'); user.SystemParametersInfoW(0x9F, 0, None, 1); time.sleep(2)
+    return {'code': code, 'before': before, 'after': after, 'heard': [w for _, w in app.heard('native heard', mark)][:8]}
 def desktops(title, open_line):
     app.do(open_line) if open_line else None; time.sleep(1.5); before = ring_seen(title); tap(0x5B, 0x11, 0x44); time.sleep(3); shot(f'places-desktop-{title}'); cloaked = ctypes.c_int()
     ctypes.windll.dwmapi.DwmGetWindowAttribute(t.HWND(user.FindWindowW(None, title)), 14, ctypes.byref(cloaked), 4); after = ring_seen(title); tap(0x5B, 0x11, 0x73); time.sleep(2)
@@ -48,10 +58,6 @@ def restart_explorer():
     subprocess.run(['taskkill', '/f', '/im', 'explorer.exe'], capture_output=True); time.sleep(3)
     if not user.FindWindowW('Shell_TrayWnd', None): subprocess.Popen(['explorer.exe'])
     time.sleep(7)
-def taskbar():
-    l, top, r, b = (lambda x: (x.left, x.top, x.right, x.bottom))(bar()); area = t.RECT(); user.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0); return {'bar': [l, top, r, b], 'work': [area.left, area.top, area.right, area.bottom]}
-def bar():
-    r = t.RECT(); user.GetWindowRect(user.FindWindowW('Shell_TrayWnd', None), ctypes.byref(r)); return r
 @step('explorer again')
 def _(): before = taskbar(); restart_explorer(); shot('places-explorer-again'); return {'before': before, 'after': taskbar(), 'ring': ring_seen('corner-native')}
 PATH = r'Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3'
@@ -59,8 +65,8 @@ def set_bar(state, edge):
     # Explorer writes its own state when it ends in order, so it is ended hard.
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PATH, 0, winreg.KEY_ALL_ACCESS) as place:
         data = bytearray(winreg.QueryValueEx(place, 'Settings')[0]); data[8], data[12] = state, edge; winreg.SetValueEx(place, 'Settings', 0, winreg.REG_BINARY, bytes(data))
-    restart_explorer(); shot(f'places-bar-{state}-{edge}'); app.do('native-card open'); app.do('native-card shut'); return {**taskbar(), 'ring': ring_seen('corner-native')}
+    restart_explorer(); shot(f'places-bar-{state}-{edge}'); return {**taskbar(), 'ring': ring_seen('corner-native')}
 for name, state, edge in (('taskbar at the top', 2, 1), ('taskbar at the right', 2, 2), ('taskbar hides itself', 3, 3)):
     @step(name)
     def _(): return set_bar(state, edge)
-app.end(); save('places')
+tell('heard in all', [w for _, w in app.heard('native heard')][-12:]); app.end(); save('places')
