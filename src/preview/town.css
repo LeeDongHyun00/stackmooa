@@ -7,4 +7,4 @@
 .town-preview-words dl { margin: .5rem 0 0; }
 .town-preview-words dl div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: .75rem; line-height: 1.75rem; }
 .town-preview-words dt { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
-.town-preview-words dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.town-preview-words dd { margin: 0; line-height: 1.375rem; padding: .1875rem 0; }

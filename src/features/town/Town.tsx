@@ -2,10 +2,10 @@
 // The words of the screen stand on the same ground at the top left, and the map goes round them.
 
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react";
-import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
+import type { CountedHour, HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSize } from "../../hooks/useSize.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
-import { useSpeech } from "../../i18n/texts.ts";
+import { type Speech, useSpeech } from "../../i18n/texts.ts";
 import type { Point } from "../flow/geometry.ts";
 import { hasOpen, placeWords } from "../flow/places.ts";
 import { roadWords } from "../flow/roads.ts";
@@ -13,7 +13,8 @@ import { isSame, type Opened } from "../sheet/opened.ts";
 import { StateMark } from "../state/StateMark.tsx";
 import { type TownWords, townWords } from "./content.ts";
 import { Ground } from "./Ground.tsx";
-import { FLAT, PLAZA, ROAD, TALL } from "./path.ts";
+import { edgesOf, FLAT, ground, PLAZA, ROAD, TALL } from "./path.ts";
+import { piecesOf } from "./route.ts";
 import { planOf, type Spot, type TownPlan, wordsRoom } from "./plan.ts";
 import { Ring } from "./Ring.tsx";
 import { photoAt, thingOf } from "./things.ts";
@@ -41,26 +42,32 @@ const lineOf = (line: readonly Point[]): string => line.map(([x, y], i) => `${i 
 
 function Picture({ plan, words, snapshot }: { plan: TownPlan; words: TownWords; snapshot: HomeSnapshot }) {
   const theme = useTheme();
-  const { hours } = snapshot.glance;
+  const { hours, unread } = snapshot.glance;
   const news = useNews(hours);
   const { R, spots, roads, shared } = plan;
   const ends = roads.flatMap((one) => ({ ...one, content: words.roads.get(one.id)! }));
   const users = spots.find(({ kind }) => kind === "client")?.id;
   const sharing = ends.filter(({ from, isOnStreet }) => from === users && isOnStreet);
   const isMoving = ends.some(({ content }) => content.isCounted) && sharing.some(({ content }) => content.arrows !== null && content.arrows !== "unknown");
-  const runs = (to: string, isCounted: boolean): boolean => isCounted && news.has(to);
-  const isStreetRunning = sharing.some(({ to, content }) => runs(to, content.isCounted));
+  // The site and the database have no hour. What comes from there is as new as its other end, or as another place of the same provider.
+  const groupOf = (id: string): string | null | undefined => spots.find((one) => one.id === id)?.groupId;
+  const isFresh = (from: string, to: string): boolean => news.has(to) || (!hours.some(({ place }) => place === to) && (news.has(from) || spots.some(({ id, groupId }) => groupId === groupOf(to) && news.has(id))));
+  const runs = ({ from, to, content }: (typeof ends)[number]): boolean => content.isCounted && isFresh(from, to);
+  const isStreetRunning = sharing.some(runs);
+  const pieces = piecesOf(roads, (id) => words.roads.get(id)!.paint !== null);
   // Running arrows are drawn anew, so that every new minute lets them run once.
   const keyOf = (id: string, isRunning: boolean): string => (isRunning ? `${id} ${snapshot.asOf}` : id);
   return (
     <svg className="town-picture" aria-hidden="true">
       <Ground plan={plan} places={words.places} roads={words.roads} />
       {shared && isMoving && <Trip key={keyOf("street", isStreetRunning)} kind="ok" piece={shared} R={R} paint={null} isRunning={isStreetRunning} />}
-      {ends.map(({ id, to, sign, content: { arrows, paint, isCounted } }) => sign && arrows && (
-        <Trip key={keyOf(id, runs(to, isCounted))} kind={arrows} piece={sign} R={R} paint={paint} isRunning={runs(to, isCounted)} />
-      ))}
+      {ends.map((one) => {
+        const { id, content: { arrows, paint } } = one;
+        const piece = pieces.get(id);
+        return piece && arrows && <Trip key={keyOf(id, runs(one))} kind={arrows} piece={piece} R={R} paint={paint} isRunning={runs(one)} />;
+      })}
       {spots.filter(({ id, kind }) => kind !== "client" && !words.places.get(id)!.isUnsure).map(({ id, x, y }) => (
-        <Ring key={id} x={x} y={y} R={R} hour={hours.find((one) => one.place === id)} plate={words.places.get(id)!.plate} readBefore={news.get(id)} />
+        <Ring key={id} x={x} y={y} R={R} hour={hours.find((one) => one.place === id)} plate={words.places.get(id)!.plate} isUnread={unread.some((one) => one.place === id)} readBefore={news.get(id)} />
       ))}
       {spots.toSorted((a, b) => a.y - b.y).map(({ id, kind, x, y }) => {
         const { clay, isUnsure } = words.places.get(id)!;
@@ -92,20 +99,20 @@ function RoadButtons({ plan: { R, roads }, words, opened, onOpen, onPoint }: Par
   const speech = useSpeech();
   return (
     <svg className="town-hits">
-      {roads.map(({ id, line, own }) => {
+      {roads.map(({ id, line, own, sign }) => {
         const target = { kind: "road", id } as const;
         const press = (event: KeyboardEvent): void => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
           onOpen(target);
         };
-        // Many roads share the street, so only the piece of its own answers the pointer. The keyboard shows the whole road.
+        // Many roads share the street, so only the piece with its sign answers the pointer. The keyboard shows the edges of the whole road.
         // A button cannot have the shape of a road, so the path is one.
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
         return <g key={id} role="button" tabIndex={0} data-focus={`road ${id}`} aria-expanded={isSame(opened, target)} aria-label={roadWords(words.roads.get(id)!, speech)}
           onClick={() => onOpen(target)} onKeyDown={press} onMouseEnter={() => onPoint(target)} onMouseLeave={() => onPoint(null)} onFocus={() => onPoint(target)} onBlur={() => onPoint(null)}>
-          <path className="shown" d={lineOf(line)} strokeWidth={ROAD * R * FLAT + 6} />
-          <path className="hit" d={lineOf(own.length > 0 ? own : line.slice(0, 2))} strokeWidth={Math.max(44, ROAD * R)} />
+          <g transform={`scale(1 ${FLAT})`}>{edgesOf(line.map(ground), ROAD * R, 0.75 * R, PLAZA * R).map((d) => <path key={d} className="shown" d={d} />)}</g>
+          <path className="hit" d={lineOf(sign ?? own)} strokeWidth={Math.max(44, ROAD * R)} />
         </g>;
       })}
     </svg>
@@ -114,9 +121,10 @@ function RoadButtons({ plan: { R, roads }, words, opened, onOpen, onPoint }: Par
 
 /** What is unusual stands on its road for everyone. */
 function Tags({ plan: { R, roads, spots }, words }: { plan: TownPlan; words: TownWords }) {
-  return roads.map(({ id, to, sign, own }) => {
+  const pieces = piecesOf(roads, (id) => words.roads.get(id)!.tag !== null);
+  return roads.map(({ id, to }) => {
     const { tag, paint } = words.roads.get(id)!;
-    const piece = sign ?? (own.length > 1 ? ([own[0]!, own[1]!] as const) : null);
+    const piece = pieces.get(id);
     if (!tag || !piece) return null;
     const [x, y] = middleOf(piece);
     const beside = isUpright(piece);
@@ -128,6 +136,14 @@ function Tags({ plan: { R, roads, spots }, words }: { plan: TownPlan; words: Tow
   });
 }
 
+/** What the ring of a place shows */
+function ringWords(hour: CountedHour | undefined, isUnread: boolean, t: Speech["t"]): string {
+  if (!hour) return t(isUnread ? "town.unread" : "town.rim");
+  const said = hour.stepSec >= 3600 ? t("town.whole_hour") : t("town.tick", { duration: { type: "duration", value: hour.stepSec } });
+  const isBlindToFailures = hour.requests.some((one, i) => one !== null && one > 0 && hour.failed[i] === null);
+  return isBlindToFailures ? `${said}. ${t("town.failures_unknown")}` : said;
+}
+
 /** What is pointed at says its numbers. A screen reader has them in the name of the button. */
 function Told({ target, plan, words, snapshot, width }: { target: Target; plan: TownPlan; words: TownWords; snapshot: HomeSnapshot; width: number }) {
   const { t } = useSpeech();
@@ -137,8 +153,7 @@ function Told({ target, plan, words, snapshot, width }: { target: Target; plan: 
   const hour = snapshot.glance.hours.find(({ place }) => place === target.id);
   const content = words.roads.get(target.id);
   const text = road && content ? `${content.name}: ${content.trouble ? `${content.trouble}, ` : ""}${content.volume}`
-    : hour ? t("town.tick", { duration: { type: "duration", value: hour.stepSec } })
-    : spot && spot.kind !== "client" && !words.places.get(spot.id)?.isUnsure ? t("town.rim") : null;
+    : spot && spot.kind !== "client" && !words.places.get(spot.id)?.isUnsure ? ringWords(hour, snapshot.glance.unread.some(({ place }) => place === spot.id), t) : null;
   if (!text) return null;
   const at: Point = spot ? [spot.x, spot.y - TALL * plan.R] : middleOf(road!.sign ?? [road!.line[0]!, road!.line[1]!]);
   const y = spot ? at[1] : at[1] - (ROAD * plan.R) / 2;
@@ -159,7 +174,7 @@ export function Town({ snapshot, opened, onOpen, children }: TownProps) {
   const plan = useMemo(() => planOf(words.plan, { width: room.width, height, words: { width: wordsWidth, height: free } }), [words, room.width, height, wordsWidth, free]);
   const parts: PartProps = { plan, words, opened, onOpen, onPoint: setPointed };
   return (
-    <section className="town" ref={host} data-tone={snapshot.headline.tone} aria-label={speech.t("home.map")}>
+    <section className="town" ref={host} data-fits={plan.fits} data-tone={snapshot.headline.tone} aria-label={speech.t("home.map")}>
       <Picture plan={plan} words={words} snapshot={snapshot} />
       <div className="town-words" ref={lead} style={{ maxWidth: wordsWidth }}>{children}</div>
       {plan.fields.map(({ id, name, left, top, wing }) => {

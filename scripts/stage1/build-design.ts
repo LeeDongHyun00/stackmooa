@@ -73,11 +73,13 @@ function townPairs(): [string, string, number][] {
   return [
     ...["calm", "change", "warning", "critical", "unknown"].flatMap((tone): [string, string, number][] => [
       ...["ground", "field"].flatMap((back) => onGround.map(([top, least]): [string, string, number] => [nameOf(tone, top), nameOf(tone, back), least])),
+      // The edges of a road show which one the keyboard is on.
+      ...["ground", "field", "road"].map((back): [string, string, number] => ["focus", nameOf(tone, back), 3]),
       ...onRoad.map((top): [string, string, number] => [nameOf(tone, top), nameOf(tone, "road"), 3]),
     ]),
     ["town-crack", "town-paint-failing", 3], ["town-slow", "town-paint-slow", 3],
     ["town-on-critical", "town-plate-critical", 3], ["town-on-critical-old", "town-plate-critical", 3], ["town-on-critical-failed", "town-plate-critical", 3],
-    ["town-on-warning", "town-plate-warning", 3], ["town-on-unknown", "town-plate-unknown", 3],
+    ["town-on-warning", "town-plate-warning", 3], ["town-on-warning-failed", "town-plate-warning", 3], ["town-on-unknown", "town-plate-unknown", 3],
   ];
 }
 

@@ -5,6 +5,7 @@ import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { SpeechContext, speechFor, withNames } from "../../i18n/texts.ts";
 import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import type { Opened } from "../sheet/opened.ts";
+import { townWords } from "./content.ts";
 import { thingOf } from "./things.ts";
 import { Town } from "./Town.tsx";
 
@@ -101,6 +102,40 @@ describe("what the picture tells apart", () => {
     expect(document.querySelector(".town-foot")).toBeNull();
   });
 
+  test("a place that can't be read and has no hour differs from one that isn't counted", () => {
+    const home = scene("normal");
+    const place = home.glance.hours[0]!.place;
+    render(picture({ ...home, glance: { ...home.glance, hours: home.glance.hours.filter((one) => one.place !== place), unread: [{ place, reason: home.glance.unread[0]?.reason ?? "timeout", since: null }] } }));
+    expect(all('.rim[data-kind="lost"]')).toHaveLength(1);
+    expect(all('.rim[data-kind="none"]').length).toBeGreaterThan(0);
+  });
+
+  test("where failures weren't read, the ring says so when it is pointed at", () => {
+    const home = scene("normal");
+    const hours = home.glance.hours.map((one) => ({ ...one, failed: one.failed.map(() => null) }));
+    render(picture({ ...home, glance: { ...home.glance, hours } }));
+    const names = home.nodes.filter(({ presence }) => presence !== "absent").map(({ id }) => id);
+    expect(names).toContain(hours[0]!.place);
+    fireEvent.focus(document.querySelector(`[data-focus="place ${hours[0]!.place}"]`)!);
+    expect(document.querySelector(".town-told")?.textContent).toContain(speechFor("ko").t("town.failures_unknown"));
+  });
+
+  test("a road in trouble is marked wherever it runs", () => {
+    const seen = new Set<string>();
+    for (const { id, steps } of TESTED) {
+      const home = homeOf(steps[0]!);
+      for (const flow of home.flows) {
+        const flows = home.flows.map((one) => (one === flow ? { ...one, failing: true, perMinute: 5, errorRatio: 0.5 } : one));
+        const { unmount } = render(picture({ ...home, flows }));
+        const isFailing = townWords({ ...home, flows }, speechFor("ko")).roads.get(flow.edge)?.paint === "failing";
+        if (isFailing) seen.add(flow.edge);
+        if (isFailing) expect(all('.town-trip[data-paint="failing"]').length, `${id} ${flow.edge}`).toBeGreaterThan(0);
+        unmount();
+      }
+    }
+    expect(seen.size).toBeGreaterThan(8);
+  }, 60_000);
+
   test("only the road that fails is crossed out, not the way to the site before it", () => {
     render(picture(scene("deploy-regression", 4)));
     expect(all('.town-trip[data-kind="failing"]')).toHaveLength(1);
@@ -116,7 +151,10 @@ describe("what moves", () => {
     expect(moving()).toBe(0);
     rerender(picture(second));
     expect(all('.town-tick[data-new="true"]')).toHaveLength(first.glance.hours.length);
-    expect(all('[data-running="true"]').length).toBeGreaterThan(0);
+    // Every road that was counted, also those to the site and the database, which have no hour of their own.
+    const still = all('.town-trip[data-running="false"]').length;
+    expect(all('.town-trip[data-running="true"]').length).toBeGreaterThan(0);
+    expect(still).toBe(0);
     // Asked again, and nothing new was read.
     rerender(picture({ ...second, asOf: minuteLater(second).asOf, glance: { ...second.glance, hours: structuredClone(second.glance.hours) } }));
     expect(moving()).toBe(0);

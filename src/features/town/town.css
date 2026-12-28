@@ -25,9 +25,9 @@
 /* A tick is pale when it is an hour old. Where the browser can't mix colours all of them are full. */
 .town-ring { --new: var(--town-tick); --old: var(--tick-old); --red: var(--failed); --gone: var(--unread); fill: none; stroke-linecap: round; }
 .town-ring[data-plate="critical"] { --new: var(--town-on-critical); --old: var(--town-on-critical-old); --red: var(--town-on-critical-failed); --gone: var(--town-on-critical-old); }
-.town-ring[data-plate="warning"] { --new: var(--town-on-warning); --old: var(--town-on-warning); --red: var(--town-crack); --gone: var(--town-on-warning); }
+.town-ring[data-plate="warning"] { --new: var(--town-on-warning); --old: var(--town-on-warning); --red: var(--town-on-warning-failed); --gone: var(--town-on-warning); }
 .town-ring[data-plate="unknown"] { --new: var(--town-on-unknown); --old: var(--town-on-unknown); --red: var(--town-on-unknown); --gone: var(--town-on-unknown); }
-.town-ring .rim { stroke: var(--new); }
+.town-ring .rim { stroke: var(--new); } .town-ring .rim[data-kind="lost"] { stroke: var(--gone); stroke-dasharray: 5 6; } .town-ring .rim[data-kind="wait"] { stroke: var(--gone); stroke-dasharray: .1 7; }
 .town-tick { --ink-now: var(--new); }
 @supports (color: color-mix(in srgb, red 30%, transparent)) { .town-tick { --ink-now: color-mix(in srgb, var(--new) calc(var(--age) * 100%), var(--old)); } }
 .town-tick :is(.line, .dot) { stroke: var(--ink-now); } .town-tick .band { fill: var(--ink-now); }
@@ -66,7 +66,7 @@
 .town-field-name:hover { text-decoration: underline; text-underline-offset: .25em; }
 .town-hits g { outline: none; cursor: pointer; }
 .town-hits path { fill: none; stroke: transparent; stroke-linejoin: round; } .town-hits .hit { pointer-events: stroke; }
-.town-hits g:focus-visible .shown { stroke: color-mix(in srgb, var(--focus) 45%, transparent); }
+.town-hits g:focus-visible .shown { stroke: var(--focus); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 
 .town-tag { position: absolute; z-index: 2; translate: -50% -100%; color: var(--ink); font-weight: 700; line-height: 1.25rem; text-align: center; word-break: keep-all; width: max-content; pointer-events: none; }
 .town-tag[data-paint="failing"] { color: var(--bad); }

@@ -43,6 +43,11 @@ describe("ticks of an hour", () => {
     expect(ticks.slice(0, 3).map((one) => one.failed)).toEqual([0, 0.5, 0]);
   });
 
+  test("where a few come, the only request of a minute is seen to fail", () => {
+    const few = minutes((i) => ([5, 20, 44].includes(i) ? 1 : 0));
+    expect(ticksOf(hourOf(few, { failed: few, usualPerMinute: 0.05 }), false).filter(({ failed }) => failed === 1)).toHaveLength(3);
+  });
+
   test("the ring closes but for the piece that parts now from an hour ago", () => {
     const ticks = ticksOf(hourOf(minutes(() => 10)), false);
     expect(ticks.at(-1)!.to - ticks[0]!.from).toBeCloseTo((Math.PI * 2 * 60) / 64);

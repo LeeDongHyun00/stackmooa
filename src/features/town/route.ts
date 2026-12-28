@@ -26,6 +26,8 @@ export interface Routed {
   own: Point[];
   /** Where its sign may stand, free of plates and crossings. Null where it has no piece of its own that can be seen. */
   sign: readonly [Point, Point] | null;
+  /** Where its sign stands when something is wrong on it, though the piece is shared with a road that has its sign there */
+  stub: readonly [Point, Point] | null;
   isOnStreet: boolean;
 }
 
@@ -46,23 +48,46 @@ export function route(from: Spot, to: Spot, spots: readonly Spot[], { R, fork, l
   if (from.y === base && to.y === base && !isBetween) {
     const crosses = from.x < fork && to.x > fork;
     // Where the street is the main road, the piece behind the fork is the own one. Otherwise the sign stands before the street comes down.
-    if (crosses && lane === base) return { line: [a, b], own: [[fork, base], b], sign: [[fork + half, base], [to.x - edge, base]], isOnStreet: true };
-    return { line: [a, b], own: [a, b], sign: [[from.x + edge, base], [crosses ? fork - half : to.x - edge, base]], isOnStreet: false };
+    if (crosses && lane === base) return { line: [a, b], own: [[fork, base], b], sign: [[fork + half, base], [to.x - edge, base]], stub: null, isOnStreet: true };
+    return { line: [a, b], own: [a, b], sign: [[from.x + edge, base], [crosses ? fork - half : to.x - edge, base]], stub: null, isOnStreet: false };
   }
   if (to.kind === "supabase.database" && from.x > fork && from.y !== base) {
     const line = tidy([a, [end, from.y], b]);
-    return { line, own: [a, [end, from.y]], sign: [[from.x + edge, from.y], [end - half, from.y]], isOnStreet: false };
+    return { line, own: [a, [end, from.y]], sign: [[from.x + edge, from.y], [end - half, from.y]], stub: null, isOnStreet: false };
   }
   const isFromStreet = from.y === base && from.x < fork;
   const out: Point[] = isFromStreet ? [a, [from.x, lane], [fork, lane]] : [a, [fork, from.y]];
   const line = tidy([...out, [fork, to.y], b]);
-  // A riser from the server functions stands behind them, and what comes from a row shares the street.
   const isUsers = from.kind === "client";
-  if (to.y === base) return { line, own: isUsers ? [[fork, lane + half], [fork, base], b] : [], sign: isUsers ? [[fork, lane + half], [fork, base - half]] : null, isOnStreet: isFromStreet };
+  if (to.y === base && from.y !== base) {
+    // From a row down to the Data API. Its own piece is the one to the street, where the users come in too.
+    const side = from.x < fork ? -1 : 1;
+    const stub = [[from.x - side * edge, from.y], [fork + side * half, from.y]] as const;
+    return { line, own: [a, [fork + side * half, from.y]], sign: Math.abs(from.y - lane) < 0.5 ? null : stub, stub, isOnStreet: false };
+  }
+  if (to.y === base) {
+    const down = [[fork, lane + half], [fork, base - half]] as const;
+    return { line, own: [[fork, lane + half], [fork, base], b], sign: isUsers ? down : null, stub: down, isOnStreet: isFromStreet };
+  }
   const side = to.x < fork ? -1 : 1;
   const own: Point[] = [[fork + side * half, to.y], b];
-  if (!isUsers) return { line, own, sign: null, isOnStreet: isFromStreet };
+  const stub = [[fork + side * half, to.y], [to.x - side * edge, to.y]] as const;
+  // What the server functions send takes the same way as what the users send.
+  if (!isUsers) return { line, own, sign: null, stub, isOnStreet: isFromStreet };
   // Beside the street itself there is only the short piece to the place. Further up its own upright piece begins at the row below.
   const isNext = Math.abs(to.y - lane) < 0.5;
-  return { line, own, sign: isNext ? [[fork + side * half, to.y], [to.x - side * edge, to.y]] : [[fork, to.y + half + 0.1 * R], [fork, to.y + row - half]], isOnStreet: isFromStreet };
+  return { line, own, sign: isNext ? stub : [[fork, to.y + half + 0.1 * R], [fork, to.y + row - half]], stub, isOnStreet: isFromStreet };
+}
+
+type Piece = readonly [Point, Point];
+
+/** The piece on which each road has its sign. One in trouble comes first, and then no other sign stands on that piece. */
+export function piecesOf(roads: readonly (Routed & { id: string })[], isTrouble: (id: string) => boolean): Map<string, Piece> {
+  const [loud, calm] = [roads.filter(({ id }) => isTrouble(id)), roads.filter(({ id }) => !isTrouble(id))];
+  const wanted = [...loud.map(({ id, sign, stub }) => [id, sign ?? stub] as const), ...calm.map(({ id, sign }) => [id, sign] as const)];
+  const middle = ([[ax, ay], [bx, by]]: Piece): Point => [(ax + bx) / 2, (ay + by) / 2];
+  return wanted.reduce((taken, [id, piece]) => {
+    const isFree = piece && ![...taken.values()].some((one) => isSame(middle(one), middle(piece)));
+    return isFree ? new Map([...taken, [id, piece]]) : taken;
+  }, new Map<string, Piece>());
 }

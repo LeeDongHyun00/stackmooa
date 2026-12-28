@@ -6,8 +6,8 @@ import type { CountedHour } from "../../../docs/stage1/contracts/screen.ts";
 const MINUTE = 60_000;
 const [MINUTES, GAP] = [60, 4];
 const TURN = Math.PI * 2;
-/** One failure among many requests is no trouble of its minute. */
-const [FAILED_COUNT, FAILED_SHARE] = [1, 0.05];
+/** What failed is shown from this share on. A single failure is an everyday thing, so it has to be at least half of its minute. */
+const [FAILED_SHARE, FAILED_ALONE] = [0.05, 0.5];
 /** A tick is at most this much longer or shorter than the circle. */
 const BEND = 0.59;
 /** The red piece of a tick is seen however small the share is. It is a sign here, not a measure. */
@@ -57,7 +57,7 @@ export function ticksOf({ start, stepSec, requests, failed, readTo, usualPerMinu
     const until = time + step;
     if (count === null && until > read && !isUnread) return [];
     const broken = failed[i] ?? 0;
-    const share = count !== null && broken > FAILED_COUNT && broken / count > FAILED_SHARE ? Math.min(1, broken / count) : 0;
+    const share = count && (broken > 1 ? broken / count > FAILED_SHARE : broken / count >= FAILED_ALONE) ? Math.min(1, broken / count) : 0;
     return [{
       time, until, kind: count === null ? "lost" : count === 0 ? "none" : "count",
       from: zero + i * wide * slot, to: zero + (i + 1) * wide * slot,
