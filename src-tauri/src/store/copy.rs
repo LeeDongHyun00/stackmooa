@@ -8,6 +8,9 @@ use super::StoreError;
 /// What older files don't have but say in another place: the table, the column, and how it is read there.
 const SAID_ELSEWHERE: [(&str, &str, &str); 1] = [("resource", "provider", "(SELECT c.provider FROM connection c WHERE c.id = \"resource\".connection_id)")];
 
+/// Which rows are worth taking along. Older files keep the whole map in these tables, and only what the user set can't be worked out again.
+const ONLY: [(&str, &str); 2] = [("node", "moved_x IS NOT NULL AND moved_y IS NOT NULL"), ("edge", "hidden = 1")];
+
 /// How the copying of one table went.
 #[derive(Debug, Default)]
 pub(super) struct Copied {
@@ -45,12 +48,14 @@ pub(super) fn copy_table(from: &Connection, to: &Connection, table: &str) -> Res
     let marks = vec!["?"; names.len()].join(", ");
     let (names, reads) = (names.join(", "), reads.join(", "));
     let insert = format!("INSERT INTO \"{table}\" ({names}) VALUES ({marks}) ON CONFLICT DO NOTHING");
+    let only = ONLY.iter().find(|(place, _)| *place == table).map_or("TRUE", |(_, only)| only);
+    let select = |order: &str| format!("SELECT {reads} FROM \"{table}\" NOT INDEXED WHERE {only} ORDER BY rowid {order}");
     // A damaged page ends the reading. Coming from the other end finds what lies behind it.
-    let forward = copy_rows(from, to, &format!("SELECT {reads} FROM \"{table}\" NOT INDEXED ORDER BY rowid"), &insert)?;
+    let forward = copy_rows(from, to, &select("ASC"), &insert)?;
     if forward.trouble.is_none() {
         return Ok(forward);
     }
-    let backward = copy_rows(from, to, &format!("SELECT {reads} FROM \"{table}\" NOT INDEXED ORDER BY rowid DESC"), &insert)?;
+    let backward = copy_rows(from, to, &select("DESC"), &insert)?;
     Ok(Copied { rows: forward.rows + backward.rows, trouble: forward.trouble })
 }
 

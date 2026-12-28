@@ -13,14 +13,14 @@ import type { IngestItem } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
 import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
-import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
+import { baseline, fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
 import { glanceOf } from "./lib/glance.ts";
-import { statesOf } from "./lib/home.ts";
+import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
 import { readingOf, type Answer } from "./lib/reading.ts";
-import { replay } from "./lib/replay.ts";
+import { momentsOf, replay, shownAt } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
 import { seen } from "./lib/seen.ts";
 import { addItems, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
@@ -32,6 +32,12 @@ const stateOf = (moment: Moment, target: string) => {
   return [summary.key, health, verdict, reason];
 };
 const last = (world: World, to = 60): Moment => play(world, 0, to).moments.at(-1)!;
+
+test("a service of which nothing was read yet is not called fine", () => {
+  const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world: EMPTY, now: timeOf(0) };
+  const { tone, message } = headlineOf(input, [], statesOf(input, [], {}));
+  assert.deepEqual([tone, message.key], ["unknown", "headline.undecided"]);
+});
 
 // ── Verdicts ────────────────────────────────────────────────────────
 
@@ -333,18 +339,17 @@ test("one failure is told, also where there are too few requests to judge", () =
 
 // ── What the first review made happen ───────────────────────────────
 
-const REASONS_THAT_ARE_NO_LOST_READ: StatusReason[] = ["app_was_off", "pc_sleep", "retention_expired", "stream_gap", "log_line_limit", "low_traffic", "warming_up", "no_history",
-  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy", "not_checked_yet"];
 const allUnread = (world: World, reason: StatusReason, at: number, only: string[] | null = null): World => addItems(world, world.coverage
   .filter((row) => row.capability === "on" && (!only || only.includes(row.itemId)))
   .map(({ since: _, ...row }) => ({ ...row, reading: "unavailable" as const, reason, lastSuccessAt: stamp(at - 1), lastAttemptAt: stamp(at) })));
 
-test("every reason a read can be lost for keeps the problem about lost reads open", () => {
-  const lost = STATUS_REASONS.filter((reason) => !REASONS_THAT_ARE_NO_LOST_READ.includes(reason)).toSorted();
-  const listed = (id: string, name: string) => (design.rules.find((rule) => rule.id === id)!.values[name] as { coverage: StatusReason[] }).coverage.toSorted();
-  for (const id of ["a-6.reconnect", "a-6.no-data", "a-6.permission-lost"]) assert.deepEqual(listed(id, "blocked"), lost, id);
-  const elsewhere = ["missing_permission", "token_expired", "token_invalid", "network_down"];
-  for (const name of ["since", "items"]) assert.deepEqual(listed("a-6.no-data", name), lost.filter((reason) => !elsewhere.includes(reason)), name);
+test("every reason a read can be lost for opens one of the problems about lost reads", () => {
+  // No other rule speaks of these: the headline does, or there is nothing to do about them.
+  const untold: StatusReason[] = ["app_was_off", "pc_sleep", "retention_expired", "stream_gap", "log_line_limit", "low_traffic", "warming_up", "no_history",
+    "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown",
+    "no_recent_deploy", "not_checked_yet", "not_connected", "not_built", "network_down"];
+  const told = ["a-6.reconnect", "a-6.no-data", "a-6.permission-lost"].flatMap((id) => (design.rules.find((rule) => rule.id === id)!.values.items as { coverage: StatusReason[] }).coverage);
+  assert.deepEqual([...told, ...untold].toSorted(), [...STATUS_REASONS].toSorted());
 });
 
 test("a refusal on the way is told like any other lost read, and is no recovery", () => {
@@ -556,6 +561,31 @@ test("a place first used today tells its one failure", () => {
   assert.deepEqual([state.summary.key, Object.values(state.summary.params ?? {}).map((one) => one.value)], ["summary.requests_failed", [50, 1]]);
 });
 
+test("what nobody tried to read is not told as a failed reading, and the project that was read is not blamed", () => {
+  const sites = steady().topology.nodes.filter((one) => one.kind === "vercel.site" || one.kind === "vercel.functions").map((one) => one.id);
+  for (const [capability, reason, key] of [["unsupported", "not_built", "headline.partly_unread"], ["on", "not_connected", "headline.partly_unread"], ["on", "provider_error", "headline.unknown_where"]] as const) {
+    const world = steady({ functions: () => null as never });
+    const without = addItems(world, world.coverage.filter((row) => sites.includes(row.target))
+      .map(({ since: _, ...row }) => ({ ...row, capability, reading: capability === "on" ? "unavailable" as const : null, reason, lastAttemptAt: stamp(0) })));
+    const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world: { ...without, series: [] }, now: timeOf(1), dayStart: timeOf(-60) };
+    const { tone, message, detail } = headlineOf(input, [], statesOf(input, [], {}));
+    assert.deepEqual([tone, message.key, detail!.key], ["unknown", "headline.unknown", key], reason);
+    assert.ok(sites.includes(String(detail!.params!.node!.value)), reason);
+  }
+});
+
+test("a problem that comes back later leaves its earlier time in the timeline", () => {
+  const status = (at: number, value: string) => fact("supabase.project_status", SUPABASE, value, timeOf(at));
+  const given = (at: number, ingest: IngestItem[]) => ({ atMs: 0, asOf: stamp(at), caption: { ko: "", en: "" }, ingest });
+  const { coverage } = steady();
+  const first = [...baseline(design.registry, timeOf(-10), false), ...coverage.map(({ since: _, ...row }): IngestItem => ({ ...row, staleAfter: null }))];
+  const steps = [given(0, [...first, status(0, "INACTIVE")]), given(30, [status(30, "ACTIVE_HEALTHY")]), given(60, []), given(150, [status(150, "INACTIVE")]), given(160, [])] as never;
+  const shown = momentsOf(steps, design).map((moment) => shownAt(moment).timeline.filter((one) => one.findingId?.startsWith("sb-1.project-stopped")).map((one) => [one.kind, one.at]));
+  assert.equal(shown[2]!.length, 2);
+  assert.deepEqual(shown[4]!.slice(1), shown[2], "the first time is told as before");
+  assert.deepEqual(shown[4]!.map(([kind]) => kind), ["finding.opened", "finding.resolved", "finding.opened"]);
+});
+
 // ── Several collectors, one item ────────────────────────────
 
 const itemOf = (id: string) => design.registry.items.find((one) => one.id === id)!;
@@ -581,6 +611,21 @@ test("an item that needs two collectors is as good as the worse of them", () => 
   const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Read-only mode"], lastSuccessAt: null });
   const locked = disk({ "supabase.disk": answered(5), "supabase.readonly": denied });
   assert.deepEqual([locked.capability, locked.reading, locked.missingPermissions, locked.lastSuccessAt], ["needs_setup", null, ["Read-only mode"], null]);
+});
+
+test("a missing permission speaks before every other reason", () => {
+  const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Organizations"], lastSuccessAt: null });
+  const of = (first: Answer, second: Answer) => readingOf(itemOf("OP-4"), DATABASE, { "supabase.organization": first, "supabase.backups": second });
+  for (const other of [answered(5), failed("provider_error"), failed("not_checked_yet"), denied]) {
+    for (const { reason, missingPermissions } of [of(other, denied), of(denied, other)]) assert.deepEqual([reason, missingPermissions], ["missing_permission", ["Organizations"]], other.reason ?? "read");
+  }
+});
+
+test("a key that is no longer good speaks before a missing permission, and what was not tried comes last", () => {
+  const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Organizations"] });
+  const of = (first: Answer, second: Answer) => readingOf(itemOf("OP-4"), DATABASE, { "supabase.organization": first, "supabase.backups": second }).reason;
+  for (const reason of ["token_invalid", "token_expired"] as const) assert.deepEqual([of(denied, failed(reason)), of(failed(reason), denied)], [reason, reason]);
+  assert.deepEqual([of(failed("not_checked_yet"), failed("timeout")), of(failed("timeout"), failed("provider_error"))], ["timeout", "timeout"]);
 });
 
 test("an item that does not apply is not called unread", () => {

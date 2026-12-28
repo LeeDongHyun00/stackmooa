@@ -24,10 +24,25 @@ const FILES_WAIT_MS: i64 = 5 * 60_000;
 const MOST_REDIRECTS: usize = 3;
 const MOST_PAGE_BYTES: usize = 1024 * 1024;
 
-pub struct Prober {
+/// What stays from one minute to the next
+pub struct Tools {
     wire: Wire,
-    gate: Arc<Gate>,
     control: Control,
+}
+
+impl Tools {
+    pub fn new() -> Result<Self, NoProbe> {
+        Ok(Self::with(Wire::new()?))
+    }
+
+    pub fn with(wire: Wire) -> Self {
+        Self { wire, control: Control::default() }
+    }
+}
+
+pub struct Prober {
+    tools: Arc<Tools>,
+    gate: Arc<Gate>,
 }
 
 /// The right time at one moment of the clock that never jumps
@@ -49,12 +64,8 @@ pub struct Found {
 }
 
 impl Prober {
-    pub fn new(gate: Arc<Gate>) -> Result<Self, NoProbe> {
-        Ok(Self::with(Wire::new()?, gate))
-    }
-
-    pub fn with(wire: Wire, gate: Arc<Gate>) -> Self {
-        Self { wire, gate, control: Control::default() }
+    pub fn new(tools: Arc<Tools>, gate: Arc<Gate>) -> Self {
+        Self { tools, gate }
     }
 
     pub fn now(&self) -> Moment {
@@ -63,7 +74,7 @@ impl Prober {
 
     /// Whether the internet can be reached from this PC the same way the site is. None if nobody could find out.
     pub async fn is_online(&self, since: Moment, hour: Hour) -> Option<bool> {
-        self.control.works(&self.wire, &self.gate, since, hour.at(self.now())).await
+        self.tools.control.works(&self.tools.wire, &self.gate, since, hour.at(self.now())).await
     }
 
     /// Opens the first page of a domain. None if there was no place among the requests.
@@ -154,7 +165,7 @@ impl Prober {
     async fn get(&self, target: &Target<'_>, most: usize, (share, wait_ms): (Share, i64), hour: Hour) -> Option<Look> {
         let place = Place { budget: SITE.to_owned(), owner: Owner::App };
         let pass = self.gate.pass(&place, share, Some(self.now().mono_ms.saturating_add(wait_ms))).await.ok()?;
-        let look = self.wire.get(target, most, LIMIT, hour.at(self.now())).await;
+        let look = self.tools.wire.get(target, most, LIMIT, hour.at(self.now())).await;
         self.tell(&place, pass, &look);
         Some(look)
     }

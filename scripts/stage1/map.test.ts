@@ -39,6 +39,8 @@ const logs = (time: number, calls: [Caller, NodeKind][] = [], complete = true) =
   seenMessage("supabase.logs.edge", supabase, time, complete, [], calls.map(([caller, to]) => ({ caller, to, firstSeenAt: at(time - 60), lastSeenAt: at(time - 60) })));
 const projects = (time: number): TopologyUpdate[] => [listed("vercel.projects", { ...vercel, label: { text: "shop" } }, time, []), listed("supabase.projects", { ...supabase, label: { text: "shop-db" }, region: "eu-west-1" }, time, [])];
 
+const project = (time: number, complete = true): TopologyUpdate => listed("vercel.project", vercel, time, [], complete);
+
 const mapFrom = (messages: TopologyUpdate[]): FlowMap => mapOf(messages.reduce<MapMemory>(remembered, {}));
 const presence = ({ nodes }: Pick<FlowMap, "nodes">, id: string): string | undefined => nodes.find((node) => node.id === id)?.presence;
 const road = ({ edges }: Pick<FlowMap, "edges">, from: string, to: string): FlowEdge | undefined => edges.find((edge) => edge.id === `${from}>${to}`);
@@ -119,7 +121,9 @@ test("not in use is an answer from the past, and is not believed for ever", () =
   const at9 = (more: TopologyUpdate[]) => expireCoverage(addItems(addItems(EMPTY, messages), more), T + 9 * DAY).topology;
   assert.deepEqual([API, AUTH, STORAGE, REALTIME, EDGE].map((id) => presence(at9(partly), id)), Array(5).fill("unknown"));
   assert.deepEqual([API, REALTIME, EDGE].map((id) => presence(at9([functionList(T + 8 * DAY, false), usage(T + 8 * DAY), logs(T + 8 * DAY)]), id)), Array(3).fill("absent"));
-  assert.equal(presence(at9([]), FUNCTIONS), "absent", "a deployment does not change until the next one");
+  assert.equal(presence(at9([]), FUNCTIONS), "unknown", "nobody could read the project, so nobody knows whether there was another deployment");
+  assert.equal(presence(at9([project(T + 8 * DAY)]), FUNCTIONS), "absent", "a deployment does not change until the next one");
+  assert.equal(presence(at9([project(T + 8 * DAY, false)]), FUNCTIONS), "unknown", "half an answer is none");
 });
 
 test("no functions is only true until the next deployment", () => {
@@ -128,11 +132,19 @@ test("no functions is only true until the next deployment", () => {
   });
   const world = addItems(EMPTY, [...projects(T), deployment(T, false), live(T - 60, SITE)]);
   const after = (items: IngestItem[], now: number) => presence(expireCoverage(addItems(world, items), now).topology, FUNCTIONS);
-  assert.equal(after([], T + 30 * DAY), "absent", "the deployment that was looked at is still the one that runs");
+  const known = (time: number) => after([project(time)], time + 60);
+  assert.equal(known(T + 30 * DAY), "absent", "the deployment that was looked at is still the one that runs");
+  assert.equal(after([live(T + 30, SITE)], T + 900), "unknown", "one that came right after the look is a new one too");
   assert.equal(after([live(T + DAY, SITE)], T + DAY + 300), "absent", "the look at the new one takes a moment");
   assert.equal(after([live(T + DAY, SITE)], T + DAY + 900), "unknown", "nobody could look at the new one");
-  assert.equal(after([live(T + DAY, SITE), deployment(T + DAY + 30, false)], T + 9 * DAY), "absent", "it was looked at");
-  assert.equal(after([live(T + DAY, "site@r9")], T + 9 * DAY), "absent", "a deployment of another project");
+  assert.equal(after([live(T + DAY, SITE), deployment(T + DAY + 30, false)], T + 2 * DAY), "absent", "it was looked at");
+  assert.equal(after([live(T + DAY, "site@r9")], T + 1.5 * DAY), "absent", "a deployment of another project");
+});
+
+test("a look with a time ahead of the clock says nothing", () => {
+  const seen = (ahead: number) => mapOf([...projects(T), deployment(T + ahead, false), functionList(T + ahead, false)].reduce<MapMemory>(remembered, {}), T);
+  assert.deepEqual([FUNCTIONS, EDGE].map((id) => presence(seen(TOLERATED_SEC), id)), ["absent", "absent"]);
+  assert.deepEqual([FUNCTIONS, EDGE].map((id) => presence(seen(3 * DAY), id)), ["unknown", "unknown"]);
 });
 
 test("a step that is not over yet is not counted", () => {
@@ -326,7 +338,9 @@ test("the number of a site's visitors is never another project's", () => {
   const world = withCalls(false, false, [], [listed("vercel.projects", second, T, []), listed("vercel.deployment_detail", second, T, ["vercel.functions"]), ...busy]);
   const flows = flowsOf(world);
   assert.deepEqual([flow(flows, CLIENT, SITE).perMinute, flow(flows, CLIENT, SITE).failing], [null, false]);
-  assert.equal(flow(flows, CLIENT, "site@r9").perMinute, 20);
+  assert.equal(flow(flows, CLIENT, "site@r9").perMinute, null, "only the functions of the first project were read");
+  const own = world.coverage.filter((row) => row.itemId === "AP-4").map(({ since: _, ...row }): IngestItem => ({ ...row, target: "functions@r9" }));
+  assert.equal(flow(flowsOf(addItems(world, own)), CLIENT, "site@r9").perMinute, 20);
 });
 
 test("two projects with functions: the log does not say which of them asked", () => {

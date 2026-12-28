@@ -30,6 +30,12 @@ struct Part {
 }
 
 impl Part {
+    /// What is left of it from this moment on
+    fn since(self, from_ms: i64) -> Option<Self> {
+        let left = Self { from_ms: self.from_ms.max(from_ms), ..self };
+        (left.from_ms < left.to_ms).then_some(left)
+    }
+
     /// What is left of it without the time from `from_ms` to `to_ms`
     fn without(self, (from_ms, to_ms): (i64, i64)) -> impl Iterator<Item = Self> {
         let sides = [Self { to_ms: self.to_ms.min(from_ms), ..self }, Self { from_ms: self.from_ms.max(to_ms), ..self }];
@@ -63,9 +69,10 @@ impl Reach {
         (count > 0).then_some(Cells { from_ms: from, step_sec: MINUTE_SEC, count })
     }
 
-    /// The part of the past that is asked for next
+    /// The part of the past that is asked for next. What the log no longer keeps is left out: its answer would look like silence.
     pub fn past(&self, now_ms: i64, plan: &BackfillDef) -> Option<Cells> {
-        let part = self.missing.last().filter(|_| now_ms >= self.past_not_before_ms)?;
+        let kept = |part: &Part| part.since(oldest(now_ms, plan));
+        let part = self.missing.iter().rev().find_map(kept).filter(|_| now_ms >= self.past_not_before_ms)?;
         let step_sec = if part.in_minutes { MINUTE_SEC } else { plan.step_sec };
         let step_ms = i64::from(step_sec) * 1000;
         let chunk_ms = i64::from(plan.chunk_sec.unwrap_or(plan.span_sec)) * 1000;
@@ -79,10 +86,9 @@ impl Reach {
     pub fn read_recent(&self, cells: Cells, now_ms: i64, plan: Option<&BackfillDef>) -> Self {
         let up_to = self.up_to_ms.map_or(cells.to_ms(), |old| old.max(cells.to_ms()));
         let missing = plan.map(|plan| {
-            let step_ms = i64::from(plan.step_sec) * 1000;
-            let oldest = down_to(now_ms - i64::from(plan.span_sec) * 1000, step_ms) + step_ms;
+            let oldest = oldest(now_ms, plan);
             let all = self.missing.iter().copied().chain(self.gap_before(cells, oldest));
-            all.map(|part| Part { from_ms: part.from_ms.max(oldest), ..part }).filter(|part| part.from_ms < part.to_ms).collect()
+            all.filter_map(|part| part.since(oldest)).collect()
         });
         Self { up_to_ms: Some(up_to), missing: missing.unwrap_or_default(), recent_at_most: None, ..self.clone() }
     }
@@ -114,8 +120,9 @@ impl Reach {
     }
 
     #[must_use]
-    pub fn read_past(&self, cells: Cells) -> Self {
-        Self { missing: self.missing_without(cells), past_at_most: None, ..self.clone() }
+    pub fn read_past(&self, cells: Cells, now_ms: i64, plan: Option<&BackfillDef>) -> Self {
+        let since = plan.map_or(i64::MIN, |plan| oldest(now_ms, plan));
+        Self { missing: self.missing_without(cells).into_iter().filter_map(|part| part.since(since)).collect(), past_at_most: None, ..self.clone() }
     }
 
     fn missing_without(&self, cells: Cells) -> Vec<Part> {
@@ -148,6 +155,21 @@ impl Reach {
     pub fn is_whole(&self) -> bool {
         self.up_to_ms.is_some() && self.missing.is_empty()
     }
+}
+
+/// The first cell of the past that the log still keeps as a whole
+fn oldest(now_ms: i64, plan: &BackfillDef) -> i64 {
+    let step_ms = i64::from(plan.step_sec) * 1000;
+    down_to(kept_since(now_ms, plan), step_ms) + step_ms
+}
+
+fn kept_since(now_ms: i64, plan: &BackfillDef) -> i64 {
+    now_ms - i64::from(plan.span_sec) * 1000
+}
+
+/// Whether the log had already dropped a part of these cells when the answer came
+pub fn is_gone(cells: Cells, now_ms: i64, plan: &BackfillDef) -> bool {
+    cells.from_ms < kept_since(now_ms, plan)
 }
 
 /// The minutes that are asked about again and a new one
@@ -183,7 +205,7 @@ mod tests {
         let mut asked = Vec::new();
         while let Some(cells) = reach.past(now, &PLAN) {
             asked.push(cells);
-            reach = reach.read_past(cells);
+            reach = reach.read_past(cells, now, Some(&PLAN));
         }
         (reach, asked)
     }
@@ -246,6 +268,15 @@ mod tests {
         let reach = reach.read_recent(reach.recent(later).unwrap(), later, Some(&PLAN));
         let (_, asked) = all_of_the_past(reach, later);
         assert!(asked.iter().all(|cells| cells.from_ms > later - 24 * HOUR));
+    }
+
+    #[test]
+    fn a_gap_from_before_a_long_pause_is_only_asked_for_as_far_as_the_log_goes_back() {
+        let (reach, _) = after_first(NOW);
+        let later = NOW + 23 * HOUR;
+        let (_, asked) = all_of_the_past(reach.clone(), later);
+        assert!(!asked.is_empty() && asked.iter().all(|cells| !is_gone(*cells, later, &PLAN)), "the rest of it is still there");
+        assert_eq!(reach.past(NOW + 30 * HOUR, &PLAN), None);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use tauri::async_runtime::block_on;
 
 use super::certificate::{Flaw, Judge, crypto};
 use super::domains::Domains;
-use super::prober::{Hour, Prober};
+use super::prober::{Hour, Prober, Tools};
 use super::site::{Failure, Leads, Opening, Seen};
 use super::wire::{Stop, Target, Wire};
 use crate::budget::testing::{FakeClock, START_MS};
@@ -155,7 +155,7 @@ impl Net {
         let clock = Arc::new(FakeClock::new());
         let limits = Limits::new(Table::built_in().unwrap());
         let gate = Gate::new(limits, Arc::clone(&clock) as Arc<dyn Clock>, Box::new(|_| {}));
-        (Prober::with(self.wire(), Arc::new(gate)), clock)
+        (Prober::new(Arc::new(Tools::with(self.wire())), Arc::new(gate)), clock)
     }
 }
 

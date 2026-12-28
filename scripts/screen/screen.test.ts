@@ -49,7 +49,7 @@ test("on every page of connecting nothing is wider than its place, and the butto
       await page.size(width, height);
       await settle();
       const found = await page.run(() => {
-        const wide = [...document.querySelectorAll<HTMLElement>(".connect *")].filter((one) => !(one instanceof SVGElement) && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" && !one.matches(".visually-hidden, .visually-hidden *, input")).map((one) => `wide ${one.tagName} ${one.className} ${one.textContent!.slice(0, 40)}`);
+        const wide = [...document.querySelectorAll<HTMLElement>(".connect *")].filter((one) => !(one instanceof SVGElement) && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" && !one.matches(".way-word, input")).map((one) => `wide ${one.tagName} ${one.className} ${one.textContent!.slice(0, 40)}`);
         const hidden = [...document.querySelectorAll<HTMLElement>(".connect-actions .button")].filter((one) => {
           const { left, top, right, bottom } = one.getBoundingClientRect();
           return left < 0 || top < 0 || right > innerWidth || bottom > innerHeight || !one.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
@@ -61,6 +61,46 @@ test("on every page of connecting nothing is wider than its place, and the butto
     faults.push(...page.errors().map((one) => `${state} ${locale}: ${one}`));
   }
   assert.deepEqual([...new Set(faults)], []);
+});
+
+test("on the pages of connecting text is large, what is pressed is easy to hit, and the steps for a token need no scrolling", async () => {
+  const faults: string[] = [];
+  await page.size(1280, 800);
+  await page.open("connect=start&bar=on");
+  const states = await page.run(() => [...document.querySelectorAll<HTMLSelectElement>(".preview-bar select")].map((one) => [...one.options].map((option) => option.value)).find((all) => all.includes("paste-busy"))!.filter((one) => !["none", "own-map"].includes(one)));
+  assert.ok(states.includes("own-late"));
+  for (const state of states) for (const locale of LOCALES) {
+    await page.open(`connect=${state}&demo=open-table&step=2&locale=${locale}&bar=off`);
+    await settle();
+    const found = await page.run(() => {
+      const hasText = (one: Element): boolean => [...one.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "");
+      const small = [...document.querySelectorAll(".connect *, .own-unknown :not(.button, .button *)")].filter((one) => hasText(one) && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => `small: ${one.textContent!.slice(0, 30)}`);
+      const low = [...document.querySelectorAll(".connect .button, .connect input:not([type=radio]), .connect label:has(input[type=radio])")].filter((one) => one.getBoundingClientRect().height < 44).map((one) => `low: ${one.textContent}`);
+      return [...small, ...low];
+    });
+    const isScrolled = state.startsWith("make-") && await page.run(() => [...document.querySelectorAll(".lead, .connect-aside")].some((one) => one.scrollHeight > one.clientHeight + 1));
+    if (state.startsWith("paste") && await page.run(() => document.activeElement?.tagName !== "INPUT")) found.push("the cursor is not in the field");
+    faults.push(...[...found, ...(isScrolled ? ["it has to be scrolled"] : [])].map((one) => `${state} ${locale}: ${one}`));
+  }
+  assert.deepEqual([...new Set(faults)], []);
+});
+
+test("what was wrong in an old picture is in sight without scrolling, and the picture itself is gone", async () => {
+  const faults: string[] = [];
+  const named = new Set<string>();
+  for (const { demo, step } of scenes()) for (const locale of LOCALES) {
+    await page.open(`connect=own-late&demo=${demo}&step=${step}&locale=${locale}&bar=off`);
+    await page.size(960, 640);
+    await settle();
+    const found = await page.run(() => [
+      ...[...document.querySelectorAll(".lead, .connect-aside")].filter((one) => one.scrollHeight > one.clientHeight + 1 || one.scrollWidth > one.clientWidth + 1).map((one) => `${one.className} has to be scrolled`),
+      ...(document.querySelector(".stage, .home") ? ["the map stays"] : []),
+    ]);
+    if (await page.run(() => document.querySelectorAll(".connect-aside li").length > 0)) named.add(`${demo} ${step} ${locale}`);
+    faults.push(...[...found, ...page.errors()].map((one) => `${demo} ${step} ${locale}: ${one}`));
+  }
+  assert.deepEqual(faults, []);
+  for (const locale of LOCALES) assert.ok(named.has(`open-table 2 ${locale}`), `${locale}: an open table is named`);
 });
 
 test("whatever is opened fits, and fades only while something follows", async () => {

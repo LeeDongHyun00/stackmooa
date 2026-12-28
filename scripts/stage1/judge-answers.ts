@@ -7,12 +7,20 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import type { CoverageUpdate, IngestItem, MetricSeries, TopologyUpdate } from "../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import { keepAcks, visibleFindings, watching, type EngineInput, type EngineState, type Entry } from "./lib/engine.ts";
+import { flowOf } from "./lib/flow.ts";
+import { glanceOf } from "./lib/glance.ts";
+import { headlineOf, statesOf } from "./lib/home.ts";
 import { loadDemos, loadDesign } from "./lib/load.ts";
 import { mapOf, remembered, ROADS, type GroupMemory, type MapMemory } from "./lib/map.ts";
+import { monitorOf } from "./lib/monitor.ts";
 import { checkScene } from "./lib/random-check.ts";
 import { playEdges } from "./lib/random-edges.ts";
-import { replay } from "./lib/replay.ts";
+import { dayStartOf, replay } from "./lib/replay.ts";
+import { NO_PAST, rememberPast, type Past } from "./lib/past.ts";
+import { atItsWorst, remember, type Steps } from "./lib/steps.ts";
+import { timelineOf } from "./lib/timeline.ts";
 import { burstNotices, falseNotices, inTime, STARTS } from "./lib/timing.ts";
+import { rememberUnread, unreadEntries, type Unread } from "./lib/unread.ts";
 import { expireCoverage, seconds, type CoverageState, type World } from "./lib/world.ts";
 
 const [source = "", path = ""] = process.argv.slice(2);
@@ -44,6 +52,11 @@ interface Case {
   othersDue: Due[];
   coverage: Map<string, CoverageState>;
   memory: MapMemory;
+  steps: Steps;
+  past: Past;
+  outages: Unread[];
+  /** What was told of the home screen, part by part. */
+  home: Map<string, string>;
 }
 
 const rulesTold = new Map<string, number>();
@@ -148,8 +161,7 @@ const effective = (row: CoverageState, now: number) => {
 const asSent = ({ since: _since, ...row }: CoverageState): CoverageUpdate => row;
 
 /**
- * Up to three batches: the time since when a state lasts is the first try that found it so. A row whose times moved on, but that still says
- * the same, is not sent again: it runs out in the store too, and is sent when that happens.
+ * Up to three batches: the time since when a state lasts is the first try that found it so. A row that runs out does so in the store too.
  */
 function takeCoverage(mine: Case, { coverage }: World, now: number): IngestItem[][] | null {
   const keys = new Set(coverage.map(rowKey));
@@ -157,7 +169,7 @@ function takeCoverage(mine: Case, { coverage }: World, now: number): IngestItem[
   const batches: IngestItem[][] = [[], [], []];
   for (const row of coverage) {
     const before = mine.coverage.get(rowKey(row));
-    if (before && same(effective(before, now), effective(row, now))) continue;
+    if (before && before.lastSuccessAt === row.lastSuccessAt && before.lastAttemptAt === row.lastAttemptAt && same(effective(before, now), effective(row, now))) continue;
     const since = before && isSameState(before, row) ? before.since : row.lastAttemptAt;
     if (since !== row.since) {
       const other = row.capability === "unsupported" ? "needs_setup" as const : "unsupported" as const;
@@ -187,7 +199,7 @@ let label = "";
 function newCase(before: EngineState): Case {
   const mine: Case = {
     id: count, last: before, now: -Infinity, told: new Map(), series: null, cells: new Map(), cellsDue: [], world: null, others: new Map(), othersDue: [],
-    coverage: new Map(), memory: {},
+    coverage: new Map(), memory: {}, steps: {}, past: NO_PAST, outages: [], home: new Map(),
   };
   count += 1;
   write({ kind: "case", case: mine.id, name: `${source} ${label || whereFrom()}`, states: changesOf(mine, before) });
@@ -195,7 +207,7 @@ function newCase(before: EngineState): Case {
 }
 
 /** The same entry however the model came to it. */
-const plain = ({ ledOver, at: _at, ...entry }: Entry): object => ({ ...entry, ledOver: ledOver ?? [] });
+const plain = ({ ledOver, about, at: _at, ...entry }: Entry): object => ({ ...entry, ledOver: ledOver ?? [], about: about ?? {} });
 
 function changesOf(mine: Case, state: EngineState): Record<string, object | null> {
   const texts = new Map(Object.entries(state).map(([id, entry]) => [id, JSON.stringify([plain(entry), mine.now === -Infinity ? entry.at : 0])]));
@@ -242,6 +254,27 @@ function batchesFor(mine: Case, world: World, now: number): IngestItem[][] | nul
   return [[...map, ...coverage[0]!, ...dueNow(mine, now)], coverage[1]!, coverage[2]!].filter((batch) => batch.length > 0);
 }
 
+/** The home screen of this step, only the parts that changed. What it remembers starts with the case. */
+function homeOf(mine: Case, given: EngineInput, state: EngineState, now: number): Record<string, unknown> {
+  const world = expireCoverage(given.world, now);
+  const input = { ...given, world, registry: design.registry, now, dayStart: dayStartOf(now) };
+  const visible = visibleFindings(input, state);
+  mine.past = rememberPast(mine.past, mine.steps, state, visible);
+  mine.steps = remember(mine.steps, state);
+  mine.outages = rememberUnread(mine.outages, input);
+  const findings = visible.map((finding) => atItsWorst(finding, mine.steps));
+  const states = statesOf(input, findings, state);
+  const { groups, nodes, edges } = world.topology;
+  const home = {
+    headline: headlineOf(input, findings, states), groups, nodes, edges, states, findings, glance: glanceOf(input, states, findings),
+    flows: edges.map((edge) => flowOf(input, edge, states, findings)), monitor: monitorOf(input),
+    timeline: timelineOf(world, findings, now, { steps: mine.steps, past: mine.past, unread: unreadEntries(input, mine.outages) }),
+  };
+  const changed = Object.entries(home).filter(([part, value]) => mine.home.get(part) !== JSON.stringify(value));
+  for (const [part, value] of changed) mine.home.set(part, JSON.stringify(value));
+  return Object.fromEntries(changed);
+}
+
 watching.onTick = (given: EngineInput, before: EngineState, now: number, after: EngineState): void => {
   if (!same(mapOf(given.world.memory, now, given.world.events), expireCoverage(given.world, now).topology)) throw new Error(`${whereFrom()}: a map that no message leads to`);
   if (Object.values(after).some((entry) => entry.at !== now)) throw new Error("an entry that was not looked at");
@@ -259,8 +292,9 @@ watching.onTick = (given: EngineInput, before: EngineState, now: number, after: 
   const acks = given.acks ?? {};
   write({
     kind: "step", case: mine.id, now, batches, rules: given.rules.map(ruleIndex), rulesOff: given.rulesOff ?? [], answers: given.answers ?? {}, acks,
-    runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now),
+    runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now, given.world),
     visible: visibleFindings({ ...given, world: expireCoverage(given.world, now) }, after).map((one) => one.id),
+    home: homeOf(mine, given, after, now),
   });
 };
 

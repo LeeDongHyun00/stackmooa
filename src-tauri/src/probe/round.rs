@@ -6,7 +6,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::domains::Domains;
-use super::prober::{Hour, Prober};
+use super::prober::{Hour, Prober, Tools};
 use super::site::{Opening, Seen};
 use super::tally::{Tallies, no_domain};
 use super::told::Told;
@@ -31,20 +31,29 @@ const DOMAINS: &str = "vercel.domains";
 /// What one look at a site is about
 const SITE_ITEMS: [ItemId; 3] = [ItemId::In1, ItemId::In2, ItemId::In3];
 
-/// Everything that has to be known about one site before it is looked at
+/// Where in the records a site stands
 #[derive(Debug, Clone)]
-pub struct Site {
+pub struct Spot {
     service_id: String,
     /// Of the project at Vercel, as the collectors write it: vercel@w
     project: String,
     target: TargetId,
+}
+
+/// Everything that has to be known about one site before it is looked at
+#[derive(Debug, Clone)]
+pub struct Site {
+    spot: Spot,
     domains: Domains,
     settings: ServiceSettings,
 }
 
+/// A site nobody can look at, and why
+type Unwatched = (Spot, StatusReason);
+
 #[derive(Default)]
 pub struct Sites {
-    prober: Option<Arc<Prober>>,
+    tools: Option<Arc<Tools>>,
     /// The minute of the last round. Each has one look, so that no minute is missing and none is counted twice.
     minute: Option<i64>,
     turn: usize,
@@ -65,49 +74,78 @@ impl Sites {
         }
         self.minute = Some(minute);
         let Some(prober) = self.prober(gate) else { return };
-        let sites = sites(store, now_ms).unwrap_or_else(|error| {
+        let (sites, others) = sites(store, now_ms).unwrap_or_else(|error| {
             log::warn!("no site is looked at: {error}");
-            Vec::new()
+            Default::default()
         });
+        for (spot, reason) in others {
+            if let Err(error) = say_nobody_looks(store, &spot, reason, now_ms) {
+                log::warn!("that a site is not looked at could not be noted: {error}");
+            }
+        }
         let hour = Hour(Moment { wall_ms: now_ms, ..prober.now() });
         self.turn = self.turn.wrapping_add(1);
         if self.others.is_empty() {
             self.others.spawn(look_at_others(Arc::clone(&prober), Arc::clone(store), sites.clone(), hour, self.turn));
         }
         for site in sites {
-            if self.files.is_empty() && files_are_due(store, &site, now_ms) {
+            if self.files.is_empty() && files_are_due(store, &site.spot, now_ms) {
                 self.files.spawn(look_for_files(Arc::clone(&prober), Arc::clone(store), site.clone(), hour));
             }
             self.looks.spawn(look(Arc::clone(&prober), Arc::clone(store), site, hour));
         }
     }
 
+    /// The gate is asked for each time: it may be another one by now.
     fn prober(&mut self, gate: impl FnOnce() -> Result<Arc<Gate>, AppError>) -> Option<Arc<Prober>> {
-        if self.prober.is_none() {
-            let prober = Prober::new(gate().ok()?).map_err(|error| log::error!("{error}")).ok()?;
-            self.prober = Some(Arc::new(prober));
+        if self.tools.is_none() {
+            self.tools = Tools::new().map_err(|error| log::error!("{error}")).ok().map(Arc::new);
         }
-        self.prober.clone()
+        Some(Arc::new(Prober::new(Arc::clone(self.tools.as_ref()?), gate().ok()?)))
     }
 }
 
-/// The projects at Vercel whose domains are known. A key that ran out changes nothing: a site is looked at without one.
-pub fn sites(store: &Store, now_ms: i64) -> Result<Vec<Site>, StoreError> {
-    let Some(service) = store.service()? else { return Ok(Vec::new()) };
+/// The sites that can be looked at, and why the others can't. A key that ran out changes nothing: a site is looked at without one.
+pub fn sites(store: &Store, now_ms: i64) -> Result<(Vec<Site>, Vec<Unwatched>), StoreError> {
+    let (mut sites, mut others) = (Vec::new(), Vec::new());
+    let Some(service) = store.service()? else { return Ok((sites, others)) };
     let settings = store.service_settings(&service.id)?.unwrap_or(ServiceSettings { site_keyword: None, health_path: None, main_domain: None });
-    let mut sites = Vec::new();
-    for project in store.projects(&service.id)? {
-        // Without a connection the user no longer wants it to be watched.
-        if project.provider != Provider::Vercel || project.connection_id.is_none() {
-            continue;
-        }
+    for project in store.projects(&service.id)?.into_iter().filter(|project| project.provider == Provider::Vercel) {
         let name = format!("vercel@{}", project.alias);
         let list = store.read(|view| view.progress(&service.id, DOMAINS, &name))?;
-        let Some(domains) = list.and_then(|list| Domains::from_cursor(&list.cursor, now_ms)) else { continue };
-        let target = TargetId(format!("site@{}", project.alias));
-        sites.push(Site { service_id: service.id.clone(), project: name, target, domains, settings: settings.clone() });
+        let spot = Spot { service_id: service.id.clone(), project: name, target: TargetId(format!("site@{}", project.alias)) };
+        // Without a connection the user no longer wants it to be watched.
+        if project.connection_id.is_none() {
+            others.push((spot, StatusReason::NotConnected));
+            continue;
+        }
+        match list.as_ref().and_then(|list| Domains::from_cursor(&list.cursor, now_ms)) {
+            Some(domains) => sites.push(Site { spot, domains, settings: settings.clone() }),
+            None => others.push((spot, list.as_ref().and_then(why_unread).unwrap_or(StatusReason::NotCheckedYet))),
+        }
     }
-    Ok(sites)
+    Ok((sites, others))
+}
+
+/// Why nobody knows the domains
+fn why_unread(list: &Progress) -> Option<StatusReason> {
+    serde_json::from_value(list.cursor.pointer("/looks/reason")?.clone()).ok()
+}
+
+/// Said once. What was seen before counts no longer.
+pub fn say_nobody_looks(store: &Store, spot: &Spot, reason: StatusReason, now_ms: i64) -> Result<(), TakeInError> {
+    for (collector, items) in [(LOOK, &SITE_ITEMS[..]), (FILES, &[ItemId::Se5])] {
+        let progress = progress(store, spot, collector)?;
+        let before = Tallies::from_cursor(&progress.cursor);
+        if items.iter().all(|item| before.is_stopped(*item, reason)) {
+            continue;
+        }
+        let tallies = items.iter().fold(before, |tallies, item| tallies.stopped(*item, reason, now_ms));
+        let rows = items.iter().map(|item| tallies.coverage(*item, &spot.target, 0, now_ms)).collect::<Result<_, _>>()?;
+        // Due as soon as somebody can look again.
+        store_look(store, spot, collector, rows, Some(progress.on_to(tallies.to_cursor(), now_ms, 0)), now_ms)?;
+    }
+    Ok(())
 }
 
 /// What the look at a site came to
@@ -124,11 +162,13 @@ async fn look(prober: Arc<Prober>, store: Arc<Store>, site: Site, hour: Hour) {
 }
 
 pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour) -> Result<(), TakeInError> {
+    let spot = &site.spot;
     let now_ms = hour.0.wall_ms;
     let Some(main) = site.domains.main(site.settings.main_domain.as_deref()) else {
         // On a page of the list nobody read there may be one.
-        let items = if site.domains.is_whole { without_domain(&site.target, &SITE_ITEMS, now_ms)? } else { Vec::new() };
-        return store_look(store, site, LOOK, items, None, now_ms);
+        let items = if site.domains.is_whole { without_domain(&spot.target, &SITE_ITEMS, now_ms)? } else { Vec::new() };
+        let progress = progress(store, spot, LOOK)?.on_to(Value::Null, now_ms + MINUTE_MS, 0);
+        return store_look(store, spot, LOOK, items, Some(progress), now_ms);
     };
     let keyword = site.settings.site_keyword.as_deref();
     let Some(seen) = prober.look(&site.domains, main, keyword, Share::Detail, hour).await else { return Ok(()) };
@@ -137,11 +177,11 @@ pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour
         None => None,
     };
     let is_answered = seen.is_answered || matches!(health, Some(Ok(_)));
-    let progress = progress(store, site, LOOK)?;
+    let progress = progress(store, spot, LOOK)?;
     let before = Tallies::from_cursor(&progress.cursor);
     let silent_since_ms = before.silent_since_ms(ItemId::In1).unwrap_or(now_ms);
-    let online = is_online(prober, store, site, (is_answered, silent_since_ms), hour).await;
-    let mut told = Told::about(&site.target, None, now_ms);
+    let online = is_online(prober, store, spot, (is_answered, silent_since_ms), hour).await;
+    let mut told = Told::about(&spot.target, None, now_ms);
     told.has_health_path(site.settings.health_path.is_some())?;
     let mut items = Vec::new();
     if let Some(is_online) = online.is_so {
@@ -163,10 +203,10 @@ pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour
     items.extend(told.items);
     let tallies = tally(before, &seen, &online, now_ms);
     for item in SITE_ITEMS {
-        items.push(tallies.coverage(item, &site.target, SITE_IS_GOOD_FOR_MS, now_ms)?);
+        items.push(tallies.coverage(item, &spot.target, SITE_IS_GOOD_FOR_MS, now_ms)?);
     }
     let failures = tallies.failures(ItemId::In1);
-    store_look(store, site, LOOK, items, Some(progress.on_to(tallies.to_cursor(), now_ms + MINUTE_MS, failures)), now_ms)
+    store_look(store, spot, LOOK, items, Some(progress.on_to(tallies.to_cursor(), now_ms + MINUTE_MS, failures)), now_ms)
 }
 
 /// The other domains, for the card. No rule reads them, so they get what the main ones left of the requests, and may take longer
@@ -189,28 +229,28 @@ pub async fn try_to_look_at_others(prober: &Prober, store: &Store, site: &Site, 
         if !seen.is_answered && prober.is_online(start, hour).await != Some(true) {
             break;
         }
-        let mut told = Told::about(&site.target, Some(domain), at_ms);
+        let mut told = Told::about(&site.spot.target, Some(domain), at_ms);
         told.seen(&seen, true)?;
-        store_look(store, site, LOOK, told.items, None, at_ms)?;
+        store_look(store, &site.spot, LOOK, told.items, None, at_ms)?;
     }
     Ok(())
 }
 
-async fn is_online(prober: &Prober, store: &Store, site: &Site, (is_answered, silent_since_ms): (bool, i64), hour: Hour) -> Online {
+async fn is_online(prober: &Prober, store: &Store, spot: &Spot, (is_answered, silent_since_ms): (bool, i64), hour: Hour) -> Online {
     let start = prober.now();
     if is_answered {
         return Online { is_so: Some(true), reason: StatusReason::NotCheckedYet };
     }
     let is_so = prober.is_online(start, hour).await;
-    let is_only_us = is_so == Some(false) && somebody_answered(store, site, silent_since_ms, hour.0.wall_ms);
+    let is_only_us = is_so == Some(false) && somebody_answered(store, spot, silent_since_ms, hour.0.wall_ms);
     Online { is_so, reason: if is_only_us { StatusReason::BlockedOnTheWay } else { StatusReason::NetworkDown } }
 }
 
 /// Whether a provider answered since the first look that nobody answered. Then the internet is there, and only the direct way out is closed: this PC
 /// needs a proxy, and through that a site can't be judged.
-fn somebody_answered(store: &Store, site: &Site, since_ms: i64, now_ms: i64) -> bool {
-    let coverage = store.read(|view| view.coverage(&site.service_id, now_ms + MINUTE_MS)).unwrap_or_default();
-    coverage.iter().any(|one| one.target != site.target && one.success_ms.is_some_and(|at_ms| at_ms > since_ms))
+fn somebody_answered(store: &Store, spot: &Spot, since_ms: i64, now_ms: i64) -> bool {
+    let coverage = store.read(|view| view.coverage(&spot.service_id, now_ms + MINUTE_MS)).unwrap_or_default();
+    coverage.iter().any(|one| one.target != spot.target && one.success_ms.is_some_and(|at_ms| at_ms > since_ms))
 }
 
 /// Whether each item could be read
@@ -240,8 +280,8 @@ fn tally(tallies: Tallies, seen: &Seen, online: &Online, now_ms: i64) -> Tallies
     tallies.with(ItemId::In1, opened, now_ms).with(ItemId::In2, shown, now_ms).with(ItemId::In3, leads, now_ms)
 }
 
-fn files_are_due(store: &Store, site: &Site, now_ms: i64) -> bool {
-    progress(store, site, FILES).is_ok_and(|progress| !(1..=DAY_MS).contains(&(progress.next_ms - now_ms)))
+fn files_are_due(store: &Store, spot: &Spot, now_ms: i64) -> bool {
+    progress(store, spot, FILES).is_ok_and(|progress| !(1..=DAY_MS).contains(&(progress.next_ms - now_ms)))
 }
 
 async fn look_for_files(prober: Arc<Prober>, store: Arc<Store>, site: Site, hour: Hour) {
@@ -251,17 +291,18 @@ async fn look_for_files(prober: Arc<Prober>, store: Arc<Store>, site: Site, hour
 }
 
 pub async fn try_to_look_for_files(prober: &Prober, store: &Store, site: &Site, hour: Hour) -> Result<(), TakeInError> {
+    let spot = &site.spot;
     let now_ms = hour.0.wall_ms;
-    let before = progress(store, site, FILES)?;
+    let before = progress(store, spot, FILES)?;
     let Some(main) = site.domains.main(site.settings.main_domain.as_deref()) else {
-        let items = if site.domains.is_whole { without_domain(&site.target, &[ItemId::Se5], now_ms)? } else { Vec::new() };
-        return store_look(store, site, FILES, items, Some(before.on_to(Value::Null, now_ms + HOUR_MS, 0)), now_ms);
+        let items = if site.domains.is_whole { without_domain(&spot.target, &[ItemId::Se5], now_ms)? } else { Vec::new() };
+        return store_look(store, spot, FILES, items, Some(before.on_to(Value::Null, now_ms + HOUR_MS, 0)), now_ms);
     };
     let found = match nowhere() {
         Some(path) => prober.files(main, &path, hour).await,
         None => Err(StatusReason::NotCheckedYet),
     };
-    let mut told = Told::about(&site.target, None, now_ms);
+    let mut told = Told::about(&spot.target, None, now_ms);
     if let Ok(found) = &found
         && (found.but.is_none() || !found.open.is_empty())
     {
@@ -271,11 +312,11 @@ pub async fn try_to_look_for_files(prober: &Prober, store: &Store, site: &Site, 
     let is_quiet = read.is_ok() && found.is_ok_and(|found| found.open.is_empty());
     let tallies = Tallies::from_cursor(&before.cursor).with(ItemId::Se5, read, now_ms);
     let mut items = told.items;
-    items.push(tallies.coverage(ItemId::Se5, &site.target, FILES_ARE_GOOD_FOR_MS, now_ms)?);
+    items.push(tallies.coverage(ItemId::Se5, &spot.target, FILES_ARE_GOOD_FOR_MS, now_ms)?);
     // Whoever closes an open file should not have to wait until tomorrow to hear that it worked.
     let failures = tallies.failures(ItemId::Se5);
     let next_ms = now_ms + if is_quiet { DAY_MS } else { HOUR_MS };
-    store_look(store, site, FILES, items, Some(before.on_to(tallies.to_cursor(), next_ms, failures)), now_ms)
+    store_look(store, spot, FILES, items, Some(before.on_to(tallies.to_cursor(), next_ms, failures)), now_ms)
 }
 
 /// A path nobody has ever put a file at
@@ -288,11 +329,11 @@ fn without_domain(target: &TargetId, items: &[ItemId], now_ms: i64) -> Result<Ve
     items.iter().map(|item| no_domain(*item, target, now_ms)).collect()
 }
 
-fn progress(store: &Store, site: &Site, collector: &str) -> Result<Progress, StoreError> {
-    let stored = store.read(|view| view.progress(&site.service_id, collector, &site.project))?;
+fn progress(store: &Store, spot: &Spot, collector: &str) -> Result<Progress, StoreError> {
+    let stored = store.read(|view| view.progress(&spot.service_id, collector, &spot.project))?;
     Ok(stored.unwrap_or_else(|| Progress {
         collector_id: collector.to_owned(),
-        target_id: site.project.clone(),
+        target_id: spot.project.clone(),
         next_ms: 0,
         cursor: Value::Null,
         follows: Value::Null,
@@ -300,12 +341,12 @@ fn progress(store: &Store, site: &Site, collector: &str) -> Result<Progress, Sto
     }))
 }
 
-fn store_look(store: &Store, site: &Site, collector: &str, items: Vec<IngestItem>, progress: Option<Progress>, now_ms: i64) -> Result<(), TakeInError> {
+fn store_look(store: &Store, spot: &Spot, collector: &str, items: Vec<IngestItem>, progress: Option<Progress>, now_ms: i64) -> Result<(), TakeInError> {
     if items.is_empty() && progress.is_none() {
         return Ok(());
     }
     let source = IngestSource { kind: SourceKind::Live, collector: collector.to_owned() };
     let batch = IngestBatch { schema_version: SchemaVersion, source, sent_at: iso(now_ms)?, items };
-    store.take_in(Incoming { service_id: site.service_id.clone(), batch, progress }, now_ms)?;
+    store.take_in(Incoming { service_id: spot.service_id.clone(), batch, progress }, now_ms)?;
     Ok(())
 }

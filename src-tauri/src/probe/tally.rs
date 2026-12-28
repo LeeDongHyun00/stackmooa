@@ -54,6 +54,16 @@ impl Tallies {
         self
     }
 
+    /// Nobody will look any more, or not yet. That needs no second try to be sure.
+    #[must_use]
+    pub fn stopped(self, item: ItemId, reason: StatusReason, now_ms: i64) -> Self {
+        (0..ENOUGH_FAILURES).fold(self, |tallies, _| tallies.with(item, Err(reason), now_ms))
+    }
+
+    pub fn is_stopped(&self, item: ItemId, reason: StatusReason) -> bool {
+        self.0.get(&item).is_some_and(|tally| tally.failures >= ENOUGH_FAILURES && tally.reason == Some(reason))
+    }
+
     pub fn failures(&self, item: ItemId) -> u32 {
         self.0.get(&item).map_or(0, |tally| tally.failures)
     }

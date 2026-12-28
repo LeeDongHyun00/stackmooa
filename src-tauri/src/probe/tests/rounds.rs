@@ -5,7 +5,7 @@ use crate::contracts::SchemaVersion;
 use crate::contracts::common::{Capability, ItemId, Reading, TargetId};
 use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestBatch, IngestItem, IngestSource, Provider, Scalar, SourceKind};
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSettings, ServiceSummary};
-use crate::probe::round::{sites, try_to_look, try_to_look_at_others, try_to_look_for_files};
+use crate::probe::round::{say_nobody_looks, sites, try_to_look, try_to_look_at_others, try_to_look_for_files};
 use crate::store::{Incoming, NewProject, Progress, Store, StoredConnection, iso, read_test_sql};
 use crate::testing::TempDir;
 
@@ -84,7 +84,7 @@ impl Shop {
     }
 
     fn look(&self) {
-        let site = sites(&self.store, self.now()).unwrap().remove(0);
+        let site = sites(&self.store, self.now()).unwrap().0.remove(0);
         block_on(try_to_look(&self.prober, &self.store, &site, Hour(self.clock.now()))).unwrap();
         block_on(try_to_look_at_others(&self.prober, &self.store, &site, Hour(self.clock.now()), 0)).unwrap();
     }
@@ -94,7 +94,7 @@ impl Shop {
     }
 
     fn look_for_files(&self) {
-        let site = sites(&self.store, self.now()).unwrap().remove(0);
+        let site = sites(&self.store, self.now()).unwrap().0.remove(0);
         block_on(try_to_look_for_files(&self.prober, &self.store, &site, Hour(self.clock.now()))).unwrap();
     }
 
@@ -253,8 +253,42 @@ fn a_site_without_a_domain_has_nothing_to_look_at() {
 #[test]
 fn a_list_of_domains_nobody_reads_any_more_ends_the_looks() {
     let shop = Shop::new(Net::new(), &[(SHOP, true)]);
-    assert_eq!(sites(&shop.store, START_MS + 6 * 1440 * MINUTE).unwrap().len(), 1);
-    assert!(sites(&shop.store, START_MS + 7 * 1440 * MINUTE).unwrap().is_empty());
+    assert_eq!(sites(&shop.store, START_MS + 6 * 1440 * MINUTE).unwrap().0.len(), 1);
+    assert!(sites(&shop.store, START_MS + 7 * 1440 * MINUTE).unwrap().0.is_empty());
+}
+
+/// Whoever takes the connection away is not told that all is well, and not that the app is about to look either.
+#[test]
+fn a_site_nobody_looks_at_any_more_says_why() {
+    let mut net = Net::new();
+    net.site(SHOP, Arc::new(|path| if path == "/" { says(200, "") } else { says(404, "") }));
+    let shop = Shop::new(net, &[(SHOP, true)]);
+    shop.look();
+    shop.look_for_files();
+    let four = [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5];
+    assert_eq!(four.map(|item| shop.coverage(item)), [READ; 4]);
+    let say = |shop: &Shop| {
+        let (sites, others) = sites(&shop.store, shop.now()).unwrap();
+        assert!(sites.is_empty());
+        for (spot, reason) in others {
+            say_nobody_looks(&shop.store, &spot, reason, shop.now()).unwrap();
+        }
+    };
+    let list = |looks: serde_json::Value| {
+        let before = shop.store.read(|view| view.progress("s", "vercel.domains", "vercel@r1")).unwrap().unwrap();
+        before.on_to(serde_json::json!({ "looks": looks }), START_MS, 0)
+    };
+    shop.next_minute();
+    for (looks, reason) in
+        [(serde_json::json!({}), StatusReason::NotCheckedYet), (serde_json::json!({ "reason": "token_invalid" }), StatusReason::TokenInvalid)]
+    {
+        shop.take_in(Vec::new(), Some(list(looks)), shop.now());
+        say(&shop);
+        assert_eq!(four.map(|item| shop.coverage(item)), [unread(reason); 4]);
+    }
+    shop.store.remove_connection("c").unwrap();
+    say(&shop);
+    assert_eq!(four.map(|item| shop.coverage(item)), [unread(StatusReason::NotConnected); 4]);
 }
 
 #[test]

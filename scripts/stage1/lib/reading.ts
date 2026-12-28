@@ -11,14 +11,19 @@ const byTime = (times: (IsoTime | null)[]): IsoTime[] => times.filter((one) => o
 
 const NEVER_ASKED: Answer = { capability: "on", reading: "unavailable", reason: "not_checked_yet", lastSuccessAt: null, lastAttemptAt: null, staleAfter: null };
 
+/** What only the user can do something about comes first, or they may never hear of it. What was tried says more than what was not. As in collect/coverage.rs. */
+const weightOf = ({ reason }: Answer): number =>
+  (reason === "token_invalid" || reason === "token_expired" ? 3 : reason === "missing_permission" ? 2 : reason === "not_checked_yet" ? 0 : 1);
+
 /**
- * An item was read only if every collector that decides was read. Otherwise the first that was not says why.
+ * An item was read only if every collector that decides was read. Otherwise the weightiest reason is told, the first of those that weigh the same.
  * The others do not count: if one of them fails, only its own values become unknown, and the rules that need them say so.
  */
 export function readingOf(item: Pick<ItemEntry, "id" | "readBy">, target: string, answers: Record<string, Answer>): CoverageUpdate {
   const asked = item.readBy.map((collector) => answers[collector] ?? NEVER_ASKED);
   const isRead = (one: Answer) => one.capability === "on" && one.reading === "ok";
-  const said = asked.find((one) => one.capability === "not_applicable") ?? asked.find((one) => !isRead(one)) ?? asked[0]!;
+  const unread = asked.filter((one) => !isRead(one));
+  const said = asked.find((one) => one.capability === "not_applicable") ?? unread.toSorted((a, b) => weightOf(b) - weightOf(a))[0] ?? asked[0]!;
   const missing = [...new Set(asked.flatMap((one) => one.missingPermissions ?? []))];
   const successes = byTime(asked.map((one) => one.lastSuccessAt));
   return {
