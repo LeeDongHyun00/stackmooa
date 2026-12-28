@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use super::place::Spot;
 use super::small::Wishes;
-use crate::contracts::ipc::{Motion, Theme};
+use crate::contracts::ipc::{Locale, Motion, Theme};
 use crate::state::AppState;
 
 const SPOT: &str = "edge_window_spot";
@@ -16,6 +16,27 @@ pub struct Stored {
     /// None if they can't be read now
     pub wishes: Option<Wishes>,
     pub has_service: bool,
+}
+
+/// What is known of it so far
+#[derive(Debug, Clone, Copy)]
+pub struct Known {
+    pub wishes: Wishes,
+    pub has_service: bool,
+}
+
+impl Default for Known {
+    /// Before the first answer. The window may have been switched off, so nothing is shown yet.
+    fn default() -> Self {
+        Self { wishes: Wishes { is_on: false, locale: Locale::En, is_dark: false, is_still: true }, has_service: true }
+    }
+}
+
+impl Known {
+    #[must_use]
+    pub fn after(self, stored: &Stored) -> Self {
+        Self { wishes: stored.wishes.unwrap_or(self.wishes), has_service: stored.has_service }
+    }
 }
 
 enum Ask {
@@ -164,6 +185,17 @@ mod tests {
         memory.ask();
         soon(&mut memory);
         assert_eq!(*store.lock().unwrap(), 2, "after the answer it can be asked again");
+    }
+
+    #[test]
+    fn nothing_is_shown_before_the_settings_are_read_and_the_last_wish_stays_if_they_cannot_be() {
+        let unread = Stored { wishes: None, has_service: true };
+        assert!(!Known::default().wishes.is_on);
+        assert!(!Known::default().after(&unread).wishes.is_on);
+        for is_on in [true, false] {
+            let read = Stored { wishes: Some(Wishes { is_on, ..Known::default().wishes }), has_service: true };
+            assert_eq!(Known::default().after(&read).after(&unread).wishes.is_on, is_on);
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use winsafe::{self as w, co, gui, prelude::*};
 
 use super::draw::Picture;
 use super::place::{Area, Front};
+use super::stage::Glass;
 use super::voice::{Press, Voice};
 
 /// What the window tells
@@ -236,12 +237,11 @@ impl Desk {
     }
 }
 
-impl Window {
-    /// Place, size and picture change in one step. False if Windows refused: then nothing is to be seen, for the picture before is no longer true.
-    pub fn show(&self, picture: &Picture, area: Area) -> bool {
+impl Glass for Window {
+    /// Place, size and picture change in one step. False if Windows refused.
+    fn show(&self, picture: &Picture, area: Area) -> bool {
         if let Err(error) = present(self.wnd.hwnd(), picture, area) {
             log::warn!("Windows refused the picture of the small window: {error}");
-            self.hide();
             return false;
         }
         if !self.is_seen.replace(true) {
@@ -252,27 +252,26 @@ impl Window {
     }
 
     /// Meanwhile another window may have become the highest one.
-    pub fn raise(&self) {
+    fn raise(&self) {
         let stay = co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE;
         let placed = self.wnd.hwnd().SetWindowPos(w::HwndPlace::Place(co::HWND_PLACE::TOPMOST), w::POINT::default(), w::SIZE::default(), stay);
         note("the place above all windows", placed);
     }
 
     /// For those who don't see the picture
-    pub fn say(&self, words: &str) {
+    fn say(&self, words: &str) {
         if let Some(voice) = self.voice.get() {
             voice.say(words);
         }
     }
 
-    pub fn hide(&self) {
-        if self.is_seen.replace(false) {
-            self.wnd.hwnd().ShowWindow(co::SW::HIDE);
-        }
+    fn hide(&self) {
+        self.is_seen.set(false);
+        self.wnd.hwnd().ShowWindow(co::SW::HIDE);
     }
 
     /// Asks for `Heard::Frame`, or for no more of it.
-    pub fn set_moving(&self, is_moving: bool) {
+    fn set_moving(&self, is_moving: bool) {
         if is_moving {
             note("the frames of the small window", self.wnd.hwnd().SetTimer(FRAME, FRAME_MS, None).map(|_| ()));
         } else {
