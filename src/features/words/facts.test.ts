@@ -72,6 +72,6 @@ test("a token that ends says what ends with it. Other problems keep to their tit
 test("a calm service says how long the usual is still being learnt, and nothing once it is", () => {
   const calm = at("normal", 1);
   const usualOf = (learningDaysLeft: number | null) => calmRows({ ...calm, monitor: { ...calm.monitor, learningDaysLeft } }, null, speechOf(calm)).find((one) => one.name === "Usual")?.text;
-  expect(usualOf(6)).toMatch(/^Still learning\. After 6 days more/);
+  expect(usualOf(6)).toMatch(/^Still learning\. It takes at least 6 days more/);
   expect(usualOf(null)).toBeUndefined();
 });

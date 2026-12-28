@@ -1155,7 +1155,8 @@
   "words.never_whole": "다 읽은 적 없음",
   "words.just_now": "방금",
   "words.deploy": "배포",
-  "words.hour": "지난 1시간의 요청과 그 가운데 실패한 요청",
+  "words.hour": "지난 1시간 요청 {count}건 중 {failed}건 실패.",
+  "words.hour_part": "그 가운데 확인하지 못한 시간이 있어요.",
   "words.usual": "평소",
-  "words.learning": "아직 배우는 중이에요. {days} 더 지켜보면 평소와 비교할 수 있어요"
+  "words.learning": "아직 배우는 중이에요. 적어도 {days} 더 지켜봐야 평소와 비교할 수 있어요"
 }

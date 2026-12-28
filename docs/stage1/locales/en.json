@@ -1355,7 +1355,8 @@
   "words.never_whole": "never",
   "words.just_now": "just now",
   "words.deploy": "Deployment",
-  "words.hour": "Requests of the last hour, and those that failed",
+  "words.hour": "Last hour: {failed} of {count} requests failed.",
+  "words.hour_part": "Some of that time could not be checked.",
   "words.usual": "Usual",
-  "words.learning": "Still learning. After {days} more we can compare with the usual"
+  "words.learning": "Still learning. It takes at least {days} more before we can compare with the usual"
 }

@@ -11,7 +11,8 @@
 .nw-now figure { flex: 1 1 10rem; min-width: 8rem; margin: 0; }
 .nw-now svg { display: block; width: 100%; height: clamp(2.5rem, 8vh, 4rem); fill: var(--ring); }
 .nw-now [data-look="failed"] { fill: var(--bad); }
-.nw-now [data-look="lost"] { fill: var(--hollow); }
+.nw-now :is([data-look="lost"], [data-look="unsure"]) { fill: var(--hollow); }
+.nw-key::before { content: ""; display: inline-block; width: .625rem; height: .625rem; margin-right: var(--s1); background: var(--bad); }
 .nw-now figcaption { display: flex; justify-content: space-between; color: var(--soft); }
 
 .nw .nw-rows { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: .5rem .75em; font-size: 1.0625rem; }
