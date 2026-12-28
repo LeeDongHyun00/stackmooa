@@ -43,6 +43,15 @@ fn fate_of(row: Option<&CoverageNow>, lost: &Lost, elsewhere: &[StatusReason]) -
     }
 }
 
+/// A permission that is missing from the start is something to set up. One that was there and is gone is a loss, though both are written the same way.
+fn was_lost(row: &CoverageNow) -> bool {
+    match row.capability {
+        Capability::On => row.reading == Some(Reading::Unavailable),
+        Capability::NeedsSetup => row.reason == Some(StatusReason::MissingPermission) && row.success_ms.is_some(),
+        _ => false,
+    }
+}
+
 fn row_of<'w>(world: &'w World<'_>, lost: &Lost) -> Option<&'w CoverageNow> {
     world.coverage.iter().find(|row| row.item_id == lost.item_id && row.target == lost.target)
 }
@@ -54,9 +63,7 @@ pub fn about_of(world: &World<'_>, rule: &Rule, target: &str, before: &[Lost]) -
         return Vec::new();
     }
     let is_mine = |place: &str| world.is_related(place, target);
-    let is_lost = |row: &&CoverageNow| {
-        World::is_watched(row) && row.reading == Some(Reading::Unavailable) && row.reason.is_some_and(|reason| mine.contains(&reason)) && is_mine(&row.target.0)
-    };
+    let is_lost = |row: &&CoverageNow| was_lost(row) && row.reason.is_some_and(|reason| mine.contains(&reason)) && is_mine(&row.target.0);
     let now = world.coverage.iter().filter(is_lost);
     let now = now.map(|row| Lost { item_id: row.item_id, target: row.target.clone(), since: row.since_ms, failed_at: row.attempt_ms });
     let known = |lost: Lost| ((lost.item_id, lost.target.0.clone()), lost);

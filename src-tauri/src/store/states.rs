@@ -111,6 +111,9 @@ pub struct Unread {
     pub to: Option<i64>,
 }
 
+/// The rows that were left out because they can't be read, by table and id. Ids can hold names of the user's service: not for a log.
+pub type NotUnderstood = BTreeSet<(&'static str, String)>;
+
 /// Everything about one service that is not measured.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Remembered {
@@ -121,6 +124,7 @@ pub struct Remembered {
     pub unread: Vec<Unread>,
     pub answers: IntentAnswers,
     pub rules_off: BTreeSet<String>,
+    pub not_understood: NotUnderstood,
 }
 
 /// The parts of a judgement that change with it.
@@ -131,6 +135,8 @@ pub struct Judged {
     pub steps: Steps,
     pub shown: Shown,
     pub unread: Vec<Unread>,
+    /// Earlier problems that were left out of the timeline.
+    pub not_understood: NotUnderstood,
 }
 
 impl Store {
@@ -157,40 +163,69 @@ impl Store {
 impl Snapshot<'_> {
     pub fn remembered(&self, service: &str) -> Result<Remembered, StoreError> {
         let connection = self.small();
-        let (steps, shown) = read_steps(connection, service)?;
+        let mut left_out = NotUnderstood::new();
+        let (steps, shown) = read_steps(connection, service, &mut left_out)?;
         Ok(Remembered {
-            states: read_states(connection, service)?,
-            acks: read_acks(connection, service)?,
+            states: read_states(connection, service, &mut left_out)?,
+            acks: read_acks(connection, service, &mut left_out)?,
             steps,
             shown,
             unread: read_unread(connection, service)?,
-            answers: read_answers(connection, service)?,
+            answers: read_answers(connection, service, &mut left_out)?,
             rules_off: read_rules_off(connection, service)?,
+            not_understood: left_out,
         })
     }
 
     /// The problems that ended since `from` as they were last shown, without those that a state still points to.
-    pub fn past_findings(&self, service: &str, from: i64, is_known: impl Fn(&(String, i64)) -> bool) -> Result<Vec<PastFinding>, StoreError> {
+    pub fn past_findings(&self, service: &str, from: i64, is_known: impl Fn(&(String, i64)) -> bool) -> Result<(Vec<PastFinding>, NotUnderstood), StoreError> {
         let mut query = self.small().prepare_cached(
             "SELECT id, opened_ms, body_json, steps_json FROM finding WHERE service_id = ?1 AND was_shown = 1 AND resolved_ms >= ?2 ORDER BY opened_ms, id",
         )?;
         let mut rows = query.query(params![service, from])?;
-        let mut past = Vec::new();
+        let (mut past, mut left_out) = (Vec::new(), NotUnderstood::new());
         while let Some(row) = rows.next()? {
-            if !is_known(&(row.get(0)?, row.get(1)?)) {
-                past.push(PastFinding { finding: from_json(&row.get::<_, String>(2)?)?, steps: from_json(&row.get::<_, String>(3)?)? });
+            let key: (String, i64) = (row.get(0)?, row.get(1)?);
+            if !is_known(&key) {
+                let read = || Ok(PastFinding { finding: finding_from(&row.get::<_, String>(2)?)?, steps: steps_from(&row.get::<_, String>(3)?)? });
+                past.extend(understood(read(), "finding", &key.0, &mut left_out));
             }
         }
-        Ok(past)
+        Ok((past, left_out))
     }
+}
+
+/// One row that a newer version or a fault wrote differently must not stop the judging of everything else. A file that can't be read at all fails before this.
+fn understood<T>(read: Result<T, StoreError>, table: &'static str, id: &str, left_out: &mut NotUnderstood) -> Option<T> {
+    if read.is_err() {
+        left_out.insert((table, id.to_owned()));
+    }
+    read.ok()
+}
+
+/// With all its times: one that can't be read would only be noticed in the middle of the judging.
+fn finding_from(body: &str) -> Result<screen::Finding, StoreError> {
+    let finding: screen::Finding = from_json(body)?;
+    let others = [&finding.resolved_at, &finding.unconfirmed_since, &finding.folded_at].into_iter().flatten();
+    for at in [&finding.started_at, &finding.updated_at].into_iter().chain(others) {
+        time(at)?;
+    }
+    Ok(finding)
+}
+
+fn steps_from(text: &str) -> Result<Vec<Step>, StoreError> {
+    let steps: Vec<Step> = from_json(text)?;
+    steps.iter().try_for_each(|step| time(&step.at).map(drop))?;
+    Ok(steps)
 }
 
 /// The problem (f) that a state (s) points to.
 const ITS_FINDING: &str = "f.service_id = s.service_id AND f.opened_ms = s.opened_ms AND f.id = s.rule_id || '|' || s.target_id || s.group_key";
 
-fn read_states(connection: &Connection, service: &str) -> Result<States, StoreError> {
+/// Without its problem a state keeps since when the condition has been true, so the next judgement opens the problem again.
+fn read_states(connection: &Connection, service: &str, left_out: &mut NotUnderstood) -> Result<States, StoreError> {
     let mut query = connection.prepare_cached(&format!(
-        "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json, s.about_json
+        "SELECT s.rule_id, s.target_id, s.group_key, s.verdict, s.reason, s.judged_ms, s.measure, s.pending_json, s.clear_ms, s.led_over_json, f.body_json, s.about_json, s.opened_ms
          FROM rule_state s LEFT JOIN finding f ON {ITS_FINDING}
          WHERE s.service_id = ?1"
     ))?;
@@ -198,34 +233,51 @@ fn read_states(connection: &Connection, service: &str) -> Result<States, StoreEr
     let mut states = States::new();
     while let Some(row) = rows.next()? {
         let id = format!("{}{}", id_of(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, None), row.get::<_, String>(2)?);
-        let entry = Entry {
-            verdict: from_name(row.get(3)?)?,
-            reason: row.get::<_, Option<String>>(4)?.map(from_name).transpose()?,
-            at: row.get(5)?,
-            measure: row.get(6)?,
-            pending: from_json(&row.get::<_, String>(7)?)?,
-            clear_since: row.get(8)?,
-            led_over: from_json(&row.get::<_, String>(9)?)?,
-            finding: row.get::<_, Option<String>>(10)?.map(|body| from_json(&body)).transpose()?,
-            about: from_json(&row.get::<_, String>(11)?)?,
+        let finding = match row.get::<_, Option<String>>(10)? {
+            Some(body) => understood(finding_from(&body), "finding", &id, left_out),
+            None => {
+                if row.get::<_, Option<i64>>(12)?.is_some() {
+                    left_out.insert(("finding", id.clone()));
+                }
+                None
+            }
         };
-        states.insert(id, entry);
+        let read = || {
+            Ok(Entry {
+                verdict: from_name(row.get(3)?)?,
+                reason: row.get::<_, Option<String>>(4)?.map(from_name).transpose()?,
+                at: row.get(5)?,
+                measure: row.get(6)?,
+                pending: from_json(&row.get::<_, String>(7)?)?,
+                clear_since: row.get(8)?,
+                led_over: from_json(&row.get::<_, String>(9)?)?,
+                finding,
+                about: from_json(&row.get::<_, String>(11)?)?,
+            })
+        };
+        if let Some(entry) = understood(read(), "rule_state", &id, left_out) {
+            states.insert(id, entry);
+        }
     }
     Ok(states)
 }
 
-fn read_acks(connection: &Connection, service: &str) -> Result<Acks, StoreError> {
+fn read_acks(connection: &Connection, service: &str, left_out: &mut NotUnderstood) -> Result<Acks, StoreError> {
     let mut query = connection.prepare_cached("SELECT finding_id, severity_then, measure_then, answered_ms FROM finding_ack WHERE service_id = ?1")?;
     let mut rows = query.query([service])?;
     let mut acks = Acks::new();
     while let Some(row) = rows.next()? {
-        acks.insert(row.get(0)?, Ack { severity: from_name(row.get(1)?)?, measure: row.get(2)?, at: row.get(3)? });
+        let id: String = row.get(0)?;
+        let read = || Ok(Ack { severity: from_name(row.get(1)?)?, measure: row.get(2)?, at: row.get(3)? });
+        if let Some(ack) = understood(read(), "finding_ack", &id, left_out) {
+            acks.insert(id, ack);
+        }
     }
     Ok(acks)
 }
 
 /// Only of the problems that a state points to. Those of older ones stay in the table for the history.
-fn read_steps(connection: &Connection, service: &str) -> Result<(Steps, Shown), StoreError> {
+fn read_steps(connection: &Connection, service: &str, left_out: &mut NotUnderstood) -> Result<(Steps, Shown), StoreError> {
     let mut query = connection.prepare_cached(&format!(
         "SELECT f.id, f.opened_ms, f.steps_json, f.was_shown FROM rule_state s JOIN finding f ON {ITS_FINDING}
          WHERE s.service_id = ?1"
@@ -237,7 +289,7 @@ fn read_steps(connection: &Connection, service: &str) -> Result<(Steps, Shown), 
         if row.get(3)? {
             shown.insert(key.clone());
         }
-        let told: Vec<Step> = from_json(&row.get::<_, String>(2)?)?;
+        let told: Vec<Step> = understood(steps_from(&row.get::<_, String>(2)?), "finding", &key.0, left_out).unwrap_or_default();
         if !told.is_empty() {
             steps.insert(key, told);
         }
@@ -251,13 +303,16 @@ fn read_unread(connection: &Connection, service: &str) -> Result<Vec<Unread>, St
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn read_answers(connection: &Connection, service: &str) -> Result<IntentAnswers, StoreError> {
+fn read_answers(connection: &Connection, service: &str, left_out: &mut NotUnderstood) -> Result<IntentAnswers, StoreError> {
     let mut query = connection.prepare_cached("SELECT set_name, object_key, answer, level_then, answered_ms FROM intent_answer WHERE service_id = ?1")?;
     let mut rows = query.query([service])?;
     let mut answers = IntentAnswers::new();
     while let Some(row) = rows.next()? {
-        let answer = IntentAnswer { answer: from_name(row.get(2)?)?, level: from_name(row.get(3)?)?, at: row.get(4)? };
-        answers.insert((row.get(0)?, row.get(1)?), answer);
+        let key: (String, String) = (row.get(0)?, row.get(1)?);
+        let read = || Ok(IntentAnswer { answer: from_name(row.get(2)?)?, level: from_name(row.get(3)?)?, at: row.get(4)? });
+        if let Some(answer) = understood(read(), "intent_answer", &format!("{}|{}", key.0, key.1), left_out) {
+            answers.insert(key, answer);
+        }
     }
     Ok(answers)
 }
@@ -292,7 +347,8 @@ fn group_column(group: Option<&str>) -> String {
 
 fn write_judged(connection: &Connection, service: &str, before: &Remembered, after: &Judged) -> Result<(), StoreError> {
     let transaction = connection.unchecked_transaction()?;
-    for id in before.states.keys().filter(|id| !after.states.contains_key(*id)) {
+    let unreadable = before.not_understood.iter().filter(|(table, _)| *table == "rule_state").map(|(_, id)| id);
+    for id in before.states.keys().chain(unreadable).filter(|id| !after.states.contains_key(*id)) {
         let (rule, target, group) = parts(id)?;
         transaction.prepare_cached("DELETE FROM rule_state WHERE service_id = ?1 AND rule_id = ?2 AND target_id = ?3 AND group_key = ?4")?.execute(params![
             service,

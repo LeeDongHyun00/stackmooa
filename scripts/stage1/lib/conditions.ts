@@ -6,7 +6,7 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { Answer } from "../../../docs/stage1/contracts/screen.ts";
 import type { Compare, Condition, CoverageRead, Rule, TargetKind, TargetRef, ValueDef } from "../../../docs/stage1/contracts/rules.ts";
 import type { Texts } from "./format.ts";
-import { isTooSoonAfter, nearest, readEvents, readFact, readMetric, readObjects, readShareBefore, readUsual, related, seconds, targetsOf, whyNoMetric, type Value, type World } from "./world.ts";
+import { isTooSoonAfter, nearest, readEvents, readFact, readMetric, readObjects, readShareBefore, readUntil, readUsual, related, seconds, stepOf, targetsOf, whyNoMetric, type Value, type World } from "./world.ts";
 
 export type Truth = boolean | undefined;
 export type Values = Record<string, Value>;
@@ -103,12 +103,16 @@ function fateOf(rule: Rule, row: Row | undefined, { failedAt }: Lost): "read" | 
   return failedAt === null || seconds(row.lastAttemptAt) > seconds(failedAt) ? "read" : "unread";
 }
 
+/** A permission that is missing from the start is something to set up. One that was there and is gone is a loss, though both are written the same way. */
+const wasLost = (row: Row): boolean =>
+  (row.capability === "on" ? row.reading === "unavailable" : row.capability === "needs_setup" && row.reason === "missing_permission" && row.lastSuccessAt !== null);
+
 /** `before`: what the open problem was about so far. It is about those items until it ends, whatever they say meanwhile. */
 export function aboutOf({ world, rule, target }: RuleContext, before: About): About {
   const reasons = reasonsOf(rule, "coverage");
   if (!reasons.length) return {};
   const mine = new Map(world.coverage.filter((row) => related(world, row.target, target)).map((row) => [itemKey(row), row]));
-  const lost = [...mine].filter(([, row]) => row.capability === "on" && row.reading === "unavailable" && reasons.includes(row.reason!));
+  const lost = [...mine].filter(([, row]) => wasLost(row) && reasons.includes(row.reason!));
   const all: About = { ...Object.fromEntries(lost.map(([key, row]) => [key, { since: row.since, failedAt: row.lastAttemptAt }])), ...before };
   return Object.fromEntries(Object.entries(all).map(([key, item]) => {
     const row = mine.get(key);
@@ -178,6 +182,19 @@ function readBefore(context: RuleContext, def: Extract<ValueDef, { shareBefore: 
   return target ? readShareBefore(context.world, context.vocabulary, { part, whole, target, dims, beforeSec, atLeast, withinSec, now: context.now }) : undefined;
 }
 
+/** How far the numbers were read that say whether an open problem goes on. A value stands for its own length after it, too. */
+export function seenUntil(context: RuleContext): number {
+  const { rule, world, vocabulary, now } = context;
+  const names = namesFrom(rule, rule.holdWhen ? [rule.holdWhen] : rule.levels.map((level) => level.when));
+  return Math.min(Infinity, ...[...names].flatMap((name) => {
+    const def = rule.values[name];
+    const target = def && "metric" in def ? targetFor(context, def.on) : null;
+    if (!def || !("metric" in def) || !target) return [];
+    const query = { metric: def.metric, target, dims: def.dims };
+    return [readUntil(world, vocabulary, query, now) + (stepOf(world, vocabulary, query, now) ?? 0)];
+  }));
+}
+
 /** 값 하나를 읽는 데 쓰는 앞의 값 */
 export function usedBy(def: ValueDef): string[] {
   if ("divide" in def) return def.divide;
@@ -194,8 +211,13 @@ function namesIn(condition: Condition): string[] {
 }
 
 /** Values the rule judges by. The rest is only evidence: not knowing it, or its usual, must not change the verdict. */
-function judgedBy({ values, appliesWhen, minimum, holdWhen, recoveredWhen, levels, learningLevels = [] }: Rule): Set<string> {
-  const conditions = [appliesWhen, minimum, holdWhen, recoveredWhen, ...[...levels, ...learningLevels].map((level) => level.when)].filter((one) => one !== undefined);
+function judgedBy(rule: Rule): Set<string> {
+  const { appliesWhen, minimum, holdWhen, recoveredWhen, levels, learningLevels = [] } = rule;
+  return namesFrom(rule, [appliesWhen, minimum, holdWhen, recoveredWhen, ...[...levels, ...learningLevels].map((level) => level.when)].filter((one) => one !== undefined));
+}
+
+/** The values these conditions ask for, and those they are worked out from. */
+function namesFrom({ values }: Rule, conditions: Condition[]): Set<string> {
   const withSources = (name: string): string[] => [name, ...(values[name] ? usedBy(values[name]).flatMap(withSources) : [])];
   return new Set(conditions.flatMap(namesIn).flatMap(withSources));
 }

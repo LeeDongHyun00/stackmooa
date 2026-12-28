@@ -75,3 +75,16 @@ pub fn is_in_use(rule: &Rule) -> bool {
 pub fn in_use() -> Result<Vec<&'static Rule>, StoreError> {
     Ok(all()?.iter().filter(|rule| is_in_use(rule)).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rule_in_use_is_a_rule_there_is() {
+        let known: Vec<&str> = in_use().unwrap().iter().map(|rule| rule.id.as_str()).collect();
+        for id in IN_USE {
+            assert_eq!(known.iter().filter(|one| **one == id).count(), 1, "{id}");
+        }
+    }
+}

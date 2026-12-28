@@ -121,9 +121,8 @@ impl Home<'_> {
     /// Why the item that speaks for this place can't be read now. None if it can.
     pub fn unreadable(&self, target: &str, kind: TargetKind) -> Option<StatusReason> {
         let main = self.registry.items.iter().find(|item| item.main_for.contains(&kind))?;
-        let rows = || self.world.coverage.iter().filter(|row| row.item_id == main.id);
-        let near = self.world.nearest(target, rows().map(|row| row.target.0.as_str()).collect());
-        let Some(row) = rows().find(|row| near.first() == Some(&row.target.0.as_str())) else { return Some(StatusReason::NotCheckedYet) };
+        let rows = self.world.rows_near(main.id, target);
+        let Some(row) = rows.first() else { return Some(StatusReason::NotCheckedYet) };
         let is_fine = match row.capability {
             Capability::On => row.reading == Some(Reading::Ok),
             capability => capability == Capability::NotApplicable,

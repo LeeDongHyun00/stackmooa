@@ -134,7 +134,7 @@ export function playEdges(seed: number): void {
     if (random() < 0.05) runningSince = random() < 0.7 ? now - pick(random, [0, 60, 600]) : undefined;
     const input = { world, vocabulary: design.vocabulary, texts: design.texts.ko, ...given, answers, acks, runningSince };
     state = tick(input, state, now);
-    acks = keepAcks(acks, state, now);
+    acks = keepAcks(acks, state, now, world);
     const shown = visibleFindings(input, state).filter(canFold);
     if (shown.length && random() < 0.2) state = fold(state, pick(random, shown).id, random() < 0.8, now);
     now = nextTime(random, now, state, given.rules);

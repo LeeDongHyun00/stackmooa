@@ -232,7 +232,7 @@ fn remember(store: &Store, change: impl FnOnce(Judged) -> Judged) {
     store
         .judge(SERVICE, NEVER, |_, before| {
             let Remembered { states, acks, steps, shown, unread, .. } = before.clone();
-            Ok((change(Judged { states, acks, steps, shown, unread }), ()))
+            Ok((change(Judged { states, acks, steps, shown, unread, ..Judged::default() }), ()))
         })
         .unwrap();
 }

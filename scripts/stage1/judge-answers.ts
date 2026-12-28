@@ -292,7 +292,7 @@ watching.onTick = (given: EngineInput, before: EngineState, now: number, after: 
   const acks = given.acks ?? {};
   write({
     kind: "step", case: mine.id, now, batches, rules: given.rules.map(ruleIndex), rulesOff: given.rulesOff ?? [], answers: given.answers ?? {}, acks,
-    runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now),
+    runningSince: given.runningSince ?? null, states: changesOf(mine, after), kept: keepAcks(acks, after, now, given.world),
     visible: visibleFindings({ ...given, world: expireCoverage(given.world, now) }, after).map((one) => one.id),
     home: homeOf(mine, given, after, now),
   });

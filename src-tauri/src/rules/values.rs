@@ -7,7 +7,7 @@ use super::conditions::{Value, Values, names_in};
 use super::world::World;
 use crate::contracts::common::StatusReason;
 use crate::contracts::ingest::{InventoryObject, ObjectLevel, Scalar};
-use crate::contracts::rules::{Aggregation, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
+use crate::contracts::rules::{Aggregation, Condition, EventRead, Rule, Split, SplitSide, TargetKind, TargetRef, UsualPick, ValueDef};
 use crate::contracts::screen;
 use crate::store::{Answer, IntentAnswer, IntentAnswers, Labels, Lost, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, StoreError, Why, millis};
 
@@ -90,6 +90,11 @@ fn used_by(def: &ValueDef) -> Vec<&str> {
 fn judged_by(rule: &Rule) -> BTreeSet<&str> {
     let levels = rule.levels.iter().chain(rule.learning_levels.iter().flatten()).map(|level| &level.when);
     let conditions = [&rule.applies_when, &rule.minimum, &rule.hold_when, &rule.recovered_when].into_iter().flatten().chain(levels);
+    names_from(rule, conditions)
+}
+
+/// The values these conditions ask for, and those they are worked out from.
+fn names_from<'r>(rule: &'r Rule, conditions: impl Iterator<Item = &'r Condition>) -> BTreeSet<&'r str> {
     let mut open: Vec<&str> = conditions.flat_map(names_in).collect();
     let mut found = BTreeSet::new();
     while let Some(name) = open.pop() {
@@ -284,6 +289,25 @@ impl<'a> Context<'a> {
         } else {
             StatusReason::WarmingUp
         })
+    }
+
+    /// How far the numbers were read that say whether an open problem goes on. A value stands for its own length after it, too. None without numbers.
+    pub fn seen_until(&self) -> Result<Option<i64>, StoreError> {
+        let rule = self.rule;
+        let names = match &rule.hold_when {
+            Some(hold) => names_from(rule, std::iter::once(hold)),
+            None => names_from(rule, rule.levels.iter().map(|level| &level.when)),
+        };
+        let World { view, service, now, .. } = *self.world;
+        let mut seen = None;
+        for def in names.into_iter().filter_map(|name| rule.values.get(name)) {
+            let ValueDef::Metric { metric, on, dims, .. } = def else { continue };
+            let Some(target) = self.target_for(*on) else { continue };
+            let query = query(metric, target, dims.as_ref());
+            let until = view.read_until(service, &query, now)? + view.step_of(service, &query, now)?.unwrap_or_default();
+            seen = Some(seen.map_or(until, |least: i64| least.min(until)));
+        }
+        Ok(seen)
     }
 
     /// Did what splits the time (a deployment) happen only moments ago? Then nothing is known about the time after it, though everything is being read.

@@ -6,7 +6,7 @@ import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { objectsDef } from "./conditions.ts";
 import { visibleFindings, type EngineInput, type EngineState } from "./engine.ts";
-import { expireCoverage, lastCheckedAt, nearest, readObjects, related, seconds, targetsOf, USUAL_STEP_SEC, type CoverageState, type World } from "./world.ts";
+import { expireCoverage, lastCheckedAt, nearest, readObjects, related, rowsNear, seconds, targetsOf, USUAL_STEP_SEC, type CoverageState, type World } from "./world.ts";
 
 const DAY = 86400;
 /** 같은 시간대의 값이 이만큼 쌓이면 평소를 안다(A-10). world.ts의 readUsual과 같다. selftest.ts가 둘을 견준다. */
@@ -111,9 +111,7 @@ function verdictOf(input: MonitorInput, state: EngineState, item: Item, row: Cov
 }
 
 function rowFor(input: MonitorInput, state: EngineState, item: Item, target: string): CoverageRow[] {
-  const rows = expireCoverage(input.world, input.now).coverage.filter((row) => row.itemId === item.id);
-  const near = nearest(input.world, target, rows.map((row) => row.target))[0];
-  const row = rows.find((one) => one.target === near);
+  const [row] = rowsNear(expireCoverage(input.world, input.now), item.id, target);
   if (!row) return [];
   const { verdict, reason } = verdictOf(input, state, item, row, target);
   const { capability, reading, missingPermissions = [], lastSuccessAt } = row;

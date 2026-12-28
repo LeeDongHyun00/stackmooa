@@ -621,6 +621,13 @@ test("a missing permission speaks before every other reason", () => {
   }
 });
 
+test("a key that is no longer good speaks before a missing permission, and what was not tried comes last", () => {
+  const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Organizations"] });
+  const of = (first: Answer, second: Answer) => readingOf(itemOf("OP-4"), DATABASE, { "supabase.organization": first, "supabase.backups": second }).reason;
+  for (const reason of ["token_invalid", "token_expired"] as const) assert.deepEqual([of(denied, failed(reason)), of(failed(reason), denied)], [reason, reason]);
+  assert.deepEqual([of(failed("not_checked_yet"), failed("timeout")), of(failed("timeout"), failed("provider_error"))], ["timeout", "timeout"]);
+});
+
 test("an item that does not apply is not called unread", () => {
   const free = answered(5, { capability: "not_applicable", reading: null, reason: "plan_free", staleAfter: null });
   const backups = readingOf(itemOf("OP-4"), DATA_API, { "supabase.organization": free, "supabase.backups": failed("provider_error") });

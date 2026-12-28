@@ -55,7 +55,8 @@ pub use settings::Stored;
 pub use setup::{NewProject, StoredConnection, StoredProject};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
 pub use states::{
-    Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Lost, PastFinding, Remembered, States, Step, Steps, Told, Unread, id_of, parts_of, time,
+    Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Lost, NotUnderstood, PastFinding, Remembered, States, Step, Steps, Told, Unread, id_of, parts_of,
+    time,
 };
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
@@ -401,6 +402,12 @@ fn check(connection: &Connection) -> Result<(), StoreError> {
 #[cfg(test)]
 pub fn add_test_service(store: &Store, id: &str) {
     take_in_tests::add_service(store, id);
+}
+
+/// To put something into the file that no code writes, or not yet.
+#[cfg(test)]
+pub fn run_test_sql(store: &Store, sql: &str) {
+    store.with(|connection| Ok(connection.execute_batch(sql)?)).unwrap();
 }
 
 /// More than fits into the pages that a file already has.

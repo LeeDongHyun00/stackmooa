@@ -104,3 +104,11 @@ test("whoever takes the connection away is not told that the app reads again", (
     assert.deepEqual(lostThen(rule, reason, [gone, gone]).lines.filter((key) => key.endsWith(".resolved") || key.endsWith(".closed")), ["event.finding.closed"], rule);
   }
 });
+
+test("a permission that was there and is gone is told, one that never was is something to set up", () => {
+  const denied = (lastSuccessAt: string | null) => said({ capability: "needs_setup", reading: null, reason: "missing_permission", lastSuccessAt }, 0);
+  const endingWith = (row: Said) => run("a-6.permission-lost", [{ minute: 9, states: [row, row] }]).ending;
+  assert.deepEqual([endingWith(denied(stamp(-1))), endingWith(denied(null))], ["open", "never open"]);
+  const granted = run("a-6.permission-lost", [{ minute: 9, states: [denied(stamp(-1)), denied(stamp(-1))] }, { minute: 60, states: [READ, READ] }]);
+  assert.equal(granted.ending, "read again");
+});

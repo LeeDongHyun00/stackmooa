@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{JudgeError, Judgement, Moment, judge};
-use crate::contracts::screen::{FindingEventKind, HomeSnapshot, TimelineKind, Tone};
+use crate::contracts::screen::{FindingEventKind, FindingStatus, HomeSnapshot, TimelineKind, Tone};
 use crate::store::{Incoming, Store, add_test_service, iso};
 use crate::testing::TempDir;
 
@@ -37,8 +37,8 @@ fn at(now: i64) -> Moment {
 }
 
 fn screen(store: &Store, now: i64) -> HomeSnapshot {
-    let Judgement { home, given_up } = judge(store, SERVICE, at(now)).unwrap();
-    assert!(given_up.is_empty());
+    let Judgement { home, given_up, not_understood } = judge(store, SERVICE, at(now)).unwrap();
+    assert!(given_up.is_empty() && not_understood.is_empty());
     home
 }
 
@@ -60,6 +60,19 @@ fn requests(now: i64, failed: f64) -> [Value; 2] {
             "quality": "measured" })
     };
     [series("http.requests", 20.0), series("http.server_errors", failed)]
+}
+
+/// The requests of the functions could be read.
+fn read(now: i64) -> Value {
+    json!({ "type": "coverage", "itemId": "AP-4", "target": FUNCTIONS, "capability": "on", "reading": "ok", "reason": null, "lastSuccessAt": iso(now).unwrap(),
+        "lastAttemptAt": iso(now).unwrap(), "staleAfter": iso(now + DAY).unwrap() })
+}
+
+/// Functions that fail, judged for five minutes.
+fn failing(store: &Store) -> HomeSnapshot {
+    let [all, failed] = requests(NOON, 15.0);
+    take(store, NOON, json!([project(NOON), read(NOON), all, failed]));
+    (0..=5).map(|minute| screen(store, NOON + minute * MINUTE)).last().unwrap()
 }
 
 #[test]
@@ -95,13 +108,7 @@ fn what_nobody_read_yet_is_never_called_fine() {
 fn a_problem_goes_on_after_a_restart_and_its_beginning_is_told_once() {
     let dir = TempDir::new();
     let store = open(&dir);
-    take(&store, NOON, json!([project(NOON)]));
-    let [all, failed] = requests(NOON, 15.0);
-    take(&store, NOON, json!([all, failed]));
-    let mut before = screen(&store, NOON);
-    for minute in 1..=5 {
-        before = screen(&store, NOON + minute * MINUTE);
-    }
+    let before = failing(&store);
     let [known] = &before.findings[..] else { panic!("{:?}", before.findings) };
     drop(store);
 
@@ -123,4 +130,42 @@ fn the_screen_carries_seven_days_of_the_timeline() {
     let told: Vec<String> = screen(&store, NOON).timeline.into_iter().map(|entry| entry.id).collect();
     assert!(told.iter().any(|id| id.contains("new")), "{told:?}");
     assert!(!told.iter().any(|id| id.contains("old")), "{told:?}");
+}
+
+/// A later version may write a problem in another shape, and a file can lose a row. Neither may stop the judging or look like "no problem".
+#[test]
+fn a_problem_that_cannot_be_read_any_more_is_opened_again_and_told() {
+    for sql in [
+        "UPDATE finding SET body_json = json_remove(body_json, '$.impact')",
+        "UPDATE finding SET body_json = json_set(body_json, '$.startedAt', 'soon')",
+        "DELETE FROM finding",
+    ] {
+        let dir = TempDir::new();
+        let store = open(&dir);
+        let before = failing(&store);
+        crate::store::run_test_sql(&store, sql);
+
+        let after = judge(&store, SERVICE, at(NOON + 6 * MINUTE)).unwrap();
+
+        assert!(after.not_understood.iter().any(|(table, _)| *table == "finding"), "{sql}");
+        let ids = |home: &HomeSnapshot| home.findings.iter().map(|one| one.id.clone()).collect::<Vec<_>>();
+        assert_eq!((ids(&after.home), after.home.headline.tone), (ids(&before), before.headline.tone), "{sql}");
+        assert_eq!(ids(&screen(&store, NOON + 7 * MINUTE)), ids(&before), "all is well again after one judgement: {sql}");
+    }
+}
+
+#[test]
+fn a_rule_that_is_switched_off_in_the_store_says_nothing() {
+    let dir = TempDir::new();
+    let store = open(&dir);
+    let rules = failing(&store).findings.into_iter().map(|finding| finding.rule_id).collect::<Vec<_>>();
+    assert!(!rules.is_empty());
+    for rule in ["a-10.failing-now", "a-10.errors-up"] {
+        crate::store::run_test_sql(&store, &format!("INSERT INTO rule_off (service_id, rule_id, off_ms) VALUES ('{SERVICE}', '{rule}', {NOON})"));
+    }
+
+    let home = screen(&store, NOON + 6 * MINUTE);
+
+    assert!(home.findings.iter().all(|one| one.status != FindingStatus::Open), "both rules about failing requests are off");
+    assert_ne!(home.headline.tone, Tone::Calm, "nobody looks at the failures any more");
 }

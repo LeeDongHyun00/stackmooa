@@ -6,11 +6,11 @@ import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type { MessageDef, ParamDef, Rule } from "../../../docs/stage1/contracts/rules.ts";
 import type { Counts, Evidence, Finding } from "../../../docs/stage1/contracts/screen.ts";
 import {
-  aboutOf, answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, targetFor, whyUnknown, type About, type Answers, type RuleContext, type Values,
+  aboutOf, answerFor, evaluate, isJustSplit, listedObjects, objectsDef, objectsOf, readValues, seenUntil, targetFor, whyUnknown, type About, type Answers, type RuleContext, type Values,
 } from "./conditions.ts";
 import type { Texts } from "./format.ts";
 import { isFailingNow } from "./seen.ts";
-import { byText, expireCoverage, nearest, readKnown, related, seconds, targetsOf, type Value, type World } from "./world.ts";
+import { byText, expireCoverage, readKnown, related, rowsNear, seconds, targetsOf, type Value, type World } from "./world.ts";
 
 const RELATED_DEPLOY_SEC = 1800;
 const COVER_AFTER_SEC = 1800;
@@ -28,6 +28,7 @@ const PAUSED_SEC = 180;
 const WORSE_TIMES = 2;
 /** 답할 때 이미 절반쯤 실패하고 있었으면 두 배가 될 수 없다. 이만큼 더 오르고 성공이 반으로 줄어도 더 나빠졌다고 본다. */
 const WORSE_POINTS = 0.2;
+const ROUNDING = 1e-9;
 export const SEVERITY_RANK: Record<Severity, number> = { info: 1, warning: 2, critical: 3 };
 
 export interface Entry {
@@ -77,15 +78,15 @@ interface Blocked { verdict: "not_applicable" | "unavailable"; reason: StatusRea
 
 function blockedBy(context: RuleContext): Blocked | null {
   const needed = new Set<string>([sourceOf(context), ...context.rule.requires]);
-  const rows = [...needed].flatMap((itemId) => {
-    const all = context.world.coverage.filter((row) => row.itemId === itemId);
-    const near = nearest(context.world, context.target, all.map((row) => row.target));
-    return all.filter((row) => near.includes(row.target)).toSorted((a, b) => byText(a.target, b.target));
-  });
+  // PC and A are the app's own checks: nobody reads them, so no row says whether they were read.
+  const near = [...needed].filter((itemId) => !/^(PC|A)-/.test(itemId)).map((itemId) => rowsNear(context.world, itemId, context.target).toSorted((a, b) => byText(a.target, b.target)));
+  const rows = near.flat();
   const missing = rows.find((row) => row.capability === "not_applicable");
   if (missing) return { verdict: "not_applicable", reason: missing.reason ?? "not_checked_yet" };
   const unread = rows.find((row) => row.capability !== "on" || row.reading === "unavailable");
-  return unread ? { verdict: "unavailable", reason: unread.reason ?? "not_checked_yet" } : null;
+  if (unread) return { verdict: "unavailable", reason: unread.reason ?? "not_checked_yet" };
+  // Nobody said anything about an item: it was not read. That is no reason to call it fine.
+  return near.some((one) => !one.length) ? { verdict: "unavailable", reason: "not_checked_yet" } : null;
 }
 
 type Level = Rule["levels"][number];
@@ -251,7 +252,8 @@ function ackFor(input: EngineInput, state: EngineState, id: string): Acks[string
 /** 값이 두 배가 됐거나, 크게 오르면서 성공한 몫이 절반 아래로 줄었는가. 뒤의 것은 실패율(0~1)에만 뜻이 있다. */
 function hasWorsened(measure: number, before: number): boolean {
   if (before <= 0) return false;
-  if (measure >= WORSE_TIMES * before) return true;
+  // The last digit of a share depends on who worked it out.
+  if (measure * (1 + ROUNDING) >= WORSE_TIMES * before) return true;
   return measure <= 1 && measure > before + WORSE_POINTS && 1 - measure < (1 - before) / WORSE_TIMES;
 }
 
@@ -272,13 +274,20 @@ const CHRONIC_BELOW = 0.1;
  * 늘 조금씩 실패하는 곳의 답은 남긴다. 그런 문제는 며칠 만에도 다시 열리기 때문이다(9-3).
  * 큰 장애의 답을 남기면 다음 장애는 "두 배"가 될 수 없어 알림이 오지 않는다.
  */
-export function keepAcks(acks: Acks, state: EngineState, now: number): Acks {
+export function keepAcks(acks: Acks, state: EngineState, now: number, world: Pick<World, "topology">): Acks {
+  // An answer about something that was not judged yet still counts: after starting over with a new file nothing was read at first.
+  const isOpenQuestion = (id: string): boolean => {
+    const entry = state[id];
+    if (entry) return entry.finding === null && entry.verdict !== "clear" && entry.verdict !== "not_applicable";
+    const project = id.split("|")[1]!.split("@")[1];
+    return !world.topology.groups.some((group) => project === undefined || group.id.endsWith(`@${project}`));
+  };
   const isRecent = ({ finding }: EngineState[string]) => finding && (finding.status === "open" || now - seconds(finding.resolvedAt!) <= REOPEN_SEC);
   const going = new Set(Object.entries(state).filter(([, entry]) => isRecent(entry)).map(([id]) => ackKeyFor(acks, id)));
   const isChronic = ({ measure }: Acks[string]) => measure !== null && measure < CHRONIC_BELOW;
   const worse = Object.entries(state).filter(([, { finding }]) => finding?.status === "open" && finding.acknowledgedAt === null);
   const dropped = new Set(worse.map(([id]) => ackKeyFor(acks, id)));
-  return Object.fromEntries(Object.entries(acks).filter(([id, ack]) => !dropped.has(id) && (going.has(id) || isChronic(ack))));
+  return Object.fromEntries(Object.entries(acks).filter(([id, ack]) => !dropped.has(id) && (going.has(id) || isChronic(ack) || isOpenQuestion(id))));
 }
 
 /** The times in a title are those of the start. A deploy that comes later did not cause what was there before it. */
@@ -365,12 +374,14 @@ function settle(context: RuleContext, entry: Entry | undefined, open: Finding | 
   const { rule, now } = context;
   const { verdict, values } = judged;
   const clearSince = entry?.clearSince ?? now;
+  // Quiet is only what was read. After one good answer and then none at all, nobody knows whether it lasted.
+  const hasLasted = rule.recoverSec === 0 || Math.min(now, seenUntil(context)) - clearSince >= rule.recoverSec;
   if (open && rule.recoveredBySuccess && !sawSuccess(context, clearSince)) {
     // 나아졌는지 확인할 요청이 오지 않는다. 오래 이어지면 "지금" 벌어진 일이라고도 말하지 않는다.
     const finding = now - clearSince >= rule.recoverSec ? unconfirmed(open, clearSince) : open;
     return { ...noted(context, judged), verdict: "insufficient", reason: "low_traffic", pending: {}, clearSince, finding };
   }
-  const isDone = open !== null && now - clearSince >= rule.recoverSec;
+  const isDone = open !== null && hasLasted;
   const isAnswered = isDone && isAccepted(context);
   const isBetter = verdict === "clear" && (!rule.recoveredWhen || evaluate(rule.recoveredWhen, values) === true);
   const recovery = isDone && !isAnswered && isBetter ? recoveryOf(open) : null;
@@ -385,7 +396,8 @@ function unconfirmed(finding: Finding, since: number): Finding {
 
 /** 오래 돌리지 않았으면(꺼짐, 절전) 열린 문제는 "앱이 꺼지기 전의 문제"가 되고, 이어진 시간은 처음부터 다시 센다(8-3). */
 function resumed(entry: Entry | undefined, now: number): Entry | undefined {
-  if (!entry || now - entry.at <= PAUSED_SEC) return entry;
+  // A clock that was set back is a break too: what lies ahead of now has not lasted for any time.
+  if (!entry || Math.abs(now - entry.at) <= PAUSED_SEC) return entry;
   return { ...entry, pending: {}, clearSince: null, finding: entry.finding && unconfirmed(entry.finding, entry.at) };
 }
 
