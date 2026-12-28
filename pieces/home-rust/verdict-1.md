@@ -34,7 +34,7 @@ Judged by AI (Claude Opus 5.6): two reviewers, alone, and the verifier with made
 - **Promise 4 is kept only if the problem still fires.** Seen: a problem that is open only because its place can't be read vanishes when its row can't be understood. It is named for one judgement, then never again, and it leaves no line. Read: the same for one that is only held (`holdWhen`).
 - **`judge` before `alive` after sleep** counts the night as an outage of the provider. Seen: asleep for 8 hours, "no data" opens at once; with `alive` first it does not. `running_since` should know this itself, or whoever calls `judge` will get it wrong one day.
 - After starting over, the answer to "no data" is dropped before that problem can open again, so it alarms again. Read.
-- A failure that is plain to see is hidden while something else can't be read, or while an old problem can't be confirmed. The map shows it, the headline doesn't. Seen for a site that fails every other minute beside a lost permission. The order is written in the data format, so this is a question for the coordinator.
+- A failure that is plain to see is hidden while something else can't be read, or while an old problem can't be confirmed. The map shows it, the headline doesn't. Seen for a site that fails every other minute beside a lost permission. The order is written in the data format. The coordinator has decided since that the failure comes first; it is built in `home-facts` and not expected in the repair of this piece.
 
 ## Can wait
 
@@ -46,7 +46,15 @@ Judged by AI (Claude Opus 5.6): two reviewers, alone, and the verifier with made
 
 ## Breaks on purpose
 
-Five are still running on the PC and are added here. A break about "fine" that no test notices needs its test in the next submission.
+Five, each in the app alone. All were noticed, so nothing is needed here.
+
+| Break | Noticed by |
+|---|---|
+| "X of Y" said without asking whether the rest is fine | three comparisons in `rules/model.rs` |
+| an item without any row counts as read | `the_tests_of_the_home_screen_are_judged_like_in_the_model` |
+| an old problem that can't be confirmed is left out of the headline | four comparisons |
+| a state whose problem is gone is not named | `a_problem_that_cannot_be_read_any_more_is_opened_again_and_told` |
+| a site that can't be read while offline stays fine | three comparisons |
 
 ## Not checked
 
