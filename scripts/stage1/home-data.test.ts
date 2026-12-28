@@ -14,10 +14,12 @@ import type { Rule } from "../../docs/stage1/contracts/rules.ts";
 import type { Finding, Glance } from "../../docs/stage1/contracts/screen.ts";
 import { checkCollectors, checkRegistry, placesFor } from "./lib/cross.ts";
 import { baseline, fact, NODE, SUPABASE } from "./lib/demo-data.ts";
+import { tick } from "./lib/engine.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
 import { glanceOf } from "./lib/glance.ts";
 import { headlineOf, statesOf } from "./lib/home.ts";
+import { mapOf } from "./lib/map.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
 import { readingOf, type Answer } from "./lib/reading.ts";
 import { momentsOf, replay, shownAt } from "./lib/replay.ts";
@@ -238,7 +240,7 @@ test("nobody came is a zero and no share", () => {
 // ── Partly read, still working ──────────────────────────────────────
 
 test("if one part can't be read and the rest is fine, the headline says so and names the place and the reason", () => {
-  const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.partly_fine");
+  const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.some_unread");
   assert.ok(steps4.length >= 3);
   for (const { name, expected: { headline, glance } } of steps4) {
     assert.equal(headline.tone, "unknown", name);
@@ -246,6 +248,28 @@ test("if one part can't be read and the rest is fine, the headline says so and n
     assert.deepEqual([node!.value, (reason!.value as { key: string }).key], [glance.unread[0]!.place, `reason.${glance.unread[0]!.reason}`], name);
     assert.equal(more?.value ?? 0, glance.unread.length - 1, name);
   }
+});
+
+test("the title says how many places can't be read, out of how many", () => {
+  const without = (world: World, isLost: (target: string) => boolean): World =>
+    ({ ...world, coverage: world.coverage.map((row) => (row.capability === "on" && isLost(row.target) ? { ...row, reading: "unavailable", reason: "timeout", lastAttemptAt: stamp(0) } : row)) });
+  const said = (world: World) => {
+    const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world, now: timeOf(5) };
+    const { message } = headlineOf(input, [], statesOf(input, [], tick(input, {}, timeOf(5))));
+    return [message.key, message.params ?? null];
+  };
+  const some = (unread: number, all: number) => ["headline.some_unread", { count: { type: "count", value: all }, unread: { type: "count", value: unread } }];
+  const none = ["headline.unknown", null];
+  const both = steady();
+  assert.deepEqual(said(without(both, (target) => target === NODE.auth)), some(1, 6));
+  assert.deepEqual(said(without(both, (target) => target.endsWith("@r2"))), some(4, 6), "every place of one provider");
+  assert.deepEqual(said(without(both, () => true)), none, "nothing was read, so there is nothing to compare with");
+  // A project without functions, and nothing of Supabase
+  const own = Object.values(both.memory).find((one) => one.provider === "vercel")!;
+  const memory = { [own.id]: { ...own, calls: {}, places: Object.fromEntries(Object.entries(own.places).filter(([kind]) => kind !== "vercel.functions")) } };
+  const siteOnly = { ...both, memory, topology: mapOf(memory, timeOf(5), both.events) };
+  assert.deepEqual(siteOnly.topology.nodes.filter((one) => one.presence !== "absent" && one.kind !== "client").map((one) => one.id), [NODE.site]);
+  assert.deepEqual(said(without(siteOnly, () => true)), none, "a site alone");
 });
 
 test("the site only opens while requests to it fail behind it, and is fine again afterwards", () => {
@@ -385,10 +409,10 @@ test("what could be checked is not called fine while a problem is open, seen by 
   for (const acknowledgeAt of [undefined, 20]) {
     const { moments } = play(world, 0, 60, { acknowledgeAt });
     assert.ok(moments.at(-1)!.open.includes("sb-7.provider-incident"));
-    assert.deepEqual(moments.filter((one) => one.open.includes("sb-7.provider-incident") && one.headlineKey === "headline.partly_fine").map((one) => one.minute), []);
+    assert.deepEqual(moments.filter((one) => one.open.includes("sb-7.provider-incident") && one.headlineKey === "headline.some_unread").map((one) => one.minute), []);
   }
   const alone = play(allUnread(steady(), "provider_error", 0, ["SB-1"]), 0, 60).moments.at(-1)!;
-  assert.equal(alone.headlineKey, "headline.partly_fine", "the lost read itself is what the sentence says");
+  assert.equal(alone.headlineKey, "headline.some_unread", "the lost read itself is what the sentence says");
 });
 
 test("a problem that comes back names the deploy it came back with", () => {

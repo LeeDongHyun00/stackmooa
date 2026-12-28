@@ -217,8 +217,8 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
 }
 
-/** Everything that could be read is fine. That is worth saying, but not as "fine": the rest is named, with the reason. */
-function partlyFine(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
+/** Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check, and names the first with its reason. */
+function someUnread(input: HomeInput, states: TargetState[], open: Finding[]): Headline | null {
   // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see, contradicts it.
   const others = open.filter((finding) => finding.source !== "A-6");
   if (others.some(isAlarm) || visibleHeadline(input, states, others, null)) return null;
@@ -228,7 +228,9 @@ function partlyFine(input: HomeInput, states: TargetState[], open: Finding[]): H
   if (!first || !read.length || !read.every(isFine)) return null;
   const params = { ...node(first.place), reason: { type: "message" as const, value: { key: `reason.${first.reason}` } } };
   const more = unread.length - 1;
-  return unsureHeadline("headline.partly_fine", more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params });
+  const message: Message = { key: "headline.some_unread", params: { count: { type: "count", value: read.length + unread.length }, unread: { type: "count", value: unread.length } } };
+  const detail: Message = more ? { key: "headline.partly_unread_more", params: { ...params, count: { type: "count", value: more } } } : { key: "headline.partly_unread", params };
+  return { tone: "unknown", message, detail, link: null };
 }
 
 function isSiteOpen(input: HomeInput): boolean {
@@ -339,10 +341,10 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   // 아직 어느 프로젝트도 읽지 못했다. 볼 곳이 하나도 없는 것은 모두 괜찮은 것이 아니다.
   if (!input.world.topology.groups.length) return unsureHeadline("headline.undecided", { key: "reason.not_checked_yet" });
   const visible = visibleHeadline(input, states, open, later);
-  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states, open) ?? unread);
+  if (unread) return visible && isOnlyWalled(input, blind) ? visible : (someUnread(input, states, open) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);
   if (visible) return visible;
-  if (unknownPlaces) return partlyFine(input, states, open) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
+  if (unknownPlaces) return someUnread(input, states, open) ?? unsureHeadline("headline.unknown", counted("headline.places_unknown", unknownPlaces));
   const known = open.find((finding) => finding.acknowledgedAt !== null && isAlarm(finding));
   if (known) return { tone: "change", message: { key: "headline.acknowledged" }, detail: known.title, link: linkTo(known) };
   const few = fewHeadline(input, states);

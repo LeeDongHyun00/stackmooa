@@ -679,7 +679,8 @@ test("places nobody could find out about are counted in the headline and never c
   const memory: MapMemory = Object.fromEntries(Object.entries(base.memory).map(([id, group]) => [id, { ...group, reads: {} }]));
   const world = { ...base, memory, topology: mapOf(memory) };
   const { headline, states, flows } = homeOf(world);
-  assert.deepEqual([headline.tone, headline.message.key, headline.detail?.key], ["unknown", "headline.partly_fine", "headline.partly_unread_more"]);
+  assert.deepEqual([headline.tone, headline.message.key, headline.detail?.key], ["unknown", "headline.some_unread", "headline.partly_unread_more"]);
+  assert.deepEqual(headline.message.params, { count: { type: "count", value: 8 }, unread: { type: "count", value: 2 } });
   assert.deepEqual([headline.detail!.params!["node"]!.value, headline.detail!.params!["count"]!.value], [REALTIME, 1]);
   const unknown = states.filter((state) => state.summary.key === "summary.place_unknown");
   assert.deepEqual(unknown.map((state) => [state.target, state.health, state.verdict]), [[REALTIME, "unknown", "unavailable"], [EDGE, "unknown", "unavailable"]]);

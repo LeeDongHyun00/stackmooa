@@ -309,7 +309,7 @@
         {"edge":"storage@r2>database@r2","perMinute":null,"errorRatio":null,"latencyMs":null,"windowSec":300,"failing":false,"slow":false,"basis":"unknown"}
       ],
       "monitor": {"lastCheckedAt":"2026-12-16T09:59:50Z","offGap":null,"clockSkewSec":null,"brokenChannels":[],"learningDaysLeft":null,"counts":{"on":6,"unavailable":10,"needsSetup":0,"unsupported":0,"notApplicable":1}},
-      "headline": {"tone":"unknown","message":{"key":"headline.partly_fine"},"detail":{"key":"headline.partly_unread_more","params":{"node":{"type":"node","value":"data_api@r2"},"reason":{"type":"message","value":{"key":"reason.timeout"}},"count":{"type":"count","value":3}}},"link":null},
+      "headline": {"tone":"unknown","message":{"key":"headline.some_unread","params":{"count":{"type":"count","value":6},"unread":{"type":"count","value":4}}},"detail":{"key":"headline.partly_unread_more","params":{"node":{"type":"node","value":"data_api@r2"},"reason":{"type":"message","value":{"key":"reason.timeout"}},"count":{"type":"count","value":3}}},"link":null},
       "states": [
         {"target":"vercel@r1","health":"ok","verdict":"clear","reason":null,"confidence":"confirmed","summary":{"key":"summary.group","params":{"count":{"type":"count","value":2}}},"findingIds":[]},
         {"target":"supabase@r2","health":"unknown","verdict":"unavailable","reason":"timeout","confidence":"confirmed","summary":{"key":"summary.unavailable"},"findingIds":[]},
