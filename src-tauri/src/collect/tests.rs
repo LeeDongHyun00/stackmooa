@@ -825,7 +825,7 @@ fn every_item_has_a_row_before_anything_answered() {
         assert_eq!(rows().len(), known.len());
         for row in rows() {
             assert_ne!(row.reading, Some(Reading::Ok), "{row:?}");
-            assert!(row.since_ms.is_some() || row.reason == Some(StatusReason::NotBuilt), "how long it is unread is counted from here: {row:?}");
+            assert!(row.since_ms.is_some() || row.item_id == ItemId::Ap4, "how long it is unread is counted from here: {row:?}");
         }
     }
 }

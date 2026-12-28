@@ -67,7 +67,7 @@ impl Shop {
     }
 
     fn set(&self, keyword: Option<&str>, health: Option<&str>) {
-        let settings = ServiceSettings { site_keyword: keyword.map(str::to_owned), health_path: health.map(str::to_owned), main_domain: None };
+        let settings = ServiceSettings { site_keyword: keyword.map(str::to_owned), health_path: health.map(str::to_owned), ..ServiceSettings::default() };
         self.store.save_service_settings("s", &settings).unwrap();
     }
 
@@ -289,6 +289,52 @@ fn a_site_nobody_looks_at_any_more_says_why() {
     shop.store.remove_connection("c").unwrap();
     say(&shop);
     assert_eq!(four.map(|item| shop.coverage(item)), [unread(StatusReason::NotConnected); 4]);
+}
+
+/// Does something while a look is on its way.
+async fn meanwhile<L: Future>(look: L, act: impl FnOnce()) -> L::Output {
+    let (mut look, mut act) = (std::pin::pin!(look), Some(act));
+    let step = |context: &mut std::task::Context<'_>| {
+        let state = look.as_mut().poll(context);
+        if let Some(act) = act.take() {
+            assert!(state.is_pending(), "it has only begun");
+            act();
+        }
+        state
+    };
+    std::future::poll_fn(step).await
+}
+
+fn two_domains() -> Shop {
+    let mut net = Net::new();
+    net.site(SHOP, Arc::new(|path| if path == "/" { says(200, "") } else { says(404, "") }));
+    net.site(WWW, always(200, ""));
+    Shop::new(net, &[(SHOP, true), (WWW, true)])
+}
+
+/// "Not connected" is the last word, also over a look that was on its way when the connection was taken away.
+#[test]
+fn a_look_that_ends_after_the_connection_is_gone_changes_nothing() {
+    for number in 0..3 {
+        let shop = two_domains();
+        let (site, hour) = (sites(&shop.store, shop.now()).unwrap().0.remove(0), Hour(shop.clock.now()));
+        let disconnect = || {
+            shop.store.remove_connection("c").unwrap();
+            let (spot, reason) = sites(&shop.store, shop.now()).unwrap().1.remove(0);
+            say_nobody_looks(&shop.store, &spot, reason, shop.now()).unwrap();
+        };
+        let ended = block_on(async {
+            match number {
+                0 => meanwhile(try_to_look(&shop.prober, &shop.store, &site, hour), disconnect).await,
+                1 => meanwhile(try_to_look_at_others(&shop.prober, &shop.store, &site, hour, 0), disconnect).await,
+                _ => meanwhile(try_to_look_for_files(&shop.prober, &shop.store, &site, hour), disconnect).await,
+            }
+        });
+        ended.unwrap();
+        assert_eq!(shop.values(), BTreeMap::new(), "{number}");
+        let four = [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5];
+        assert_eq!(four.map(|item| shop.coverage(item)), [unread(StatusReason::NotConnected); 4], "{number}");
+    }
 }
 
 #[test]

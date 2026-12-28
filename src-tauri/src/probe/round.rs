@@ -1,6 +1,6 @@
 //! Once a minute every site is looked at, and once a day for open files. What came is stored together with how the look went.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 use tokio::task::JoinSet;
@@ -15,7 +15,7 @@ use crate::contracts::SchemaVersion;
 use crate::contracts::common::{ItemId, StatusReason, TargetId};
 use crate::contracts::ingest::{IngestBatch, IngestItem, IngestSource, Provider, SourceKind};
 use crate::contracts::ipc::{AppError, ServiceSettings};
-use crate::store::{Incoming, Progress, Store, StoreError, TakeInError, iso};
+use crate::store::{Incoming, Progress, Store, StoreError, StoredProject, TakeInError, iso};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -38,6 +38,12 @@ pub struct Spot {
     /// Of the project at Vercel, as the collectors write it: vercel@w
     project: String,
     target: TargetId,
+}
+
+impl Spot {
+    fn is_of(&self, project: &StoredProject) -> bool {
+        project.provider == Provider::Vercel && self.project == format!("vercel@{}", project.alias)
+    }
 }
 
 /// Everything that has to be known about one site before it is looked at
@@ -109,7 +115,7 @@ impl Sites {
 pub fn sites(store: &Store, now_ms: i64) -> Result<(Vec<Site>, Vec<Unwatched>), StoreError> {
     let (mut sites, mut others) = (Vec::new(), Vec::new());
     let Some(service) = store.service()? else { return Ok((sites, others)) };
-    let settings = store.service_settings(&service.id)?.unwrap_or(ServiceSettings { site_keyword: None, health_path: None, main_domain: None });
+    let settings = store.service_settings(&service.id)?.unwrap_or_default();
     for project in store.projects(&service.id)?.into_iter().filter(|project| project.provider == Provider::Vercel) {
         let name = format!("vercel@{}", project.alias);
         let list = store.read(|view| view.progress(&service.id, DOMAINS, &name))?;
@@ -134,6 +140,7 @@ fn why_unread(list: &Progress) -> Option<StatusReason> {
 
 /// Said once. What was seen before counts no longer.
 pub fn say_nobody_looks(store: &Store, spot: &Spot, reason: StatusReason, now_ms: i64) -> Result<(), TakeInError> {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     for (collector, items) in [(LOOK, &SITE_ITEMS[..]), (FILES, &[ItemId::Se5])] {
         let progress = progress(store, spot, collector)?;
         let before = Tallies::from_cursor(&progress.cursor);
@@ -143,7 +150,7 @@ pub fn say_nobody_looks(store: &Store, spot: &Spot, reason: StatusReason, now_ms
         let tallies = items.iter().fold(before, |tallies, item| tallies.stopped(*item, reason, now_ms));
         let rows = items.iter().map(|item| tallies.coverage(*item, &spot.target, 0, now_ms)).collect::<Result<_, _>>()?;
         // Due as soon as somebody can look again.
-        store_look(store, spot, collector, rows, Some(progress.on_to(tallies.to_cursor(), now_ms, 0)), now_ms)?;
+        write(store, spot, collector, rows, Some(progress.on_to(tallies.to_cursor(), now_ms, 0)), now_ms)?;
     }
     Ok(())
 }
@@ -341,7 +348,18 @@ fn progress(store: &Store, spot: &Spot, collector: &str) -> Result<Progress, Sto
     }))
 }
 
+/// Whoever writes asks first whether the connection is there. Nobody may write between the two, or a look that was on its way would come
+/// after the note that nobody looks any more.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// What a look saw. Nothing if the connection was taken away in the meantime.
 fn store_look(store: &Store, spot: &Spot, collector: &str, items: Vec<IngestItem>, progress: Option<Progress>, now_ms: i64) -> Result<(), TakeInError> {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_watched = store.projects(&spot.service_id)?.iter().any(|one| spot.is_of(one) && one.connection_id.is_some());
+    if is_watched { write(store, spot, collector, items, progress, now_ms) } else { Ok(()) }
+}
+
+fn write(store: &Store, spot: &Spot, collector: &str, items: Vec<IngestItem>, progress: Option<Progress>, now_ms: i64) -> Result<(), TakeInError> {
     if items.is_empty() && progress.is_none() {
         return Ok(());
     }
