@@ -8,6 +8,7 @@ mod glance;
 mod headline;
 mod judge;
 mod monitor;
+mod news;
 mod roads;
 mod say;
 mod seen;

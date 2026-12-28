@@ -46,7 +46,7 @@ export interface Report {
   backAfter: number | null;
 }
 
-const REASSURING = new Set(["headline.calm", "headline.site_only", "headline.deployed"]);
+const REASSURING = new Set(["headline.calm", "headline.site_only", "headline.deployed", "headline.as_before", "headline.over"]);
 const NO_NEWS = "headline.acknowledged";
 const FAILING_LINES = new Set(["summary.failed", "summary.failed_part", "summary.site_failing", "summary.health_failing"]);
 const BAD_STATUS = ["ACTIVE_UNHEALTHY", "INACTIVE", "RESTORE_FAILED"];

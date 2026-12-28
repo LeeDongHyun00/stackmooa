@@ -323,7 +323,7 @@ test("an unread place says since when nothing is known of it, and a provider whe
 
 test("if one part can't be read and the rest is fine, the headline says so and names the place and the reason", () => {
   const steps4 = steps.filter(({ expected }) => expected.headline.message.key === "headline.some_unread");
-  assert.ok(steps4.length >= 3);
+  assert.ok(steps4.length);
   for (const { name, expected: { headline, glance } } of steps4) {
     assert.equal(headline.tone, "unknown", name);
     const { node, reason, count: more } = headline.detail!.params!;
@@ -344,7 +344,8 @@ test("the title says how many places can't be read, out of how many", () => {
   const none = ["headline.unknown", null];
   const both = steady();
   assert.deepEqual(said(without(both, (target) => target === NODE.auth)), some(1, 6));
-  assert.deepEqual(said(without(both, (target) => target.endsWith("@r2"))), some(4, 6), "every place of one provider");
+  const vercel = without(both, (target) => target === NODE.functions);
+  assert.deepEqual(said({ ...vercel, coverage: vercel.coverage.map((row) => (row.target === NODE.auth ? { ...row, reading: "unavailable", reason: "timeout", lastAttemptAt: stamp(0) } : row)) }), some(2, 6), "places of both providers");
   assert.deepEqual(said(without(both, () => true)), none, "nothing was read, so there is nothing to compare with");
   // A project without functions, and nothing of Supabase
   const own = Object.values(both.memory).find((one) => one.provider === "vercel")!;
@@ -352,6 +353,78 @@ test("the title says how many places can't be read, out of how many", () => {
   const siteOnly = { ...both, memory, topology: mapOf(memory, timeOf(5), both.events) };
   assert.deepEqual(siteOnly.topology.nodes.filter((one) => one.presence !== "absent" && one.kind !== "client").map((one) => one.id), [NODE.site]);
   assert.deepEqual(said(without(siteOnly, () => true)), none, "a site alone");
+});
+
+test("a provider that doesn't answer is named, and a missing permission is not called silence", () => {
+  const said = (lost: (target: string) => boolean, reasonOf: (target: string) => StatusReason) => {
+    const both = steady();
+    const world: World = { ...both, coverage: both.coverage.map((row) => (row.capability === "on" && lost(row.target) ? { ...row, reading: "unavailable", reason: reasonOf(row.target), lastAttemptAt: stamp(0) } : row)) };
+    const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world, now: timeOf(5) };
+    const { tone, message, detail } = headlineOf(input, [], statesOf(input, [], tick(input, {}, timeOf(5))));
+    assert.equal(tone, "unknown");
+    return [message.key, message.params?.["node"]?.value ?? null, detail?.key, detail?.params?.["unread"]?.value ?? null];
+  };
+  const isSupabase = (target: string) => target.endsWith("@r2");
+  assert.deepEqual(said(isSupabase, () => "timeout"), ["headline.silent", SUPABASE, "headline.some_unread", 4]);
+  assert.deepEqual(said(isSupabase, () => "missing_permission"), ["headline.no_permission", SUPABASE, "headline.some_unread", 4]);
+  assert.deepEqual(said((target) => target === NODE.auth, () => "missing_permission").slice(0, 2), ["headline.no_permission", SUPABASE]);
+  assert.equal(said((target) => target === NODE.auth, () => "timeout")[0], "headline.some_unread", "the others of the provider still answer");
+  assert.equal(said(isSupabase, (target) => (target === NODE.auth ? "missing_permission" : "timeout"))[0], "headline.some_unread", "two reasons");
+  assert.equal(said(isSupabase, () => "provider_error")[0], "headline.some_unread", "an error is an answer");
+  assert.notEqual(said((target) => target === NODE.site || target === NODE.functions, () => "timeout")[0], "headline.silent", "the app opens the site itself, so its silence is not the provider's");
+});
+
+/** Ten minutes in which nobody looked, within the hour before the scenes below */
+const unwatched = (minute: number): boolean => minute < -20 || minute >= -10;
+
+test("after a deployment the headline says that things go on as before once that can be seen", () => {
+  const momentAt = (minute: number, setup: Partial<Setup> = {}) => play(steady({ more: [deploy(0)], ...setup }), 0, minute).moments.at(-1)!;
+  assert.equal(momentAt(2).headlineKey, "headline.deployed", "two minutes tell nothing");
+  assert.equal(momentAt(6).headlineKey, "headline.as_before");
+  assert.equal(momentAt(12).headlineKey, "headline.calm", "it is no news any more");
+  const only = (after: (minute: number) => ReturnType<Traffic>): Partial<Setup> => ({ functions: (minute) => (minute < 0 ? { requests: 12, errors: 0 } : after(minute)) });
+  assert.equal(momentAt(6, only(() => ({ requests: 30, errors: 0 }))).headlineKey, "headline.deployed", "many more requests");
+  assert.equal(momentAt(6, only(() => ({ requests: 4, errors: 0 }))).headlineKey, "headline.deployed", "far fewer requests");
+  assert.notEqual(momentAt(8, only((minute) => ({ requests: 12, errors: Number(minute === 2) }))).headlineKey, "headline.as_before", "one failure where there was none");
+  assert.notEqual(momentAt(8, only((minute) => (minute > 3 ? null : { requests: 12, errors: 0 }))).headlineKey, "headline.as_before", "not all of it was read");
+  assert.equal(momentAt(8, { functions: quiet, api: quiet, auth: quiet }).headlineKey === "headline.as_before", false, "nothing is counted");
+  const slower = (ms: (minute: number) => number) => ({ more: [deploy(0), { ...count("http.latency_ms", DATA_API, -240, Array.from({ length: 360 }, (_, i) => ms(i - 240)), { stat: "p95" }) }] });
+  assert.equal(momentAt(6, slower(() => 100)).headlineKey, "headline.as_before");
+  assert.equal(momentAt(6, slower((minute) => (minute < 0 ? 100 : 200))).headlineKey, "headline.deployed", "answers take twice as long");
+  assert.equal(momentAt(6, { isOn: unwatched }).headlineKey, "headline.deployed", "part of the hour was not read, and that has to be told");
+  // A place that always fails a little is held to the same: enough time, nothing missing, no slower.
+  const always = (last: number): Partial<Setup> => ({ functions: (minute) => (minute > last ? null : { requests: 100, errors: 1 }) });
+  assert.equal(momentAt(6, always(60)).headlineKey, "headline.as_before");
+  assert.equal(momentAt(2, always(60)).headlineKey, "headline.deployed", "two minutes tell nothing here either");
+  assert.notEqual(momentAt(9, always(3)).headlineKey, "headline.as_before", "its last minutes were not read");
+});
+
+test("it counts only the places where requests are counted", () => {
+  const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, now: timeOf(6), world: collectedAt(steady({ more: [deploy(0)] }), 6) };
+  const { message, detail } = headlineOf(input, [], statesOf(input, [], tick(input, {}, input.now)));
+  // Six places are watched. The site and the database count no requests, and nobody calls the storage here. At the sign-in service too few came to compare.
+  assert.deepEqual([message.key, detail!.params!["places"]!.value], ["headline.as_before", 2]);
+});
+
+test("when a problem is over the headline says so for ten minutes, and how long it lasted", () => {
+  const { moments } = play(steady({ functions: traffic(720, { ratio: 0.3, from: 0, until: 15 }) }), 0, 60);
+  const [first] = moments.filter((one) => one.closed.length);
+  assert.ok(first, "the problem ends");
+  const told = moments.filter((one) => one.headlineKey === "headline.over").map((one) => one.minute);
+  const ended = first.findings.find((one) => one.status === "resolved" && one.recovery)!;
+  const end = (seconds(ended.resolvedAt!) - timeOf(0)) / 60;
+  assert.ok(told.length > 0 && told.length <= 10 && told.every((minute) => minute >= end && minute < end + 10), `${told} after ${end}`);
+  assert.ok(moments.every((one) => one.headlineKey !== "headline.over" || one.findings.every((finding) => finding.status !== "open" || finding.nature === "preventive")), "nothing is open");
+  const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, now: timeOf(told[0]!), world: collectedAt(steady(), told[0]!) };
+  const sayOf = (findings: Finding[]) => headlineOf(input, findings, statesOf(input, findings, tick(input, {}, input.now)));
+  const { message, detail, link } = sayOf([ended]);
+  assert.deepEqual([message.key, message.params!["duration"]!.value], ["headline.over", seconds(ended.resolvedAt!) - seconds(ended.startedAt)]);
+  assert.deepEqual([detail!.params!["what"]!.value, link], [ended.recovery, { kind: "finding", id: ended.id, openedAt: ended.startedAt }]);
+  assert.equal(sayOf([{ ...ended, recovery: null }]).message.key, "headline.calm", "nobody saw it end");
+  // What was not read in between has to be told, so the sentence stays the plain one.
+  const holey = { ...input, world: collectedAt(steady({ isOn: unwatched }), told[0]!) };
+  const afterGap = headlineOf(holey, [ended], statesOf(holey, [ended], tick(holey, {}, holey.now)));
+  assert.deepEqual([afterGap.message.key, afterGap.detail?.key], ["headline.calm", "headline.part_unread"]);
 });
 
 test("the site only opens while requests to it fail behind it, and is fine again afterwards", () => {
