@@ -102,7 +102,9 @@ function verdictOf(input: MonitorInput, state: EngineState, item: Item, row: Cov
   const judgedOn = (place: string) => mine.flatMap((rule) => {
     const run: Verdicts[] = Object.entries(state).filter(([id]) => id.split("|")[0] === rule.id && speaksOf(input, rule, id.split("|")[1]!, place))
       // Two that say the same can have two reasons. Which one is told must not depend on what was looked at first.
-      .toSorted(([a], [b]) => byText(a, b)).map(([, entry]) => entry);
+      .toSorted(([a], [b]) => byText(a, b)).map(([, { verdict, reason, finding }]) =>
+        // While a problem is ending its rule finds nothing any more. As long as it is open the item must not say "no problem" beside it.
+        (verdict === "clear" && finding?.status === "open" ? { verdict: "firing", reason: null } : { verdict, reason }));
     return (run.length ? run : emptyListVerdict(input, rule, place)).map(({ verdict, reason }) => ({ rule, verdict, reason }));
   });
   const near = judgedOn(target);

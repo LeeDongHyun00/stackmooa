@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageUpdate, IngestItem, InventoryObject, MonitorEvent } from "../../docs/stage1/contracts/ingest.ts";
 import { cardFacts, cardLists, cardOf, cardTrends } from "./lib/card.ts";
+import { coverageRows } from "./lib/monitor.ts";
 import { correctedNow, skewOf } from "./lib/clock.ts";
 import { advisor, deployed, fact, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { fold, tick, type EngineState } from "./lib/engine.ts";
@@ -339,6 +340,22 @@ test("the reason that is told does not depend on the order in which the places w
     return cardOf(input, state, SUPABASE).coverage.find((row) => row.itemId === "SB-1")!.verdictReason;
   };
   assert.deepEqual([reasonIn(Object.fromEntries([auth, storage])), reasonIn(Object.fromEntries([storage, auth]))], ["no_new_data", "no_new_data"]);
+});
+
+test("an older reading that arrives after a newer one changes neither the value nor the time beside it", () => {
+  const world = addItems({ ...steadyWorld(), facts: [] }, [fact("supabase.plan", SUPABASE, "pro", timeOf(3)), fact("supabase.plan", SUPABASE, "free", timeOf(1))]);
+  const shown = cardFacts({ ...cardInput(world), now: timeOf(5) }, SUPABASE).find((one) => one.fact === "supabase.plan")!;
+  assert.deepEqual([shown.value, shown.at], [{ type: "term", value: "pro" }, stamp(3)]);
+});
+
+test("while a problem is ending its item doesn't say that there is none", () => {
+  const verdictWith = (finding: unknown) => {
+    const input = { ...cardInput(steadyWorld()), rules: design.rules.filter((rule) => rule.id === "sb-1.service-down") };
+    const state = { [`sb-1.service-down|${NODE.auth}`]: { verdict: "clear", reason: null, finding } } as unknown as EngineState;
+    return coverageRows(input, state, NODE.auth, "supabase.auth").find((row) => row.itemId === "SB-1")!.verdict;
+  };
+  assert.deepEqual([null, { status: "resolved" }].map(verdictWith), ["clear", "clear"]);
+  assert.equal(verdictWith({ id: `sb-1.service-down|${NODE.auth}`, ruleId: "sb-1.service-down", status: "open", targets: [NODE.auth] }), "firing");
 });
 
 test("of two cells that end together the finer one is the newest, whichever comes first", () => {

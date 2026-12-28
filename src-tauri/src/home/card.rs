@@ -19,7 +19,7 @@ use crate::contracts::registry::{ItemEntry, Vocabulary};
 use crate::contracts::rules::{GroupKind, Rule, RuleSource, SourceId, TargetKind, TargetRef, ValueDef};
 use crate::contracts::screen::{CardFact, CardGroup, CardList, CoverageRow, Evidence, Finding, TargetDetail, Trend};
 use crate::rules::{Input, World, target_of, text_of, visible};
-use crate::store::{CoverageNow, States, Steps, Store, StoreError, iso, name_of, parts_of};
+use crate::store::{CoverageNow, Entry, States, Steps, Store, StoreError, iso, name_of, parts_of};
 use crate::texts;
 
 const VOCABULARY: &str = include_str!("../../../docs/stage1/registry/vocabulary.json");
@@ -337,7 +337,10 @@ impl Home<'_> {
         let mut all = Vec::new();
         for rule in rules {
             let ran = self.states.iter().filter(|(id, _)| parts_of(id).is_some_and(|(name, at, _)| name == rule.id && self.speaks_of(rule, at, place)));
-            let mut found: Vec<Answered> = ran.map(|(_, entry)| (entry.verdict, entry.reason)).collect();
+            // While a problem is ending its rule finds nothing any more. As long as it is open the item must not say "no problem" beside it.
+            let is_ending = |entry: &Entry| entry.verdict == Verdict::Clear && entry.finding.as_ref().is_some_and(is_open);
+            let told = |entry: &Entry| if is_ending(entry) { (Verdict::Firing, None) } else { (entry.verdict, entry.reason) };
+            let mut found: Vec<Answered> = ran.map(|(_, entry)| told(entry)).collect();
             if found.is_empty() {
                 found.extend(self.verdict_of_empty_list(rule, place)?);
             }
