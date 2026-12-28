@@ -18,7 +18,8 @@ impl Life {
 
     /// None: it is there already.
     pub fn begin(&self) -> Option<Living<'_>> {
-        (!self.0.swap(true, Ordering::AcqRel)).then_some(Living(self))
+        // Made only if it is wanted: letting one go ends the life.
+        (!self.0.swap(true, Ordering::AcqRel)).then(|| Living(self))
     }
 }
 

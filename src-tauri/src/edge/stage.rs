@@ -107,7 +107,7 @@ mod tests {
 
     fn scene(state: State, growth: Option<Growth>) -> Scene {
         let area = Area { left: 0, top: 0, right: 56, bottom: 56 };
-        Scene { area, shown: Shown { state, ring: Ring::Rim, grown: 1.0, is_dark: false }, sentence: format!("{state:?}"), growth, scale: 1.0 }
+        Scene { area, shown: Shown { state, ring: Ring::Rim, grown: 1.0, is_old: false, is_dark: false }, sentence: format!("{state:?}"), growth, scale: 1.0 }
     }
 
     #[test]
