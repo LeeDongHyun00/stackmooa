@@ -1,0 +1,63 @@
+/* The words and the pages of the new window */
+.nw main { min-height: 0; overflow: auto; padding: var(--s3) var(--gutter) var(--s6); scrollbar-width: thin; outline: none; }
+.nw-text { display: flex; flex-direction: column; gap: var(--s4); max-width: 40rem; }
+.nw-level { display: flex; align-items: center; gap: var(--s2); margin-bottom: calc(-1 * var(--s2)); color: var(--soft); }
+.nw-level strong { color: var(--ink); font-weight: 750; }
+
+.nw .nw-rows { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: .5rem .75em; font-size: 1.0625rem; }
+.nw-rows > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+/* Safari 16.0 doesn't know subgrid. */
+@supports not (grid-template-columns: subgrid) { .nw-rows > div { grid-template-columns: 7rem minmax(0, 1fr); } }
+.nw-rows dt { max-width: 14rem; color: var(--soft); }
+
+.nw-two { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: clamp(2rem, 5vw, 5rem); align-items: start; }
+.nw-two[data-page="ai"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+.nw-page h1 { margin-bottom: var(--s3); }
+.nw-page .nw-soft { margin-top: var(--s4); }
+.nw-page aside h2:first-child { margin-top: var(--s2); }
+
+.nw .nw-events { margin-top: var(--s3); }
+.nw-events li { position: relative; display: grid; grid-template-columns: 6rem 1.25rem minmax(0, 1fr); gap: var(--s3); align-items: start; padding-block: .4375rem; }
+.nw-events li::before { content: ""; position: absolute; left: 7.25rem; top: 0; bottom: 0; width: .1875rem; background: var(--road); }
+.nw-events .state-mark { position: relative; margin-top: .1875rem; border-radius: 50%; background: var(--ground); }
+.nw-events :is(time, span) { color: var(--soft); }
+.nw .nw-soon { display: grid; gap: var(--s3); }
+.nw-soon strong { display: block; font-weight: 650; }
+.nw-soon span { color: var(--soft); }
+.nw .nw-list { padding-left: 1.25rem; list-style: disc; }
+
+.nw-table { overflow-x: auto; margin-top: var(--s3); }
+.nw-table table { width: 100%; border-collapse: collapse; }
+.nw-table :is(th, td) { height: 3rem; padding: var(--s1) var(--s4) var(--s1) 0; border-bottom: 1px solid var(--hair); text-align: left; font-weight: 450; }
+.nw-table thead th { color: var(--soft); white-space: nowrap; }
+.nw-table tbody th { font-weight: 700; white-space: nowrap; }
+.nw-table tbody th button { min-height: var(--tap); min-width: var(--tap); padding: 0; border: 0; background: none; font-weight: 700; text-align: left; text-decoration: underline; text-underline-offset: .25em; }
+.nw-table small { display: block; font-size: .875rem; color: var(--soft); }
+.nw-state { display: flex; align-items: center; gap: .375rem; }
+.nw-table :is(td, span)[data-tone="critical"] { color: var(--bad-text); font-weight: 700; }
+.nw-table td[data-tone="warning"] { color: var(--slow); font-weight: 700; }
+
+.nw-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 clamp(1.5rem, 3vw, 3rem); }
+.nw-guide h2 { margin-top: var(--s4); }
+.nw-guide :is(li, dl > div) { min-height: 3.5rem; padding-block: var(--s2); border-top: 1px solid var(--hair); }
+.nw-guide li { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--s4); align-items: center; }
+.nw-guide dt { font-weight: 650; }
+.nw-guide dd { color: var(--soft); }
+.nw-sample { display: block; width: 4rem; fill: none; stroke: var(--ring); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.nw-sample [data-look="gap"] { stroke: var(--hollow); stroke-width: 1.2; }
+.nw-sample [data-look="failed"] { stroke: var(--bad); }
+.nw-sample [data-look="deploy"] { fill: var(--ink); stroke: none; }
+.nw-sample [data-look="rim"] { stroke-width: 2; }
+.nw-sample :is([data-look="none"], [data-look="unsure"]) { stroke: var(--soft); stroke-width: 1.6; }
+.nw-sample [data-look="unsure"] { stroke-dasharray: .1 5; stroke-width: 2.4; }
+.nw-sample [data-role] { stroke-width: 2.2; }
+.nw-sample [data-role="ask"] { stroke: var(--soft); }
+.nw-sample :is([data-role="back cross"], [data-sign="failing"][data-role="back"]) { stroke: var(--bad-text); }
+.nw-sample [data-sign="slow"]:not([data-role="go"]) { stroke: var(--slow); }
+.nw-sample [data-role="back wait"] { stroke-dasharray: .1 5; stroke-width: 3; }
+
+/* Text of the app cannot be selected. This one must be, so that it can be copied by hand. */
+.nw-page pre { padding: var(--s6); border-radius: 1.375rem; background: var(--body); font: inherit; white-space: pre-wrap; user-select: text; cursor: text; }
+
+@container window (max-width: 52rem) { .nw-two, .nw-two[data-page="ai"] { grid-template-columns: minmax(0, 1fr); gap: var(--s4); } }
+@container window (max-width: 34rem) { .nw-events li { grid-template-columns: 4.5rem 1.25rem minmax(0, 1fr); } .nw-events li::before { left: 5.75rem; } .nw-rows > div { grid-template-columns: minmax(0, 1fr); } .nw .nw-rows { grid-template-columns: minmax(0, 1fr); } }

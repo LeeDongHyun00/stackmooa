@@ -6,10 +6,11 @@ import { useLook } from "../hooks/useLook.ts";
 import { SpeechContext, speechFor } from "../i18n/texts.ts";
 import { Home } from "../screens/Home.tsx";
 import { homeOf, stepOf, TESTED } from "../test/home.ts";
+import { New, type NewState } from "./New.tsx";
 import { Own, type OwnState } from "./Own.tsx";
 import { Played } from "./Played.tsx";
 import { standInForRust } from "./rust.ts";
-import { CHOICES, OWN, readView, stepCount, type View, writeView } from "./view.ts";
+import { CHOICES, NEW, OWN, readView, stepCount, type View, writeView } from "./view.ts";
 
 function Pick({ label, value, values, onPick }: { label: string; value: string; values: readonly string[]; onPick: (value: string) => void }): ReactNode {
   return <label>{label} <select value={value} onChange={(event) => onPick(event.target.value)}>{values.map((one) => <option key={one}>{one}</option>)}</select></label>;
@@ -42,6 +43,8 @@ export function Preview() {
       <SpeechContext value={speech}>
         {page
           ? <Fragment key={view.connect}>{page({ tools })}</Fragment>
+          : NEW.includes(view.connect)
+          ? <New key={`${view.connect} ${view.demo} ${view.step}`} state={view.connect as NewState} step={step} name={service ? speech.say(service) : speech.t("demo.service")} />
           : OWN.includes(view.connect)
           ? <Own key={view.connect} state={view.connect as OwnState} step={step} tools={tools} />
           : view.bar === "play"

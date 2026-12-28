@@ -12,13 +12,24 @@ export type PreviewAnswers = (step: DemoStep) => { [Name in keyof Commands]?: (a
 
 const FROM_FEATURES = Object.values(import.meta.glob<PreviewAnswers>("../features/*/preview.ts", { eager: true, import: "answers" }));
 
+export type Answered = Commands["intent_answer"]["args"];
+let tellAnswer: (answered: Answered) => void = () => undefined;
+
+/** Hears of every answer to a question. In the app the next picture brings it. */
+export function hearAnswers(work: (answered: Answered) => void): () => void {
+  tellAnswer = work;
+  return () => { tellAnswer = () => undefined; };
+}
+
 export function standInForRust(step: DemoStep, features: PreviewAnswers[] = FROM_FEATURES): void {
   const answers = Object.assign({}, ...features.map((one) => one(step))) as Record<string, ((args: unknown) => unknown) | undefined>;
   mockWindows("main");
   mockIPC((name, args) => {
     if (name === "plugin:window|is_maximized") return false;
     const answer = answers[name];
-    if (answer) return answer(args);
+    const result = answer?.(args);
+    if (name === "intent_answer") tellAnswer(args as Answered);
+    if (answer) return result;
     const detail = name === "target_detail" ? detailOf(step, (args as { target: string }).target) : undefined;
     if (detail) return detail;
     throw new Error(`미리보기가 답하지 않는 명령: ${name}`);

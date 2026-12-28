@@ -1,0 +1,93 @@
+/* The new window: colours, buttons and the frame. Colours come from the draft that won, and every pair of ink and ground reaches 4.5:1. */
+.nw {
+  --body: #fdfdfd; --well: #f1f3f3; --well-hover: #e3e4e4; --ink: #121719; --edge: rgb(18 23 25 / .12); --hair: rgb(18 23 25 / .1);
+  --accent: #00736d; --on-accent: #ffffff; --accent-hover: #026863; --tint: #dff1ef; --ring: #007d77; --bad: #dd3f22; --slow: #7a4d00; --hollow: #727d81;
+  --ground: #e2eeec; --soft: #4a5559; --bad-text: #b92e14; --road: #fdfefd;
+  --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s6: 1.5rem; --gutter: clamp(1.25rem, .5rem + 2vw, 2.5rem); --tap: 2.75rem; --radius: .75rem;
+}
+.nw[data-tone="bad"] { --ground: #fad0c4; --soft: #5a4540; --bad-text: #a32410; }
+.nw[data-tone="warn"] { --ground: #fbe3a6; --soft: #564c33; --bad-text: #a32410; }
+.nw[data-tone="unread"] { --ground: #d9d9dd; --soft: #4b4b53; --bad-text: #a32410; }
+html[data-theme="dark"] .nw {
+  --body: #171b1d; --well: #202628; --well-hover: #2f3334; --ink: #eef2f2; --edge: rgb(255 255 255 / .16); --hair: rgb(255 255 255 / .11);
+  --accent: #5cd6cc; --on-accent: #04211f; --accent-hover: #6ed9d1; --tint: #173936; --ring: #6be3d8; --bad: #ff6f52; --slow: #ffe09a; --hollow: #98a4a8;
+  --ground: #14292a; --soft: #adb9bb; --bad-text: #ff947d; --road: #3a5152;
+}
+html[data-theme="dark"] .nw[data-tone="bad"] { --ground: #491a11; --soft: #dcbdb6; --bad-text: #ffb3a1; --road: #75433a; }
+html[data-theme="dark"] .nw[data-tone="warn"] { --ground: #40300b; --soft: #d9ccab; --bad-text: #ffb3a1; --road: #6c5a2f; }
+html[data-theme="dark"] .nw[data-tone="unread"] { --ground: #45454d; --soft: #d0d0d8; --bad-text: #ffb3a1; --road: #6d6d77; }
+
+.nw { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-height: 0; overflow: hidden; container: window / size; background: var(--ground); color: var(--ink); font-size: 1rem; font-weight: 450; line-height: 1.5; }
+.nw :is(ul, ol, dl, dd, pre, h2) { margin: 0; padding: 0; list-style: none; }
+.nw button { font: inherit; color: inherit; cursor: pointer; }
+.nw :focus-visible { outline: .1875rem solid var(--accent); outline-offset: .125rem; }
+.nw h1 { margin: 0; font-size: clamp(1.75rem, 1.05rem + 1.75vw, 2.5rem); font-weight: 750; line-height: 1.18; letter-spacing: -.03em; text-wrap: balance; }
+/* The title is only given the focus so that the reading goes on there. */
+.nw h1:focus { outline: none; }
+.nw h2 { font-size: 1.25rem; font-weight: 700; margin-block: var(--s6) var(--s3); }
+.nw-lead { font-size: 1.125rem; color: var(--soft); }
+.nw-soft { color: var(--soft); }
+
+/* A mark takes its colour from its tone, like the words beside it. */
+.nw .state-mark { flex: none; color: var(--soft); }
+.nw .state-mark[data-tone="critical"], .nw [data-tone="critical"] > strong { color: var(--bad-text); }
+.nw .state-mark[data-tone="warning"] { color: var(--slow); }
+.nw .state-mark[data-tone="ok"] { color: var(--ring); }
+
+.nw-top { display: flex; align-items: center; gap: var(--s2); min-height: var(--tap); padding-inline: var(--gutter); }
+.nw-top .symbol { width: 1.375rem; height: 1.375rem; }
+.nw-seen { min-height: var(--tap); padding: 0 var(--s2); border: 0; border-radius: var(--radius); background: none; }
+.nw .nw-seen { color: var(--soft); }
+.nw-seen:hover, .nw-seen[aria-pressed="true"] { background: var(--edge); }
+
+.nw-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: var(--tap); min-width: var(--tap); padding: 0 var(--s4); border: 0; border-radius: var(--radius); background: var(--well); font-weight: 650; white-space: nowrap; transition: background 160ms; }
+.nw .nw-button { font-weight: 650; }
+.nw-button:hover { background: var(--well-hover); }
+.nw-button[data-bare="true"] { background: none; }
+.nw-button[data-bare="true"]:hover { background: var(--well); }
+.nw .nw-button[data-look="fill"] { background: var(--accent); color: var(--on-accent); }
+.nw .nw-button[data-look="fill"]:hover { background: var(--accent-hover); }
+.nw-button[data-look="even"] { min-width: 8.75rem; border: 1px solid var(--edge); }
+.nw .nw-button[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+.nw-button[aria-disabled="true"] { opacity: .6; cursor: default; }
+.nw-button .icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+.nw-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s3) var(--gutter); background: var(--body); border-top: 1px solid var(--hair); }
+.nw-bar fieldset { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.nw-gap { flex: 1; }
+/* What was just done is said above the bar: the buttons stay where they are. */
+.nw-told { position: absolute; right: var(--gutter); bottom: calc(100% + var(--s2)); }
+.nw-told p { padding: var(--s2) var(--s4); border-radius: var(--radius); background: var(--ink); color: var(--body); }
+.nw-more { position: relative; }
+.nw-more summary { list-style: none; cursor: pointer; }
+.nw-more summary::-webkit-details-marker { display: none; }
+.nw-more[open] summary { background: var(--well); }
+.nw-more > div { position: absolute; z-index: 2; left: 0; bottom: calc(100% + var(--s2)); display: grid; width: max-content; padding: var(--s2); border-radius: var(--radius); background: var(--body); box-shadow: 0 0 0 1px var(--edge), 0 .5rem 2rem rgb(0 0 0 / .24); }
+.nw-more > div .nw-button { justify-content: flex-start; background: none; }
+.nw-more > div .nw-button:hover { background: var(--well); }
+
+/* What has no room in the bar waits behind "More", and only there. */
+.nw-more:not([data-room="more"]), .nw-more > div .nw-button:not([data-room="more"]) { display: none; }
+@container window (max-width: 70rem) {
+  .nw-bar > [data-room="rare"].nw-button { display: none; }
+  .nw-more:is([data-room="rare"], [data-room="more"]), .nw-bar .nw-more { display: block; }
+  .nw-more[data-room="slim"] { display: none; }
+  .nw-more > div .nw-button[data-room="rare"] { display: flex; }
+}
+@container window (max-width: 52rem) {
+  /* The menu keeps to the edge of the window, wherever its button stands. */
+  .nw-more { position: static; }
+  .nw-more > div { left: auto; right: var(--gutter); }
+  .nw-bar > [data-room="slim"].nw-button { display: none; }
+  .nw-bar .nw-more { display: block; }
+  .nw-more > div .nw-button[data-room="slim"] { display: flex; }
+}
+@container window (max-width: 40rem) {
+  .nw-gap { display: none; }
+  .nw-button[data-look="even"] { min-width: 0; }
+}
+@media (forced-colors: active) { .nw-button { border: 1px solid ButtonBorder; } .nw-button[data-look="fill"], .nw-button[aria-pressed="true"] { border-width: 3px; } }
+.nw .mark-body { fill: currentColor; }
+.nw :is(.mark-cut, .mark-stroke, .mark-dashed) { fill: none; stroke: var(--ground); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.nw :is(.mark-stroke, .mark-dashed) { stroke: currentColor; stroke-width: 1.9; }
+.nw .mark-dashed { stroke-dasharray: 2.6 2.6; }
