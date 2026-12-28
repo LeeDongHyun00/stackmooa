@@ -228,7 +228,7 @@ mod tests {
     fn without_the_internet_it_is_not_fine() {
         assert_eq!(after(|screen, _| screen.states[0].reason = Some(StatusReason::NetworkDown)), State::Unknown);
         assert_eq!(after(|screen, _| screen.monitor.counts.unavailable = 1), State::Unknown);
-        let unread = UnreadPlace { place: NodeId("site".to_owned()), reason: StatusReason::Timeout };
+        let unread = UnreadPlace { place: NodeId("site".to_owned()), reason: StatusReason::Timeout, since: None };
         assert_eq!(after(|screen, _| screen.glance.unread.push(unread)), State::Unknown);
     }
 

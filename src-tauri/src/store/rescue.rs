@@ -22,7 +22,7 @@ use super::take_in::{Incoming, TakeInError};
 use super::{Store, StoreError, check_head, is_empty, keep_wal, latest_version, locked, migrations, step, tell_damaged};
 
 /// What the user set up or answered, parents first. Everything else can be read again or is history.
-const CARRIED: [&str; 9] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack"];
+const CARRIED: [&str; 11] = ["service", "connection", "resource", "channel", "ai_setup", "setting", "intent_answer", "rule_off", "finding_ack", "node", "edge"];
 /// Without these it is not known which secrets are still needed. `setting` remembers that this was so before.
 const NAMES_SECRETS: [&str; 4] = ["connection", "channel", "ai_setup", "setting"];
 /// The first migration as the two builds of 2026-12-24 had it. They are the only ones that never had a table for the AI.

@@ -8,6 +8,7 @@ use ts_rs::TS;
 use super::SchemaVersion;
 use super::common::{CheckId, IsoTime, Label, Message, TargetId};
 use super::ingest::{FlowEdge, FlowGroup, FlowNode, IngestItem};
+use super::life::SignsOfLife;
 use super::screen::{CardFact, CardList, CoverageRow, EdgeFlow, Finding, Glance, Headline, MonitorStatus, TargetState, TimelineEntry, Trend};
 
 /// 데모의 서비스. 명령의 serviceId에 이것을 넣는다.
@@ -54,6 +55,8 @@ pub struct DemoExpected {
     pub edges: Vec<FlowEdge>,
     pub flows: Vec<EdgeFlow>,
     pub monitor: MonitorStatus,
+    /// What people did today, as `life_today` answers it. null if the scene tells nothing of it.
+    pub life: Option<SignsOfLife>,
     /// 여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다.
     pub headline: Headline,
     /// 바뀐 것만이 아니라 이 시점의 전체

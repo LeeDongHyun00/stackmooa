@@ -4,14 +4,14 @@
 import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { IngestItem } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
-import type { Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { Finding, TargetState, Headline } from "../../../docs/stage1/contracts/screen.ts";
 import { baseline, deployed, NODE, SUPABASE, VERCEL } from "./demo-data.ts";
 import { keepAcks, tick, visibleFindings, type Acks, type EngineState } from "./engine.ts";
 import { formatMessage } from "./format.ts";
 import { headlineOf, statesOf } from "./home.ts";
 import { loadDesign } from "./load.ts";
 import { notices, type Log, type Notice } from "./notify.ts";
-import { falselyFine, fineWithFew, quietGroups } from "./state-check.ts";
+import { falselyFine, fineWithFew, miscountedUnread, quietGroups } from "./state-check.ts";
 import { addItems, EMPTY, seconds, type World } from "./world.ts";
 
 export const design = loadDesign();
@@ -112,7 +112,7 @@ export function worldOf({ from, to, functions = quiet, api = quiet, auth = quiet
 // ── 1분마다 규칙을 돌려 화면을 적는다 ──────────────────────────────
 
 export interface Moment {
-  minute: number; headline: string; headlineKey: string; tone: string; functions: string; api: string; open: string[]; severities: string[]; closed: string[];
+  minute: number; headline: string; headlineKey: string; tone: string; told: Headline; functions: string; api: string; open: string[]; severities: string[]; closed: string[];
   states: TargetState[]; findings: Finding[]; notices: Notice[];
 }
 
@@ -152,7 +152,7 @@ export function play(world: World, from: number, to: number, options: Play = {})
     if (minute === acknowledgeAt) acks = answered(state, now);
     const engine = { vocabulary: design.vocabulary, texts: design.texts.ko, rules, rulesOff, acks, runningSince, world: collectedAt(world, Math.min(minute, stopsAt)) };
     state = tick(engine, state, now);
-    acks = keepAcks(acks, state, now);
+    acks = keepAcks(acks, state, now, engine.world);
     const findings = visibleFindings(engine, state);
     const told = notices(rules, state, findings, log, now);
     log = told.log;
@@ -161,12 +161,13 @@ export function play(world: World, from: number, to: number, options: Play = {})
     const wrong = [...falselyFine(states), ...quietGroups(states, findings, world.topology),
       ...fineWithFew(input, states, state).filter((one) => !one.isClosing).map(({ target }) => `${target}: called fine with too few requests`)];
     // 어느 장면에서나 지킬 약속이라 여기서 본다. 장면마다 따로 적지 않는다.
-    if (wrong.length) throw new Error(`${minute}분: ${wrong.join(", ")}`);
     const headline = headlineOf(input, findings, states);
+    wrong.push(...miscountedUnread(headline, states, world.topology));
+    if (wrong.length) throw new Error(`${minute}분: ${wrong.join(", ")}`);
     const summary = (target: string) => say(states.find((one) => one.target === target)!.summary);
     const open = findings.filter((one) => one.status === "open");
     return {
-      minute, headline: say(headline.message), headlineKey: headline.message.key, tone: headline.tone, functions: summary(FUNCTIONS), api: summary(DATA_API),
+      minute, headline: say(headline.message), headlineKey: headline.message.key, tone: headline.tone, told: headline, functions: summary(FUNCTIONS), api: summary(DATA_API),
       open: open.map((one) => one.ruleId), severities: open.map((one) => one.severity),
       closed: findings.flatMap((one) => (one.status !== "open" && one.recovery ? [say(one.recovery)] : [])),
       states, findings, notices: told.send,

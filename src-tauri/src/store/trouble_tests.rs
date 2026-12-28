@@ -709,7 +709,7 @@ fn filled(dir: &TempDir) -> PathBuf {
 }
 
 /// Overwrites the first page of a table in a closed file.
-fn damage(path: &Path, table: &str) {
+pub(super) fn damage(path: &Path, table: &str) {
     damage_with(&Connection::open(path).unwrap(), path, table);
 }
 
@@ -982,7 +982,7 @@ fn starting_over_keeps_what_the_user_set_up_and_puts_the_broken_file_aside() {
     assert_eq!(bytes(&dir.path().join(&report.aside)), broken);
     assert!(report.tables.iter().all(|table| table.is_complete), "{report:?}");
     let kept: Vec<usize> = report.tables.iter().map(|table| table.rows).collect();
-    assert_eq!(kept, [1, 1, 1, 2, 1, 2, 1, 1, 1]);
+    assert_eq!(kept, [1, 1, 1, 2, 1, 2, 1, 1, 1, 0, 0]);
     assert_eq!(store.setting::<String>("locale").unwrap().as_deref(), Some("en"));
     assert_eq!(store.setting::<i64>("records.other").unwrap(), None, "notes about the old data are gone");
     assert_eq!(store.secret_refs().unwrap(), SecretRefs::Known(vec!["secret-1".into(), "secret-2".into(), "secret-3".into()]));

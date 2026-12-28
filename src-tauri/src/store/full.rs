@@ -28,9 +28,9 @@ const TRY_AGAIN: i64 = MINUTE;
 const FROM_DISK: [&str; 9] =
     ["service", "event", "object_set", "inventory_object", "coverage", "collector_state", "topology_group", "topology_seen", "topology_read"];
 /// One row for each run and each fact. The memory knows the latest, also from batches that were given up.
-const FROM_MEMORY: [&str; 7] = ["monitor_run", "fact", "rule_state", "finding", "finding_ack", "intent_answer", "rule_off"];
+const FROM_MEMORY: [&str; 8] = ["monitor_run", "fact", "rule_state", "unread_time", "finding", "finding_ack", "intent_answer", "rule_off"];
 /// Those of them that go back whole. While the disk is full nobody else writes them, so the memory knows every change, also what was deleted.
-const JUDGED: [&str; 5] = ["rule_state", "finding", "finding_ack", "intent_answer", "rule_off"];
+const JUDGED: [&str; 6] = ["rule_state", "unread_time", "finding", "finding_ack", "intent_answer", "rule_off"];
 
 /// What was thrown away for one service because the disk stayed full. That time counts as not read.
 ///

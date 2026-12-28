@@ -2,7 +2,7 @@
 // src-tauri/src/contracts/screen.rs에서 만든 파일. 직접 고치지 않는다. 다시 만들기: npm run contracts
 
 import type { IsoTime, ItemId, NodeId, EdgeId, TargetId, Capability, Reading, Verdict, Severity, Confidence, Nature, StatusReason, MessageParam, Message, Label, DocLink } from "./common.ts";
-import type { SourceKind, FlowGroup, FlowNode, FlowEdge, Quality, EventKind, ObjectLevel } from "./ingest.ts";
+import type { SourceKind, Provider, FlowGroup, FlowNode, FlowEdge, Quality, EventKind, ObjectLevel } from "./ingest.ts";
 import type { SourceId } from "./rules.ts";
 
 export type Counts = { part: number; of: number };
@@ -233,6 +233,18 @@ export interface MonitorStatus {
   /** "평소를 배우는 중"이면 남은 날 수, 다 배웠으면 null */
   learningDaysLeft: number | null;
   counts: CoverageCounts;
+  /** One for each provider on the map, in the order of the map */
+  providers: ProviderCheck[];
+}
+
+/** When a provider last answered */
+export interface ProviderCheck {
+  provider: Provider;
+  /**
+   * Of the values the home screen needs from this provider, the oldest last success. null if one of them was never read, or if none is
+   * read at all. The app's own look at the site is no answer of a provider and doesn't count.
+   */
+  lastCheckedAt: IsoTime | null;
 }
 
 /** 한 곳의 지난 1시간. 조용한 날에 무엇을 보고 괜찮다고 하는지 보여 준다. 곳을 더한 합계는 없다. 한 번 누른 것을 여러 번 세게 된다. */
@@ -250,8 +262,39 @@ export interface PlaceHour {
   isAsUsual: boolean;
 }
 
+/**
+ * The last hour of one place whose requests are counted, cell by cell, up to now. A place without counts has none. There is no sum over places.
+ *
+ * A cell is one of four, and nobody may mix them up:
+ * - a number, also 0: it was read.
+ * - null, and it ends after `readTo`: not yet. If the place stands in `Glance.unread`, it can't be read now.
+ * - null, and it ends at `readTo` or before: it was not read, and won't be.
+ * - no hour for the place at all: its requests are not counted, or never were so far.
+ */
+export interface CountedHour {
+  place: NodeId;
+  /** The beginning of the first cell. The last cell holds the time the picture was made, or ends with it. */
+  start: IsoTime;
+  /** 60: there are 60 cells. 300: 12. 3600, if there is only one value an hour: 2, the last whole hour and the running one. */
+  stepSec: number;
+  requests: (number | null)[];
+  /** As many cells as `requests`. Failures (500 to 599). null where they weren't read together with the requests, also if the requests are known. */
+  failed: (number | null)[];
+  /** The end of the newest value that was read. It can lie before `start`. */
+  readTo: IsoTime;
+  /** 평소의 분당 요청 수. 평소를 배우는 중이면 null */
+  usualPerMinute: number | null;
+  /** As in `PlaceHour`. Only then may the screen compare with the usual. */
+  isAsUsual: boolean;
+}
+
 /** 확인하지 못한 곳 하나와 그 까닭 */
-export type UnreadPlace = { place: NodeId; reason: StatusReason };
+export interface UnreadPlace {
+  place: NodeId;
+  reason: StatusReason;
+  /** When the place was last read: nothing is known of it since then. null if it was never read, or if nobody can tell. */
+  since: IsoTime | null;
+}
 
 /** 홈의 문장 옆에 적을 수 있는 것. 여기 없는 것은 화면이 스스로 셈하지 않는다. */
 export interface Glance {
@@ -262,7 +305,12 @@ export interface Glance {
   /** 열리기는 하지만 들어온 요청의 일부가 뒤에서 실패하는 사이트. "문제 없어요"가 아니라 "열려요"라고만 한다. */
   opens: NodeId[];
   unread: UnreadPlace[];
+  /** Goes away once the window reads `hours`. */
   hour: PlaceHour | null;
+  /** In the order of `nodes` */
+  hours: CountedHour[];
+  /** The place the small ring shows, always one of `hours`: the one the headline speaks of, or else the first of a fixed order. null if there is none. */
+  ring: NodeId | null;
 }
 
 export interface HomeSnapshot {

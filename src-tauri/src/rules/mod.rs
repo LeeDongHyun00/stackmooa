@@ -2,6 +2,7 @@
 //!
 //! The model is scripts/stage1/lib/engine.ts with conditions.ts and seen.ts. `model.rs` compares the two after every single step.
 
+mod about;
 mod acks;
 mod conditions;
 mod engine;
@@ -18,8 +19,11 @@ mod world;
 use std::sync::OnceLock;
 
 pub use acks::keep;
-pub use engine::{Input, fold, tick};
-pub use visible::visible;
+pub use conditions::{Value, evaluate};
+pub use engine::{Input, fold, is_off, tick};
+pub use seen::{Seen, Trouble, looks_bad, share};
+pub use values::{Context, query, seconds};
+pub use visible::{target_of, visible};
 pub use world::World;
 
 use crate::contracts::rules::{Rule, RuleFile};
@@ -70,4 +74,29 @@ pub fn is_in_use(rule: &Rule) -> bool {
 /// The rules the app judges by.
 pub fn in_use() -> Result<Vec<&'static Rule>, StoreError> {
     Ok(all()?.iter().filter(|rule| is_in_use(rule)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::registry::ItemRegistry;
+
+    #[test]
+    fn every_rule_in_use_is_a_rule_there_is() {
+        let known: Vec<&str> = in_use().unwrap().iter().map(|rule| rule.id.as_str()).collect();
+        for id in IN_USE {
+            assert_eq!(known.iter().filter(|one| **one == id).count(), 1, "{id}");
+        }
+    }
+
+    /// A rule that is switched on leaves its line, and a new one that is off needs one.
+    #[test]
+    fn what_a_rule_that_is_off_would_see_is_told_as_not_seen() {
+        let items: ItemRegistry = serde_json::from_str(include_str!("../../../docs/stage1/registry/items.json")).unwrap();
+        let mut listed: Vec<&str> = items.blind_spots.iter().flat_map(|spot| &spot.rules).map(String::as_str).collect();
+        let mut off: Vec<&str> = all().unwrap().iter().filter(|rule| !is_in_use(rule)).map(|rule| rule.id.as_str()).collect();
+        off.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(listed, off);
+    }
 }

@@ -2,6 +2,7 @@
 // src-tauri/src/store/model.rs starts it, feeds the same batches to the store and compares. The answers are never committed.
 
 import type { CoverageUpdate, IngestItem, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
+import type { PlaceEntry } from "../../docs/stage1/contracts/registry.ts";
 import type { Aggregation } from "../../docs/stage1/contracts/rules.ts";
 import { loadDemos, loadDesign } from "./lib/load.ts";
 import { mapOf, ROADS } from "./lib/map.ts";
@@ -201,6 +202,9 @@ function randomObjects(random: Random, now: number): IngestItem {
 
 const PROJECTS = [{ id: "vercel@r1", provider: "vercel" }, { id: "vercel@r3", provider: "vercel" }, { id: "supabase@r2", provider: "supabase" }, { id: "supabase@r4", provider: "supabase" }] as const;
 
+/** The collectors whose complete answers say that something is not there. */
+const decidersOf = (places: PlaceEntry[]): string[] => places.flatMap((one) => [...one.collectors, ...(one.absentWhile ? [one.absentWhile] : [])]);
+
 /** What one collector saw of one project. The times lie on a coarse grid, so that many are the same. */
 function randomTopology(random: Random, now: number): IngestItem {
   const project = pick(random, PROJECTS);
@@ -214,7 +218,7 @@ function randomTopology(random: Random, now: number): IngestItem {
   const called = ROADS.roads.filter((one) => one.when === "called").map((one) => one.to);
   const name = random() < 0.4 ? { label: { text: pick(random, ["shop", "가게", "shop-db"]) }, ...(random() < 0.5 ? { region: "eu-west-1" } : {}) } : {};
   return {
-    type: "topology", collector: pick(random, [ROADS.callsFrom, ...mine.flatMap((one) => one.collectors)]), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.75,
+    type: "topology", collector: pick(random, [ROADS.callsFrom, ...decidersOf(mine)]), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.75,
     places: mine.filter(() => random() < 0.12).map(({ kind }) => ({ kind, ...span() })), calls: callers.map((caller) => ({ caller, to: pick(random, called), ...span() })),
   };
 }
@@ -256,6 +260,9 @@ function randomCase(seed: number) {
 /** Just before and just after every length of time that decides something on the map (lib/map.ts and roads.json). */
 const EDGES = [0, 1, 2 * MINUTE, 2 * MINUTE + 1, 10 * MINUTE, 10 * MINUTE + 1, HOUR, HOUR + 1];
 
+/** The map by a clock that was put back: some of what it knows is from later. */
+const ahead = (world: World) => EDGES.map((by) => START + 40 * DAY - by).map((now) => ({ kind: "map", now, map: mapOf(world.memory, now, world.events) }));
+
 /** Few projects and few times, so that reads, calls and deployments meet. Every message is followed by a look at the map. */
 function mapCase(seed: number) {
   const random = randomFrom(seed * 104729 + 11);
@@ -274,7 +281,7 @@ function mapCase(seed: number) {
     const callers = project.provider === "supabase" ? ROADS.callers.filter(() => random() < callShare) : [];
     const name = random() < 0.4 ? { label: { text: pick(random, ["shop", "shop-db"]) } } : {};
     return {
-      type: "topology", collector: pick(random, places.flatMap((one) => one.collectors)), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.8,
+      type: "topology", collector: pick(random, decidersOf(places)), group: { ...project, ...name }, asOf: iso(asOf), complete: random() < 0.8,
       places: places.filter(() => random() < placeShare).map(({ kind }) => ({ kind, ...span() })),
       calls: callers.map(({ caller }) => ({ caller, to: pick(random, ["supabase.data_api", "supabase.auth"] as const), ...span() })),
     };
@@ -283,7 +290,7 @@ function mapCase(seed: number) {
   const steps = listOf(12, () => {
     const items = [random() < 0.25 ? randomEvent(random, time(now)) : topology()];
     world = addItems(world, items);
-    return { sentAt: iso(now), items, questions: [now, now + 1, now + HOUR].flatMap((at) => askRest(world, at)) };
+    return { sentAt: iso(now), items, questions: [...[now, now + 1, now + HOUR].flatMap((at) => askRest(world, at)), ...ahead(world)] };
   });
   return { name: `map ${seed}`, steps };
 }

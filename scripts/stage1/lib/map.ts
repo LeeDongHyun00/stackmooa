@@ -59,9 +59,14 @@ function nameOf(before: Named | null, { asOf, group }: TopologyUpdate): Named | 
   return Date.parse(asOf) === Date.parse(before.asOf) && JSON.stringify([given.label, given.region]) > JSON.stringify([before.label, before.region]) ? given : before;
 }
 
+const nothingYet = (id: string, provider: Provider): GroupMemory => ({ id, provider, named: null, places: {}, calls: {}, reads: {} });
+
+/** A project that the user connected is on the map before anybody has read it. Otherwise nobody would miss it. */
+export const withProject = (memory: MapMemory, id: string, provider: Provider): MapMemory => (memory[id] ? memory : { ...memory, [id]: nothingYet(id, provider) });
+
 export function remembered(memory: MapMemory, message: TopologyUpdate): MapMemory {
   const { group, collector, asOf, complete } = message;
-  const before: GroupMemory = memory[group.id] ?? { id: group.id, provider: group.provider, named: null, places: {}, calls: {}, reads: {} };
+  const before: GroupMemory = memory[group.id] ?? nothingYet(group.id, group.provider);
   const byProject = ROADS.places.filter((one) => one.decidedBy === "project" && one.provider === group.provider).map(({ kind }) => ({ kind, firstSeenAt: asOf, lastSeenAt: asOf }));
   const places = [...byProject, ...message.places].reduce((all, { kind, firstSeenAt, lastSeenAt }) => ({ ...all, [kind]: widen(all[kind], firstSeenAt, lastSeenAt) }), before.places);
   const calls = message.calls.reduce((all, { caller, to, firstSeenAt, lastSeenAt }) =>
@@ -86,10 +91,14 @@ function presenceOf(group: GroupMemory, place: PlaceEntry, now: number | null, e
 const aliasOf = (id: string): string | undefined => id.split("@").at(-1);
 
 /** What was read of a deployment says nothing about the next one. If nobody could look at that one, it is not known what it has. */
-function isTooOld({ id, reads }: GroupMemory, { collectors, absentForSec, absentUntil }: PlaceEntry, now: number, events: MonitorEvent[]): boolean {
-  const newest = collectors.flatMap((one) => (reads[one] ? [Date.parse(reads[one].newest) / 1000] : []));
+function isTooOld({ id, reads }: GroupMemory, { collectors, absentForSec, absentUntil, absentWhile }: PlaceEntry, now: number, events: MonitorEvent[]): boolean {
+  const readAt = (collector: string | null): number[] => (collector && reads[collector] ? [Date.parse(reads[collector].newest) / 1000] : []);
   const changes = events.filter((one) => one.kind === absentUntil && aliasOf(one.target) === aliasOf(id)).map((one) => Date.parse(one.at) / 1000);
-  return newest.some((read) => (absentForSec !== null && now - read > absentForSec) || changes.some((at) => at - read > TOLERATED_SEC && now - at > LOOK_SEC));
+  // Whoever reads the project hears of the next deployment. If nobody can read that either, there may have been one.
+  const isForgotten = (read: number) => absentForSec !== null && now - Math.max(read, ...readAt(absentWhile)) > absentForSec;
+  // A time ahead of the clock was written by a wrong one, and says nothing about how long ago it was.
+  const isAhead = (read: number) => read - now > TOLERATED_SEC;
+  return collectors.flatMap(readAt).some((read) => isForgotten(read) || isAhead(read) || changes.some((at) => at > read && now - at > LOOK_SEC));
 }
 
 function presenceSeen(group: GroupMemory, { kind, decidedBy, collectors }: PlaceEntry): Presence {

@@ -1,0 +1,279 @@
+{
+  "$comment": "src-tauri/src/contracts/life.rs에서 만든 파일. 직접 고치지 않는다.",
+  "$defs": {
+    "LifeAct": {
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many today, as far as it was read (`readTo`). null if none was seen but not all of today is known."
+        },
+        "isByServer": {
+          "description": "Today, or on the day before `lastAt` if none was today, only a server with its own key wrote here, and no person or visitor. Nobody may call that something people did.",
+          "type": "boolean"
+        },
+        "isLastKnown": {
+          "description": "Everything after `lastAt` was read, as far as `readTo`, so there was no later one. If false, there may be: the PC was off for longer than a day, the log could not be read, or the list was too long. Then nobody may say that this was the last one.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/LifeKind"
+        },
+        "lastAt": {
+          "$ref": "common.schema.json#/$defs/IsoTime",
+          "description": "The last one that was seen in the last thirty days, also if it was before today"
+        },
+        "name": {
+          "description": "The name of the table. \"(other)\" stands for names that looked like an id or an address.",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/LifeStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "count",
+        "lastAt",
+        "isLastKnown",
+        "isByServer",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "LifeKind": {
+      "description": "- saved: a request that put new rows into a table. One request can save many rows, so these are saves and not rows. - changed, removed: a request to change or remove rows. The log doesn't tell whether it met any, so nobody may say that something is gone. - sign_in: name is password, anonymous, passkey, link_or_code or provider. A token that is renewed is no sign-in. - new_account: name is empty, or by_admin. Accounts that begin with a code by SMS can't be told from sign-ins and are missing. - upload: a file. name is empty.",
+      "enum": [
+        "saved",
+        "changed",
+        "removed",
+        "sign_in",
+        "new_account",
+        "upload"
+      ],
+      "type": "string"
+    },
+    "LifeStep": {
+      "description": "So many in the five minutes from `at` on. A step without any is not in the list.",
+      "properties": {
+        "at": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "count"
+      ],
+      "type": "object"
+    },
+    "LifeTable": {
+      "description": "The table to show",
+      "properties": {
+        "isChosen": {
+          "description": "Chosen by the person (`savesTable` in the settings of the service) and not by the app",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "isChosen"
+      ],
+      "type": "object"
+    },
+    "SavesToday": {
+      "anyOf": [
+        {
+          "description": "`acts` says into which tables.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "seen"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No save was seen, but rows were changed or removed.",
+          "properties": {
+            "callsFunctions": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "only_changes"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "callsFunctions"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The code calls functions in the database. Which table they write to is not known, nor whether they save anything. How many calls there were is not told: one visit makes about a hundred.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "only_functions"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The counter of the database rose while the log showed nothing that can move it: no act, no call and no refreshed token. So something was written, but not through the data API. Nobody knows whether it was a person: it can be a job, or a code for a sign-in that was sent and not used.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "written_elsewhere"
+              ],
+              "type": "string"
+            },
+            "lastAt": {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            }
+          },
+          "required": [
+            "kind",
+            "lastAt"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "None was seen through the data API. `counterFrom`: since when the counter of the database stood still too. Before that it may have risen, for example because somebody signed in. null if that isn't known.",
+          "properties": {
+            "counterFrom": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/IsoTime"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "enum": [
+                "none_seen"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "counterFrom"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The question failed, was not asked yet, or not all of today was read.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "common.schema.json#/$defs/StatusReason"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What can be said about saving today. Never \"0 saved\" by itself. - seen: `acts` says into which tables. - only_changes: no save through the data API, but rows were changed or removed. `callsFunctions`: functions in the database were called too, and those may have saved something. Then nobody may say that nothing new was saved. - only_functions: which table they write to is not known, nor whether they save anything. - written_elsewhere: rows were written, but not through the data API. By whom is not known: it can be a job. - none_seen: none was seen through the data API. `counterFrom`: since when the counter of the database stood still too. - unknown: the question failed, was not asked yet, or not all of today was read."
+    },
+    "SignsOfLife": {
+      "description": "What people did with the service today. \"Today\" begins at midnight of this PC.",
+      "properties": {
+        "acts": {
+          "items": {
+            "$ref": "#/$defs/LifeAct"
+          },
+          "type": "array"
+        },
+        "dayStart": {
+          "$ref": "common.schema.json#/$defs/IsoTime"
+        },
+        "isWhole": {
+          "description": "Everything from the beginning of the day to `readTo` was read.",
+          "type": "boolean"
+        },
+        "readTo": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/IsoTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Up to when the log was read. null if never"
+        },
+        "saves": {
+          "$ref": "#/$defs/SavesToday"
+        },
+        "someMissing": {
+          "description": "The list was as long as it can be, so some names are missing today.",
+          "type": "boolean"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LifeTable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null if there is none to choose"
+        }
+      },
+      "required": [
+        "dayStart",
+        "readTo",
+        "isWhole",
+        "someMissing",
+        "saves",
+        "acts",
+        "table"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "life.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
