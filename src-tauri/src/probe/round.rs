@@ -194,8 +194,6 @@ pub async fn try_to_look(prober: &Prober, store: &Store, site: &Site, hour: Hour
     if let Some(is_online) = online.is_so {
         told.seen(&seen, is_online)?;
         match health {
-            // A site behind a wall has its health behind the same one.
-            _ if seen.opening == Opening::Unknown(StatusReason::SiteBlocksProbe) => {}
             Some(Ok(is_healthy)) => told.yes_or_no("probe.health_ok", is_healthy)?,
             Some(Err(_)) if is_online => told.yes_or_no("probe.health_ok", false)?,
             _ => {}

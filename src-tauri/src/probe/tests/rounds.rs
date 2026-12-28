@@ -228,6 +228,20 @@ fn a_wall_says_neither_open_nor_down() {
     assert_eq!((shop.coverage(ItemId::In1), shop.coverage(ItemId::In2)), (unread(StatusReason::SiteBlocksProbe), READ));
 }
 
+/// Only the health address itself says whether it is behind the wall too.
+#[test]
+fn a_wall_before_the_first_page_hides_no_answer_of_the_health_path() {
+    for (status, is_healthy) in [(500, Some(0.0)), (200, Some(1.0)), (403, None), (302, None)] {
+        let mut net = Net::new();
+        net.site(SHOP, Arc::new(move |path| if path == "/up" { says(status, "") } else { says(401, "") }));
+        let shop = Shop::new(net, &[(SHOP, true)]);
+        shop.set(None, Some("/up"));
+        shop.look();
+        assert_eq!((shop.value("probe.ok"), shop.value("probe.health_ok")), (None, is_healthy), "the health address answers {status}");
+        assert_eq!(shop.coverage(ItemId::In1), unread(StatusReason::SiteBlocksProbe));
+    }
+}
+
 #[test]
 fn the_health_path_has_a_value_of_its_own() {
     let mut net = Net::new();
