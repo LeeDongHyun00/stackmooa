@@ -1,5 +1,13 @@
 /* The way to the own service. The left column asks, the right side shows. */
 .connect { height: 100%; }
+/* What is read here is read once and slowly, so it is larger than on the home screen, and what is pressed is easier to hit. */
+.connect, .drawer:has(.connect-spots) { --font-body: 400 1rem/1.5; --font-label: 600 1rem/1.4; --font-small: 500 1rem/1.4; }
+/* The pages in place of the own map. Their only button is the one of the home screen. */
+.own-unknown { height: 100%; --font-body: 400 1rem/1.5; --font-small: 500 1rem/1.4; }
+.connect, .own-unknown { font: var(--font-body) var(--font-family); }
+@media (min-width: 1100px) { .connect { --layout-lead: 30rem; --layout-lead-pad: 1rem; --font-sentence: 800 2rem/1.25; } }
+.connect .button { padding-inline: .875rem; }
+:is(.connect, .drawer:has(.connect-spots)) .button, .connect .choice span { min-height: 2.75rem; }
 .connect .headline { font: var(--font-sentence) var(--font-family); letter-spacing: var(--tracking-title); }
 .connect .lead { display: flex; flex-direction: column; padding-bottom: 0; }
 .connect-body { display: grid; align-content: start; gap: var(--space-4); margin-top: var(--space-4); }
@@ -7,6 +15,20 @@
 .connect-actions { position: sticky; bottom: 0; flex: none; margin-top: auto !important; padding-block: var(--space-4); background: var(--field); }
 .connect-aside { z-index: 1; grid-area: 2 / 4; display: grid; align-content: safe center; gap: var(--space-4); min-height: 0; margin: 0 -6px; padding: 6px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--route) transparent; }
 :where(.connect, .connections) :where(ul, ol), .connect-spots { margin: 0; padding: 0; list-style: none; }
+
+/* How far they are: one stroke for each part, and the one that is on fills by thirds. */
+.way { display: flex; flex: 0 1 30rem; gap: var(--space-3); min-width: 0; }
+.way li { flex: 1 1 0; min-width: 0; color: var(--ink-soft); font: var(--font-label) var(--font-family); white-space: nowrap; }
+.way li[aria-current] { color: var(--ink); }
+.way-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.way-skipped { font-weight: 500; }
+.way i { position: relative; display: block; height: .25rem; margin-top: .25rem; overflow: hidden; border-radius: 1rem; background: color-mix(in srgb, var(--ink) 18%, transparent); }
+.way i::before { content: ""; position: absolute; inset: 0; background: var(--brand); transform: scaleX(0); transform-origin: left; }
+.way li[data-state="done"] i::before { transform: none; }
+.way li[data-thirds="0"] i::before { transform: scaleX(.08); }
+.way li[data-thirds="1"] i::before { transform: scaleX(.34); }
+.way li[data-thirds="2"] i::before { transform: scaleX(.67); }
+@media (forced-colors: active) { .way i { border: 1px solid; } .way i::before { forced-color-adjust: none; background: Highlight; } }
 
 .connect-facts { display: grid; gap: var(--space-3); }
 .connect-facts li { padding-left: 18px; text-indent: -18px; text-wrap: pretty; }
@@ -24,7 +46,7 @@
 
 /* Our own drawing, not a picture of their page */
 .paper { display: grid; gap: 10px; max-width: 640px; padding: var(--space-3) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
-.paper-field { display: grid; grid-template-columns: 24px 88px minmax(0, 1fr); align-items: start; gap: var(--space-3); }
+.paper-field { display: grid; grid-template-columns: 24px 6.25rem minmax(0, 1fr); align-items: start; gap: var(--space-3); }
 .paper-label { font: var(--font-label) var(--font-family); line-height: 24px; }
 .paper-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
 .paper-box, .paper-press { min-height: 24px; padding: 2px 10px; border: 1px solid var(--edge); border-radius: 6px; font: var(--font-small) var(--font-family); }
@@ -38,7 +60,7 @@
 
 .connect-field { display: grid; gap: var(--space-2); }
 .connect-field label { font: var(--font-label) var(--font-family); }
-.connect-field input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: var(--font-body) var(--font-family); }
+.connect-field input { width: 100%; min-height: 2.75rem; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: var(--font-body) var(--font-family); }
 /* The browser's own button would show the token. */
 .connect-field input::-ms-reveal { display: none; }
 .connect-expiry { display: grid; gap: var(--space-3); }
@@ -60,6 +82,7 @@
 
 .connect-spots { display: grid; gap: var(--space-3); }
 .connect-spots li { padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.connect-spots li:last-child { padding-bottom: 0; border: 0; }
 .connections { display: grid; gap: var(--space-4); padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .connections h3 { margin: 0; }
 .connections ul { display: grid; gap: var(--space-4); }

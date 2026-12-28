@@ -2,7 +2,7 @@
 
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 
-use crate::collect::keep_reading;
+use crate::collect::{RightNow, keep_reading};
 use crate::connect::{Connections, keep_house};
 use crate::demo::Demo;
 #[cfg(windows)]
@@ -47,6 +47,7 @@ fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .manage(Visits::default())
         .manage(Updates::default())
         .manage(Feed::default())
+        .manage(RightNow::default())
         .manage(Demo::default())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(tauri_plugin_notification::init())
@@ -244,7 +245,7 @@ mod tests {
         assert_eq!(subscribe(&window), Ok(Value::Null));
         assert_eq!(
             pictures.try_recv().unwrap(),
-            (7, json!({ "picture": state["picture"], "snapshot": first_screen() })),
+            (7, json!({ "picture": state["picture"], "snapshot": first_screen(), "hasUnreadable": false })),
             "the first picture arrives at the channel of the window"
         );
         let (sender, states) = std::sync::mpsc::channel();

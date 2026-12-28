@@ -36,15 +36,15 @@ export function PastePage({ provider, refused, error, isBusy, tools, onCheck, on
   const canTryAgain = error ? error.code !== "wrong_provider" : refused?.reason !== "missing_permission";
   return (
     <Page
-      headline={t("connect.paste.title")} detail={t("connect.paste.hidden")} tools={tools}
+      headline={t("connect.paste.title")} detail={t("connect.paste.hidden")} tools={tools} headlineId={`${id}-title`} field={field}
       aside={<ul className="connect-facts connect-promise"><li>{t("connect.paste.where", named(provider))}</li><li>{t("connect.start.reads")}</li><li>{t("connect.paste.remove")}</li></ul>}
       actions={<><Button look="main" isBusy={isBusy} onPress={submit}>{t("connect.paste.go")}</Button><Button onPress={onBack}>{t("action.back")}</Button></>}
     >
       <form className="connect-field" autoComplete="off" onSubmit={submit}>
-        <label htmlFor={id}>{t("connect.paste.label", named(provider))}</label>
-        <input ref={field} id={id} type="password" autoComplete="off" spellCheck={false} readOnly={isBusy} />
+        <label id={`${id}-label`} htmlFor={id}>{t("connect.paste.label", named(provider))}</label>
+        <input ref={field} id={id} type="password" aria-labelledby={`${id}-title ${id}-label`} aria-describedby={`${id}-news`} autoComplete="off" spellCheck={false} readOnly={isBusy} />
       </form>
-      <div aria-live="polite">
+      <div id={`${id}-news`} aria-live="polite">
         {isBusy && <p className="small">{t("connect.paste.busy", named(provider))}</p>}
         {problem && <Notice tone="warning" title={problem.title}><p>{problem.body}</p>{canTryAgain && <p>{t("connect.problem.paste_again")}</p>}</Notice>}
       </div>

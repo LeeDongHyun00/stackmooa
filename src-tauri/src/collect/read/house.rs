@@ -8,9 +8,10 @@ use super::answer::{field, flag, moment, number, text};
 use super::items::{self, Sightings};
 use super::{Asked, Found, Unread};
 use crate::contracts::common::{Label, MessageParam};
-use crate::contracts::ingest::{EventKind, IngestItem, NodeKind, Scalar};
+use crate::contracts::ingest::{EventKind, IngestItem, NodeKind, Provider, Scalar};
 
 const HEALTH_STEP_SEC: u32 = 300;
+const HEALTH_STEP_MS: i64 = 300_000;
 const DAY_SEC: u32 = 86_400;
 const DAY_MS: f64 = 86_400_000.0;
 const LONGEST_NAME: usize = 100;
@@ -39,6 +40,8 @@ pub fn projects(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
 /// The state of the project, and an event when it is another one than the last time
 pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let status = status(asked, answer)?;
+    // Every project has one. Something on the way that answers with a word called "status" has not.
+    let region = text(asked, answer, "region")?;
     let group = items::group(asked.alias);
     let mut found = vec![items::fact("supabase.project_status", group.clone(), Some(Scalar::Text(status.clone())), asked.as_of_ms)?];
     if asked.memory.get("status").and_then(Value::as_str).is_some_and(|before| before != status) {
@@ -46,7 +49,7 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let words = items::message("event.project.status_changed", BTreeMap::from([("status".to_owned(), MessageParam::Term(status.clone()))]));
         found.push(items::event(EventKind::ProjectStatusChanged, source, group, asked.as_of_ms, words)?);
     }
-    Ok(Found { items: found, memory: json!({ "status": status, "region": field(asked, answer, "region") }), ..Found::default() })
+    Ok(Found { items: found, memory: json!({ "status": status, "region": region }), ..Found::default() })
 }
 
 fn status(asked: &Asked<'_>, value: &Value) -> Result<String, Unread> {
@@ -102,10 +105,12 @@ pub fn organization(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> 
 }
 
 /// How long the key still works. The provider doesn't say; it is what the person chose when connecting.
-pub fn days_left(alias: &str, expires_ms: i64, now_ms: i64) -> Result<Option<IngestItem>, Unread> {
+pub fn days_left((provider, alias): (Provider, &str), expires_ms: i64, now_ms: i64) -> Result<Option<IngestItem>, Unread> {
     #[expect(clippy::cast_precision_loss, reason = "a length of time in milliseconds is far below 2^52")]
     let days = (expires_ms - now_ms).max(0) as f64 / DAY_MS;
-    items::gauge("token.days_left", items::group(alias), HEALTH_STEP_SEC, now_ms, days)
+    // A project is looked at more often than that, and one value for every five minutes is enough.
+    let cell_ms = now_ms.div_euclid(HEALTH_STEP_MS) * HEALTH_STEP_MS;
+    items::gauge("token.days_left", items::group_at(provider, alias), HEALTH_STEP_SEC, cell_ms, days)
 }
 
 /// The provider measures once a day and says when. The same measurement read twice is one value.

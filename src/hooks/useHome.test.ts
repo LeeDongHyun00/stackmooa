@@ -228,6 +228,26 @@ describe("the own service, where nobody says which picture is due", () => {
     expect([...codes]).toEqual([undefined, "not_found"]);
   });
 
+  test("that there is no first picture yet is no failure for the first seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    answer({ home_subscribe: () => { throw refusal("error.not_found", { code: "not_found" }); } });
+    const codes = new Set<string | undefined>();
+    const { result } = renderHook(() => { const state = useHome("own"); codes.add(state.error?.code); return state; });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const ms of [0, 2600, 2600]) {
+      await wait(ms);
+      expect(result.current).toMatchObject({ update: null, error: null });
+    }
+    await wait(2600);
+    expect(result.current.error?.code).toBe("not_found");
+    answer({ home_subscribe: () => { throw refusal("error.internal", { code: "internal" }); } });
+    await wait(15_100);
+    codes.clear();
+    await wait(15_100);
+    await wait(15_100);
+    expect([...codes].filter((code) => code !== "internal"), "the older answer doesn't come back in between").toEqual([]);
+  });
+
   test("the first picture may take as long as it wants", async () => {
     const { feed, result, wait } = await watch();
     for (let turn = 0; turn < 4; turn += 1) await wait(2600);

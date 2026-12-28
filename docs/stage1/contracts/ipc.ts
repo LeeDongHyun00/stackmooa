@@ -237,7 +237,12 @@ export type UpdateWithdrawn = { version: string };
 export type StillOpen = Record<symbol, never>;
 
 /** 창으로 가는 홈 화면. 번호는 새 그림마다 늘고, 앱을 켜 둔 동안 되돌아가지 않는다. */
-export type HomeUpdate = { picture: number; snapshot: HomeSnapshot };
+export interface HomeUpdate {
+  picture: number;
+  snapshot: HomeSnapshot;
+  /** Some of what was stored could not be read, now or within the last day. It was left out, and everything else was judged. */
+  hasUnreadable: boolean;
+}
 
 /**
  * - saved: a request that put new rows into a table. One request can save many rows, so these are saves and not rows.
