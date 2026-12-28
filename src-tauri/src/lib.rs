@@ -8,6 +8,7 @@ mod connect;
 pub mod contracts;
 mod demo;
 mod dialog;
+mod edge;
 mod errors;
 mod events;
 pub mod home;
