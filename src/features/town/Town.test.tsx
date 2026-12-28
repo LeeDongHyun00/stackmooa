@@ -271,6 +271,51 @@ describe("the way to the map", () => {
     }
   });
 
+  test("one that comes while the map is still on its way begins from the start, and one that waited goes on", () => {
+    const home = scene("normal");
+    const first: Arrival = { ring, isFirst: true, isWaiting: false };
+    const { rerender } = render(arriving(home, first));
+    const taken = vi.spyOn(document.querySelector(".town")!, "removeAttribute");
+    act(() => { vi.advanceTimersByTime(400); });
+    rerender(arriving(home, { ...first, isFirst: false }));
+    expect(taken).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(stage()).toBe("coming");
+    // Hidden in the middle, and made ready for the next time.
+    rerender(arriving(home, { ...first, isWaiting: true }));
+    expect(taken).toHaveBeenCalledTimes(2);
+    expect(stage()).toBe("waiting");
+    rerender(arriving(home, { ...first }));
+    expect(taken).toHaveBeenCalledTimes(2);
+    expect(stage()).toBe("coming");
+  });
+
+  test("a map that is built anew doesn't play the same one again", () => {
+    const home = scene("normal");
+    const now: Arrival = { ring, isFirst: false, isWaiting: false };
+    render(arriving(home, now)).unmount();
+    render(arriving(home, now));
+    expect(stage()).toBeNull();
+  });
+
+  test("what becomes certain on the way comes with the map, and not once more after it", () => {
+    const home = scene("normal");
+    const guess = { ...home, nodes: home.nodes.map((one) => (one.kind === "supabase.auth" ? { ...one, presence: "unknown" as const } : one)) };
+    const now: Arrival = { ring, isFirst: false, isWaiting: false };
+    const { rerender } = render(arriving(guess, null));
+    rerender(arriving(home, null));
+    expect(all('.town-thing[data-risen="true"]')).toHaveLength(1);
+    rerender(arriving(home, now));
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(stage()).toBeNull();
+    expect(all('[data-risen="true"]')).toHaveLength(0);
+  });
+
+  test("a ring too small to be seen is none", () => {
+    render(arriving(scene("normal"), { ring: { ...ring, R: 0 }, isFirst: false, isWaiting: false }));
+    expect(stage()).toBeNull();
+  });
+
   test("without a place that has a ring the map simply stands", () => {
     const home = scene("normal");
     render(arriving({ ...home, glance: { ...home.glance, ring: null } }, { ring, isFirst: false, isWaiting: true }));
@@ -311,7 +356,28 @@ describe("the map while a service is connected", () => {
     expect(all(".town-road")).toHaveLength(0);
     expect(all(".town-trip")).toHaveLength(0);
     expect(all("button, [role=button]")).toHaveLength(0);
-    for (const one of all('.town-place[data-unsure="true"]')) expect(one.querySelector(".town-ears")?.textContent).toBeTruthy();
+    for (const one of all('.town-place[data-unsure="true"]')) expect(one.querySelector(".town-ears")?.textContent).toContain(speechFor("ko").t("health.unknown"));
+  });
+
+  test("a place with trouble has its mark, and a screen reader hears it", () => {
+    const home = scene("deploy-regression", 4);
+    render(outline(home));
+    const functions = home.nodes.find(({ kind }) => kind === "vercel.functions")!;
+    const words = townWords(home, withNames(speechFor("ko"), [...home.groups, ...home.nodes])).places.get(functions.id)!;
+    const place = all(".town-place").find((one) => one.querySelector(".town-ears")!.textContent.startsWith(words.name))!;
+    expect(place.querySelector('.state-mark[data-tone="critical"]')).not.toBeNull();
+    expect(place.querySelector(".town-ears")!.textContent).toContain(words.summary);
+  });
+
+  test("a provider stays a guess until one of its places is known, and until then the ground says nothing", () => {
+    const whole = scene("normal");
+    const supabase = whole.groups.find(({ provider }) => provider === "supabase")!.id;
+    const { rerender } = render(outline({ ...whole, nodes: whole.nodes.filter(({ groupId }) => groupId !== supabase), edges: [] }));
+    expect(all('.town-place[data-unsure="true"]')).toHaveLength(4);
+    expect(all(".town-field-name")).toHaveLength(2);
+    expect(document.querySelector(".town")!.getAttribute("data-tone")).toBe("starting");
+    rerender(outline(whole));
+    expect(document.querySelector(".town")!.getAttribute("data-tone")).toBe("calm");
   });
 
   test("only what somebody wants to connect is drawn", () => {

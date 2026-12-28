@@ -5,8 +5,10 @@ import type { Provider } from "../../../docs/stage1/contracts/ingest.ts";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSize } from "../../hooks/useSize.ts";
 import { useSpeech, withNames } from "../../i18n/texts.ts";
+import { placeWords } from "../flow/places.ts";
 import { townWords, weightOf } from "./content.ts";
 import { outlineOf } from "./outline.ts";
+import { PlaceName } from "./PlaceName.tsx";
 import { Picture } from "./Picture.tsx";
 import { planOf } from "./plan.ts";
 import { marksOf } from "./route.ts";
@@ -42,9 +44,11 @@ export function Outline({ providers, known }: OutlineProps) {
       <ul className="town-list">
         {plan.spots.map(({ id, x, y, name, nameWidth, nameHeight }) => {
           const content = words.places.get(id)!;
+          // A guess is told by its dots. Six signs that nothing is known would only be noise.
           return (
             <li key={id} className="town-place" data-unsure={content.isUnsure} style={{ left: x, top: y + 0.56 * plan.R }}>
-              <span className="town-name" style={{ width: nameWidth, height: nameHeight }}><span>{name}</span></span>{content.isUnsure && <span className="town-ears">{content.word}</span>}
+              <span className="town-ears">{placeWords(content, speech)}</span>
+              <span aria-hidden="true"><PlaceName content={content.isUnsure ? { ...content, mark: null } : content} name={name} style={{ width: nameWidth, height: nameHeight }} /></span>
             </li>
           );
         })}

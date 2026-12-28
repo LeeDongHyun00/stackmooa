@@ -9,11 +9,11 @@ import type { Point } from "../flow/geometry.ts";
 import { hasOpen, placeWords } from "../flow/places.ts";
 import { roadWords } from "../flow/roads.ts";
 import { isSame, type Opened } from "../sheet/opened.ts";
-import { StateMark } from "../state/StateMark.tsx";
 import { type Arrival, useArrival } from "./arrival.ts";
 import { type TownWords, townWords, weightOf } from "./content.ts";
 import type { PartProps, Target } from "./parts.ts";
 import { edgesOf, FLAT, ground, middleOf, PLAZA, ROAD, TALL } from "./path.ts";
+import { PlaceName } from "./PlaceName.tsx";
 import { Picture } from "./Picture.tsx";
 import { marksOf } from "./route.ts";
 import { planOf, type Spot, type TownPlan, wordsRoom } from "./plan.ts";
@@ -50,11 +50,7 @@ function PlaceButton({ spot: { id, x, y, name, nameWidth, nameHeight }, note, pl
     <button type="button" className="town-place" data-focus={`place ${id}`} data-plate={content.plate} data-unsure={content.isUnsure} aria-expanded={isSame(opened, target)} aria-label={placeWords(content, speech)} aria-describedby={note && noteId}
       style={{ left: x - width / 2, top: y - up, width, height: up + down + nameHeight }}
       onClick={() => onOpen(target)} onMouseEnter={() => onPoint(target)} onMouseLeave={() => onPoint(null)} onFocus={() => onPoint(target)} onBlur={() => onPoint(null)}>
-      <span className="town-name" style={{ top: up + down, width: nameWidth, height: nameHeight }}>
-        {content.mark && <StateMark mark={content.mark} tone={content.tone} size={18} />}
-        {content.hasTodo && <i className="todo-dot" />}
-        <span>{name}</span>
-      </span>
+      <PlaceName content={content} name={name} style={{ top: up + down, width: nameWidth, height: nameHeight }} />
       {note && <span id={noteId} hidden>{note}</span>}
     </button>
   );
@@ -119,7 +115,7 @@ export function Town({ snapshot, opened, onOpen, arrival = null, children }: Tow
   const room = useSize(host, FIRST_ROOM);
   const { height: free } = useSize(lead, { width: 0, height: 0 });
   const hasLead = snapshot.nodes.some(({ id, presence }) => id === snapshot.glance.ring && presence === "present");
-  const stage = useArrival(arrival, hasLead);
+  const stage = useArrival(arrival, hasLead && arrival !== null && arrival.ring.R >= 1, host);
   const [pointed, setPointed] = useState<Target>(null);
   const words = useMemo(() => townWords(snapshot, speech), [snapshot, speech]);
   const height = room.height - (words.isAsking ? FOOT : 0);

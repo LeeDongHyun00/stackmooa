@@ -20,7 +20,7 @@ export function Picture({ plan, marks, words, snapshot, from }: PictureProps) {
   const theme = useTheme();
   const { hours, unread, ring: lead } = snapshot.glance;
   const news = useNews(hours);
-  const risen = useRisen(words.places);
+  const risen = useRisen(words.places, from !== null);
   const { R, spots, roads, shared } = plan;
   const ends = roads.flatMap((one) => ({ ...one, content: words.roads.get(one.id)! }));
   const users = spots.find(({ kind }) => kind === "client")?.id;

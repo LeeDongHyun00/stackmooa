@@ -26,12 +26,16 @@ const EMPTY: HomeSnapshot = {
 /** The picture for the providers that somebody wants to connect. `known` is what Rust sent so far. */
 export function outlineOf(providers: readonly Provider[], known: HomeSnapshot | null): HomeSnapshot {
   const home = known ?? EMPTY;
-  const missing = providers.filter((provider) => !home.groups.some((one) => one.provider === provider));
-  const groups = missing.map((provider): FlowGroup => ({ id: provider, provider, label: { key: `node.group.${provider}` } }));
-  const guessed = missing.flatMap((provider) => USUAL[provider].map((kind): FlowNode => ({ id: kind, kind, groupId: provider, label: { key: `node.${kind}` }, presence: "unknown" })));
+  // A provider may be known before any of its places is. Until then its places stay a guess.
+  const groupOf = (provider: Provider): FlowGroup | undefined => home.groups.find((one) => one.provider === provider);
+  const missing = providers.filter((provider) => !home.nodes.some(({ groupId, presence }) => groupId !== null && groupId === groupOf(provider)?.id && presence !== "absent"));
+  const groups = missing.filter((provider) => !groupOf(provider)).map((provider): FlowGroup => ({ id: provider, provider, label: { key: `node.group.${provider}` } }));
+  const guessed = missing.flatMap((provider) => USUAL[provider].map((kind): FlowNode => ({ id: kind, kind, groupId: groupOf(provider)?.id ?? provider, label: { key: `node.${kind}` }, presence: "unknown" })));
   const nodes = [...home.nodes, ...guessed];
   const isGuess = new Set(guessed.map(({ id }) => id));
   const standing = (kind: NodeKind): FlowNode[] => nodes.filter((one) => one.kind === kind && one.presence !== "absent");
   const edges = ROADS.flatMap(([a, b]) => standing(a).flatMap((from) => standing(b).filter((to) => isGuess.has(from.id) || isGuess.has(to.id)).map((to): FlowEdge => ({ id: `${from.id}>${to.id}`, from: from.id, to: to.id, evidence: "assumed" }))));
-  return { ...home, groups: [...home.groups, ...groups], nodes, edges: [...home.edges, ...edges] };
+  // What was read says nothing about the rest, so the ground stays white until everything is there.
+  const headline = missing.length > 0 ? EMPTY.headline : home.headline;
+  return { ...home, headline, groups: [...home.groups, ...groups], nodes, edges: [...home.edges, ...edges] };
 }
