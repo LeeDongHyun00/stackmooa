@@ -4,7 +4,7 @@
 import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { IngestItem } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
-import type { Finding, TargetState } from "../../../docs/stage1/contracts/screen.ts";
+import type { Finding, TargetState, Headline } from "../../../docs/stage1/contracts/screen.ts";
 import { baseline, deployed, NODE, SUPABASE, VERCEL } from "./demo-data.ts";
 import { keepAcks, tick, visibleFindings, type Acks, type EngineState } from "./engine.ts";
 import { formatMessage } from "./format.ts";
@@ -112,7 +112,7 @@ export function worldOf({ from, to, functions = quiet, api = quiet, auth = quiet
 // ── 1분마다 규칙을 돌려 화면을 적는다 ──────────────────────────────
 
 export interface Moment {
-  minute: number; headline: string; headlineKey: string; tone: string; functions: string; api: string; open: string[]; severities: string[]; closed: string[];
+  minute: number; headline: string; headlineKey: string; tone: string; told: Headline; functions: string; api: string; open: string[]; severities: string[]; closed: string[];
   states: TargetState[]; findings: Finding[]; notices: Notice[];
 }
 
@@ -167,7 +167,7 @@ export function play(world: World, from: number, to: number, options: Play = {})
     const summary = (target: string) => say(states.find((one) => one.target === target)!.summary);
     const open = findings.filter((one) => one.status === "open");
     return {
-      minute, headline: say(headline.message), headlineKey: headline.message.key, tone: headline.tone, functions: summary(FUNCTIONS), api: summary(DATA_API),
+      minute, headline: say(headline.message), headlineKey: headline.message.key, tone: headline.tone, told: headline, functions: summary(FUNCTIONS), api: summary(DATA_API),
       open: open.map((one) => one.ruleId), severities: open.map((one) => one.severity),
       closed: findings.flatMap((one) => (one.status !== "open" && one.recovery ? [say(one.recovery)] : [])),
       states, findings, notices: told.send,

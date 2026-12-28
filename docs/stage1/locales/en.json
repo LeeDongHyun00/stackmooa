@@ -526,6 +526,17 @@
   "flow.column.volume": "Requests",
   "flow.window": "Values from the last {duration}",
   "headline.acknowledged": "Nothing new besides the problem you've seen",
+  "headline.as_before": "Same as before the deploy",
+  "headline.as_before_where": {
+    "by": "places",
+    "one": "Compared with the hour before the deploy at {places} place where we count requests",
+    "other": "Compared with the hour before the deploy at {places} places where we count requests"
+  },
+  "headline.as_before_where_todo": {
+    "by": "count",
+    "one": "Compared with the hour before the deploy. Places where we count requests: {places}. {count} thing is worth a look",
+    "other": "Compared with the hour before the deploy. Places where we count requests: {places}. {count} things are worth a look"
+  },
   "headline.calm": "Things look fine right now",
   "headline.deployed": "A new deploy is live. We're watching for problems",
   "headline.failing_few_where": "{failed} of the few requests to {node} failed. That's too few to be sure",
@@ -558,6 +569,7 @@
     "one": "{count} more to look at",
     "other": "{count} more to look at"
   },
+  "headline.no_permission": "The {node} token is missing a permission",
   "headline.off_gap": "We couldn't check everything for the {duration} the app was closed",
   "headline.off_gap_clear": "We also checked the {duration} the app was closed and found no problems",
   "headline.off_gap_found": {
@@ -569,6 +581,13 @@
   "headline.offline_detail": "We'll check again when this computer is back online",
   "headline.part_unread": "At least one place couldn't be checked for {duration} of the last hour",
   "headline.some_unread": "We can't check {unread} of {count} places right now",
+  "headline.over": "Over after {duration}",
+  "headline.over_what": "{what}",
+  "headline.over_what_todo": {
+    "by": "count",
+    "one": "{what}. {count} thing is worth a look",
+    "other": "{what}. {count} things are worth a look"
+  },
   "headline.partly_unread": "{node}: {reason}",
   "headline.partly_unread_more": {
     "by": "count",
@@ -592,6 +611,7 @@
     "one": "{node} refused many requests, but we have no rule to judge them yet. Also, {count} thing is worth a look",
     "other": "{node} refused many requests, but we have no rule to judge them yet. Also, {count} things are worth a look"
   },
+  "headline.silent": "{node} isn't answering",
   "headline.site_failing": "Your home page doesn't always load properly",
   "headline.site_only": "Your site is loading fine",
   "headline.some_failing": "We're seeing failed requests in {node}",

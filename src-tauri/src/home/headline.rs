@@ -5,24 +5,26 @@ use std::collections::BTreeSet;
 use super::Home;
 use super::flow::WINDOW;
 use super::glance::is_fine;
+use super::news::{NEWS, just_over, over_headline};
 use super::say::{Param, count, how_many, node, plain, with};
 use super::seen::{HOUR, LONG, MINUTE, ProbeTrouble};
 use super::states::{is_alarm, is_open};
 use super::verdict::reads;
 use crate::contracts::common::{Message, MessageParam, Nature, Severity, StatusReason, SystemId, Verdict};
-use crate::contracts::ingest::{EventKind, NodeKind, Provider};
+use crate::contracts::ingest::{EventKind, MonitorEvent, NodeKind, Provider};
 use crate::contracts::rules::{Aggregation, GroupKind, SourceId, TargetKind};
-use crate::contracts::screen::{Finding, Headline, HeadlineLink, TargetState, Tone};
+use crate::contracts::screen::{Finding, Headline, HeadlineLink, TargetState, Tone, UnreadPlace};
 use crate::rules::{Trouble, query, target_of};
-use crate::store::{StoreError, name_of};
+use crate::store::{StoreError, name_of, time};
 
-const DEPLOY_NEWS: i64 = 10 * MINUTE;
 const SITE_OPEN: i64 = 5 * MINUTE;
 const FAILURE_METRICS: [&str; 5] = ["http.server_errors", "http.timeouts", "db.errors", "probe.ok", "probe.health_ok"];
 const UNDECIDED: &str = "headline.undecided";
 const OFFLINE: &str = "headline.offline";
 /// If only the reason were told why nothing can be said, nobody would know that there is something to take care of.
-const REASONS_WITH_TODO: [&str; 8] = [
+const REASONS_WITH_TODO: [&str; 10] = [
+    "headline.as_before_where",
+    "headline.over_what",
     "headline.few_requests",
     "headline.few_requests_rest",
     "headline.failing_few_where",
@@ -40,7 +42,11 @@ fn link_to(finding: &Finding) -> HeadlineLink {
 
 /// Nothing could be decided. Each reason has a sentence of its own.
 fn unsure(message: &str, detail: Message) -> Headline {
-    Headline { tone: Tone::Unknown, message: plain(message), detail: Some(detail), link: None }
+    unsure_because(plain(message), detail)
+}
+
+fn unsure_because(message: Message, detail: Message) -> Headline {
+    Headline { tone: Tone::Unknown, message, detail: Some(detail), link: None }
 }
 
 fn offline() -> Headline {
@@ -51,6 +57,18 @@ fn change(message: Message, detail: Option<&Message>, link: Option<HeadlineLink>
     Headline { tone: Tone::Change, message, detail: detail.cloned(), link }
 }
 
+/// Names the first place that can't be read, with its reason, and how many more there are.
+fn first_unread(unread: &[UnreadPlace]) -> Result<Option<Message>, StoreError> {
+    let Some((first, more)) = unread.split_first() else { return Ok(None) };
+    let reason = MessageParam::Message(Box::new(plain(&format!("reason.{}", name_of(&first.reason)?))));
+    let params: [Param; 2] = [node(&first.place.0), ("reason", reason)];
+    Ok(Some(if more.is_empty() {
+        with("headline.partly_unread", params)
+    } else {
+        with("headline.partly_unread_more", params.into_iter().chain([("count", how_many(more.len()))]))
+    }))
+}
+
 /// What the parts of the headline look at.
 #[derive(Clone, Copy)]
 struct Looked<'a> {
@@ -59,6 +77,8 @@ struct Looked<'a> {
     open: &'a [&'a Finding],
     /// What is added to a sentence that says that all is fine, or that something changed.
     later: Option<&'a Message>,
+    /// The problem that ended a few minutes ago.
+    over: Option<&'a Finding>,
 }
 
 fn is_told_unread(finding: &Finding) -> bool {
@@ -91,6 +111,23 @@ impl Home<'_> {
         })
     }
 
+    /// All that can't be read belongs to one project, and for one reason. Then the title names that reason. "No answer" is only said
+    /// if no place of the project answers. The site stands apart: the app opens it itself, without the provider.
+    fn one_reason(&self, states: &[TargetState], unread: &[UnreadPlace]) -> Option<Message> {
+        let group_of = |target: &str| {
+            self.roads.node(target).filter(|node| node.kind != NodeKind::VercelSite).and_then(|node| node.group_id.as_ref()).map(|group| group.0.as_str())
+        };
+        let group = group_of(&unread.first()?.place.0)?;
+        let is_all = |reason: StatusReason| unread.iter().all(|one| one.reason == reason && group_of(&one.place.0) == Some(group));
+        if is_all(StatusReason::MissingPermission) {
+            return Some(with("headline.no_permission", [node(group)]));
+        }
+        let watched = self.watched_places(states);
+        let inside: Vec<_> = watched.into_iter().filter(|state| group_of(&state.target.0) == Some(group)).collect();
+        let is_silent = !inside.is_empty() && inside.iter().all(|state| unread.iter().any(|one| one.place.0 == state.target.0));
+        (is_silent && is_all(StatusReason::Timeout)).then(|| with("headline.silent", [node(group)]))
+    }
+
     /// Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check,
     /// and names the first with its reason.
     fn some_unread(&self, looked: Looked<'_>) -> Result<Option<Headline>, StoreError> {
@@ -100,22 +137,18 @@ impl Home<'_> {
         if others.iter().any(|one| is_alarm(one)) || self.visible_headline(Looked { open: &others, later: None, ..looked })?.is_some() {
             return Ok(None);
         }
-        let unread = self.unread_places(looked.states);
+        let unread = self.unread_places(looked.states)?;
         let watched = self.watched_places(looked.states);
         let read: Vec<_> = watched.into_iter().filter(|state| !unread.iter().any(|one| one.place.0 == state.target.0)).collect();
-        let Some((first, more)) = unread.split_first() else { return Ok(None) };
+        let Some(first) = first_unread(&unread)? else { return Ok(None) };
+        let counted = with("headline.some_unread", [("count", how_many(read.len() + unread.len())), ("unread", how_many(unread.len()))]);
+        if let Some(message) = self.one_reason(looked.states, &unread) {
+            return Ok(Some(unsure_because(message, counted)));
+        }
         if read.is_empty() || !read.iter().all(|state| is_fine(state)) {
             return Ok(None);
         }
-        let reason = MessageParam::Message(Box::new(plain(&format!("reason.{}", name_of(&first.reason)?))));
-        let params: [Param; 2] = [node(&first.place.0), ("reason", reason)];
-        let detail = if more.is_empty() {
-            with("headline.partly_unread", params)
-        } else {
-            with("headline.partly_unread_more", params.into_iter().chain([("count", how_many(more.len()))]))
-        };
-        let counted = [("count", how_many(read.len() + unread.len())), ("unread", how_many(unread.len()))];
-        Ok(Some(Headline { tone: Tone::Unknown, message: with("headline.some_unread", counted), detail: Some(detail), link: None }))
+        Ok(Some(unsure_because(counted, first)))
     }
 
     fn is_site_open(&self) -> Result<bool, StoreError> {
@@ -243,6 +276,73 @@ impl Home<'_> {
         Ok(None)
     }
 
+    /// A failure that shows now and that nobody answered: the first page, the health address, failed requests. Only places that are read
+    /// now count. What a place showed before it went silent is not now. Refused requests are left out: many services have them every day.
+    /// `missing` says what can't be read or confirmed. It stays in the second line, and the tone doesn't claim to know more.
+    fn failing_now(&self, looked: Looked<'_>, missing: &Message) -> Result<Option<Headline>, StoreError> {
+        let say = |message: Message| unsure_because(message, missing.clone());
+        let answered = self.answered_places(looked.open.iter().copied().filter(|one| one.nature == Nature::Incident), &FAILURE_METRICS);
+        let (mut opened, mut read) = (Vec::new(), Vec::new());
+        for state in looked.states {
+            let target = state.target.0.as_str();
+            let Some(node) = self.roads.node(target) else { continue };
+            let unread = self.unreadable(target, TargetKind::Node(node.kind));
+            // Behind a login wall the first page can't be seen, but the health address can.
+            if unread.is_none() || (unread == Some(StatusReason::SiteBlocksProbe) && self.probe_trouble(target)? == Some(ProbeTrouble::Health)) {
+                opened.push(state.clone());
+            }
+            if unread.is_none() && !answered.contains(target) {
+                read.push(state);
+            }
+        }
+        if let Some(trouble) = self.new_probe_trouble(Looked { states: &opened, ..looked }, &answered)? {
+            return Ok(Some(say(plain(if trouble == ProbeTrouble::Site { "headline.site_failing" } else { "headline.health_failing" }))));
+        }
+        let is_news = |one: &&&Finding| {
+            let is_new = one.nature == Nature::Incident && one.acknowledged_at.is_none() && one.unconfirmed_since.is_none();
+            is_new && self.speaks_of_failure(one, &FAILURE_METRICS) && read.iter().any(|state| state.target.0 == target_of(one))
+        };
+        if let Some(news) = looked.open.iter().find(is_news) {
+            return Ok(Some(Headline { link: Some(link_to(news)), ..say(news.title.clone()) }));
+        }
+        let (few, enough): (Vec<&TargetState>, Vec<&TargetState>) = read.into_iter().partition(|state| self.is_few(state));
+        for state in enough {
+            let target = state.target.0.as_str();
+            if self.has_failing_caller(target, WINDOW)? || self.world.trouble_now(target, self.world.now)? == Some(Trouble::Failed) {
+                return Ok(Some(say(with("headline.some_failing", [node(target)]))));
+            }
+        }
+        // This one says in its own second line how many of the few failed.
+        for state in few {
+            if self.trouble_of(&state.target.0)? == Some(Trouble::Failed) {
+                return self.failing_few(&state.target.0, HOUR).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// What can't be read or confirmed right now, in one line.
+    fn missing(&self, looked: Looked<'_>, blind: &[&TargetState]) -> Result<Option<Message>, StoreError> {
+        if looked.open.iter().any(|one| is_alarm(one) && one.unconfirmed_since.is_some()) {
+            return Ok(Some(plain("headline.unconfirmed")));
+        }
+        if let Some(unread) = first_unread(&self.unread_places(looked.states)?)? {
+            return Ok(Some(unread));
+        }
+        let mut undecided = None;
+        for state in blind {
+            let told = self.blind_headline(state)?;
+            if told.message.key != UNDECIDED {
+                return Ok(told.detail);
+            }
+            // Where a failure shows but no rule is there to judge it, that sentence tells of the failure itself.
+            if state.reason != Some(StatusReason::NoRule) {
+                undecided = undecided.or(told.detail);
+            }
+        }
+        Ok(undecided)
+    }
+
     /// What is said while some place can't be judged. None if all of them can.
     fn unread_headline(&self, looked: Looked<'_>, visible: Option<&Headline>, blind: &[&TargetState]) -> Result<Option<Headline>, StoreError> {
         let mut told = Vec::new();
@@ -262,13 +362,13 @@ impl Home<'_> {
         Ok(told.iter().find(|(state, _)| !is_early(state)).or_else(|| told.first()).map(|(_, headline)| headline.clone()))
     }
 
-    fn last_deployment(&self) -> Result<Option<HeadlineLink>, StoreError> {
+    fn last_deployment(&self) -> Result<Option<MonitorEvent>, StoreError> {
         let mut last = None;
         for site in self.world.targets_of(TargetKind::Node(NodeKind::VercelSite)) {
-            let live = self.world.view.events(self.world.service, EventKind::DeploymentLive, site, DEPLOY_NEWS, self.world.now)?;
+            let live = self.world.view.events(self.world.service, EventKind::DeploymentLive, site, NEWS, self.world.now)?;
             last = live.into_iter().next_back().or(last);
         }
-        Ok(last.map(|event| HeadlineLink::Time { at: event.at, target: event.target }))
+        Ok(last)
     }
 
     /// Without a problem that is loud enough to be the headline itself.
@@ -281,6 +381,11 @@ impl Home<'_> {
         let blind: Vec<&TargetState> = unjudged.iter().copied().filter(|state| !self.is_only_inside(&state.target.0, &unjudged)).collect();
         if self.is_offline()? || self.is_cut_off(&blind) {
             return Ok(offline());
+        }
+        if let Some(missing) = self.missing(looked, &blind)?
+            && let Some(failing) = self.failing_now(looked, &missing)?
+        {
+            return Ok(failing);
         }
         if let Some(old) = looked.open.iter().find(|one| is_alarm(one) && one.unconfirmed_since.is_some()) {
             return Ok(Headline { link: Some(link_to(old)), ..unsure("headline.unconfirmed", old.title.clone()) });
@@ -307,8 +412,19 @@ impl Home<'_> {
         if let Some(few) = self.few_headline(looked.states)? {
             return Ok(few);
         }
+        // Good news speaks for all the time since. What was not read in it stays in the second line, under the sentence of before.
+        let is_all_read = looked.later.is_none_or(|later| later.key == "headline.todo");
+        if let Some(over) = looked.over.filter(|_| is_all_read) {
+            return over_headline(over);
+        }
         if let Some(deployment) = self.last_deployment()? {
-            return Ok(change(plain("headline.deployed"), looked.later, Some(deployment)));
+            let same = if is_all_read { self.same_as_before(time(&deployment.at)?)? } else { 0 };
+            let link = Some(HeadlineLink::Time { at: deployment.at, target: deployment.target });
+            if same > 0 {
+                let compared = with("headline.as_before_where", [("places", how_many(same))]);
+                return Ok(change(plain("headline.as_before"), Some(&compared), link));
+            }
+            return Ok(change(plain("headline.deployed"), looked.later, link));
         }
         Ok(Headline { tone: Tone::Calm, message: plain("headline.calm"), detail: looked.later.cloned(), link: None })
     }
@@ -345,7 +461,10 @@ impl Home<'_> {
             None => (todo > 0).then(|| with("headline.todo", [("count", how_many(todo))])),
         };
         let Some((top, more)) = loud.split_first() else {
-            return Ok(with_todo(self.quiet_headline(Looked { states, open: &open, later: later.as_ref() })?, todo));
+            return Ok(with_todo(
+                self.quiet_headline(Looked { states, open: &open, later: later.as_ref(), over: just_over(findings, self.world.now)? })?,
+                todo,
+            ));
         };
         Ok(Headline {
             tone: if top.severity == Severity::Critical { Tone::Critical } else { Tone::Warning },

@@ -7,12 +7,15 @@ import { join } from "node:path";
 import { ITEM_IDS, type CheckId, type ItemId } from "../../docs/stage1/contracts/common.ts";
 import type { DemoScenario } from "../../docs/stage1/contracts/demo.ts";
 import type { IngestItem, InventoryObject, MetricSeries } from "../../docs/stage1/contracts/ingest.ts";
+import type { SignsOfLife } from "../../docs/stage1/contracts/life.ts";
 import type { Headline } from "../../docs/stage1/contracts/screen.ts";
 import { advisor, at, backupReads, baseline, byMinute, connections, coverage, daily, DemoData, deployed, fact, gaugeNow, growth, iso, keepsReading, minutes, NODE, SUPABASE, unread, type Level, type Mood } from "./lib/demo-data.ts";
+import { shopLife, sleepyLife } from "./lib/demo-life.ts";
 import { loadDesign, STAGE1 } from "./lib/load.ts";
 import { printScenario } from "./lib/print-scenario.ts";
 import { replay, type Expected, type GivenStep } from "./lib/replay.ts";
 import { carriedDifferences } from "./lib/touched.ts";
+import { seconds } from "./lib/world.ts";
 
 interface Scene {
   /** 재생 시각(ms) */
@@ -143,7 +146,7 @@ const PLANS: Plan[] = [
     id: "lost-connection", checkId: null, seed: 83, durationMs: 30000, startAt: EVENING,
     scenes: [
       { atMs: 0, after: 0, wanted: { tone: "calm", rules: [] } },
-      { atMs: 7000, after: 5, lost: SLOW_ANSWERS, wanted: { tone: "unknown", rules: [], message: "headline.some_unread" } },
+      { atMs: 7000, after: 5, lost: SLOW_ANSWERS, wanted: { tone: "unknown", rules: [], message: "headline.silent" } },
       { atMs: 15000, after: 11, lost: NO_INTERNET, wanted: { tone: "unknown", rules: [], message: "headline.offline" } },
       { atMs: 23000, after: 12, wanted: { tone: "calm", rules: [] } },
     ],
@@ -211,6 +214,16 @@ function ingestFor(plan: Plan): GivenStep[] {
   });
 }
 
+/** What people did, up to when the log was read. It comes from Supabase, so it stops where Supabase can't be read. */
+function lifeOf(plan: Plan, steps: GivenStep[]): SignsOfLife[] {
+  let readTo = at(plan.startAt);
+  return steps.map(({ asOf }, i) => {
+    const now = seconds(asOf);
+    if (!plan.scenes[i]!.lost) readTo = now - READ_AGO_SEC;
+    return (plan.otherService ? sleepyLife : shopLife)(now, readTo);
+  });
+}
+
 function mismatch(plan: Plan, answers: Expected[]): string[] {
   return plan.scenes.flatMap(({ wanted }, i) => {
     const { headline, findings } = answers[i]!;
@@ -228,10 +241,11 @@ for (const plan of PLANS) {
   const wrong = [...mismatch(plan, answers), ...carriedDifferences(steps, design).map((one) => `${plan.id} ${one}`)];
   problems.push(...wrong);
   if (wrong.length) continue;
+  const life = lifeOf(plan, steps);
   const { id, checkId, seed, durationMs, startAt, recording, otherService } = plan;
   const scenario: DemoScenario = {
     schemaVersion: 1, id, title: { key: `demo.${id}.title` }, summary: { key: `demo.${id}.summary` }, ...(otherService ? { service: { key: `demo.${id}.service` } } : {}), checkId, seed, durationMs, startAt,
-    ...(recording ? { recording } : {}), steps: steps.map((step, i) => ({ ...step, expected: answers[i]! })),
+    ...(recording ? { recording } : {}), steps: steps.map((step, i) => ({ ...step, expected: { ...answers[i]!, life: life[i]! } })),
   };
   writeFileSync(join(STAGE1, "demo", `${id}.json`), printScenario(scenario));
 }

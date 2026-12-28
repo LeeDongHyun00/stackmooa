@@ -60,8 +60,8 @@ function readSpans(input: ReadInput, metric: string, target: string, longest = I
   return spans;
 }
 
-/** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. */
-function readUpTo(input: ReadInput, metric: string, target: string): number {
+/** Up to when the newest cell that is over by now was read. A cell that is not over yet has no value in the app. -Infinity if there is none. */
+export function readUpTo(input: ReadInput, metric: string, target: string): number {
   const { world, vocabulary, now } = input;
   const isCount = vocabulary.metrics.find((one) => one.name === metric)!.kind === "count";
   const ends = world.series.filter((one) => one.metric === metric && one.target === target && speaksForAll(input, one)).map(({ start, stepSec, values }) => {

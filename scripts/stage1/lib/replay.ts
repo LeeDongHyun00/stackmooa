@@ -26,7 +26,8 @@ export const dayStartOf = (now: number): number => Math.floor((now + UTC_OFFSET_
 /** 첫 단계의 자료는 이미 몇 분 지켜본 상태에서 시작한다. */
 const WARM_UP_SEC = 600;
 
-export type Expected = DemoStep["expected"];
+/** What people did comes from another log and not from the rules, so the engine has no answer to it. */
+export type Expected = Omit<DemoStep["expected"], "life">;
 export type GivenStep = Omit<DemoStep, "expected">;
 
 /** 한 단계의 자료를 모두 넣고 그 시각까지 돌린 뒤의 엔진 */
@@ -43,8 +44,9 @@ export function shownAt(moment: Moment): Shown {
   const input = { ...engineOf(moment), registry: design.registry, now, dayStart: dayStartOf(now) };
   const findings = visibleFindings(input, state).map((finding) => atItsWorst(finding, steps));
   const states = statesOf(input, findings, state);
-  const glance = glanceOf(input, states, findings);
-  return { headline: headlineOf(input, findings, states), states, findings, glance, timeline: timelineOf(world, findings, now, { steps, past, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
+  const headline = headlineOf(input, findings, states);
+  const glance = glanceOf(input, states, findings, headline);
+  return { headline, states, findings, glance, timeline: timelineOf(world, findings, now, { steps, past, unread: unreadEntries({ ...input, world: expireCoverage(world, now) }, outages) }) };
 }
 
 /** 다음 단계의 자료를 더하고 1분씩 돌린다. */

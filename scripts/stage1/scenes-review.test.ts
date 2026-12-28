@@ -111,6 +111,66 @@ test("1-4 로그인 벽 때문에 첫 화면만 못 볼 때는 보이는 실패�
   assert.equal(fine[30]!.headlineKey, "headline.unknown");
 });
 
+// ── A failure now, and places nobody can read ───────────────────────
+
+/** The key never had the permission for the logs of Supabase, so no problem is open about it. Nobody reads the requests to its places. */
+const withoutPermission = (setup: Partial<Setup> = {}): World => {
+  const world = steadyWorld(setup);
+  return addItems(world, world.coverage.filter((row) => row.capability === "on" && ["SB-4", "SB-5"].includes(row.itemId)).map(({ since: _, ...row }): CoverageUpdate =>
+    ({ ...row, capability: "needs_setup", reading: null, reason: "missing_permission", lastSuccessAt: null, lastAttemptAt: stamp(-2 * DAY), staleAfter: null })));
+};
+const NO_ALARMS = { rulesOff: ["in-1.site-down", "a-10.failing-now", "a-10.errors-up"] };
+const headlines = (moments: Moment[]) => [...new Set(moments.map((one) => [one.tone, one.told.message.key, one.told.detail?.key].join(" ")))];
+
+test("a permission missing for days does not hide a site that fails every other minute", () => {
+  const before = play(withoutPermission(), 0, 20).moments;
+  assert.deepEqual(headlines(before.slice(5)), ["unknown headline.no_permission headline.some_unread"]);
+  const { moments } = play(withoutPermission({ isUp: (minute) => minute < 0 || minute % 2 === 0 }), 0, 60);
+  assert.deepEqual(headlines(moments.slice(20)), ["unknown headline.site_failing headline.partly_unread_more"]);
+  assert.equal(moments.at(-1)!.told.detail!.params!["node"]!.value, DATA_API);
+});
+
+test("failed requests come before places nobody can read, refused ones after them", () => {
+  const failing = play(withoutPermission({ functions: traffic(720, { ratio: 0.1, from: 0 }) }), 0, 60, NO_ALARMS).moments;
+  assert.deepEqual(headlines(failing.slice(30)), ["unknown headline.some_failing headline.partly_unread_more"]);
+  assert.equal(failing.at(-1)!.told.message.params!["node"]!.value, FUNCTIONS);
+  const refusing = play(withoutPermission({ functions: rejected(720) }), 0, 60, NO_ALARMS).moments;
+  assert.deepEqual(headlines(refusing.slice(30)), ["unknown headline.unknown headline.unknown_where"]);
+});
+
+test("where few requests come, the line below holds how many failed", () => {
+  const few: Traffic = (minute) => ({ requests: minute % 30 === 0 ? 1 : 0, errors: minute === 30 ? 1 : 0 });
+  const { moments } = play(withoutPermission({ functions: few }), 0, 60);
+  assert.deepEqual(headlines(moments.slice(32)), ["unknown headline.undecided headline.failing_few_where"]);
+  assert.deepEqual(moments.at(-1)!.told.detail!.params, { node: { type: "node", value: FUNCTIONS }, failed: { type: "count", value: 1 } });
+});
+
+test("what a place showed before it went silent is not now", () => {
+  const world = blocked(steadyWorld({ functions: traffic(720, { ratio: 0.1, from: -60 }) }), ["AP-4"], "provider_error");
+  const { moments } = play(world, 0, 20, NO_ALARMS);
+  assert.deepEqual([...new Set(moments.map((one) => one.tone))], ["unknown"]);
+  assert.ok(headlines(moments).every((one) => !one.includes("failing")), headlines(moments).join());
+});
+
+test("behind a login wall the health address can still be seen failing", () => {
+  const health = count("probe.health_ok", SITE, -30, Array.from({ length: 90 }, () => 0));
+  const { moments } = play(blocked(withoutPermission({ more: [health] }), ["IN-1"], "site_blocks_probe"), 0, 30, { rulesOff: design.rules.filter((one) => one.id.startsWith("in-1.")).map((one) => one.id) });
+  assert.deepEqual(headlines(moments), ["unknown headline.health_failing headline.partly_unread_more"]);
+});
+
+test("a failure the user answered does not come before the places nobody can read", () => {
+  const { moments } = play(withoutPermission({ functions: traffic(720, { ratio: 1, from: 0 }) }), 0, 60, { acknowledgeAt: 20 });
+  assert.ok(headlines(moments.slice(21)).every((one) => !one.includes("failing")), headlines(moments.slice(21)).join());
+});
+
+test("an old problem nobody can confirm stays in the line below a failure that shows now", () => {
+  const world = steadyWorld({ functions: traffic(720, { ratio: 0.03, from: 30 }), api: traffic(1080, { ratio: 1, from: 0 }) });
+  const begun = play(world, 0, 29);
+  const { moments } = play(blocked(world, ["SB-4"], "provider_error", 30), 30, 120, { before: begun.state, log: begun.log });
+  const late = headlines(moments.slice(80));
+  assert.deepEqual(late, ["unknown headline.some_failing headline.unconfirmed"]);
+});
+
 test("8-3 프로젝트 상태가 나빠진 순간부터 괜찮다고 하지 않고, 알림은 2분 뒤에 보낸다", () => {
   const more = [fact("supabase.project_status", SUPABASE, "INACTIVE", timeOf(0)), fact("supabase.project_status", SUPABASE, "RESTORE_FAILED", timeOf(30))];
   const world = steadyWorld({ more });

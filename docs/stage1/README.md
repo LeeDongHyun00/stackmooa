@@ -25,7 +25,7 @@
 |---|---|
 | [contracts/](contracts) | Rust 타입(`src-tauri/src/contracts`)에서 만든 TypeScript와 JSON Schema, [schema.sql](contracts/schema.sql) |
 | [registry/](registry), [collectors/](collectors), [rules/](rules) | 항목 등록, 수집 정의 31개, 규칙 47개, 약속 79개, 흐름도의 곳과 길 |
-| [fixtures/map/](fixtures/map) | 흐름도 화면을 만들 때 쓰는 자료 12개. 작은 사이트, 쇼핑몰, 아홉 곳 모두, 알 수 없는 곳 등 |
+| [fixtures/map/](fixtures/map) | 흐름도 화면을 만들 때 쓰는 자료 13개. 작은 사이트, 쇼핑몰, 요청이 드문 서비스, 아홉 곳 모두, 알 수 없는 곳 등 |
 | [locales/](locales) | 한국어·영어 문구 |
 | [demo/](demo), [design/](design) | 데모 자료, 시안과 디자인 토큰 |
 | [scripts/stage1/](../../scripts/stage1) | 검사하고 만드는 스크립트 |

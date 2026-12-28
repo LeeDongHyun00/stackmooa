@@ -4,6 +4,7 @@
 import type { IsoTime, CheckId, TargetId, Message, Label } from "./common.ts";
 import type { IngestItem, FlowGroup, FlowNode, FlowEdge } from "./ingest.ts";
 import type { Finding, EdgeFlow, TargetState, Headline, TimelineEntry, MonitorStatus, Glance, Trend, CoverageRow, CardFact, CardList } from "./screen.ts";
+import type { SignsOfLife } from "./life.ts";
 
 /** 데모의 서비스. 명령의 serviceId에 이것을 넣는다. */
 export const DEMO_SERVICE_ID = "demo";
@@ -61,6 +62,8 @@ export interface DemoExpected {
   edges: FlowEdge[];
   flows: EdgeFlow[];
   monitor: MonitorStatus;
+  /** What people did today, as `life_today` answers it. null if the scene tells nothing of it. */
+  life: SignsOfLife | null;
   /** 여기부터 timeline까지는 아무것도 누르지 않았을 때의 화면이다. */
   headline: Headline;
   /** 바뀐 것만이 아니라 이 시점의 전체 */
