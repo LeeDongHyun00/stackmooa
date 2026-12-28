@@ -412,7 +412,10 @@ fn write_unread(connection: &Connection, service: &str, before: &[Unread], after
     }
     for new in after.iter().filter(|one| !before.contains(one)) {
         connection
-            .prepare_cached("INSERT INTO unread_time (service_id, target_id, from_ms, to_ms) VALUES (?1, ?2, ?3, ?4)")?
+            .prepare_cached(
+                "INSERT INTO unread_time (service_id, target_id, from_ms, to_ms) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (service_id, target_id, from_ms) DO UPDATE SET to_ms = excluded.to_ms",
+            )?
             .execute(params![service, new.target, new.from, new.to])?;
     }
     Ok(())
