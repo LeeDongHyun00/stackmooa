@@ -463,8 +463,7 @@ fn a_site_without_functions_is_read_and_looks_healthy() {
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.state(ItemId::Op1), READ);
     assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::NotApplicable, Some(StatusReason::NoFunctions)));
-    let all = world.store.read(|view| view.coverage(SERVICE, world.now.wall_ms)).unwrap();
-    assert!(!all.iter().any(|one| one.item_id == ItemId::In1), "nobody has opened the site yet");
+    assert_eq!(world.coverage(ItemId::In1).capability, Capability::Unsupported, "nobody has opened the site yet");
     assert_eq!((world.count("vercel.deployment_detail"), world.count("vercel.runtime_logs"), world.count("vercel.projects")), (1, 0, 0));
     assert!(!world.asked.iter().any(|(id, _, _)| id.contains("supabase")));
 }
@@ -489,7 +488,7 @@ fn a_new_deployment_is_looked_at_and_its_functions_are_not_called_well() {
     world.runs(12 * MINUTE_MS);
     assert_eq!(world.count("vercel.deployment_detail"), 2);
     let functions = world.coverage(ItemId::Ap4);
-    assert_eq!((functions.capability, functions.reading, functions.reason), (Capability::On, Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)));
+    assert_eq!((functions.capability, functions.reading, functions.reason), (Capability::Unsupported, None, Some(StatusReason::NotBuilt)));
 }
 
 #[test]
@@ -517,10 +516,7 @@ fn a_new_deployment_nobody_could_look_at_is_not_one_without_functions() {
     assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
     world.restart();
     world.runs(10 * MINUTE_MS);
-    assert_eq!(
-        (world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)),
-        (Capability::On, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)))
-    );
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))));
 }
 
 #[test]
@@ -741,6 +737,104 @@ fn errors_alone_put_a_clock_right_that_is_wrong_by_hours_but_make_nothing_sure()
     world.ahead_ms = Some(2 * HOUR_MS);
     world.runs(30_000);
     assert!(!world.watch.is_sure_of_the_time(world.now) && world.time() == world.now.wall_ms, "a page is not from the provider");
+    let mut world = World::new(|_, _| say(&json!({"error": "blocked"})));
+    world.ahead_ms = Some(2 * HOUR_MS);
+    world.now.wall_ms += 2 * HOUR_MS;
+    world.runs(30_000);
+    assert!(!world.watch.is_sure_of_the_time(world.now), "nor is something that means nothing here");
+}
+
+/// The picture at this moment, after the app has noted that it is on
+fn picture_of(world: &World) -> crate::contracts::screen::HomeSnapshot {
+    world.store.alive(world.time()).unwrap();
+    picture::make(&world.store, SERVICE, Known { ahead_ms: 0, is_starting: false }, world.now.wall_ms).unwrap()
+}
+
+#[test]
+fn taking_the_connection_away_is_no_recovery() {
+    for (reason, status, rule) in [(StatusReason::ProviderError, 503, "a-6.no-data"), (StatusReason::TokenInvalid, 401, "a-6.reconnect")] {
+        let mut world = World::new(|_, _| None);
+        world.runs(5 * MINUTE_MS);
+        picture_of(&world);
+        world.answers = Box::new(move |_, _| miss(reason, Some(status)));
+        let each_minute = |world: &mut World, minutes: i64| (0..minutes).map(|_| (world.runs(MINUTE_MS), picture_of(world)).1).last().unwrap();
+        let told = serde_json::to_string(&each_minute(&mut world, 45)).unwrap();
+        assert!(told.contains(&format!("rule.{rule}.title")), "{told}");
+        world.store.remove_connection("key").unwrap();
+        let told = serde_json::to_string(&each_minute(&mut world, 15)).unwrap();
+        assert!(!told.contains(&format!("rule.{rule}.resolved")), "{told}");
+        assert!(!told.contains("warming_up_where"), "nobody collects anything: {told}");
+        let records = rusqlite::Connection::open(world.dir.path().join("a.db")).unwrap();
+        let is_no_recovery = "SELECT count(*) FROM finding WHERE rule_id = ?1 AND body_json ->> '$.recovery' IS NULL";
+        let ended: i64 = records.query_row(is_no_recovery, [rule], |row| row.get(0)).unwrap();
+        assert_eq!(ended, 1, "it may end, but nobody says that all is well");
+    }
+}
+
+#[test]
+fn a_connection_taken_away_just_before_the_end_is_noted_at_the_next_start() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.store.remove_connection("key").unwrap();
+    world.restart();
+    assert!(world.watch.due(world.now, true).is_empty());
+    assert_eq!(world.state(ItemId::Sb3), (Some(Reading::Unavailable), Some(StatusReason::NotConnected)));
+    assert!(world.watch.has_changed() && !world.watch.can_ask(), "the picture is made anew, and nobody waits for the time");
+    world.watch.due(world.now, true);
+    assert!(!world.watch.has_changed(), "once is enough");
+}
+
+#[test]
+fn what_does_not_exist_yet_is_not_about_to_come() {
+    let mut world = World::of(Provider::Vercel, |order, _| {
+        is(order, "vercel.deployment_detail").then(|| say(&json!({"lambdas": [{"id": "l", "output": [{"type": "lambda", "path": "api"}]}]}))).flatten()
+    });
+    world.runs(MINUTE_MS);
+    for item in [ItemId::In1, ItemId::In3, ItemId::Se5, ItemId::Ap4] {
+        assert_eq!((world.coverage(item).capability, world.state(item)), (Capability::Unsupported, (None, Some(StatusReason::NotBuilt))), "{item:?}");
+    }
+    let told = serde_json::to_string(&picture_of(&world)).unwrap();
+    assert!(!told.contains("warming_up"), "{told}");
+}
+
+#[test]
+fn a_refusal_is_noted_once() {
+    let mut world = World::new(|_, _| miss(StatusReason::TokenInvalid, Some(401)));
+    world.sql(
+        "CREATE TABLE writes (n); CREATE TRIGGER counts AFTER INSERT ON coverage WHEN NEW.item_id = 'SB-4' BEGIN INSERT INTO writes VALUES (1); END;
+        CREATE TRIGGER counts_again AFTER UPDATE ON coverage WHEN NEW.item_id = 'SB-4' BEGIN INSERT INTO writes VALUES (1); END;",
+    );
+    world.runs(MINUTE_MS);
+    let records = rusqlite::Connection::open(world.dir.path().join("a.db")).unwrap();
+    assert_eq!(records.query_row("SELECT count(*) FROM writes", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+}
+
+#[test]
+fn an_old_date_of_a_cached_page_moves_no_incident() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|order, _| {
+        let is_down = json!({"components": [{"name": "eu-west-1", "status": "major_outage"}]});
+        if is(order, "status.supabase_components") { say(&is_down) } else { miss(StatusReason::Timeout, None) }
+    });
+    world.ahead_ms = Some(10 * MINUTE_MS);
+    world.runs(6 * MINUTE_MS);
+    let told = world.store.read(|view| view.events_between(SERVICE, START - DAY_MS, START + DAY_MS)).unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(crate::store::millis(&told[0].at).unwrap() >= START + MINUTE_MS, "it can't have begun before it was seen: {:?}", told[0].at);
+}
+
+#[test]
+fn that_nobody_reads_any_more_is_noted_again_until_the_records_take_it() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.store.remove_connection("key").unwrap();
+    world.sql("CREATE TRIGGER full BEFORE UPDATE ON coverage BEGIN SELECT RAISE(ABORT, 'full'); END;");
+    world.runs(5000);
+    assert_eq!(world.state(ItemId::Sb4), READ);
+    world.sql("DROP TRIGGER full;");
+    world.runs(15_000);
+    assert_eq!(world.state(ItemId::Sb4).1, Some(StatusReason::NotConnected));
 }
 
 #[test]
@@ -751,7 +845,7 @@ fn nothing_counts_as_read_once_the_connection_is_gone() {
     assert_eq!(items.map(|item| world.state(item)), [READ; 5]);
     world.store.remove_connection("key").unwrap();
     world.runs(5000);
-    assert_eq!(items.map(|item| world.state(item)), [(Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet)); 5]);
+    assert_eq!(items.map(|item| world.state(item)), [(Some(Reading::Unavailable), Some(StatusReason::NotConnected)); 5]);
     assert_eq!(world.coverage(ItemId::Op4).capability, Capability::On, "what plan it is is not known either");
 }
 
@@ -930,7 +1024,7 @@ fn a_site_is_without_functions_only_as_long_as_its_project_can_be_read() {
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::NotApplicable);
     world.runs(5 * MINUTE_MS);
-    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).0), (Capability::On, Some(Reading::Unavailable)));
+    assert_eq!((world.coverage(ItemId::Ap4).capability, world.state(ItemId::Ap4).1), (Capability::Unsupported, Some(StatusReason::NotBuilt)));
 }
 
 #[test]
@@ -947,7 +1041,7 @@ fn a_project_whose_live_deployment_went_missing_is_not_called_read() {
     let before = lives(&world);
     world.runs(5 * MINUTE_MS);
     assert_eq!(world.state(ItemId::Op1), (Some(Reading::Unavailable), Some(StatusReason::FormatChanged)));
-    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::On);
+    assert_eq!(world.coverage(ItemId::Ap4).capability, Capability::Unsupported);
     world.runs(10 * MINUTE_MS);
     assert_eq!((world.state(ItemId::Op1), lives(&world)), (READ, before), "the same one is not told as new");
 }
@@ -962,7 +1056,7 @@ fn of_a_project_that_was_never_live_nobody_knows_whether_it_has_functions() {
             },
         );
     world.runs(5 * MINUTE_MS);
-    assert_eq!((world.state(ItemId::Op1), world.state(ItemId::Ap4)), (READ, (Some(Reading::Unavailable), Some(StatusReason::NotCheckedYet))));
+    assert_eq!((world.state(ItemId::Op1), world.state(ItemId::Ap4)), (READ, (None, Some(StatusReason::NotBuilt))));
 }
 
 #[test]

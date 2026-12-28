@@ -16,6 +16,12 @@ const MINUTE_MS: i64 = 60_000;
 const ENOUGH_FAILURES: u32 = 2;
 /// A reading is good for the longer of this and three pauses.
 const SHORTEST_READING_MS: i64 = 10 * MINUTE_MS;
+/// The live log. It is a piece of its own, and until it exists waiting for it leads nowhere.
+const NOT_BUILT: &str = "vercel.runtime_logs";
+/// What a look from outside tells, noted beside the project of the site. That look doesn't exist yet either.
+const NOT_BUILT_ITEMS: [ItemId; 4] = [ItemId::In1, ItemId::In2, ItemId::In3, ItemId::Se5];
+const SITE_PROJECT: &str = "vercel.project";
+
 /// How the last looks of one collector went
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -43,7 +49,7 @@ impl Looks {
     /// Why nothing can be said now. None if the last reading still counts.
     fn trouble(&self) -> Option<StatusReason> {
         let Some(reason) = self.reason else { return self.success_ms.is_none().then_some(StatusReason::NotCheckedYet) };
-        let is_plain = matches!(reason, StatusReason::MissingPermission | StatusReason::TokenInvalid | StatusReason::TokenExpired);
+        let is_plain = matches!(reason, StatusReason::NotConnected | StatusReason::MissingPermission | StatusReason::TokenInvalid | StatusReason::TokenExpired);
         let is_sure = is_plain || self.failures >= ENOUGH_FAILURES || self.success_ms.is_none();
         is_sure.then_some(reason)
     }
@@ -66,7 +72,28 @@ pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, St
         let update = update_of(*item, &parts, absent.get(item).copied(), now_ms)?;
         items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
     }
+    if changed.id == SITE_PROJECT {
+        for item in NOT_BUILT_ITEMS {
+            let Some((_, place)) = place_of(item) else { continue };
+            items.push(IngestItem::Coverage(not_built(item, TargetId(format!("{place}@{alias}")))));
+        }
+    }
     Ok(items)
+}
+
+fn not_built(item_id: ItemId, target: TargetId) -> CoverageUpdate {
+    CoverageUpdate {
+        tag: CoverageTag,
+        item_id,
+        target,
+        capability: Capability::Unsupported,
+        reading: None,
+        reason: Some(StatusReason::NotBuilt),
+        missing_permissions: None,
+        last_success_at: None,
+        last_attempt_at: None,
+        stale_after: None,
+    }
 }
 
 fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now_ms: i64) -> Result<CoverageUpdate, StoreError> {
@@ -92,6 +119,9 @@ fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now
         let (reading, reason) = if is_over { (Reading::Unavailable, Some(StatusReason::NotCheckedYet)) } else { (Reading::Ok, None) };
         return Ok(CoverageUpdate { reading: Some(reading), reason, stale_after: time(end)?, ..base });
     };
+    if first == StatusReason::NotCheckedYet && parts.iter().any(|(collector, _)| collector.id == NOT_BUILT) {
+        return Ok(not_built(item, base.target));
+    }
     if first == StatusReason::MissingPermission {
         let mut names: Vec<String> = parts.iter().flat_map(|(_, looks)| looks.missing.clone()).collect();
         names.sort();

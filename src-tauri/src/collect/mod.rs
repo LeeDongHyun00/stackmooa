@@ -52,9 +52,13 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }
+        if watch.has_changed() {
+            picture.changed();
+        }
         // That the app is on is noted first, for the rules ask since when it is.
         let now = clock.now();
-        if watch.knows_the_time(now) {
+        // Without anybody to ask nobody would tell the time, and that is no start either.
+        if watch.knows_the_time(now) || !watch.can_ask() {
             let right = watch.time(now);
             house.look_after(&store, right.wall_ms, watch.is_sure_of_the_time(now));
             app.state::<RightNow>().set(Known { ahead_ms: now.wall_ms - right.wall_ms, is_starting: watch.is_starting(now) });
