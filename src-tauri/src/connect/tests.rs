@@ -300,7 +300,8 @@ fn no_internet_no_answer_and_nobody_knows_are_told_apart_and_blame_no_key() {
     assert_eq!(setup.check(Provider::Supabase, &made_up_token()).unwrap_err().code, ErrorCode::RateLimited);
 
     use crate::net::{Failed, Failure, Online};
-    let failed = |online| Failure::Failed(Failed { reason: StatusReason::Timeout, online, status: None, missing_permissions: Vec::new(), tries: 1 });
+    let failed =
+        |online| Failure::Failed(Failed { reason: StatusReason::Timeout, online, status: None, missing_permissions: Vec::new(), tries: 1, ahead_ms: None });
     assert_eq!(calls::not_read(failed(Online::No)).code, ErrorCode::NetworkDown);
     let unknown = calls::not_read(failed(Online::Unknown));
     assert_eq!((unknown.code, unknown.reason), (ErrorCode::ReadFailed, None), "nobody is blamed");
@@ -712,7 +713,7 @@ fn a_new_key_brings_its_own_permissions() {
 #[test]
 fn a_look_at_one_item_forgets_nothing_about_the_others() {
     let setup = Setup::new();
-    let shut = |target: &str| target.contains("/functions") || target.contains("usage.");
+    let shut = |target: &str| target.contains("/functions") || target.contains("metrics");
     setup.answers(move |target| shut(target).then(forbidden).flatten());
     let service = setup.service();
     let lacking = || setup.items(&service, ItemId::Sb6).missing_permissions;
@@ -806,6 +807,51 @@ fn one_provider_that_does_not_answer_leaves_the_other_one_to_choose_from() {
     assert_eq!((found.vercel.len(), found.supabase.len(), found.incomplete), (1, 0, vec![Provider::Supabase]));
     assert_eq!(found.suggestion, None, "nobody knows whether it is the only one");
     assert_eq!(setup.status(Provider::Supabase), ConnectionStatus::Ok, "no answer says nothing about the key");
+}
+
+#[test]
+fn a_list_that_was_not_read_to_its_end_is_asked_for_again() {
+    let setup = Setup::new();
+    let pages = |second: Option<(u16, String)>| {
+        move |target: &str| match target {
+            "/v10/projects?limit=20" => Some((200, vercel_page(&["a"], r#""ABC2""#))),
+            target if target.starts_with("/v10/projects?from=") => second.clone(),
+            _ => None,
+        }
+    };
+    let look = || block_on(setup.connections.candidates(&setup.store, NOW)).unwrap();
+    setup.answers(pages(Some((400, "{}".to_owned()))));
+    setup.connected(Provider::Vercel);
+    let half = look();
+    assert_eq!((half.vercel.len(), half.incomplete), (1, vec![Provider::Vercel]));
+
+    setup.answers(|_| Some((400, "{}".to_owned())));
+    assert_eq!(look().vercel, half.vercel, "nobody answers, so what was read stays");
+
+    setup.answers(pages(Some((200, vercel_page(&["b"], "null")))));
+    let whole = look();
+    assert_eq!((whole.vercel.len(), whole.incomplete), (2, vec![]));
+    assert_eq!(whole.vercel[0], half.vercel[0], "the window may still show the first list");
+    let asked = setup.server.seen().len();
+    look();
+    assert_eq!(setup.server.seen().len(), asked, "a whole list is not asked for again");
+}
+
+#[test]
+fn a_list_that_breaks_off_earlier_takes_no_project_away() {
+    let of = |ids: &[&str], is_complete| List {
+        provider: Provider::Vercel,
+        projects: ids.iter().map(|id| project_of(id)).collect(),
+        is_complete,
+        missing: vec!["Logs".to_owned()],
+        given: vec![],
+        tried_in: None,
+    };
+    let ids = |list: List| list.projects.into_iter().map(|one| one.provider_id).collect::<Vec<_>>();
+    let new = List { missing: vec![], ..of(&["a"], false) }.instead_of(&of(&["a", "b"], false));
+    assert_eq!(new.missing, ["Logs"], "what the check found out stays");
+    assert_eq!(ids(new), ["a", "b"]);
+    assert_eq!(ids(of(&["a"], true).instead_of(&of(&["a", "b"], false))), ["a"], "a whole list says that b is gone");
 }
 
 #[test]

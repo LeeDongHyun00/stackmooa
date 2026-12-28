@@ -13,10 +13,10 @@
     {"kind": "supabase.database", "provider": "supabase", "decidedBy": "project", "collectors": [], "absentForSec": null, "absentUntil": null, "absentWhile": null}
   ],
   "callers": [
-    {"caller": "browser", "place": "client", "labels": ["createBrowserClient", "platform=browser", "supabase-js-web/", "Mozilla/"]},
-    {"caller": "phone", "place": "client", "labels": ["framework=react-native", "supabase-js-react-native/", "supabase-swift/", "framework=flutter", "supabase-flutter/", "supabase-kt/", "platform=Android", "platform=iOS"]},
+    {"caller": "browser", "place": "client", "labels": ["createBrowserClient", "platform=browser", "runtime=web", "supabase-js-web/", "Mozilla/"]},
+    {"caller": "phone", "place": "client", "labels": ["framework=react-native", "runtime=react-native", "supabase-js-react-native/", "supabase-swift/", "framework=flutter", "supabase-flutter/", "supabase-kt/", "platform=Android", "platform=iOS"]},
     {"caller": "server_page", "place": "vercel.functions", "labels": ["createServerClient", "platform=vercel-edge-runtime"]},
-    {"caller": "edge_function", "place": "supabase.edge_functions", "labels": ["platform=edge-runtime"]},
+    {"caller": "edge_function", "place": "supabase.edge_functions", "labels": ["SupabaseEdgeRuntime/", "platform=edge-runtime"]},
     {"caller": "unknown", "place": null, "labels": []}
   ],
   "roads": [
@@ -29,7 +29,7 @@
     {"from": "vercel.functions", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "서버에서 만드는 화면의 꼬리표로 알아본다"},
     {"from": "client", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "브라우저와 전화 앱"},
     {"from": "client", "to": "supabase.realtime", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": false, "lasting": true, "note": "한 번 열어 두고 오래 쓰는 길 하나다. 길에는 수를 적지 않고, 연 횟수는 카드에만 적는다. 웹소켓을 여는 요청만 센다"},
-    {"from": "client", "to": "supabase.edge_functions", "when": "always", "evidence": "assumed", "source": "to", "measured": false, "failures": "counted", "hasTime": true, "note": "통계가 누가 불렀는지 알려 주지 않는다. 배포하고 아무도 부르지 않았으면 0인 길을 그린다"},
+    {"from": "client", "to": "supabase.edge_functions", "when": "always", "evidence": "assumed", "source": "to", "measured": false, "failures": "counted", "hasTime": true, "note": "누가 불렀는지는 로그에 있지만 길은 하나로 그린다. 배포하고 아무도 부르지 않았으면 0인 길을 그린다"},
     {"from": "supabase.edge_functions", "to": "supabase.data_api", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
     {"from": "supabase.edge_functions", "to": "supabase.auth", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
     {"from": "supabase.edge_functions", "to": "supabase.storage", "when": "called", "evidence": "observed", "source": "callers", "measured": true, "failures": "counted", "hasTime": true, "note": "Edge Functions의 꼬리표로 알아본다"},
@@ -51,7 +51,6 @@
     {"from": "client", "to": "vercel.functions", "told": "never", "note": "사이트를 거치지 않고 함수로 가는 길은 없다"}
   ],
   "ownChecks": [
-    {"by": "supabase.health", "countedIn": "supabase.logs.edge", "place": "supabase.auth", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.auth", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_recent", "place": "supabase.data_api", "requests": 1},
     {"by": "supabase.health", "countedIn": "supabase.usage_daily", "place": "supabase.auth", "requests": 1},
