@@ -46,6 +46,13 @@ New in this stage:
 18. Whoever has connected an account can say that the app only watches while it is on.
 19. A data file that an earlier version wrote is opened or put aside. It is never broken or lost.
 
+For every screen, from the owner's own design standard (2026-12-28). Where it differs from what the owner chose for the home screen, that choice stays. An older screen is measured by these points only when a piece changes it:
+
+20. What is pressed stands together in one fixed place, apart from what is read. One filled button per screen, always in sight.
+21. One question per page. From three steps on the person sees how far they are. The cursor stands in the field, Enter goes on, and going back is always possible.
+22. Text that is read and fields are at least 1rem, and what is pressed is at least 2.75rem high.
+23. One accent colour. The colours of states only say how something is.
+
 **Never without the owner's yes:** a public release (tag, release, store, post), a payment, a paid API, deleting data, making or changing anything in the owner's accounts (a key, a project, a deployment, a setting), a signing key, registering a name or a domain, anything for macOS. Data means branches, records, notes, work that is not committed, and vault entries that a test did not make itself. Build folders and leftovers of a test are not data.
 
 **Real accounts are only read, and only by two:** the finished app, with keys that the owner makes and pastes, and the session that measures (GET only). Builders and verifier use a server of their own with made-up answers in the measured shape. Nobody asks for a key. No key, project name or measured number comes into a paper, a test, a picture or a message.
