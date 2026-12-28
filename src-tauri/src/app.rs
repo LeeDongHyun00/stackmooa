@@ -343,6 +343,51 @@ mod tests {
         app.state::<AppState>().close();
     }
 
+    /// The ID of a project says whose service it is. Nobody who can't tell the IDs may write a text.
+    #[test]
+    fn no_text_for_an_ai_holds_the_id_of_a_project() {
+        use crate::contracts::ingest::Provider;
+        use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
+        use crate::store::{NewProject, StoredConnection, run_test_sql};
+        const ID: &str = "abcdefghijklmnopqrst";
+        let dir = TempDir::new();
+        let (app, window) = opened();
+        app.manage(AppState::new(dir.path().join("stackmooa.db")));
+        let store = app.state::<AppState>().store().unwrap();
+        let connection = StoredConnection {
+            id: "c".to_owned(),
+            provider: Provider::Supabase,
+            secret_ref: "s".to_owned(),
+            status: ConnectionStatus::Ok,
+            expires_ms: None,
+            expiry_source: ExpirySource::User,
+            created_ms: 1,
+        };
+        store.add_connection(&connection, &[]).unwrap();
+        let project = NewProject {
+            id: "p".to_owned(),
+            connection_id: "c".to_owned(),
+            provider: Provider::Supabase,
+            provider_id: ID.to_owned(),
+            name: "Shop".to_owned(),
+            region: None,
+            organization: None,
+        };
+        store.create_service(&ServiceSummary { id: "shop".to_owned(), name: "Shop".to_owned() }, &[project], 1).unwrap();
+        let findings = scenes().into_iter().find(|scene| scene.id == "deploy-regression").unwrap().steps.swap_remove(3).expected.findings;
+        let finding = findings[0].clone();
+        app.state::<Feed>().publish("shop", crate::contracts::screen::HomeSnapshot { findings, ..first_screen() });
+        let args =
+            json!({ "serviceId": "shop", "findingId": finding.id, "openedAt": finding.started_at, "question": format!("{ID} 만 그래요"), "logSampleIds": [] });
+
+        let text = call(&window, "ai_preview", args.clone()).unwrap()["text"].as_str().unwrap().to_owned();
+        assert!(!text.contains(ID) && text.ends_with("\n\nr1 만 그래요"), "{text}");
+        run_test_sql(&store, "ALTER TABLE resource RENAME TO gone");
+        let refused = call(&window, "ai_preview", args);
+        assert!(refused.is_err() && !format!("{refused:?}").contains(ID), "{refused:?}");
+        app.state::<AppState>().close();
+    }
+
     fn on_a_screen(width: u32, height: u32) -> Remembered {
         let screen = Screen(PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(width, height) });
         Remembered { position: PhysicalPosition::new(150, 80), size: PhysicalSize::new(1100, 760), screens: vec![screen], ..Remembered::default() }

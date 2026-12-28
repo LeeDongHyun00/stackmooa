@@ -8,6 +8,8 @@ use crate::redact::KnownProject;
 use crate::texts::Speech;
 
 const EVIDENCE: &str = "ui.evidence";
+/// The window says the same beside a problem that nobody can confirm at the moment.
+const UNCONFIRMED: &str = "card.unconfirmed";
 
 /// The text, and what was masked in it
 pub struct Written {
@@ -15,11 +17,12 @@ pub struct Written {
     pub masked: Vec<MaskCount>,
 }
 
-/// What happened, what it means, the numbers behind it, what it is about, and the question. Names and values come from outside,
+/// What happened, what it means, what the app is not sure of, the numbers behind it, what it is about, and the question. Names and values come from outside,
 /// so every line is masked, and the question as well.
 pub fn write(finding: &Finding, question: Option<&str>, speech: &Speech, projects: &[KnownProject<'_>]) -> Written {
     let mut masker = Masker::new(projects);
-    let what = vec![speech.say(&finding.title), speech.say(&finding.impact)];
+    let doubts = finding.doubt.iter().map(|doubt| speech.say(doubt)).chain(finding.unconfirmed_since.iter().map(|_| speech.word(UNCONFIRMED).to_owned()));
+    let what = [speech.say(&finding.title), speech.say(&finding.impact)].into_iter().chain(doubts).collect();
     let proof = std::iter::once(format!("{}:", speech.word(EVIDENCE))).chain(finding.evidence.iter().map(|one| line(one, speech))).collect();
     let subjects = finding.question.iter().flat_map(|asked| &asked.subjects).map(|one| format!("- {}", one.label)).collect();
     let parts = [what, proof, subjects].map(|lines: Vec<String>| lines.iter().map(|line| masker.line(line)).collect::<Vec<_>>().join("\n"));
@@ -65,6 +68,24 @@ mod tests {
             }
         }
         assert!(texts > 0);
+    }
+
+    /// An AI that is told of a deployment and not of the doubt blames the wrong one.
+    #[test]
+    fn every_doubt_the_window_shows_is_in_the_text() {
+        let steps: Vec<_> = demo::tests::scenes().into_iter().flat_map(|scene| scene.steps).collect();
+        let findings: Vec<_> = steps.iter().flat_map(|step| &step.expected.findings).collect();
+        assert!(findings.iter().any(|one| one.doubt.is_some()) && findings.iter().any(|one| one.doubt.is_none()));
+        for (finding, locale) in findings.into_iter().flat_map(|one| [(one, Locale::Ko), (one, Locale::En)]) {
+            let speech = Speech::new(locale, []);
+            for since in [None, Some(finding.started_at.clone())] {
+                let finding = Finding { unconfirmed_since: since.clone(), ..finding.clone() };
+                let text = write(&finding, None, &speech, &[]).text;
+                let has = |line: &str| text.lines().any(|one| one == line);
+                assert!(finding.doubt.as_ref().is_none_or(|doubt| has(&speech.say(doubt))), "{text}");
+                assert_eq!(has(crate::texts::text(locale, "card.unconfirmed")), since.is_some(), "{text}");
+            }
+        }
     }
 
     #[test]
