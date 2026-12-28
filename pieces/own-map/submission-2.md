@@ -48,7 +48,7 @@ The Rust tests of `collect`, `connect`, `demo` and `commands::coverage`, all tes
 
 ## Not checked
 
-The built app, a real key, a screen reader. At 200 % the page was only checked before the last small changes to the connecting pages.
+The built app, a real key, a screen reader.
 
 ## Known weaknesses
 
