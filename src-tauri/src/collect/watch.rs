@@ -1,14 +1,17 @@
 //! What is due, and what came of it. Knows nothing of the network, so every case can be tried without one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::counts::{RECENT_COUNTS, counted_cells, first_cell};
 use super::coverage::{self, Looks, Read};
 use super::hands::{Hands, SLACK_MS};
-use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
+use super::heard::{Trouble, heard, is_cached, own_checks, own_requests, with_own_checks};
+use super::read::{self, Asked, Cells, Found, Unread};
+use super::sooner::sooner;
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
@@ -16,18 +19,15 @@ use crate::connect::{Missed, Question, Reply, collectors, status_pages};
 use crate::contracts::SchemaVersion;
 use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest, Phase};
 use crate::contracts::common::{ItemId, StatusReason};
-use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
-use crate::contracts::ipc::ConnectionStatus;
+use crate::contracts::ingest::{IngestBatch, IngestItem, IngestSource, Provider, SourceKind};
+use crate::contracts::ipc::{ConnectionStatus, ExpirySource};
 use crate::net::{Span, Values};
-use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso, millis};
+use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
-const DAY_MS: i64 = 24 * HOUR_MS;
 const HEALTH: &str = "supabase.health";
 const EDGE_LOG: &str = "supabase.logs.edge";
-const RECENT_COUNTS: &str = "supabase.usage_recent";
-const DAILY_COUNTS: &str = "supabase.usage_daily";
 const FUNCTIONS: &str = "supabase.functions";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
 pub(super) const LIFE: &str = "supabase.logs.life";
@@ -37,9 +37,12 @@ const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
 const VERCEL_PROJECT: &str = "vercel.project";
 const DEPLOYMENT: &str = "vercel.deployment_detail";
-const ADVISORS: &str = "supabase.advisors";
-/// The newest cells of a count still grow. So much of the end is not taken for final.
-const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
+/// The name of the batch that says what was not tried yet. No collector is called so.
+const LIST: &str = "collect.list";
+/// So long after a project was opened nobody waits for the first screen any more. What has not answered by then is not known.
+const START_MS: i64 = 2 * MINUTE_MS;
+/// After the records did not take that nobody reads something
+const NOTE_AGAIN_MS: i64 = 10_000;
 /// What is read less often than this is not read again at every start of the app.
 const RARE_MS: i64 = HOUR_MS;
 
@@ -49,7 +52,7 @@ pub struct Order {
     pub question: Question,
     /// The minutes of a log question
     cells: Option<Cells>,
-    is_past: bool,
+    pub(super) is_past: bool,
     /// When it was given out
     given: Moment,
 }
@@ -79,8 +82,11 @@ struct Job {
     timing: Timing,
     /// Read before the app started, and good until then or for this long at most. Nothing is asked before the time is known.
     rests: Option<Rest>,
+    /// There was an answer or a failure since the project was opened, or what was read before is still good.
+    is_told: bool,
     is_asking: bool,
     is_asking_past: bool,
+    is_wanted: bool, // asked for once more while a question was on its way, whose answer may be too old
     progress: Progress,
     kept: Kept,
     /// How often in a row the records did not take what was read
@@ -99,6 +105,20 @@ struct Book {
     is_refused: bool,
     /// Somebody opened the window, and what people did is older than a minute.
     is_looked_at: bool,
+    /// When the items without a row get one, on the clock that never jumps. None once each has one.
+    list_ms: Option<i64>,
+    /// On the clock that never jumps
+    opened_ms: i64,
+}
+
+/// That nobody can read a project
+#[derive(Debug, PartialEq)]
+struct Noted {
+    service_id: String,
+    /// The key that was refused, or none if the connection was taken away
+    secret_ref: Option<String>,
+    /// When it is tried again, on the clock that never jumps. None once it is stored.
+    again_ms: Option<i64>,
 }
 
 pub struct Watch {
@@ -106,12 +126,16 @@ pub struct Watch {
     /// By our own id of the project
     books: BTreeMap<String, Book>,
     hands: Hands,
+    /// The projects nobody can read
+    noted: BTreeMap<String, Noted>,
+    /// There is another key or project than before, or one less.
+    is_changed: bool,
     was_visible: bool,
 }
 
 impl Watch {
     pub fn new(store: Arc<Store>) -> Self {
-        Self { store, books: BTreeMap::new(), hands: Hands::default(), was_visible: false }
+        Self { store, books: BTreeMap::new(), hands: Hands::default(), was_visible: false, noted: BTreeMap::new(), is_changed: false }
     }
 
     /// Now, on the clock of the provider. Whoever asks the records about now has to use it too.
@@ -127,12 +151,36 @@ impl Watch {
         self.hands.are_sure(now)
     }
 
+    /// Whether there is anybody to ask. Without, nobody ever tells the time either.
+    pub fn can_ask(&self) -> bool {
+        self.books.values().any(|book| !book.is_refused)
+    }
+
+    /// Whether the keys or projects have changed since this was last asked
+    pub fn has_changed(&mut self) -> bool {
+        std::mem::take(&mut self.is_changed)
+    }
+
+    /// Somebody has just given a permission that was missing, so whatever lacks one is tried again at once.
+    pub fn try_what_is_missing(&mut self, now: Moment) {
+        let jobs = self.books.values_mut().flat_map(|book| book.jobs.values_mut());
+        for job in jobs.filter(|job| job.kept.looks.reason == Some(StatusReason::MissingPermission)) {
+            job.timing = job.timing.at_once(now.mono_ms);
+            job.is_wanted = job.is_asking;
+        }
+    }
+
+    /// Whether something the first screen needs has neither answered nor failed yet
+    pub fn is_starting(&self, now: Moment) -> bool {
+        self.books.values().any(|book| book.is_starting(now.mono_ms))
+    }
+
     pub fn due(&mut self, now: Moment, is_visible: bool) -> Vec<Order> {
         let is_timed = self.knows_the_time(now);
         let has_looked = !std::mem::replace(&mut self.was_visible, is_visible) && is_visible;
         let was_told = self.hands.have_heard(now);
         let now = self.time(now);
-        if let Err(error) = self.look_for_projects(now) {
+        if let Err(error) = self.look_for_projects(now, is_timed) {
             log::warn!("the projects can't be read: {error}");
             return Vec::new();
         }
@@ -140,6 +188,9 @@ impl Watch {
         for book in self.books.values_mut().filter(|book| !book.is_refused) {
             if was_told {
                 book.wake(now);
+            }
+            if is_timed && book.list_ms.is_some_and(|at| at <= now.mono_ms) {
+                book.list(&self.store, now);
             }
             if has_looked {
                 book.look_at_life(now);
@@ -149,54 +200,95 @@ impl Watch {
         orders
     }
 
-    /// Opens a book for what is new, and for a project whose key was swapped. Closes those of projects that can't be read any more.
-    fn look_for_projects(&mut self, now: Moment) -> Result<(), StoreError> {
-        let Some(service) = self.store.service()? else {
-            self.books.clear();
-            return Ok(());
-        };
+    /// Opens a book for what is new, and for a project whose key was swapped. Of those nobody can read any more it is noted once the time
+    /// is known, or if nobody is left who could tell it.
+    fn look_for_projects(&mut self, now: Moment, is_timed: bool) -> Result<(), StoreError> {
+        let service = self.store.service()?;
         let connections = self.store.connections()?;
+        let projects = service.as_ref().map_or(Ok(Vec::new()), |service| self.store.projects(&service.id))?;
+        let service_id = service.map(|service| service.id).unwrap_or_default();
         let mut open = BTreeMap::new();
-        for project in self.store.projects(&service.id)? {
-            let Some(connection) = connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref()) else { continue };
-            if connection.status != ConnectionStatus::Ok {
-                // Somebody else heard the no. What was read before is no longer good either.
-                if let Some(mut book) = self.books.remove(&project.id).filter(|book| book.is_about(&service.id, connection) && !book.is_refused) {
-                    book.refused(&self.store, now);
-                }
+        let mut unreadable = Vec::new();
+        for project in projects {
+            let connection = connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref());
+            let Some(readable) = connection.filter(|one| one.status == ConnectionStatus::Ok) else {
+                unreadable.push((project, connection));
                 continue;
-            }
-            let same = self.books.remove(&project.id).filter(|book| book.is_about(&service.id, connection));
-            let book = same.map_or_else(|| Book::open(&self.store, &service.id, project.clone(), connection.clone(), now), Ok)?;
+            };
+            let same = self.books.remove(&project.id).filter(|book| book.is_about(&service_id, readable));
+            self.is_changed |= same.is_none();
+            self.noted.remove(&project.id);
+            let book = same.map_or_else(|| Book::open(&self.store, &service_id, project.clone(), readable.clone(), now), Ok)?;
             open.insert(project.id, book);
         }
         self.books = open;
+        if is_timed || !self.can_ask() {
+            for (project, connection) in unreadable {
+                self.note_unreadable(&service_id, project, connection, now);
+            }
+        }
         Ok(())
+    }
+
+    /// Its key was refused, or its connection was taken away, perhaps just before the app was closed. It is noted once, and tried again
+    /// until the records take it.
+    fn note_unreadable(&mut self, service_id: &str, project: StoredProject, connection: Option<&StoredConnection>, now: Moment) {
+        let secret_ref = connection.map(|one| one.secret_ref.clone());
+        let same = self.noted.get(&project.id).filter(|noted| noted.service_id == service_id && noted.secret_ref == secret_ref);
+        if same.is_some_and(|noted| noted.again_ms.is_none_or(|again| now.mono_ms < again)) {
+            return;
+        }
+        let id = project.id.clone();
+        let nobody = no_connection(project.provider, now.wall_ms);
+        let is_stored = match Book::open(&self.store, service_id, project, connection.cloned().unwrap_or(nobody), now) {
+            Ok(mut book) if connection.is_some() => book.refused(&self.store, now),
+            Ok(mut book) => book.closed(&self.store, now),
+            // The projects that can be read must not wait for this one.
+            Err(error) => {
+                log::warn!("what was read before could not be opened: {error}");
+                false
+            }
+        };
+        self.is_changed |= is_stored;
+        self.noted.insert(id, Noted { service_id: service_id.to_owned(), secret_ref, again_ms: (!is_stored).then_some(now.mono_ms + NOTE_AGAIN_MS) });
     }
 
     /// Takes in what came back. Gives the connection if the provider said no to its key.
     pub fn take(&mut self, order: Order, answer: Result<Reply, Missed>, now: Moment) -> Option<StoredConnection> {
         let Order { question, cells, is_past, given } = order;
-        self.hear(question.collector, &answer, now);
-        let now = self.time(now);
         let book = self.books.get_mut(&question.project.id)?;
         // The answer to a question with an old key: the new book has its own.
         if !book.is_about(&book.service_id.clone(), &question.connection) || book.is_refused {
             return None;
         }
         let id = question.collector.id.as_str();
+        // What was asked about may not have happened yet, or be older than what the log keeps.
+        let given_ms = |now: Moment| now.wall_ms - (now.mono_ms - given.mono_ms);
+        let ahead_ms = answer.as_ref().map_or_else(|missed| missed.ahead_ms, |reply| reply.ahead_ms);
+        let is_answer = answer.is_ok();
+        let sent = own_requests(&answer);
+        let result = answer.map_err(Trouble::Missed).and_then(|reply| {
+            let now = if is_cached(question.collector) { self.hands.roughly_after(ahead_ms, now) } else { self.hands.after(ahead_ms, now) }.right(now);
+            book.read(question.collector, &reply.bodies, (cells, is_past), given_ms(now), now).map_err(Trouble::Unread)
+        });
+        self.hands = heard(self.hands, question.collector, &result, ahead_ms, now);
+        let now = self.hands.right(now);
         let is_log_read = book.is_log_read();
         let job = book.jobs.get_mut(id)?;
         if is_past {
             job.is_asking_past = false
         } else {
-            job.is_asking = false
+            job.is_asking = false;
         }
-        // What was asked about may not have happened yet, or be older than what the log keeps.
-        let given_ms = now.wall_ms - (now.mono_ms - given.mono_ms);
-        if answer.is_ok() && cells.is_some_and(|cells| cells.to_ms() > given_ms || (given_ms - given.wall_ms).abs() >= SLACK_MS) {
+        let asked_ms = given_ms(now);
+        if is_answer && cells.is_some_and(|cells| cells.to_ms() > asked_ms || (asked_ms - given.wall_ms).abs() >= SLACK_MS) {
             log::warn!("{id}: the clock of this PC was wrong, so it is asked again about the right minutes");
             job.timing = job.timing.at_once(now.mono_ms);
+            return None;
+        }
+        let is_gone = |cells| question.collector.backfill.as_ref().is_some_and(|plan| spans::is_gone(cells, now.wall_ms, plan));
+        if is_answer && is_past && cells.is_some_and(is_gone) {
+            log::warn!("{id}: the log no longer keeps all of what was asked about, so the answer says nothing");
             return None;
         }
         // The log was faster, and it knows more.
@@ -204,11 +296,9 @@ impl Watch {
             return None;
         }
         if id == HEALTH {
-            job.kept.memory = with_own_checks(&job.kept.memory, &answer, now.wall_ms);
+            job.kept.memory = with_own_checks(&job.kept.memory, sent, now.wall_ms);
         }
-        let result = answer
-            .map_err(Trouble::Missed)
-            .and_then(|reply| book.read(question.collector, &reply.bodies, (cells, is_past), given_ms, now).map_err(Trouble::Unread));
+        job.is_told |= !is_past;
         let deployment = question.each.first().and_then(|values| values.get("deploymentId"));
         let result = result.map(|found| if let Some(id) = deployment { read::about(found, id) } else { found });
         match (result, cells, is_past) {
@@ -216,57 +306,37 @@ impl Watch {
             (Ok(found), _, false) => book.went_well(&self.store, question.collector, found, cells, now),
             (Ok(found), Some(cells), true) => book.past_went_well(&self.store, question.collector, found, cells, now),
             (Err(Trouble::Unread(Unread::Cut)), Some(cells), _) if book.halve(id, (cells, is_past), now) => {}
-            (Err(trouble), _, _) if trouble.reason() == StatusReason::TokenInvalid => return Some(book.refused(&self.store, now)),
+            (Err(trouble), _, _) if trouble.reason() == StatusReason::TokenInvalid => {
+                let connection = book.connection.clone();
+                if book.refused(&self.store, now) {
+                    let noted = Noted { service_id: book.service_id.clone(), secret_ref: Some(connection.secret_ref.clone()), again_ms: None };
+                    self.noted.insert(book.project.id.clone(), noted);
+                }
+                return Some(connection);
+            }
             (Err(trouble), Some(cells), true) => book.past_failed(id, &trouble, cells, now),
             (Err(trouble), _, false) => book.failed(&self.store, question.collector, &trouble, Vec::new(), now),
             (_, None, true) => {}
         }
+        if let Some(job) = book.jobs.get_mut(id).filter(|job| job.is_wanted && !job.is_asking) {
+            job.is_wanted = false;
+            job.timing = job.timing.at_once(now.mono_ms);
+        }
         None
     }
+}
 
-    /// What time it is, by whoever answered
-    fn hear(&mut self, collector: &Collector, answer: &Result<Reply, Missed>, now: Moment) {
-        let is_cached = collector.auth == CollectorAuth::None;
-        match answer {
-            Ok(Reply { ahead_ms, .. }) | Err(Missed { ahead_ms, .. }) if is_cached => self.hands.hear_roughly(*ahead_ms, now),
-            Ok(reply) => self.hands.hear(reply.ahead_ms, now),
-            Err(Missed { ahead_ms: Some(ahead_ms), .. }) => self.hands.hear(Some(*ahead_ms), now),
-            Err(_) => {}
-        }
+/// Stands where a connection was. Nothing is ever asked with it.
+fn no_connection(provider: Provider, now_ms: i64) -> StoredConnection {
+    StoredConnection {
+        id: String::new(),
+        provider,
+        secret_ref: String::new(),
+        status: ConnectionStatus::Invalid,
+        expires_ms: None,
+        expiry_source: ExpirySource::Unknown,
+        created_ms: now_ms,
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Trouble {
-    Missed(Missed),
-    Unread(Unread),
-}
-
-impl Trouble {
-    fn reason(self) -> StatusReason {
-        match self {
-            Self::Missed(missed) => missed.reason,
-            Self::Unread(Unread::Shape(_) | Unread::Elsewhere) => StatusReason::FormatChanged,
-            Self::Unread(Unread::Error) => StatusReason::ProviderError,
-            Self::Unread(Unread::Cut) => StatusReason::LogLineLimit,
-            Self::Unread(Unread::NotListed) => StatusReason::MissingPermission,
-        }
-    }
-}
-
-/// A look at the health is a request to the sign-in service, also if it failed. What the management API itself refused never got there.
-fn with_own_checks(memory: &Value, answer: &Result<Reply, Missed>, now_ms: i64) -> Value {
-    let count = match answer {
-        Ok(reply) => reply.sent,
-        Err(missed) if missed.status.is_some_and(|status| status < 500) => 0,
-        Err(missed) => missed.sent,
-    };
-    let own = (0..count).fold(own_checks(memory), |own, _| own.with(now_ms));
-    serde_json::to_value(own).unwrap_or_default()
-}
-
-fn own_checks(memory: &Value) -> OwnChecks {
-    serde_json::from_value(memory.clone()).unwrap_or_default()
 }
 
 impl Job {
@@ -286,10 +356,21 @@ impl Job {
         // What can't be read any more is read anew, or a full day would look like a quiet one.
         let is_lost = collector.id == LIFE && read::life::remembered(&kept.memory).is_none();
         let kept = if is_lost { Kept { memory: Value::Null, reach: Reach::default(), ..kept } } else { kept };
-        let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
+        let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: kept.looks.with_new_key(), ..kept } };
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
         let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
-        Ok(Self { collector, timing: Timing::start(collector, now.mono_ms, 0), rests, is_asking: false, is_asking_past: false, progress, kept, not_stored: 0 })
+        Ok(Self {
+            collector,
+            timing: Timing::start(collector, now.mono_ms, 0),
+            rests,
+            is_told: false,
+            is_asking: false,
+            is_asking_past: false,
+            is_wanted: false,
+            progress,
+            kept,
+            not_stored: 0,
+        })
     }
 }
 
@@ -302,7 +383,17 @@ impl Book {
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false, is_looked_at: false })
+        Ok(Self {
+            service_id: service_id.to_owned(),
+            project,
+            connection,
+            jobs,
+            ids: Vec::new(),
+            is_refused: false,
+            is_looked_at: false,
+            list_ms: Some(now.mono_ms),
+            opened_ms: now.mono_ms,
+        })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
@@ -323,6 +414,13 @@ impl Book {
         self.jobs.get(EDGE_LOG).is_some_and(|job| job.kept.reach.has_begun())
     }
 
+    fn is_starting(&self, mono_ms: i64) -> bool {
+        // The plain counts are not asked any more once the log has answered.
+        let is_awaited =
+            |job: &&Job| job.collector.schedule.phase == Phase::First && !job.is_told && !(job.collector.id == RECENT_COUNTS && self.is_log_read());
+        !self.is_refused && mono_ms - self.opened_ms < START_MS && self.jobs.values().any(|job| is_awaited(&job))
+    }
+
     // ── What is due ──────────────────────────────────────────
 
     /// Now that the time is known, what is read seldom learns how long it can still wait. More than its pause can't be true.
@@ -331,6 +429,7 @@ impl Book {
             let Some(rest) = job.rests.take() else { continue };
             let left_ms = Some(rest.until_ms - now.wall_ms).filter(|left| (0..=rest.pause_ms).contains(left)).unwrap_or(0);
             job.timing = Timing::start(job.collector, now.mono_ms, left_ms);
+            job.is_told = left_ms > 0;
         }
     }
 
@@ -424,8 +523,13 @@ impl Book {
 
     fn read(&self, collector: &Collector, bodies: &[Vec<u8>], (cells, is_past): (Option<Cells>, bool), given_ms: i64, now: Moment) -> Result<Found, Unread> {
         let kept = self.jobs.get(collector.id.as_str()).map(|job| &job.kept);
-        let after =
-            |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref()) };
+        let after = |kept: &Kept, cells| {
+            if is_past {
+                kept.reach.read_past(cells, now.wall_ms, collector.backfill.as_ref())
+            } else {
+                kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref())
+            }
+        };
         let reach = cells.and_then(|cells| Some(after(kept?, cells)));
         let asked = Asked {
             collector,
@@ -478,7 +582,7 @@ impl Book {
         if cells.is_some() && job.kept.reach.is_behind(now.wall_ms) {
             job.timing = job.timing.at_once(now.mono_ms);
         }
-        let days_left = (collector.id == HEALTH).then(|| self.days_left(now.wall_ms)).flatten();
+        let days_left = [HEALTH, VERCEL_PROJECT].contains(&collector.id.as_str()).then(|| self.days_left(now.wall_ms)).flatten();
         let items = found.items.into_iter().chain(days_left).collect();
         match self.keep(store, collector, items, now) {
             Ok(()) => self.look_sooner(&reasons, now),
@@ -507,7 +611,7 @@ impl Book {
         let Some(job) = self.jobs.get_mut(collector.id.as_str()) else { return };
         let before = job.kept.clone();
         let memory = if found.memory.is_null() { before.memory.clone() } else { found.memory };
-        job.kept = Kept { reach: before.reach.read_past(cells), memory, ..before.clone() };
+        job.kept = Kept { reach: before.reach.read_past(cells, now.wall_ms, collector.backfill.as_ref()), memory, ..before.clone() };
         if let Err(error) = self.keep(store, collector, found.items, now)
             && let Some(job) = self.jobs.get_mut(collector.id.as_str())
         {
@@ -556,7 +660,7 @@ impl Book {
     }
 
     /// Without the key nothing can be read any more, and every item says so at once.
-    fn refused(&mut self, store: &Store, now: Moment) -> StoredConnection {
+    fn refused(&mut self, store: &Store, now: Moment) -> bool {
         self.is_refused = true;
         let is_over = self.connection.expires_ms.is_some_and(|end| end <= now.wall_ms);
         let reason = if is_over { StatusReason::TokenExpired } else { StatusReason::TokenInvalid };
@@ -565,14 +669,28 @@ impl Book {
         }
         // The pages everybody can read need no key.
         let all: Vec<_> = self.jobs.values().map(|job| job.collector).filter(|one| one.auth != CollectorAuth::None).collect();
+        self.tell_all(store, &all, now)
+    }
+
+    /// The person took the connection away. Nobody looks any more, so nothing counts as read.
+    fn closed(&mut self, store: &Store, now: Moment) -> bool {
+        for job in self.jobs.values_mut() {
+            job.kept.looks = job.kept.looks.with_new_key().failed(now.wall_ms, StatusReason::NotConnected, Vec::new());
+        }
+        let all: Vec<_> = self.jobs.values().map(|job| job.collector).collect();
+        self.tell_all(store, &all, now)
+    }
+
+    /// Stores what can be said about all items of these collectors at once. False if the records did not take it.
+    fn tell_all(&mut self, store: &Store, all: &[&'static Collector], now: Moment) -> bool {
         let main = if self.project.provider == Provider::Vercel { VERCEL_PROJECT } else { PROJECT };
         let items = all.iter().filter(|one| one.id != main).map(|one| self.coverage_after(one, now.wall_ms)).collect::<Result<Vec<_>, _>>();
         let items = items.map(|items| items.into_iter().flatten().collect()).map_err(TakeInError::from);
         let stored = all.iter().find(|one| one.id == main).map_or(Ok(()), |one| items.and_then(|items| self.keep(store, one, items, now)));
-        if let Err(error) = stored {
-            log::error!("that the key was refused could not be stored: {error}");
+        if let Err(error) = &stored {
+            log::error!("that nothing can be read any more could not be stored: {error}");
         }
-        self.connection.clone()
+        stored.is_ok()
     }
 
     fn look_sooner(&mut self, ids: &[&'static str], now: Moment) {
@@ -607,6 +725,29 @@ impl Book {
         Ok(std::iter::once(collector).chain(resting).map(about).collect::<Result<Vec<_>, _>>()?.concat())
     }
 
+    /// Notes of every item without a row that it was not read. Whatever has one keeps it.
+    fn list(&mut self, store: &Store, now: Moment) {
+        let stored = self.unlisted(store, now.wall_ms).map_err(TakeInError::from).and_then(|items| {
+            if items.is_empty() {
+                return Ok(());
+            }
+            let source = IngestSource { kind: SourceKind::Live, collector: LIST.to_owned() };
+            let batch = IngestBatch { schema_version: SchemaVersion, source, sent_at: iso(now.wall_ms)?, items };
+            store.take_in(Incoming { service_id: self.service_id.clone(), batch, progress: None }, now.wall_ms).map(drop)
+        });
+        self.list_ms = stored.is_err().then_some(now.mono_ms + NOTE_AGAIN_MS);
+        if let Err(error) = stored {
+            log::warn!("what was not read yet could not be noted: {error}");
+        }
+    }
+
+    fn unlisted(&self, store: &Store, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
+        let rows = store.read(|snapshot| snapshot.coverage(&self.service_id, now_ms))?;
+        let listed: BTreeSet<_> = rows.into_iter().map(|row| (row.item_id, row.target.0)).collect();
+        let all: Vec<Read<'_>> = self.jobs.values().map(|job| (job.collector, &job.kept.looks)).collect();
+        coverage::unlisted(&all, &self.absent(now_ms), &listed, &self.project.alias, now_ms)
+    }
+
     /// Stores the items, what can be said about the watching now, and where the collector goes on, all or nothing.
     fn keep(&mut self, store: &Store, collector: &'static Collector, items: Vec<IngestItem>, now: Moment) -> Result<(), TakeInError> {
         let items = items.into_iter().chain(self.coverage_after(collector, now.wall_ms)?).collect();
@@ -628,7 +769,7 @@ impl Book {
     }
 
     fn days_left(&self, now_ms: i64) -> Option<IngestItem> {
-        read::days_left(&self.project.alias, self.connection.expires_ms?, now_ms).ok().flatten()
+        read::days_left((self.project.provider, &self.project.alias), self.connection.expires_ms?, now_ms).ok().flatten()
     }
 }
 
@@ -654,39 +795,4 @@ fn share_of(id: &str) -> Share {
         FUNCTION_LOG => Share::Demand,
         _ => Share::Detail,
     }
-}
-
-/// The cells a count that names no stretch of time is about: `1hr` is the last hour, `7day` the last seven days. An answer can
-/// take long, so what it knows goes from when it came to when it was asked for.
-fn counted_cells(id: &str, (given_ms, now_ms): (i64, i64)) -> Option<Cells> {
-    match id {
-        // It writes about the same as the log, whose past is read in longer cells.
-        RECENT_COUNTS => Some(Cells::between(spans::seam_after(now_ms - HOUR_MS), given_ms - UNSETTLED_MS, 60)),
-        // The first of the seven may have begun before the answer does, and today is not over.
-        DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, given_ms, 86_400)),
-        _ => None,
-    }
-}
-
-fn first_cell(items: &[IngestItem]) -> Option<i64> {
-    items.iter().filter_map(|item| if let IngestItem::Metric(series) = item { millis(&series.start) } else { None }).min()
-}
-
-/// Which other collectors know more about what was just found
-fn sooner(found: &Found) -> Vec<&'static str> {
-    let is_deployed = found.items.iter().any(|item| matches!(item, IngestItem::Event(event) if event.kind == EventKind::FunctionDeployed));
-    let asked = collectors().iter().filter(|one| one.id.starts_with("supabase.") && one.schedule.sooner_when.is_some());
-    let by_file = asked.filter(|one| found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_wanted(one, series))));
-    let fails = found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_failing_function(series)));
-    by_file.map(|one| one.id.as_str()).chain(is_deployed.then_some(ADVISORS)).chain(fails.then_some(FUNCTION_LOG)).collect()
-}
-
-fn is_failing_function(series: &MetricSeries) -> bool {
-    series.metric == "http.server_errors" && series.target.0.starts_with("edge_functions@") && series.values.iter().flatten().any(|value| *value > 0.0)
-}
-
-fn is_wanted(collector: &Collector, series: &MetricSeries) -> bool {
-    let Some(when) = &collector.schedule.sooner_when else { return false };
-    let has = |name: &String, value: &String| series.dims.as_ref().and_then(|dims| dims.get(name)) == Some(value);
-    series.metric == when.metric && when.dims.iter().flatten().all(|(name, value)| has(name, value)) && series.values.iter().flatten().any(|value| *value > 0.0)
 }

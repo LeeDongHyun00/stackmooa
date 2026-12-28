@@ -20,7 +20,7 @@ struct Heard {
     is_sure: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Hands {
     heard: Option<Heard>,
     /// Since when nobody has told the time, on the clock that never jumps
@@ -29,18 +29,32 @@ pub struct Hands {
 
 impl Hands {
     /// An answer came. `ahead_ms`: the difference, if the answer carried a date
-    pub fn hear(&mut self, ahead_ms: Option<i64>, now: Moment) {
+    fn hear(&mut self, ahead_ms: Option<i64>, now: Moment) {
         let before = self.ahead_ms(now).unwrap_or(0);
         let is_sure = ahead_ms.is_some() || self.are_sure(now);
         let ahead_ms = ahead_ms.filter(|ahead| (ahead - before).abs() >= SLACK_MS).unwrap_or(before);
         *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure }), waiting_since_ms: None };
     }
 
-    /// A page from a cache came. It counts only as long as nobody better told the time, and only against a clock that is far off.
-    pub fn hear_roughly(&mut self, ahead_ms: Option<i64>, now: Moment) {
+    /// A page from a cache came, or an error nobody knows who wrote. It counts only as long as nobody better told the time, and only
+    /// against a clock that is far off.
+    fn hear_roughly(&mut self, ahead_ms: Option<i64>, now: Moment) {
         if let Some(ahead_ms) = ahead_ms.filter(|ahead| ahead.abs() >= ROUGH_MS && self.ahead_ms(now).is_none()) {
             *self = Self { heard: Some(Heard { ahead_ms, apart_ms: apart_ms(now), is_sure: false }), ..*self };
         }
+    }
+
+    /// What they show once the provider answered
+    #[must_use]
+    pub fn after(mut self, ahead_ms: Option<i64>, now: Moment) -> Self {
+        self.hear(ahead_ms, now);
+        self
+    }
+
+    #[must_use]
+    pub fn roughly_after(mut self, ahead_ms: Option<i64>, now: Moment) -> Self {
+        self.hear_roughly(ahead_ms, now);
+        self
     }
 
     /// Now, on the clock of the provider. As long as nobody told it, on the one of this PC.
