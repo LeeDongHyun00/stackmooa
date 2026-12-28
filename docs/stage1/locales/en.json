@@ -1216,6 +1216,8 @@
   "term.unhealthy": "Unhealthy",
   "term.unverified": "Not verified by Vercel",
   "term.wrong_target": "Points somewhere else",
+  "town.rim": "Requests to this place can't be counted",
+  "town.tick": "The last hour. One tick is {duration}",
   "tray.no_service": "No services connected yet",
   "tray.open": "Open StackMooa",
   "tray.quit": "Quit StackMooa",

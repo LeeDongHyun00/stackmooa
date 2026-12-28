@@ -1016,6 +1016,8 @@
   "term.unhealthy": "정상 아님",
   "term.unverified": "Vercel이 확인하지 못함",
   "term.wrong_target": "다른 곳을 가리킴",
+  "town.rim": "여기로 온 요청은 셀 수 없어요",
+  "town.tick": "지난 1시간이에요. 눈금 하나가 {duration}이에요",
   "tray.no_service": "아직 연결한 서비스가 없어요",
   "tray.open": "StackMooa 열기",
   "tray.quit": "StackMooa 끝내기",

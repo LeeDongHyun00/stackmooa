@@ -6,13 +6,15 @@ import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import { inkWidth, type Point } from "../flow/geometry.ts";
 import { townWords } from "./content.ts";
 import { FLAT, PLAZA, ROAD, TALL } from "./path.ts";
-import { NAME_SIZE, planOf, type Room, type Spot, type TownContent, type TownPlan } from "./plan.ts";
+import { NAME_SIZE, planOf, type Room, type Spot, type TownContent, type TownPlan, wordsRoom } from "./plan.ts";
 
 const contentOf = (snapshot: HomeSnapshot, locale: Locale = "ko"): TownContent => townWords(snapshot, withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes])).plan;
 
 /** What the four windows of the plan leave for the map, below the head and above the bar; beside a headline and five rows */
 const WORDS = 216;
-const ROOMS: Room[] = [[960, 464], [960, 528], [1260, 548], [1280, 688], [1900, 900]].map(([width, height]) => ({ width: width!, height: height!, free: WORDS }));
+const ROOMS = [[960, 464], [960, 528], [1260, 548], [1280, 688], [1900, 900]] as const;
+/** As the map itself does it: first the width of the words, then the room around them */
+const roomOf = (content: TownContent, [width, height]: (typeof ROOMS)[number]): Room => ({ width, height, words: { width: wordsRoom(content, width, height), height: WORDS } });
 const seen = new Set<string>();
 const CONTENTS = TESTED.flatMap(({ id, steps }) => steps.flatMap((step, i) => (["ko", "en"] as const).flatMap((locale) => {
   const content = contentOf(homeOf(step), locale);
@@ -21,7 +23,10 @@ const CONTENTS = TESTED.flatMap(({ id, steps }) => steps.flatMap((step, i) => ([
   seen.add(key);
   return [{ name: `${id} ${i + 1} ${locale}`, content }];
 })));
-const PLANS = CONTENTS.flatMap(({ name, content }) => ROOMS.map((room) => ({ name: `${name} ${room.width}x${room.height}`, content, room, plan: planOf(content, room) })));
+const PLANS = CONTENTS.flatMap(({ name, content }) => ROOMS.map((size) => {
+  const room = roomOf(content, size);
+  return { name: `${name} ${size.join("x")}`, room, plan: planOf(content, room) };
+}));
 
 interface Box { left: number; right: number; top: number; bottom: number }
 const thing = ({ x, y }: Spot, R: number): Box => ({ left: x - 0.85 * R, right: x + 0.85 * R, top: y - TALL * R, bottom: y });
@@ -41,6 +46,10 @@ describe("the plan of the town", () => {
     expect(wrongOf(({ plan }) => (plan.fits ? [] : ["has no room"]))).toEqual([]);
   });
 
+  test("a sentence has room on every map", () => {
+    expect(wrongOf(({ room }) => (room.words.width >= Math.min(400, room.width * 0.42) ? [] : [`${room.words.width}`]))).toEqual([]);
+  });
+
   test("nothing leaves the window, and no thing, plate or name lies on another place", () => {
     expect(wrongOf(({ plan, room }) => {
       const boxes = boxesOf(plan);
@@ -51,7 +60,7 @@ describe("the plan of the town", () => {
 
   test("the words lie on no place, no road and no ground of a provider", () => {
     expect(wrongOf(({ plan, room }) => {
-      const words = { left: 0, right: plan.wordsRight, top: 0, bottom: room.free };
+      const words = { left: 0, right: room.words.width, top: 0, bottom: room.words.height };
       const half = (ROAD * plan.R) / 2;
       const roads = plan.roads.flatMap(({ id, line }) => piecesOf(line).map(([[ax, ay], [bx, by]]) => ({ id, box: { left: Math.min(ax, bx) - half, right: Math.max(ax, bx) + half, top: Math.min(ay, by) - half * FLAT, bottom: Math.max(ay, by) + half * FLAT } })));
       const fields = plan.fields.flatMap(({ id, left, right, top, bottom, wing }) => [{ id, box: { left, right, top, bottom } }, ...(wing ? [{ id, box: { ...wing, right: left, top } }] : [])]);
@@ -79,7 +88,7 @@ describe("the plan of the town", () => {
 
   test("functions that ask the login join the street with a riser, and those at the edge go by the fork", () => {
     const content = contentOf(homeOf(stepOf("all-places", 0)));
-    const plan = planOf({ ...content, roads: [...content.roads, { id: "riser", from: "functions@r1", to: "auth@r2" }] }, ROOMS[3]!);
+    const plan = planOf({ ...content, roads: [...content.roads, { id: "riser", from: "functions@r1", to: "auth@r2" }] }, roomOf(content, ROOMS[3]));
     const lineOf = (id: string): Point[] => plan.roads.find((one) => one.id === id)!.line;
     const [functions, edge] = ["functions@r1", "edge_functions@r2"].map((id) => plan.spots.find((one) => one.id === id)!);
     expect(lineOf("riser")[1]![0]).toBe(functions!.x);
@@ -90,7 +99,7 @@ describe("the plan of the town", () => {
   test("more places than anyone has today still stand apart", () => {
     const content = contentOf(homeOf(stepOf("all-places", 0)));
     const more = ["one", "two"].map((id) => ({ id, kind: `supabase.${id}`, groupId: "supabase@r2", name: id }));
-    const plan = planOf({ ...content, places: [...content.places, ...more] }, { width: 1280, height: 800, free: 100 });
+    const plan = planOf({ ...content, places: [...content.places, ...more] }, { width: 1280, height: 800, words: { width: 400, height: 100 } });
     const boxes = boxesOf(plan);
     expect(plan.spots).toHaveLength(content.places.length + 2);
     expect(boxes.flatMap((a) => boxes.filter((b) => a.id < b.id && meet(a.box, b.box)))).toEqual([]);
@@ -99,7 +108,7 @@ describe("the plan of the town", () => {
   test("a name too long for one line gets two, and the rows make room", () => {
     const content = contentOf(homeOf(stepOf("small-site", 0)));
     const long = { ...content, places: content.places.map((one) => ({ ...one, name: "A name that nobody would give a place" })) };
-    const plan = planOf(long, ROOMS[0]!);
+    const plan = planOf(long, roomOf(long, ROOMS[0]));
     expect(plan.spots.every(({ nameHeight }) => nameHeight > 30)).toBe(true);
     expect(plan.fits).toBe(true);
   });

@@ -30,8 +30,8 @@ const EDGE = "supabase.edge_functions";
 export interface TownPlace { id: string; kind: string; groupId: string | null; name: string }
 export interface TownRoad { id: string; from: string; to: string }
 export interface TownContent { places: readonly TownPlace[]; roads: readonly TownRoad[]; groups: readonly { id: string; name: string }[] }
-/** free: how far down the words at the top left reach */
-export interface Room { width: number; height: number; free: number }
+/** words: how far to the right and down the words at the top left reach */
+export interface Room { width: number; height: number; words: { width: number; height: number } }
 
 export interface Spot extends TownPlace { x: number; y: number; /** Widest a line of its name may be */ nameWidth: number; nameHeight: number }
 export interface Field { id: string; name: string; left: number; right: number; top: number; bottom: number; /** Ground of the places left of the street. It ends above it. */ wing: { left: number; bottom: number } | null }
@@ -73,7 +73,7 @@ function castOf({ places, roads }: TownContent): Cast {
   return { main, right: upper.filter((one, i) => !standsLeft(one, i)), left: upper.filter(standsLeft), firstBack, hasStreet, isLevel: firstBack <= 1 };
 }
 
-interface Measured { R: number; steps: number[]; side: number; base: number; row: number; fits: boolean }
+interface Measured { steps: number[]; side: number; base: number; row: number; fits: boolean }
 
 const isLong = (name: string, width: number): boolean => inkWidth(name, NAME_SIZE) > width - MARK;
 /** A row of the column is as wide as the free ground between the street and the way down to the database. */
@@ -81,13 +81,17 @@ const columnName = (R: number): number => 2 * (LAST - ROAD / 2) * R - GAP;
 /** Left of the street a name stands beside the words. */
 const wingName = (R: number): number => 2 * WING * R;
 
-function measure(cast: Cast, { width, height, free }: Room, R: number): Measured {
+function measure(cast: Cast, { width, height, words }: Room, R: number): Measured {
+  const free = words.height;
   const { main, right, left, firstBack, hasStreet, isLevel } = cast;
   const rows = Math.max(right.length, left.length > 0 ? left.length + 1 : 0);
   const need = main.slice(1).map((_, i) => (i + 1 !== firstBack || !hasStreet ? STEP : isLevel ? STEP_FORK_LEVEL : STEP_FORK) * R);
   const side = Math.max(PLAZA * R + SIDE, SIDE_LEAST);
   const spare = width - 2 * side - need.reduce((sum, one) => sum + one, 0);
-  const steps = need.map((one) => one + Math.max(0, spare) / need.length);
+  // Without Vercel the words stand above the way to the fork, so most of the air goes there.
+  const shares = need.map((_, i) => (i + 1 === firstBack && hasStreet && isLevel ? 3 : 1));
+  const all = shares.reduce((sum, one) => sum + one, 0);
+  const steps = need.map((one, i) => one + (Math.max(0, spare) * shares[i]!) / all);
   const lines = (names: readonly TownPlace[], room: number): number => NAME + (names.some(({ name }) => isLong(name, room)) ? SECOND_LINE : 0);
   const nameRoom = Math.min(2 * side, ...steps) - GAP;
   const base = height - R * PLAZA * FLAT - lines(main, nameRoom) - 4;
@@ -98,7 +102,7 @@ function measure(cast: Cast, { width, height, free }: Room, R: number): Measured
   const isLane = hasStreet && !isLevel;
   const clear = isLane ? base - row - 0.3 * R : base - TALL * R - FIELD_NAME;
   const fits = spare >= 0 && ((rows === 0 && !isLane) || row >= least) && clear >= free + 8;
-  return { R, steps, side, base, row, fits };
+  return { steps, side, base, row, fits };
 }
 
 function fieldsOf({ groups }: TownContent, spots: readonly Spot[], cast: Cast, { width, height }: Room, R: number, { fork, lane, base }: Streets): Field[] {
@@ -118,11 +122,25 @@ function fieldsOf({ groups }: TownContent, spots: readonly Spot[], cast: Cast, {
   });
 }
 
+/** The words always get this much, so that a sentence isn't cut on a map with few places. */
+const WORDS = 400;
+const [WORDS_SHARE, WORDS_MOST] = [0.42, 0.66];
+
+/** The width that the map leaves for the words, before anyone knows how tall they are */
+export const wordsRoom = (content: TownContent, width: number, height: number): number =>
+  planOf(content, { width, height, words: { width: Math.min(WORDS, width * WORDS_SHARE), height: 0 } }).wordsRight;
+
 export function planOf(content: TownContent, room: Room): TownPlan {
   const cast = castOf(content);
-  const sizes = Array.from({ length: MOST - LEAST + 1 }, (_, i) => MOST - i);
-  const fitting = sizes.map((R) => measure(cast, room, R)).find(({ fits }) => fits) ?? measure(cast, room, LEAST);
-  const { R, steps, side, base, row, fits } = fitting;
+  for (let R = MOST; R > LEAST; R--) {
+    const plan = planAt(content, cast, room, R);
+    if (plan.fits) return plan;
+  }
+  return planAt(content, cast, room, LEAST);
+}
+
+function planAt(content: TownContent, cast: Cast, room: Room, R: number): TownPlan {
+  const { steps, side, base, row, fits } = measure(cast, room, R);
   const { main, right, left, firstBack, isLevel, hasStreet } = cast;
   const mainX = main.map((_, i) => side + steps.slice(0, i).reduce((sum, one) => sum + one, 0));
   const xOf = (kind: string): number | undefined => mainX[main.findIndex((one) => one.kind === kind)];
@@ -150,5 +168,6 @@ export function planOf(content: TownContent, room: Room): TownPlan {
   const start = isLevel ? PLAZA * R : half;
   const shared: TownPlan["shared"] = hasStreet && sharing.length > 1 ? [[side + start, streets.lane], [fork - half, streets.lane]] : null;
   const edge = left.length > 0 ? fork - 2.35 * R : right.length > 0 || (hasStreet && !isLevel) ? fork : room.width;
-  return { R, spots, roads, shared, fields: fieldsOf(content, spots, cast, room, R, streets), fits, wordsRight: Math.min(edge - WING * R, room.width * 0.66) };
+  const wordsRight = Math.min(edge - WING * R, room.width * WORDS_MOST);
+  return { R, spots, roads, shared, fields: fieldsOf(content, spots, cast, room, R, streets), fits: fits && wordsRight >= room.words.width - 1, wordsRight };
 }

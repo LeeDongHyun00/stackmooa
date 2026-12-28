@@ -1,0 +1,10 @@
+/* What the window leaves for the map: 44px for its head and 68px for the bar at the foot */
+.town-preview { display: grid; grid-template-rows: minmax(0, 1fr) 68px; height: 100vh; padding-top: 44px; }
+.town-preview footer { display: flex; align-items: center; gap: 1rem; padding: 0 2rem; background: var(--surface); }
+.town-preview footer button { min-height: 2.75rem; padding: 0 1rem; }
+.town-preview-words { padding: 0 0 0 1.5rem; }
+.town-preview-words h1 { font-size: clamp(1.75rem, 1.1rem + 1.6vw, 2.75rem); font-weight: 800; line-height: 1.2; letter-spacing: -.03em; }
+.town-preview-words dl { margin: .5rem 0 0; }
+.town-preview-words dl div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: .75rem; line-height: 1.75rem; }
+.town-preview-words dt { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
+.town-preview-words dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

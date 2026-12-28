@@ -39,9 +39,12 @@ const PLATE: Record<PlaceContent["clay"], Plate> = { ok: "plain", undecided: "pl
 function arrowsOf(snapshot: HomeSnapshot, road: RoadContent, flow: EdgeFlow | undefined, isUnread: (id: string) => boolean): SignKind | null {
   // Arrows tell the direction, so a road stays marked while nobody comes.
   if (road.sign === null) return flow?.perMinute === 0 && road.look !== "blind" ? "ok" : null;
-  if (road.sign !== "unknown" || road.look === "unsure") return road.sign;
+  // It only passes on what fails behind it: the site itself opens.
+  if (road.sign === "failing" && road.look !== "failing") return "ok";
+  if (road.sign !== "unknown") return road.sign;
   const kindOf = (id: string): string => snapshot.nodes.find((one) => one.id === id)?.kind ?? "";
   if (NEVER_COUNTED.has(kindOf(road.from)) && kindOf(road.to) === "supabase.database") return null;
+  if (road.look === "unsure") return "unknown";
   return isUnread(road.from) || isUnread(road.to) ? "unknown" : null;
 }
 
@@ -49,7 +52,7 @@ function roadOf(snapshot: HomeSnapshot, road: RoadContent, isUnread: (id: string
   const flow = snapshot.flows.find((one) => one.edge === road.id);
   const paint = road.look === "failing" || road.look === "slow" ? road.look : null;
   const isUnusual = snapshot.findings.some((one) => one.status === "open" && UNUSUAL.has(one.ruleId) && one.targets.includes(road.from) && one.targets.includes(road.to));
-  const loud = road.label.find((one) => one.isLoud)?.text;
+  const loud = paint && road.label.find((one) => one.isLoud)?.text;
   return {
     ...road, paint,
     arrows: arrowsOf(snapshot, road, flow, isUnread),
