@@ -100,6 +100,27 @@ test("an answered outage of one site is no answer to the new failures of another
   assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["headline.site_failing"]);
 });
 
+// ── Nobody can tell ──────────────────────────────────────────────────
+
+test("without a request that could show the end, a problem is called unconfirmed once the time is up, however little was read", () => {
+  // The failures end at minute 0, then nobody asks any more, and the last values that were read are of minute 35.
+  const auth: Traffic = (minute) => (minute >= 35 ? null : minute < 0 ? { requests: 12, errors: 6 } : { requests: 0, errors: 0 });
+  const { moments } = play(worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth }), -30, 45);
+  const found = moments.map((one) => ({ minute: one.minute, finding: one.findings.find(({ id }) => id === `a-10.failing-now|${NODE.auth}`) }));
+  const first = found.find((one) => one.finding?.unconfirmedSince);
+  const quiet = found.filter((one) => one.finding).map((one) => [one.minute, one.finding!.status, one.finding!.unconfirmedSince]);
+  assert.ok(first, JSON.stringify(quiet));
+  assert.equal(timeOf(first.minute) - Date.parse(first.finding!.unconfirmedSince!) / 1000, design.rules.find((one) => one.id === "a-10.failing-now")!.recoverSec);
+});
+
+test("whatever keeps the app from reading is told after half an hour", () => {
+  for (const reason of ["provider_error", "timeout", "rate_limited", "quota_exceeded", "format_changed", "blocked_on_the_way", "no_new_data"] as const) {
+    const world = steady();
+    const unread: World = { ...world, coverage: world.coverage.map((row) => (row.itemId === "SB-4" ? { ...row, reading: "unavailable", reason, since: stamp(0), lastSuccessAt: stamp(-1), lastAttemptAt: stamp(0) } : row)) };
+    assert.ok(play(unread, 25, 40).moments.at(-1)!.open.includes("a-6.no-data"), reason);
+  }
+});
+
 // ── Right on the second ─────────────────────────────────────────────
 
 test("an outage of a provider that ends now has ended", () => {
