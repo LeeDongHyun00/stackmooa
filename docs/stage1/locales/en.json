@@ -547,7 +547,7 @@
   "headline.offline": "We can't check because you're offline",
   "headline.offline_detail": "We'll check again when this computer is back online",
   "headline.part_unread": "At least one place couldn't be checked for {duration} of the last hour",
-  "headline.partly_fine": "What we could check is fine",
+  "headline.some_unread": "We can't check {unread} of {count} places right now",
   "headline.partly_unread": "{node}: {reason}",
   "headline.partly_unread_more": {
     "by": "count",

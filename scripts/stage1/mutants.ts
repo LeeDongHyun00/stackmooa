@@ -185,7 +185,7 @@ const MUTANTS: Mutant[] = [
   { name: "an unknown place is counted in its project", file: `${LIB}home.ts`, from: "!isUnknownPlace(input, part.target));", to: "part.target);" },
   { name: "the headline is calm beside an unknown place", file: `${LIB}home.ts`, from: "if (unknownPlaces) return", to: "if (unknownPlaces < 0) return" },
   { name: "one failure among few requests is kept quiet", file: `${LIB}home.ts`, from: "  if (failed > 0) return", to: "  if (failed > 0 && judged.verdict === \"clear\") return" },
-  { name: "what is fine is not said beside a place that was not read", file: `${LIB}home.ts`, from: "(partlyFine(input, states, open) ?? unread)", to: "unread" },
+  { name: "how many places are unread is not said", file: `${LIB}home.ts`, from: "(someUnread(input, states, open) ?? unread)", to: "unread" },
   { name: "a new place never says when its first request came", file: `${LIB}home.ts`, from: "isJudgedByRequests(input, kind) ? null : firstRequest(input, target);", to: "isJudgedByRequests(input, kind) ? null : null;" },
   { name: "a place that may not exist gets the requests without a label", file: `${LIB}map.ts`, from: "programs[0]!.presence === \"present\" ?", to: "programs[0]!.presence !== \"absent\" ?" },
   { name: "not in use is believed for ever", file: `${LIB}world.ts`, from: "isMapOld(world.memory, now, world.events) ?", to: "!world.memory ?" },

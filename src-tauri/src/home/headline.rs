@@ -91,8 +91,9 @@ impl Home<'_> {
         })
     }
 
-    /// Everything that could be read is fine. That is worth saying, but not as "fine": the rest is named, with the reason.
-    fn partly_fine(&self, looked: Looked<'_>) -> Result<Option<Headline>, StoreError> {
+    /// Everything that could be read is fine, but that is for the marks on the map to say. The headline says how many places nobody can check,
+    /// and names the first with its reason.
+    fn some_unread(&self, looked: Looked<'_>) -> Result<Option<Headline>, StoreError> {
         // That something can't be read is what this sentence says. Any other problem that is open, or a failure that is plain to see,
         // contradicts it.
         let others: Vec<&Finding> = looked.open.iter().copied().filter(|finding| !is_told_unread(finding)).collect();
@@ -113,7 +114,8 @@ impl Home<'_> {
         } else {
             with("headline.partly_unread_more", params.into_iter().chain([("count", how_many(more.len()))]))
         };
-        Ok(Some(unsure("headline.partly_fine", detail)))
+        let counted = [("count", how_many(read.len() + unread.len())), ("unread", how_many(unread.len()))];
+        Ok(Some(Headline { tone: Tone::Unknown, message: with("headline.some_unread", counted), detail: Some(detail), link: None }))
     }
 
     fn is_site_open(&self) -> Result<bool, StoreError> {
@@ -254,7 +256,7 @@ impl Home<'_> {
             if let Some(visible) = visible.filter(|_| is_only_walled) {
                 return Ok(Some(visible.clone()));
             }
-            return Ok(Some(self.partly_fine(looked)?.unwrap_or_else(|| unread.clone())));
+            return Ok(Some(self.some_unread(looked)?.unwrap_or_else(|| unread.clone())));
         }
         let is_early = |state: &TargetState| matches!(state.reason, Some(StatusReason::WarmingUp | StatusReason::NotCheckedYet));
         Ok(told.iter().find(|(state, _)| !is_early(state)).or_else(|| told.first()).map(|(_, headline)| headline.clone()))
@@ -297,7 +299,7 @@ impl Home<'_> {
         let unknown = looked.states.iter().filter(|state| self.is_unknown_place(&state.target.0)).count();
         if unknown > 0 {
             let all = || unsure("headline.unknown", with("headline.places_unknown", [("count", how_many(unknown))]));
-            return Ok(self.partly_fine(looked)?.unwrap_or_else(all));
+            return Ok(self.some_unread(looked)?.unwrap_or_else(all));
         }
         if let Some(known) = looked.open.iter().find(|one| one.acknowledged_at.is_some() && is_alarm(one)) {
             return Ok(change(plain("headline.acknowledged"), Some(&known.title), Some(link_to(known))));
