@@ -68,8 +68,8 @@ function valueAt(cells: Cell[], from: number, step: number, kind: MetricEntry["k
   return inside.findLast((cell) => cell.step === step)?.value ?? null;
 }
 
-/** The cells of a longer series can come last in the list and still be older. */
-const newestOf = (cells: Cell[]): Cell => cells.reduce((a, b) => (b.from + b.step >= a.from + a.step ? b : a));
+/** The cells of a longer series can come last in the list and still be older. Of two that end together the finer one says more. */
+const newestOf = (cells: Cell[]): Cell => cells.reduce((a, b) => (b.from + b.step - (a.from + a.step) || a.step - b.step) >= 0 ? b : a);
 
 function drawn(cells: Cell[], { name, kind }: MetricEntry, now: number): { start: number; stepSec: number; values: (number | null)[] } {
   const newest = newestOf(cells);

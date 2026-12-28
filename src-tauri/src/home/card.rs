@@ -240,7 +240,9 @@ impl Home<'_> {
             let found = source.as_ref().map(|source| self.world.view.objects(self.world.service, name, source, self.world.now)).transpose()?.flatten();
             let is_read = source.is_some_and(|source| self.is_read_now(name, &source));
             let at = found.as_ref().map(|list| iso(list.read_ms)).transpose()?;
-            let objects = found.filter(|_| is_read).map(|list| list.objects.into_iter().map(|one| one.object).collect::<Vec<_>>());
+            // An empty list that was only read in part doesn't say that there is nothing.
+            let known = found.filter(|list| is_read && (list.is_complete || !list.objects.is_empty()));
+            let objects = known.map(|list| list.objects.into_iter().map(|one| one.object).collect::<Vec<_>>());
             lists.push(CardList { set: name.to_owned(), label: plain(&format!("set.{name}")), groups: objects.map(|objects| groups_of(name, &objects)), at });
         }
         Ok(lists)
@@ -307,12 +309,12 @@ fn is_loud(finding: &Finding) -> bool {
 
 /// The items that are watched at a place, each with one answer.
 impl Home<'_> {
-    /// Of a list that is judged group by group nothing is noted while it is empty. If it was read, that means "no problem".
+    /// Of a list that is judged group by group nothing is noted while it is empty. If all of it was read, that means "no problem".
     fn verdict_of_empty_list(&self, rule: &Rule, place: &str) -> Result<Option<Answered>, StoreError> {
         let Some(set) = set_of(rule).filter(|_| rule.group_by.is_some()) else { return Ok(None) };
         let groups = self.world.map.groups.iter().map(|group| group.id.0.as_str());
         for target in groups.chain(self.world.map.nodes.iter().map(|node| node.id.0.as_str())).filter(|target| self.world.is_related(target, place)) {
-            if self.world.view.objects(self.world.service, set, target, self.world.now)?.is_some() {
+            if self.world.view.objects(self.world.service, set, target, self.world.now)?.is_some_and(|list| list.is_complete) {
                 return Ok(Some((Verdict::Clear, None)));
             }
         }

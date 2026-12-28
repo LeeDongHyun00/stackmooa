@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoverageUpdate, IngestItem, InventoryObject, MonitorEvent } from "../../docs/stage1/contracts/ingest.ts";
-import { cardFacts, cardLists } from "./lib/card.ts";
+import { cardFacts, cardLists, cardOf, cardTrends } from "./lib/card.ts";
 import { correctedNow, skewOf } from "./lib/clock.ts";
 import { advisor, deployed, fact, NODE, SUPABASE, VERCEL } from "./lib/demo-data.ts";
 import { fold, tick, type EngineState } from "./lib/engine.ts";
@@ -319,6 +319,34 @@ test("3-5 정책 없는 테이블 9개는 카드에 보이고 알리지 않는�
   assert.equal(list.groups?.[0]?.subjects.length, 9);
   assert.equal(list.groups?.[0]?.title.key, "advisor.rls_enabled_no_policy.title");
   assert.equal(told(play(world, 0, 30).moments).length, 0);
+});
+
+test("a list that was only read in part and is empty is not known, and never \"nothing was found\"", () => {
+  const cardWith = (complete: boolean) => {
+    const world = addItems({ ...steadyWorld(), objects: [] }, [{ type: "objects", set: "advisor.security", target: SUPABASE, asOf: stamp(1), complete, objects: [] }]);
+    const card = cardOf({ ...cardInput(world), rules: design.rules.filter((rule) => rule.id === "sb-3.review") }, {}, NODE.database);
+    return [card.lists.find((one) => one.set === "advisor.security")!.groups, card.coverage.find((row) => row.itemId === "SB-3")!.verdict];
+  };
+  assert.deepEqual(cardWith(true), [[], "clear"]);
+  assert.deepEqual(cardWith(false), [null, "unavailable"]);
+});
+
+test("the reason that is told does not depend on the order in which the places were judged", () => {
+  const entry = (reason: string) => ({ verdict: "unavailable", reason, finding: null }) as unknown as EngineState[string];
+  const [auth, storage] = [[`sb-1.service-down|${NODE.auth}`, entry("no_new_data")], [`sb-1.service-down|${NODE.storage}`, entry("warming_up")]] as const;
+  const reasonIn = (state: EngineState) => {
+    const input = { ...cardInput(steadyWorld()), rules: design.rules.filter((rule) => rule.id === "sb-1.service-down") };
+    return cardOf(input, state, SUPABASE).coverage.find((row) => row.itemId === "SB-1")!.verdictReason;
+  };
+  assert.deepEqual([reasonIn(Object.fromEntries([auth, storage])), reasonIn(Object.fromEntries([storage, auth]))], ["no_new_data", "no_new_data"]);
+});
+
+test("of two cells that end together the finer one is the newest, whichever comes first", () => {
+  const long: IngestItem = { type: "metric", metric: "db.connections", target: NODE.database, start: stamp(0), stepSec: 3600, values: [9], quality: "measured" };
+  const fine: IngestItem = { ...long, start: stamp(-5), stepSec: 300, values: [1, 2] };
+  const stepWith = (items: IngestItem[]) =>
+    cardTrends({ ...cardInput(addItems({ ...steadyWorld(), series: [] }, items)), now: timeOf(0) }, NODE.database).find((one) => one.metric === "db.connections")!.stepSec;
+  assert.deepEqual([stepWith([long, fine]), stepWith([fine, long])], [300, 300]);
 });
 
 test("10-8 글자 상태는 아는 낱말로 바꾸고, 모르는 값과 아직 읽지 못한 것을 가른다", () => {

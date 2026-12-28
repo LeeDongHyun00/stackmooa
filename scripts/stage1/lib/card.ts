@@ -77,7 +77,8 @@ export function cardLists(input: CardInput, target: string): CardList[] {
     const found = source ? readObjects(input.world, name, source, input.now) : undefined;
     const label = { key: `set.${name}` };
     if (!found) return [{ set: name, label, groups: null, at: null }];
-    if (!isReadNow(input, name, source!)) return [{ set: name, label, groups: null, at: found.asOf }];
+    // An empty list that was only read in part doesn't say that there is nothing.
+    if (!isReadNow(input, name, source!) || (!found.complete && !found.objects.length)) return [{ set: name, label, groups: null, at: found.asOf }];
     const groups = [...new Set(found.objects.map((one) => one.groupKey))].map((groupKey) => {
       const mine = found.objects.filter((one) => one.groupKey === groupKey).toSorted((a, b) => byText(a.key, b.key));
       const level = mine.map((one) => one.level).toSorted((a, b) => LEVELS[b] - LEVELS[a])[0]!;
