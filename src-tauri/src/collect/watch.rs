@@ -1,14 +1,16 @@
 //! What is due, and what came of it. Knows nothing of the network, so every case can be tried without one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::counts::{RECENT_COUNTS, counted_cells, first_cell};
 use super::coverage::{self, Looks, Read};
 use super::hands::{Hands, SLACK_MS};
 use super::read::{self, Asked, Cells, Found, OwnChecks, Unread};
+use super::sooner::sooner;
 use super::spans::{self, Reach};
 use super::timing::{Timing, longest_pause};
 use crate::budget::{Moment, Share};
@@ -16,30 +18,26 @@ use crate::connect::{Missed, Question, Reply, collectors, status_pages};
 use crate::contracts::SchemaVersion;
 use crate::contracts::collectors::{Collector, CollectorAuth, CollectorRequest, Phase};
 use crate::contracts::common::{ItemId, StatusReason};
-use crate::contracts::ingest::{EventKind, IngestBatch, IngestItem, IngestSource, MetricSeries, Provider, SourceKind};
+use crate::contracts::ingest::{IngestBatch, IngestItem, IngestSource, Provider, SourceKind};
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource};
 use crate::net::{Span, Values};
-use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso, millis};
+use crate::store::{Incoming, Progress, Store, StoreError, StoredConnection, StoredProject, TakeInError, iso};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
-const DAY_MS: i64 = 24 * HOUR_MS;
 const HEALTH: &str = "supabase.health";
 const EDGE_LOG: &str = "supabase.logs.edge";
-const RECENT_COUNTS: &str = "supabase.usage_recent";
-const DAILY_COUNTS: &str = "supabase.usage_daily";
 const FUNCTIONS: &str = "supabase.functions";
 const FUNCTION_LOG: &str = "supabase.logs.functions";
 const ORGANIZATION: &str = "supabase.organization";
 const PROJECT: &str = "supabase.project";
 const VERCEL_PROJECT: &str = "vercel.project";
 const DEPLOYMENT: &str = "vercel.deployment_detail";
-const ADVISORS: &str = "supabase.advisors";
-/// The newest cells of a count still grow. So much of the end is not taken for final.
-const UNSETTLED_MS: i64 = 2 * MINUTE_MS;
+/// The name of the batch that says what was not tried yet. No collector is called so.
+const LIST: &str = "collect.list";
 /// So long after a project was opened nobody waits for the first screen any more. What has not answered by then is not known.
 const START_MS: i64 = 2 * MINUTE_MS;
-/// After the records did not take that nobody can read a project
+/// After the records did not take that nobody reads something
 const NOTE_AGAIN_MS: i64 = 10_000;
 /// What is read less often than this is not read again at every start of the app.
 const RARE_MS: i64 = HOUR_MS;
@@ -101,6 +99,8 @@ struct Book {
     ids: Vec<String>,
     /// The provider said no to the key. Nothing more is asked with it.
     is_refused: bool,
+    /// When the items without a row get one, on the clock that never jumps. None once each has one.
+    list_ms: Option<i64>,
     /// On the clock that never jumps
     opened_ms: i64,
 }
@@ -180,6 +180,9 @@ impl Watch {
         for book in self.books.values_mut().filter(|book| !book.is_refused) {
             if was_told {
                 book.wake(now);
+            }
+            if is_timed && book.list_ms.is_some_and(|at| at <= now.mono_ms) {
+                book.list(&self.store, now);
             }
             orders.extend(book.due(now, is_visible, is_timed));
         }
@@ -420,7 +423,16 @@ impl Book {
         let jobs = all
             .map(|one| Ok((one.id.as_str(), Job::open(store, (service_id, &connection.secret_ref), one, &target, now)?)))
             .collect::<Result<_, StoreError>>()?;
-        Ok(Self { service_id: service_id.to_owned(), project, connection, jobs, ids: Vec::new(), is_refused: false, opened_ms: now.mono_ms })
+        Ok(Self {
+            service_id: service_id.to_owned(),
+            project,
+            connection,
+            jobs,
+            ids: Vec::new(),
+            is_refused: false,
+            list_ms: Some(now.mono_ms),
+            opened_ms: now.mono_ms,
+        })
     }
 
     fn is_about(&self, service_id: &str, connection: &StoredConnection) -> bool {
@@ -715,6 +727,29 @@ impl Book {
         Ok(std::iter::once(collector).chain(resting).map(about).collect::<Result<Vec<_>, _>>()?.concat())
     }
 
+    /// Notes of every item without a row that it was not read. Whatever has one keeps it.
+    fn list(&mut self, store: &Store, now: Moment) {
+        let stored = self.unlisted(store, now.wall_ms).map_err(TakeInError::from).and_then(|items| {
+            if items.is_empty() {
+                return Ok(());
+            }
+            let source = IngestSource { kind: SourceKind::Live, collector: LIST.to_owned() };
+            let batch = IngestBatch { schema_version: SchemaVersion, source, sent_at: iso(now.wall_ms)?, items };
+            store.take_in(Incoming { service_id: self.service_id.clone(), batch, progress: None }, now.wall_ms).map(drop)
+        });
+        self.list_ms = stored.is_err().then_some(now.mono_ms + NOTE_AGAIN_MS);
+        if let Err(error) = stored {
+            log::warn!("what was not read yet could not be noted: {error}");
+        }
+    }
+
+    fn unlisted(&self, store: &Store, now_ms: i64) -> Result<Vec<IngestItem>, StoreError> {
+        let rows = store.read(|snapshot| snapshot.coverage(&self.service_id, now_ms))?;
+        let listed: BTreeSet<_> = rows.into_iter().map(|row| (row.item_id, row.target.0)).collect();
+        let all: Vec<Read<'_>> = self.jobs.values().map(|job| (job.collector, &job.kept.looks)).collect();
+        coverage::unlisted(&all, &self.absent(now_ms), &listed, &self.project.alias, now_ms)
+    }
+
     /// Stores the items, what can be said about the watching now, and where the collector goes on, all or nothing.
     fn keep(&mut self, store: &Store, collector: &'static Collector, items: Vec<IngestItem>, now: Moment) -> Result<(), TakeInError> {
         let items = items.into_iter().chain(self.coverage_after(collector, now.wall_ms)?).collect();
@@ -762,39 +797,4 @@ fn share_of(id: &str) -> Share {
         FUNCTION_LOG => Share::Demand,
         _ => Share::Detail,
     }
-}
-
-/// The cells a count that names no stretch of time is about: `1hr` is the last hour, `7day` the last seven days. An answer can
-/// take long, so what it knows goes from when it came to when it was asked for.
-fn counted_cells(id: &str, (given_ms, now_ms): (i64, i64)) -> Option<Cells> {
-    match id {
-        // It writes about the same as the log, whose past is read in longer cells.
-        RECENT_COUNTS => Some(Cells::between(spans::seam_after(now_ms - HOUR_MS), given_ms - UNSETTLED_MS, 60)),
-        // The first of the seven may have begun before the answer does, and today is not over.
-        DAILY_COUNTS => Some(Cells::between(now_ms - 7 * DAY_MS, given_ms, 86_400)),
-        _ => None,
-    }
-}
-
-fn first_cell(items: &[IngestItem]) -> Option<i64> {
-    items.iter().filter_map(|item| if let IngestItem::Metric(series) = item { millis(&series.start) } else { None }).min()
-}
-
-/// Which other collectors know more about what was just found
-fn sooner(found: &Found) -> Vec<&'static str> {
-    let is_deployed = found.items.iter().any(|item| matches!(item, IngestItem::Event(event) if event.kind == EventKind::FunctionDeployed));
-    let asked = collectors().iter().filter(|one| one.id.starts_with("supabase.") && one.schedule.sooner_when.is_some());
-    let by_file = asked.filter(|one| found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_wanted(one, series))));
-    let fails = found.items.iter().any(|item| matches!(item, IngestItem::Metric(series) if is_failing_function(series)));
-    by_file.map(|one| one.id.as_str()).chain(is_deployed.then_some(ADVISORS)).chain(fails.then_some(FUNCTION_LOG)).collect()
-}
-
-fn is_failing_function(series: &MetricSeries) -> bool {
-    series.metric == "http.server_errors" && series.target.0.starts_with("edge_functions@") && series.values.iter().flatten().any(|value| *value > 0.0)
-}
-
-fn is_wanted(collector: &Collector, series: &MetricSeries) -> bool {
-    let Some(when) = &collector.schedule.sooner_when else { return false };
-    let has = |name: &String, value: &String| series.dims.as_ref().and_then(|dims| dims.get(name)) == Some(value);
-    series.metric == when.metric && when.dims.iter().flatten().all(|(name, value)| has(name, value)) && series.values.iter().flatten().any(|value| *value > 0.0)
 }

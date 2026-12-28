@@ -3,6 +3,7 @@
 import type { Message } from "../../../docs/stage1/contracts/common.ts";
 import type { MonitorEvent } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Finding, TimelineEntry } from "../../../docs/stage1/contracts/screen.ts";
+import { NO_PAST, type Past } from "./past.ts";
 import { stepKey, type Steps } from "./steps.ts";
 import { byText, seconds, type World } from "./world.ts";
 
@@ -36,12 +37,14 @@ function fromFinding(finding: Finding, steps: Steps): TimelineEntry[] {
 export interface Remembered {
   /** 문제가 열리고 심해질 때마다 적어 둔 것(steps.ts). 없는 문제는 지금 아는 것으로 한 줄만 적는다. */
   steps?: Steps;
+  /** Problems that no state points to any more (past.ts). */
+  past?: Pick<Past, "findings" | "steps">;
   /** 읽지 못한 시간(unread.ts의 unreadEntries) */
   unread?: TimelineEntry[];
 }
 
-export function timelineOf(world: World, findings: Finding[], now: number, { steps = {}, unread = [] }: Remembered = {}): TimelineEntry[] {
+export function timelineOf(world: World, findings: Finding[], now: number, { steps = {}, past = NO_PAST, unread = [] }: Remembered = {}): TimelineEntry[] {
   const events = world.events.filter((event) => seconds(event.at) <= now).toSorted((a, b) => seconds(a.at) - seconds(b.at));
-  return [...events.map((event) => fromEvent(event, events)), ...unread, ...findings.flatMap((finding) => fromFinding(finding, steps))]
+  return [...events.map((event) => fromEvent(event, events)), ...unread, ...findings.flatMap((finding) => fromFinding(finding, steps)), ...past.findings.flatMap((finding) => fromFinding(finding, past.steps))]
     .toSorted((a, b) => seconds(b.at) - seconds(a.at) || byText(a.id, b.id));
 }

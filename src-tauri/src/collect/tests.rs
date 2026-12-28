@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::budget::{Moment, Share};
-use crate::connect::{Permissions, note_permissions};
+use crate::connect::{Permissions, known_items, note_permissions, place_of};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
@@ -137,6 +137,19 @@ impl World {
 
     fn passes(&mut self, ms: i64) {
         self.now = Moment { wall_ms: self.now.wall_ms + ms, mono_ms: self.now.mono_ms + ms };
+    }
+
+    /// Nobody answers. After a while the clock of the PC has to do, and only then is anything noted or judged.
+    fn waits_for_the_time(&mut self) {
+        for _ in 0..600 {
+            self.watch.due(self.now, true);
+            if self.watch.knows_the_time(self.now) {
+                self.watch.due(self.now, true);
+                return;
+            }
+            self.passes(1000);
+        }
+        panic!("the time is never known");
     }
 
     /// The app is closed and opened again.
@@ -749,7 +762,7 @@ fn errors_alone_put_a_clock_right_that_is_wrong_by_hours_but_make_nothing_sure()
 /// The picture at this moment, after the app has noted that it is on
 fn picture_of(world: &World) -> crate::contracts::screen::HomeSnapshot {
     world.store.alive(world.time()).unwrap();
-    picture::make(&world.store, SERVICE, Known { ahead_ms: 0, is_starting: false }, world.now.wall_ms).unwrap()
+    picture::make(&world.store, SERVICE, Known { ahead_ms: 0, is_starting: false }, world.now.wall_ms).unwrap().home
 }
 
 #[test]
@@ -797,6 +810,33 @@ fn what_does_not_exist_yet_is_not_about_to_come() {
     }
     let told = serde_json::to_string(&picture_of(&world)).unwrap();
     assert!(!told.contains("warming_up"), "{told}");
+}
+
+#[test]
+fn every_item_has_a_row_before_anything_answered() {
+    for provider in [Provider::Supabase, Provider::Vercel] {
+        let mut world = World::of(provider, |_, _| None);
+        world.waits_for_the_time();
+        let rows = || world.store.read(|view| view.coverage(SERVICE, world.time())).unwrap();
+        let known: Vec<ItemId> = known_items().into_iter().filter(|item| place_of(*item).unwrap().0 == provider).collect();
+        assert_eq!(known.iter().filter(|item| !rows().iter().any(|row| row.item_id == **item)).count(), 0, "{:?}", rows());
+        assert_eq!(rows().len(), known.len());
+        for row in rows() {
+            assert_ne!(row.reading, Some(Reading::Ok), "{row:?}");
+            assert!(row.since_ms.is_some() || row.reason == Some(StatusReason::NotBuilt), "how long it is unread is counted from here: {row:?}");
+        }
+    }
+}
+
+#[test]
+fn what_was_read_before_a_start_stays_and_a_row_that_is_missing_is_added() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    world.sql("DELETE FROM coverage WHERE item_id = 'SB-4'; UPDATE coverage SET reading = 'unavailable', reason = 'timeout' WHERE item_id = 'SB-1'");
+    world.restart();
+    world.waits_for_the_time();
+    assert_eq!(world.state(ItemId::Sb1), (Some(Reading::Unavailable), Some(StatusReason::Timeout)), "a row that is there is left alone");
+    assert_eq!(world.state(ItemId::Sb4), READ, "it is still known how the last look went");
 }
 
 #[test]
@@ -906,12 +946,23 @@ fn what_was_read_becomes_the_picture_of_the_own_service() {
     world.runs(20 * MINUTE_MS);
     world.store.alive(world.time()).unwrap();
     let known = Known { ahead_ms: world.now.wall_ms - world.time(), is_starting: world.watch.is_starting(world.now) };
-    let picture = picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap();
+    let picture = picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap().home;
     assert_eq!((crate::store::millis(&picture.as_of), picture.monitor.clock_skew_sec), (Some(world.time()), Some(7200)));
     assert!(picture.nodes.iter().any(|node| node.id.0 == "data_api@r1"), "{:?}", picture.nodes);
     let ago = picture.monitor.last_checked_at.map(|at| world.time() - crate::store::millis(&at).unwrap());
     assert!(ago.is_some_and(|ago| ago <= 5 * MINUTE_MS), "as old as what is asked the least often: {ago:?}");
     assert!(picture::make(&world.store, "another", known, world.now.wall_ms).is_err());
+}
+
+#[test]
+fn a_stored_problem_that_can_not_be_read_is_left_out_and_told() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let known = Known { ahead_ms: 0, is_starting: false };
+    let make = |world: &World| picture::make(&world.store, SERVICE, known, world.now.wall_ms).unwrap();
+    assert!(make(&world).not_understood.is_empty());
+    world.sql("UPDATE rule_state SET about_json = '{}'");
+    assert!(!make(&world).not_understood.is_empty());
 }
 
 #[test]

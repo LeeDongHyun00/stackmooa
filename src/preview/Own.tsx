@@ -16,6 +16,6 @@ export function Own({ state, step, tools }: { state: OwnState; step: DemoStep; t
   const snapshot = useMemo(() => liveNow(step), [step]);
   const isLate = state === "own-late";
   const hasPicture = isLate || state === "own-map";
-  const shown = { update: hasPicture ? { picture: 1, snapshot } : null, error: state === "own-failed" ? FAILED : null, isLate, ageMs: isLate ? LATE_MS : 0 };
+  const shown = { update: hasPicture ? { picture: 1, snapshot, hasUnreadable: false } : null, error: state === "own-failed" ? FAILED : null, isLate, ageMs: isLate ? LATE_MS : 0 };
   return <LiveView service={SERVICE} tools={tools} notices={null} focusMain={nothing} state={shown} />;
 }

@@ -10,8 +10,8 @@ use super::seen::{HOUR, LONG, MINUTE, ProbeTrouble};
 use super::states::{is_alarm, is_open};
 use super::verdict::reads;
 use crate::contracts::common::{Message, MessageParam, Nature, Severity, StatusReason, SystemId, Verdict};
-use crate::contracts::ingest::{EventKind, NodeKind};
-use crate::contracts::rules::{Aggregation, SourceId, TargetKind};
+use crate::contracts::ingest::{EventKind, NodeKind, Provider};
+use crate::contracts::rules::{Aggregation, GroupKind, SourceId, TargetKind};
 use crate::contracts::screen::{Finding, Headline, HeadlineLink, TargetState, Tone};
 use crate::rules::{Trouble, query, target_of};
 use crate::store::{StoreError, name_of};
@@ -82,6 +82,11 @@ impl Home<'_> {
             Some(StatusReason::NoRule) if self.trouble_of(target)? == Some(Trouble::Refused) => unsure(UNDECIDED, at("headline.refused_where")),
             Some(StatusReason::NoRule) => unsure(UNDECIDED, at("headline.failing_where")),
             Some(StatusReason::WarmingUp | StatusReason::NotCheckedYet) => unsure(UNDECIDED, at("headline.warming_up_where")),
+            // Nobody tried to read these. "We couldn't read" would say that something went wrong.
+            Some(reason @ (StatusReason::NotBuilt | StatusReason::NotConnected)) => {
+                let reason = MessageParam::Message(Box::new(plain(&format!("reason.{}", name_of(&reason)?))));
+                unsure("headline.unknown", with("headline.partly_unread", [node(target), ("reason", reason)]))
+            }
             _ => unsure("headline.unknown", at("headline.unknown_where")),
         })
     }
@@ -270,12 +275,17 @@ impl Home<'_> {
             return Ok(Headline { tone: Tone::Starting, message: plain("headline.starting"), detail: None, link: None });
         }
         let is_unavailable = |state: &&TargetState| state.verdict == Verdict::Unavailable && !self.is_unknown_place(&state.target.0);
-        let blind: Vec<&TargetState> = looked.states.iter().filter(is_unavailable).collect();
+        let unjudged: Vec<&TargetState> = looked.states.iter().filter(is_unavailable).collect();
+        let blind: Vec<&TargetState> = unjudged.iter().copied().filter(|state| !self.is_only_inside(&state.target.0, &unjudged)).collect();
         if self.is_offline()? || self.is_cut_off(&blind) {
             return Ok(offline());
         }
         if let Some(old) = looked.open.iter().find(|one| is_alarm(one) && one.unconfirmed_since.is_some()) {
             return Ok(Headline { link: Some(link_to(old)), ..unsure("headline.unconfirmed", old.title.clone()) });
+        }
+        // No project was read yet. That there is no place to look at doesn't mean that all of them are fine.
+        if self.world.map.groups.is_empty() {
+            return Ok(unsure(UNDECIDED, plain("reason.not_checked_yet")));
         }
         let visible = self.visible_headline(looked)?;
         if let Some(unread) = self.unread_headline(looked, visible.as_ref(), &blind)? {
@@ -299,6 +309,17 @@ impl Home<'_> {
             return Ok(change(plain("headline.deployed"), looked.later, Some(deployment)));
         }
         Ok(Headline { tone: Tone::Calm, message: plain("headline.calm"), detail: looked.later.cloned(), link: None })
+    }
+
+    /// A project that was read and is unsure only because of places in it. Those are named, not the project.
+    fn is_only_inside(&self, target: &str, unjudged: &[&TargetState]) -> bool {
+        let Some(group) = self.world.map.groups.iter().find(|group| group.id.0 == target) else { return false };
+        let kind = match group.provider {
+            Provider::Vercel => GroupKind::Vercel,
+            Provider::Supabase => GroupKind::Supabase,
+        };
+        let is_in_it = |state: &&TargetState| self.world.group_of(&state.target.0) == Some(target);
+        self.unreadable(target, TargetKind::Group(kind)).is_none() && unjudged.iter().any(is_in_it)
     }
 
     /// Is the missing internet the first reason why something could not be read?

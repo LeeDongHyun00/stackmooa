@@ -72,15 +72,16 @@ export function LiveView({ service, tools, notices, focusMain, state: { update, 
   // The map and the page that waits are two screens: what had the focus is gone with the one before.
   useRescueFocus(isKnown, focusMain);
   useRescueFocus(!isKnown, focusMain);
+  const told = <>{update?.hasUnreadable && <Notice tone="unknown" title={t("connect.home.unreadable")}><p>{t("connect.home.unreadable_body")}</p></Notice>}{notices}</>;
   const without = isLate ? "late" : error ? "failed" : "waiting";
   return (
     <>
       <Spoken page={isKnown ? "map" : without} headline={snapshot ? say(snapshot.headline.message) : ""} />
-      {isKnown ? <Home serviceId={service.id} snapshot={snapshot} name={service.name} tools={tools} notices={notices} /> : (
+      {isKnown ? <Home serviceId={service.id} snapshot={snapshot} name={service.name} tools={tools} notices={told} /> : (
         <div className="own-unknown">
           <Frame tone="unknown" headline={t(`connect.home.${without}`)} detail={t(`connect.home.${without}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
             {snapshot && <LastSeen snapshot={snapshot} />}
-            <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
+            <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{told}</div>
           </Frame>
         </div>
       )}

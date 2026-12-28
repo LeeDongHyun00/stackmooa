@@ -11,7 +11,7 @@ import { FLOW_WINDOW_SEC } from "./flow.ts";
 import { isFine, unreadPlaces, watchedPlaces } from "./glance.ts";
 import { hasFailingCaller, isOffline, LONG_SEC, mayStillFail, probeTrouble, seen, troubleNow, type Seen, type Trouble } from "./seen.ts";
 import { lastHour, missesFailures, partlyUnread } from "./unread.ts";
-import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, type Judged } from "./verdict.ts";
+import { isJudgedByRequests, isUnknownPlace, judgeTarget, troubleOf, unreadable, type Judged } from "./verdict.ts";
 import { expireCoverage, readEvents, readMetric, seconds, targetsOf } from "./world.ts";
 
 const HOUR = 3600;
@@ -211,6 +211,9 @@ function blindHeadline(input: HomeInput, blind: TargetState): Headline {
   if (blind.reason === "requests_stopped") return unsureHeadline("headline.undecided", { key: "headline.stopped_where", params: node(blind.target) });
   if (blind.reason === "no_rule") return unsureHeadline("headline.undecided", { key: troubleOf(input, blind.target) === "refused" ? "headline.refused_where" : "headline.failing_where", params: node(blind.target) });
   if (blind.reason === "warming_up" || blind.reason === "not_checked_yet") return unsureHeadline("headline.undecided", { key: "headline.warming_up_where", params: node(blind.target) });
+  // Nobody tried to read these. "We couldn't read" would say that something went wrong.
+  const isNotTried = blind.reason === "not_built" || blind.reason === "not_connected";
+  if (isNotTried) return unsureHeadline("headline.unknown", { key: "headline.partly_unread", params: { ...node(blind.target), reason: { type: "message", value: { key: `reason.${blind.reason}` } } } });
   return unsureHeadline("headline.unknown", { key: "headline.unknown_where", params: node(blind.target) });
 }
 
@@ -316,15 +319,26 @@ function visibleHeadline(input: HomeInput, states: TargetState[], open: Finding[
 const isOnlyWalled = (input: HomeInput, blind: TargetState[]): boolean =>
   blind.every((state) => state.reason === "site_blocks_probe" || blindHeadline(input, state).message.key === "headline.undecided");
 
+/** A project that was read and is unsure only because of places in it. Those are named, not the project. */
+function isOnlyInside(input: HomeInput, { target }: TargetState, unjudged: TargetState[]): boolean {
+  const { groups, nodes } = input.world.topology;
+  const group = groups.find((one) => one.id === target);
+  if (!group || unreadable(input, target, `group.${group.provider}`)) return false;
+  return nodes.some((one) => one.groupId === target && unjudged.some((state) => state.target === one.id));
+}
+
 function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[], later: Message | null): Headline {
   if (input.starting) return { tone: "starting", message: { key: "headline.starting" }, detail: null, link: null };
   if (isOffline(input)) return OFFLINE;
   const old = open.find((finding) => isAlarm(finding) && finding.unconfirmedSince !== null);
   const unknownPlaces = states.filter((state) => isUnknownPlace(input, state.target)).length;
-  const blind = states.filter((state) => state.verdict === "unavailable" && !isUnknownPlace(input, state.target));
+  const unjudged = states.filter((state) => state.verdict === "unavailable" && !isUnknownPlace(input, state.target));
+  const blind = unjudged.filter((state) => !isOnlyInside(input, state, unjudged));
   const unread = blind.map((state) => blindHeadline(input, state)).find((one) => one.message.key !== "headline.undecided");
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
+  // 아직 어느 프로젝트도 읽지 못했다. 볼 곳이 하나도 없는 것은 모두 괜찮은 것이 아니다.
+  if (!input.world.topology.groups.length) return unsureHeadline("headline.undecided", { key: "reason.not_checked_yet" });
   const visible = visibleHeadline(input, states, open, later);
   if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states, open) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);

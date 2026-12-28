@@ -2,6 +2,7 @@
 //!
 //! The model is scripts/stage1/lib/engine.ts with conditions.ts and seen.ts. `model.rs` compares the two after every single step.
 
+mod about;
 mod acks;
 mod conditions;
 mod engine;
@@ -73,4 +74,17 @@ pub fn is_in_use(rule: &Rule) -> bool {
 /// The rules the app judges by.
 pub fn in_use() -> Result<Vec<&'static Rule>, StoreError> {
     Ok(all()?.iter().filter(|rule| is_in_use(rule)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rule_in_use_is_a_rule_there_is() {
+        let known: Vec<&str> = in_use().unwrap().iter().map(|rule| rule.id.as_str()).collect();
+        for id in IN_USE {
+            assert_eq!(known.iter().filter(|one| **one == id).count(), 1, "{id}");
+        }
+    }
 }

@@ -177,6 +177,8 @@ export interface PlaceEntry {
   absentForSec: number | null;
   /** 이런 일이 있은 뒤에 다시 읽지 못했으면 "없다"를 더는 믿지 않는다. 배포에서 읽은 것은 다음 배포까지만 맞다. */
   absentUntil: EventKind | null;
+  /** 이 수집이 온전히 읽히는 동안은 `absentUntil`의 일이 없었던 것을 안다. 그래서 `absentForSec`를 이것이 마지막으로 읽힌 때부터 센다. */
+  absentWhile: string | null;
 }
 
 export interface CallerEntry {

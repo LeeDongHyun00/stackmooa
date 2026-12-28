@@ -153,7 +153,8 @@ impl Home<'_> {
                 *dims = Some(dims.take().unwrap_or_default().into_iter().chain(mine).collect::<Labels>());
             }
         }
-        let context = Context { world: self.world, rule: &rule, kind: TargetKind::Node(node.kind), target, group: None, answers: self.input.answers };
+        let context =
+            Context { world: self.world, rule: &rule, kind: TargetKind::Node(node.kind), target, group: None, answers: self.input.answers, about: Vec::new() };
         let read = context.values()?;
         let holds = |condition| evaluate(condition, &read.values) == Some(true);
         if read.is_learning {

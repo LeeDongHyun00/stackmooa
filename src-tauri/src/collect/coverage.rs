@@ -1,6 +1,7 @@
 //! What can be said about each item after what its collectors came back with
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +78,16 @@ impl Looks {
     }
 }
 
+/// What only the person can do something about comes first, or they may never hear of it. What was tried says more than what was not.
+fn weight_of(reason: StatusReason) -> u8 {
+    match reason {
+        StatusReason::TokenInvalid | StatusReason::TokenExpired => 3,
+        StatusReason::MissingPermission => 2,
+        StatusReason::NotCheckedYet => 0,
+        _ => 1,
+    }
+}
+
 /// One collector of a project and how it went
 pub type Read<'a> = (&'static Collector, &'a Looks);
 
@@ -102,6 +113,27 @@ pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, St
         }
     }
     Ok(items)
+}
+
+/// The items of a project that the records say nothing about yet. Another project may have been read, and that must not count for this one.
+pub fn unlisted(
+    all: &[Read<'_>],
+    absent: &BTreeMap<ItemId, StatusReason>,
+    listed: &BTreeSet<(ItemId, String)>,
+    alias: &str,
+    now_ms: i64,
+) -> Result<Vec<IngestItem>, StoreError> {
+    let mut items = BTreeMap::new();
+    for (collector, _) in all {
+        for item in after(collector, all, absent, alias, now_ms)? {
+            let IngestItem::Coverage(update) = &item else { continue };
+            let key = (update.item_id, update.target.0.clone());
+            if !listed.contains(&key) {
+                items.insert(key, item);
+            }
+        }
+    }
+    Ok(items.into_values().collect())
 }
 
 fn not_built(item_id: ItemId, target: TargetId) -> CoverageUpdate {
@@ -130,13 +162,14 @@ fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now
         reason: None,
         missing_permissions: None,
         last_success_at: time(parts.iter().map(|(_, looks)| looks.last_read_ms()).min().flatten())?,
+        // Never without a time: the records count from it how long something has been unread.
         last_attempt_at: time(parts.iter().filter_map(|(_, looks)| looks.attempt_ms).max().or(Some(now_ms)))?,
         stale_after: None,
     };
     if let Some(reason) = absent {
         return Ok(Some(CoverageUpdate { capability: Capability::NotApplicable, reason: Some(reason), ..base }));
     }
-    let Some(first) = parts.iter().find_map(|(_, looks)| looks.trouble()) else {
+    let Some(first) = parts.iter().filter_map(|(_, looks)| looks.trouble()).min_by_key(|reason| Reverse(weight_of(*reason))) else {
         let end = parts.iter().filter_map(|(collector, looks)| good_until(collector, looks)).min();
         let is_over = end.is_none_or(|end| end <= now_ms);
         let (reading, reason) = if is_over { (Reading::Unavailable, Some(StatusReason::NotCheckedYet)) } else { (Reading::Ok, None) };
@@ -232,6 +265,21 @@ mod tests {
             assert_eq!(state(&update), (capability, reading, Some(StatusReason::MissingPermission)));
             assert_eq!(update.missing_permissions, Some(vec!["Logs".to_owned()]));
         }
+    }
+
+    #[test]
+    fn what_only_the_person_can_do_something_about_is_told_first() {
+        use StatusReason::{MissingPermission, NotCheckedYet, ProviderError, Timeout, TokenExpired, TokenInvalid};
+        let failed = |reason| if reason == NotCheckedYet { Looks::default() } else { Looks::default().failed(NOW, reason, vec![]) };
+        let told = |first, second| seen(ItemId::Sb1, &[("supabase.project", failed(first)), ("supabase.health", failed(second))]).reason;
+        for (heavy, light) in [(TokenInvalid, MissingPermission), (TokenExpired, MissingPermission), (MissingPermission, Timeout), (Timeout, NotCheckedYet)] {
+            assert_eq!([told(heavy, light), told(light, heavy)], [Some(heavy); 2], "{heavy:?} {light:?}");
+        }
+        assert_eq!(
+            [told(Timeout, ProviderError), told(ProviderError, Timeout)],
+            [Some(Timeout), Some(ProviderError)],
+            "the first of those that weigh the same"
+        );
     }
 
     #[test]

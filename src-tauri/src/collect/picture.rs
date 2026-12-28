@@ -7,9 +7,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::budget::Moment;
-use crate::contracts::screen::HomeSnapshot;
 use crate::demo;
-use crate::home::{self, Feed, JudgeError};
+use crate::home::{self, Feed, JudgeError, Judgement};
 use crate::state::now_ms;
 use crate::store::Store;
 
@@ -80,14 +79,13 @@ fn midnight_before(now_ms: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
 }
 
 /// Works out one picture and stores what has to be remembered of it. Not for the async threads.
-pub fn make(store: &Store, service_id: &str, known: Known, wall_ms: i64) -> Result<HomeSnapshot, JudgeError> {
-    let judged = home::judge(store, service_id, known.moment(wall_ms))?;
+pub fn make(store: &Store, service_id: &str, known: Known, wall_ms: i64) -> Result<Judgement, JudgeError> {
+    let mut judged = home::judge(store, service_id, known.moment(wall_ms))?;
     if !judged.given_up.is_empty() {
         log::warn!("the disk stayed full: {} batches were given up", judged.given_up.len());
     }
-    let mut picture = judged.home;
-    picture.monitor.clock_skew_sec = known.clock_skew_sec();
-    Ok(picture)
+    judged.home.monitor.clock_skew_sec = known.clock_skew_sec();
+    Ok(judged)
 }
 
 /// Whose picture is shown, and when it was last made
@@ -166,8 +164,8 @@ impl Picture {
 }
 
 fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms: i64) -> bool {
-    let picture = match make(store, service_id, app.state::<RightNow>().known(), wall_ms) {
-        Ok(picture) => picture,
+    let judged = match make(store, service_id, app.state::<RightNow>().known(), wall_ms) {
+        Ok(judged) => judged,
         Err(JudgeError::UnknownService) => {
             app.state::<Feed>().forget(service_id);
             return true;
@@ -178,7 +176,7 @@ fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms
         }
     };
     let feed = app.state::<Feed>();
-    demo::unless_open(app, || feed.publish(service_id, picture));
+    demo::unless_open(app, || feed.publish_own(service_id, judged.home, !judged.not_understood.is_empty()));
     // Removed while it was judged: whoever removed it may have been faster.
     if store.service().is_ok_and(|service| service.is_none_or(|one| one.id != service_id)) {
         feed.forget(service_id);
