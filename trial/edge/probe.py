@@ -150,6 +150,28 @@ def run():
     def back(): typed.update(); return visible()
     check("comes back", until(back))
 
+    # A game: it changes the resolution and fills the screen in the same moment
+    def mode_of(which): m = MODE(); m.v[2] = ctypes.sizeof(MODE); u.EnumDisplaySettingsW(None, which, ctypes.byref(m)); return m
+    usual, modes, i = mode_of(-1), set(), 0
+    while (m := mode_of(i)).w: modes.add((m.w, m.h)); i += 1
+    others = [one for one in sorted(modes) if one != (usual.w, usual.h) and one[0] >= 1024]; results = []
+    for turn in range(3):
+        m = mode_of(-1); m.w, m.h = others[turn % len(others)]; m.fields = 0x180000
+        full = tkinter.Toplevel(typed); full.overrideredirect(True); full.configure(bg="black"); full.geometry(f"{m.w}x{m.h}+0+0"); full.update()
+        u.ChangeDisplaySettingsW(ctypes.byref(m), 0); full.geometry(f"{m.w}x{m.h}+0+0"); full.focus_force(); full.update(); own = u.GetAncestor(full.winfo_id(), 2); u.SetForegroundWindow(own); full.update()
+        until(gone, 6); t = time.time()
+        while time.time() - t < 4: full.update(); time.sleep(.1)
+        results.append((m.w, m.h, not visible(), u.GetForegroundWindow() == own)); u.ChangeDisplaySettingsW(ctypes.byref(usual), 0); full.destroy(); typed.update(); until(back, 10); time.sleep(3)
+    check("steps aside for a game that changes the resolution", all(one[2] for one in results), results)
+    # Switched off in the same moment as Windows tells of a change
+    off = []
+    for _ in range(3):
+        setting("edge_window", False)
+        for _ in range(12): u.SendMessageTimeoutW(W.HWND(0xffff), 0x1A, 0, None, 2, 200, None); time.sleep(.5)
+        off.append(not visible()); setting("edge_window", True); until(visible, 12)
+    check("goes when switched off while Windows changes something", all(off), off); time.sleep(3)
+    check("and is back at its place", rect(h) == left, (rect(h), left))
+
     # Explorer started again
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(3)
     subprocess.Popen(["explorer.exe"]); time.sleep(6); clear(); check("there after Explorer started again", visible() and rect(h)[0] == 14, rect(h))
