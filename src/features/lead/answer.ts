@@ -111,7 +111,7 @@ function markOf({ headline: { tone, message, detail } }: HomeSnapshot): MarkKind
   return UNDECIDED.has(message.key) ? "undecided" : "unknown";
 }
 
-function worksOf({ glance }: HomeSnapshot, { t, nameOf }: Speech): string | null {
+export function worksOf({ glance }: HomeSnapshot, { t, nameOf }: Speech): string | null {
   const names = new Intl.ListFormat("en", { type: "unit" }).format(glance.fine.map(nameOf));
   const parts = [...glance.opens.map((one) => t("home.opens", { node: { type: "node", value: one } })), ...(names ? [t("home.works", { nodes: { type: "text", value: names } })] : [])];
   return parts.length > 0 ? parts.join(" · ") : null;

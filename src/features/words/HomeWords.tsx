@@ -1,7 +1,9 @@
+import type { SignsOfLife } from "../../../docs/stage1/contracts/life.ts";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
-import { answerOf, type ProblemContent } from "../lead/answer.ts";
+import { answerOf, type ProblemContent, worksOf } from "../lead/answer.ts";
 import { StateMark } from "../state/StateMark.tsx";
+import { answeredRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
 import { type Row, Rows } from "./Rows.tsx";
 
 /** So many further problems have a row of their own. The others are counted. */
@@ -18,22 +20,32 @@ function numberRow({ number }: ProblemContent): Row[] {
   return [{ name: label, text: [value, counts, compare && `${compare.label} ${compare.value}`].filter(Boolean).join(" · ") }];
 }
 
+/** What the rows of unread places say better */
+const IN_ROWS = new Set(["headline.partly_unread", "headline.partly_unread_more"]);
+
 /** The answer of the screen, beside the map */
-export function HomeWords({ snapshot }: { snapshot: HomeSnapshot }) {
+export function HomeWords({ snapshot, life }: { snapshot: HomeSnapshot; life: SignsOfLife | null }) {
   const speech = useSpeech();
   const { t } = speech;
-  const { lead, others, title, second, works, mark } = answerOf(snapshot, speech);
-  const further = others.slice(0, MOST).map((one): Row => ({ name: one.word, text: one.title }));
+  const { lead, others, title, second, mark } = answerOf(snapshot, speech);
+  const { headline: { tone, detail } } = snapshot;
+  const unread = unreadRows(snapshot, speech);
+  const works = lead || unread.length > 0 ? worksOf(snapshot, speech) : null;
+  const under = unread.length > 0 && detail && IN_ROWS.has(detail.key) ? [] : second;
   const rows: Row[] = [
-    ...(lead ? [...numberRow(lead), { name: t("ui.impact"), text: lead.harm }, ...lead.doubts.map((text) => ({ name: t("words.unsure"), text }))] : []),
+    ...(lead ? [{ name: t("ui.impact"), text: lead.harm }, ...numberRow(lead), ...lead.doubts.map((text) => ({ name: t("words.unsure"), text }))] : []),
+    // What nobody knows comes before what is fine.
+    ...unread,
     ...(works ? [{ name: t("words.works"), text: works }] : []),
-    ...further,
+    ...(unread.length > 0 ? answeredRow(snapshot, speech) : []),
+    ...(tone === "calm" ? calmRows(snapshot, life, speech) : []),
+    ...others.slice(0, MOST).map(furtherRow),
   ];
   return (
     <section className="nw-text">
       {lead ? <Level problem={lead} /> : mark && <p className="nw-level"><StateMark mark={mark} /></p>}
       <h1 tabIndex={-1}>{title}</h1>
-      {second.map((one) => <p key={one} className="nw-lead">{one}</p>)}
+      {under.map((one) => <p key={one} className="nw-lead">{one}</p>)}
       {rows.length > 0 && <Rows rows={rows} />}
       {others.length > MOST && <p className="nw-soft">{t("home.more_problems", { count: { type: "count", value: others.length - MOST } })}</p>}
     </section>

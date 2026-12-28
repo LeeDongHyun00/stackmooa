@@ -123,6 +123,23 @@ describe("a trouble", () => {
   });
 });
 
+describe("without a problem", () => {
+  test("what can't be read is told once, with what still works", () => {
+    answer(quiet);
+    const { container } = show(at("lost-connection", 2));
+    const text = container.querySelector("main")!.textContent!;
+    expect(text.match(/No answer/g)).toHaveLength(1);
+    expect(text).toMatch(/Still.*Functions/);
+    expect(text).toMatch(/whether anything is broken/);
+  });
+
+  test("a calm day says how many places were checked", () => {
+    answer(quiet);
+    const { container } = show(at("normal", 3));
+    expect(container.querySelector("main")!.textContent).toMatch(/\d+ places.*Deployment/);
+  });
+});
+
 describe("a question", () => {
   const open = at("open-table", 2);
 

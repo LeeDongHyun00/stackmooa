@@ -59,7 +59,7 @@ function Page({ where, asked, ai, ...shared }: Omit<WindowProps, "name" | "onCon
     case "guide": return <GuidePage snapshot={snapshot} />;
     case "watching": return <WatchingPage serviceId={serviceId} snapshot={snapshot} />;
     case "ai": return <AiPage ai={ai} />;
-    case "question": case "map": return <HomeWords snapshot={snapshot} />;
+    case "question": case "map": return <HomeWords snapshot={snapshot} life={life} />;
   }
 }
 

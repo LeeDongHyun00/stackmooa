@@ -1344,5 +1344,15 @@
   "question.next": "We'll ask about it next",
   "question.open_table": "Anyone can change the table {name}",
   "words.unsure": "Not known yet",
-  "words.works": "Still fine"
+  "words.works": "Still",
+  "words.unread": "Can't read",
+  "words.unread_since": "Unknown since {when}",
+  "words.last_read": "Last read {duration} ago",
+  "words.meaning": "What it means",
+  "words.maybe_broken": "We can't tell yet whether anything is broken",
+  "words.last_answer": "Last answer",
+  "words.never_whole": "not fully read yet",
+  "words.just_now": "just now",
+  "words.deploy": "Deployment",
+  "words.deployed": "A new deployment went live at {when}"
 }

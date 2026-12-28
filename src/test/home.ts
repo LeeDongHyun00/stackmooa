@@ -36,17 +36,19 @@ export const SCENES: DemoSummary[] = DEMOS
 
 /** 아무것도 누르지 않았을 때의 화면 */
 export function homeOf({ asOf, expected }: DemoStep): HomeSnapshot {
-  const { touched: _touched, details: _details, ...shown } = expected;
+  const { touched: _touched, details: _details, life: _life, ...shown } = expected;
   return { schemaVersion: 1, mode: "demo", asOf, ...shown };
 }
 
 /** The same picture as if Rust had made it now for the own service. An old one would not count as known. */
 export function liveNow(step: DemoStep): HomeSnapshot {
   const picture = homeOf(step);
-  const { monitor } = picture;
+  const { monitor, glance } = picture;
   const now = Date.now();
-  const lastCheckedAt = monitor.lastCheckedAt && new Date(now - Date.parse(picture.asOf) + Date.parse(monitor.lastCheckedAt)).toISOString();
-  return { ...picture, mode: "live", asOf: new Date(now).toISOString(), monitor: { ...monitor, lastCheckedAt } };
+  const moved = (at: string | null): string | null => at && new Date(now - Date.parse(picture.asOf) + Date.parse(at)).toISOString();
+  const providers = monitor.providers.map((one) => ({ ...one, lastCheckedAt: moved(one.lastCheckedAt) }));
+  const unread = glance.unread.map((one) => ({ ...one, since: moved(one.since) }));
+  return { ...picture, mode: "live", asOf: new Date(now).toISOString(), glance: { ...glance, unread }, monitor: { ...monitor, lastCheckedAt: moved(monitor.lastCheckedAt), providers } };
 }
 
 /** 데모에 아직 자료가 없는 돌은 undefined */

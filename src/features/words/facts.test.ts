@@ -1,0 +1,68 @@
+import { describe, expect, test } from "vitest";
+import type { Finding, HomeSnapshot, UnreadPlace } from "../../../docs/stage1/contracts/screen.ts";
+import { speechFor, withNames } from "../../i18n/texts.ts";
+import { homeOf, stepOf, TESTED } from "../../test/home.ts";
+import { problemContent } from "../lead/answer.ts";
+import { answeredRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
+
+const at = (demo: string, step: number): HomeSnapshot => homeOf(stepOf(demo, step - 1));
+const speechOf = (snapshot: HomeSnapshot, locale: "ko" | "en" = "en") => withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes]);
+const lost = at("lost-connection", 2);
+const unreadOf = (change: (one: UnreadPlace, i: number) => UnreadPlace) => {
+  const snapshot = { ...lost, glance: { ...lost.glance, unread: lost.glance.unread.map(change) } };
+  return unreadRows(snapshot, speechOf(snapshot)).map((one) => one.text);
+};
+
+describe("places that can't be read", () => {
+  test("share a row when they say the same, with the reason and since when", () => {
+    const [row, meaning, ...more] = unreadOf((one) => one);
+    expect(row).toMatch(/^Data API, .*No answer\. Unknown since .*6:59/);
+    expect(meaning).toBe("We can't tell yet whether anything is broken");
+    expect(more).toEqual([]);
+  });
+
+  test("nobody invents since when, and an old time says how long ago it was", () => {
+    expect(unreadOf((one) => ({ ...one, since: null }))[0]).toMatch(/No answer$/);
+    expect(unreadOf((one, i) => (i === 0 ? { ...one, since: "2026-12-10T10:00:00Z" } : one))[0]).toMatch(/^Data API\. No answer\. Last read \d+ days? ago$/);
+  });
+
+  test("every scene with one says so, and no other does", () => {
+    for (const locale of ["ko", "en"] as const) for (const { steps } of TESTED) for (const step of steps) {
+      const snapshot = homeOf(step);
+      const rows = unreadRows(snapshot, speechOf(snapshot, locale));
+      expect(rows.length > 0).toBe(snapshot.glance.unread.length > 0);
+      for (const { place } of snapshot.glance.unread) expect(rows.map((one) => one.text).join()).toContain(speechOf(snapshot, locale).nameOf(place));
+    }
+  });
+});
+
+describe("the last answer of each provider", () => {
+  test("is told for each of them, and one that was never read whole says so", () => {
+    expect(answeredRow(lost, speechOf(lost))[0]?.text).toMatch(/^Vercel 10 seconds ago · Supabase 5 minutes/);
+    const unknown = at("places-unknown", 1);
+    expect(answeredRow(unknown, speechOf(unknown))[0]?.text).toMatch(/^Vercel not fully read yet · /);
+    const now = { ...lost, monitor: { ...lost.monitor, providers: [{ provider: "vercel" as const, lastCheckedAt: lost.asOf }] } };
+    expect(answeredRow(now, speechOf(now))[0]?.text).toBe("Vercel just now");
+    expect(answeredRow({ ...lost, monitor: { ...lost.monitor, providers: [] } }, speechOf(lost))).toEqual([]);
+  });
+});
+
+test("a calm day names its last deployment, and does not say what came of it", () => {
+  const calm = at("normal", 3);
+  const times = [...calm.timeline, { ...calm.timeline.find((one) => one.kind === "deployment.live")!, at: "2026-12-15T01:00:00Z" }];
+  expect(calmRows({ ...calm, timeline: times.toReversed() }, null, speechOf(calm))).toEqual([{ name: "Deployment", text: expect.stringMatching(/^A new deployment went live at .*:01/) }]);
+  expect(calmRows({ ...calm, timeline: [] }, null, speechOf(calm))).toEqual([]);
+});
+
+test("a token that ends says what ends with it. Other problems keep to their title", () => {
+  const snapshot = at("deploy-regression", 4);
+  const speech = speechOf(snapshot);
+  const node = { type: "node", value: snapshot.groups[1]!.id } as const;
+  const token: Finding = {
+    ...snapshot.findings[0]!, ruleId: "a-6.token-expiring", nature: "preventive", severity: "info",
+    title: { key: "rule.a-6.token-expiring.title", params: { node, days: { type: "duration", value: 6 * 86_400 } } }, impact: { key: "rule.a-6.token-expiring.impact" }, evidence: [],
+  };
+  expect(furtherRow(problemContent(snapshot, token, speech)).text).toMatch(/^The Supabase token expires in 6 days\. After that we can't tell you about problems here/);
+  const other = problemContent(snapshot, snapshot.findings[0]!, speech);
+  expect(furtherRow(other).text).toBe(other.title);
+});

@@ -61,3 +61,4 @@
 
 @container window (max-width: 52rem) { .nw-two, .nw-two[data-page="ai"] { grid-template-columns: minmax(0, 1fr); gap: var(--s4); } }
 @container window (max-width: 34rem) { .nw-events li { grid-template-columns: 4.5rem 1.25rem minmax(0, 1fr); } .nw-events li::before { left: 5.75rem; } .nw-rows > div { grid-template-columns: minmax(0, 1fr); } .nw .nw-rows { grid-template-columns: minmax(0, 1fr); } }
+.nw-page .nw-lead + .nw-rows { margin-block-start: 0.75rem; }

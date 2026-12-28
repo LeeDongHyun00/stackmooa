@@ -3,6 +3,7 @@ import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
 import { call } from "../../ipc/client.ts";
 import { monitorContent } from "../today/monitorContent.ts";
+import { answeredRow } from "../words/facts.ts";
 import { Rows } from "../words/Rows.tsx";
 
 /** Once the time while the app was off has been read and the page was left, it need not be told again. */
@@ -35,6 +36,7 @@ export function WatchingPage({ serviceId, snapshot }: { serviceId: string; snaps
       <section>
         <h1 tabIndex={-1}>{t("today.title")}</h1>
         <p className="nw-lead">{[when, ...notes].join(". ")}</p>
+        <Rows rows={answeredRow(snapshot, speech)} />
         {places.length > 0 && <><h2>{t("today.blind_places")}</h2><Rows rows={places.map((one) => ({ name: one.name, text: one.reason ?? t("health.unknown") }))} /></>}
         {gap && <><h2>{t("today.found_while_off")}</h2>{gap.lines.map((one) => <p key={one}>{one}</p>)}<ul className="nw-list">{gap.findings.map((one) => <li key={one.key}>{one.title}</li>)}</ul></>}
       </section>
