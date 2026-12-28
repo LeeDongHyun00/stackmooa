@@ -49,6 +49,9 @@ pub async fn keep_reading<R: Runtime>(app: AppHandle<R>) {
     let mut runs = JoinSet::new();
     loop {
         let end = Instant::now() + EVERY;
+        if app.state::<Connections>().was_permission_given() {
+            watch.try_what_is_missing(clock.now());
+        }
         for order in watch.due(clock.now(), is_visible(&app)) {
             runs.spawn(carry_out(app.clone(), Arc::clone(&store), order));
         }

@@ -77,10 +77,12 @@ export function LiveView({ service, tools, notices, focusMain, state: { update, 
     <>
       <Spoken page={isKnown ? "map" : without} headline={snapshot ? say(snapshot.headline.message) : ""} />
       {isKnown ? <Home serviceId={service.id} snapshot={snapshot} name={service.name} tools={tools} notices={notices} /> : (
-        <Frame tone="unknown" headline={t(`connect.home.${without}`)} detail={t(`connect.home.${without}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
-          {snapshot && <LastSeen snapshot={snapshot} />}
-          <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
-        </Frame>
+        <div className="own-unknown">
+          <Frame tone="unknown" headline={t(`connect.home.${without}`)} detail={t(`connect.home.${without}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
+            {snapshot && <LastSeen snapshot={snapshot} />}
+            <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
+          </Frame>
+        </div>
       )}
     </>
   );

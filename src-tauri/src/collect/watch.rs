@@ -84,6 +84,7 @@ struct Job {
     is_told: bool,
     is_asking: bool,
     is_asking_past: bool,
+    is_wanted: bool, // asked for once more while a question was on its way, whose answer may be too old
     progress: Progress,
     kept: Kept,
     /// How often in a row the records did not take what was read
@@ -151,6 +152,15 @@ impl Watch {
     /// Whether the keys or projects have changed since this was last asked
     pub fn has_changed(&mut self) -> bool {
         std::mem::take(&mut self.is_changed)
+    }
+
+    /// Somebody has just given a permission that was missing, so whatever lacks one is tried again at once.
+    pub fn try_what_is_missing(&mut self, now: Moment) {
+        let jobs = self.books.values_mut().flat_map(|book| book.jobs.values_mut());
+        for job in jobs.filter(|job| job.kept.looks.reason == Some(StatusReason::MissingPermission)) {
+            job.timing = job.timing.at_once(now.mono_ms);
+            job.is_wanted = job.is_asking;
+        }
     }
 
     /// Whether something the first screen needs has neither answered nor failed yet
@@ -294,6 +304,10 @@ impl Watch {
             (Err(trouble), _, false) => book.failed(&self.store, question.collector, &trouble, Vec::new(), now),
             (_, None, true) => {}
         }
+        if let Some(job) = book.jobs.get_mut(id).filter(|job| job.is_wanted && !job.is_asking) {
+            job.is_wanted = false;
+            job.timing = job.timing.at_once(now.mono_ms);
+        }
         None
     }
 }
@@ -379,7 +393,7 @@ impl Job {
         // Written by an older version, or never: it starts anew.
         let kept: Kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
         let is_same_key = kept.key == key;
-        let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
+        let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: kept.looks.with_new_key(), ..kept } };
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
         let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
         Ok(Self {
@@ -389,6 +403,7 @@ impl Job {
             is_told: false,
             is_asking: false,
             is_asking_past: false,
+            is_wanted: false,
             progress,
             kept,
             not_stored: 0,
@@ -650,7 +665,7 @@ impl Book {
     /// The person took the connection away. Nobody looks any more, so nothing counts as read.
     fn closed(&mut self, store: &Store, now: Moment) -> bool {
         for job in self.jobs.values_mut() {
-            job.kept.looks = Looks::default().failed(now.wall_ms, StatusReason::NotConnected, Vec::new());
+            job.kept.looks = job.kept.looks.with_new_key().failed(now.wall_ms, StatusReason::NotConnected, Vec::new());
         }
         let all: Vec<_> = self.jobs.values().map(|job| job.collector).collect();
         self.tell_all(store, &all, now)

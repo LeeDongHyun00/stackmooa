@@ -4,10 +4,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::budget::{Moment, Share};
+use crate::connect::{Permissions, note_permissions};
 use crate::contracts::common::{Capability, ItemId, Reading, StatusReason};
 use crate::contracts::ingest::Provider;
 use crate::contracts::ipc::{ConnectionStatus, ExpirySource, ServiceSummary};
 use crate::contracts::rules::Aggregation;
+use crate::contracts::screen::FindingStatus;
 use crate::store::{Answer, CoverageNow, Labels, MetricQuery, NewProject, Span, StoredConnection};
 use crate::testing::TempDir;
 
@@ -271,7 +273,7 @@ fn what_an_old_key_could_read_says_nothing_about_the_new_one() {
     world.asked.clear();
     world.runs(MINUTE_MS);
     assert_eq!((world.count("supabase.advisors"), world.count("supabase.backups")), (1, 1), "nothing rests on what the old one read");
-    assert_eq!((world.coverage(ItemId::Sb3).capability, world.state(ItemId::Sb1)), (Capability::NeedsSetup, READ));
+    assert_eq!((world.state(ItemId::Sb3), world.state(ItemId::Sb1)), ((Some(Reading::Unavailable), Some(StatusReason::MissingPermission)), READ));
 }
 
 #[test]
@@ -550,8 +552,7 @@ fn what_does_not_apply_ends_with_the_answer_it_rests_on() {
         }
         let now = [ItemId::Sb6, ItemId::Op4].map(|item| world.coverage(item)).map(|row| (row.capability, row.reason));
         // The log decides about functions, and it still answers.
-        let capability = if is_swapped { Capability::NeedsSetup } else { Capability::On };
-        assert_eq!(now, [(Capability::On, None), (capability, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
+        assert_eq!(now, [(Capability::On, None), (Capability::On, Some(StatusReason::MissingPermission))], "swapped: {is_swapped}");
     }
 }
 
@@ -1133,4 +1134,131 @@ fn a_past_the_log_dropped_while_the_question_waited_is_no_silence() {
     world.answer(vec![order]);
     let query = MetricQuery { metric: "http.requests".to_owned(), target: "data_api@r1".to_owned(), dims: Labels::new() };
     assert_eq!(world.store.read(|view| view.known_sum(SERVICE, &query, span.start_ms, span.end_ms)).unwrap().known_ms, 0);
+}
+
+/// What the timeline says about reading again
+fn said_again(world: &World) -> Vec<String> {
+    let keys = picture_of(world).timeline.into_iter().map(|one| one.message.key);
+    keys.filter(|key| key.starts_with("rule.a-6") && key.ends_with(".resolved")).collect()
+}
+
+#[test]
+fn a_new_token_that_still_lacks_it_reads_nothing_again() {
+    let no =
+        |order: &Order, _: i64| if order.question.collector.id.starts_with("supabase.logs.") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    // A lost permission, a refused key and a provider that is down: each time the new token lacks the logs.
+    for (reason, status, rule) in [
+        (StatusReason::MissingPermission, 403, "a-6.permission-lost"),
+        (StatusReason::TokenInvalid, 401, "a-6.reconnect"),
+        (StatusReason::ProviderError, 503, "a-6.no-data"),
+    ] {
+        let mut world = World::new(|_, _| None);
+        world.runs(5 * MINUTE_MS);
+        world.answers = Box::new(move |order, now| if reason == StatusReason::MissingPermission { no(order, now) } else { miss(reason, Some(status)) });
+        judged(&mut world, 45);
+        assert!(picture_of(&world).findings.iter().any(|one| one.rule_id == rule), "{rule}");
+        world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+        world.answers = Box::new(no);
+        judged(&mut world, 30);
+        assert_eq!((said_again(&world), world.state(ItemId::Sb4).1), (vec![], Some(StatusReason::MissingPermission)), "{rule}");
+        world.answers = Box::new(|_, _| None);
+        judged(&mut world, 30);
+        assert!(!said_again(&world).is_empty() && world.state(ItemId::Sb4) == READ, "once it was read it is said: {rule}");
+    }
+}
+
+#[test]
+fn a_lost_permission_is_told_as_back_only_once_it_was_read_again() {
+    let no = |order: &Order, _: i64| if is(order, "supabase.logs.edge") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(|_, _| None);
+    world.runs(5 * MINUTE_MS);
+    world.answers = Box::new(no);
+    judged(&mut world, 2);
+    let is_warned = |world: &World| {
+        let mut open = picture_of(world).findings.into_iter().filter(|one| one.rule_id == "a-6.permission-lost" && one.status == FindingStatus::Open);
+        open.next().is_some() && said_again(world).is_empty()
+    };
+    assert!(is_warned(&world));
+
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+    let note = |world: &World, missing: &[&str], given: &[&str], is_new_key| {
+        let names = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect();
+        let found = Permissions { missing: names(missing), given: names(given), is_new_key };
+        note_permissions(&world.store, SERVICE, Provider::Supabase, &found, world.now.wall_ms).unwrap();
+        assert!(is_warned(world), "missing {missing:?}, given {given:?}, new {is_new_key}");
+    };
+    note(&world, &["Logs"], &[], true);
+    judged(&mut world, 12);
+    assert!(is_warned(&world), "a new token without the permission");
+    for _ in 0..2 {
+        note(&world, &["Logs"], &[], false);
+        judged(&mut world, 2);
+        assert!(is_warned(&world), "\"Look again\" with the same token");
+    }
+
+    note(&world, &[], &["Logs"], false);
+    world.answers = Box::new(|_, _| None);
+    world.watch.try_what_is_missing(world.now);
+    judged(&mut world, 1);
+    assert_eq!((said_again(&world), world.state(ItemId::Sb4)), (vec!["rule.a-6.permission-lost.resolved".to_owned()], READ));
+}
+
+/// The app runs for so many minutes. In the first one it looks at the rules after every answer, for that is when a token was swapped.
+fn judged(world: &mut World, minutes: usize) {
+    for step in std::iter::repeat_n(5000, 12).chain(std::iter::repeat_n(MINUTE_MS, minutes)) {
+        world.runs(step);
+        picture_of(world);
+    }
+}
+
+#[test]
+fn a_permission_that_was_given_is_tried_at_once() {
+    let no = |order: &Order, _: i64| if is(order, "supabase.advisors") { miss(StatusReason::MissingPermission, Some(403)) } else { None };
+    let mut world = World::new(no);
+    world.runs(MINUTE_MS);
+    world.answers = Box::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    assert_eq!(world.coverage(ItemId::Sb3).capability, Capability::NeedsSetup);
+    world.watch.try_what_is_missing(world.now);
+    world.runs(5000);
+    assert_eq!(world.state(ItemId::Sb3), READ);
+
+    // The no to an older question comes back only after the permission was given.
+    let mut world = World::new(no);
+    world.runs(MINUTE_MS);
+    world.passes(10 * MINUTE_MS);
+    let (late, others): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(|order| is(order, "supabase.advisors"));
+    assert_eq!(late.len(), 1);
+    world.answer(others);
+    world.watch.try_what_is_missing(world.now);
+    world.answer(late);
+    assert_eq!(world.state(ItemId::Sb3).1, Some(StatusReason::MissingPermission));
+    world.answers = Box::new(|_, _| None);
+    world.runs(10_000);
+    assert_eq!(world.state(ItemId::Sb3), READ);
+}
+
+#[test]
+fn a_part_that_no_token_ever_read_ends_no_problem_either() {
+    let no = |ids: &'static [&'static str]| {
+        move |order: &Order, _: i64| if ids.iter().any(|id| is(order, id)) { miss(StatusReason::MissingPermission, Some(403)) } else { None }
+    };
+    let mut world = World::new(no(&["supabase.disk"]));
+    world.runs(5 * MINUTE_MS);
+    let both = &["supabase.disk", "supabase.readonly"];
+    world.answers = Box::new(no(both));
+    judged(&mut world, 45);
+    assert!(picture_of(&world).findings.iter().any(|one| one.rule_id == "a-6.permission-lost"));
+    world.store.change_secret("key", "secret-2", (None, ExpirySource::Unknown), &[], world.now.wall_ms).unwrap();
+    // What was read before answers first, and the other one only later.
+    let orders = world.watch.due(world.now, true);
+    world.answer(orders);
+    world.passes(5000);
+    let (slow, fast): (Vec<_>, Vec<_>) = world.watch.due(world.now, true).into_iter().partition(|order| is(order, "supabase.disk"));
+    assert!(!slow.is_empty() && fast.iter().any(|order| is(order, "supabase.readonly")));
+    world.answer(fast);
+    assert_eq!((said_again(&world), world.state(ItemId::Db6).1), (vec![], Some(StatusReason::MissingPermission)));
+    world.answer(slow);
+    judged(&mut world, 5);
+    assert_eq!(said_again(&world), Vec::<String>::new());
 }

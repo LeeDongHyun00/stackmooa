@@ -11,11 +11,14 @@ use super::calls::collectors;
 use super::check::PROBES;
 use super::*;
 use crate::budget::testing::START_MS;
+use crate::contracts::SchemaVersion;
 use crate::contracts::common::{Capability, IsoTime, ItemId, Reading, StatusReason, Verdict};
+use crate::contracts::ingest::{CoverageTag, CoverageUpdate, IngestBatch, IngestItem, IngestSource, SourceKind};
 use crate::contracts::ipc::{Connection, ConnectionCheck, ConnectionStatus, ErrorCode, ExpirySource, ServiceSummary};
 use crate::net::fake::{Reply, Seen, Server, mute, reply};
 use crate::secrets::Secret;
 use crate::secrets::tests::{FakeShelf, Slow, jwt, made_up_token};
+use crate::store::{Incoming, iso};
 use crate::testing::{TempDir, logged};
 
 const NOW: i64 = START_MS;
@@ -647,6 +650,44 @@ fn a_missing_permission_stands_at_its_items_until_a_new_look_finds_it() {
     setup.answers(|_| None);
     recheck(&[ItemId::Sb2, ItemId::Op4]);
     assert_eq!([ItemId::Sb2, ItemId::Op4].map(state), [not_yet, not_yet], "given is not read");
+}
+
+#[test]
+fn a_permission_that_was_lost_stays_so_until_something_was_read() {
+    let setup = Setup::new();
+    let service = setup.service();
+    // What the collectors leave behind once the permission for the advisors is gone.
+    let lost = CoverageUpdate {
+        tag: CoverageTag,
+        item_id: ItemId::Sb3,
+        target: setup.items(&service, ItemId::Sb3).target,
+        capability: Capability::On,
+        reading: Some(Reading::Unavailable),
+        reason: Some(StatusReason::MissingPermission),
+        missing_permissions: Some(vec!["Advisors".to_owned()]),
+        last_success_at: Some(iso(NOW).unwrap()),
+        last_attempt_at: Some(iso(NOW).unwrap()),
+        stale_after: None,
+    };
+    let source = IngestSource { kind: SourceKind::Live, collector: "supabase.advisors".to_owned() };
+    let batch = IngestBatch { schema_version: SchemaVersion, source, sent_at: iso(NOW).unwrap(), items: vec![IngestItem::Coverage(lost)] };
+    setup.store.take_in(Incoming { service_id: service.id.clone(), batch, progress: None }, NOW).unwrap();
+    let state = || {
+        let row = setup.items(&service, ItemId::Sb3);
+        (row.capability, row.reading, row.reason, row.missing_permissions.len())
+    };
+    let is_lost = (Capability::On, Some(Reading::Unavailable), Some(StatusReason::MissingPermission), 1);
+    let look = || block_on(setup.connections.recheck(&setup.store, &service.id, &[ItemId::Sb3], NOW + MINUTE)).unwrap().remove(0);
+
+    setup.answers(|target| target.ends_with("/advisors/security").then(forbidden).flatten());
+    assert_eq!((look().reason, state()), (Some(StatusReason::MissingPermission), is_lost));
+    let id = setup.store.connections().unwrap().into_iter().find(|one| one.provider == Provider::Supabase).unwrap().id;
+    setup.replace(&id, &setup.checked(Provider::Supabase)).unwrap();
+    assert_eq!((state(), setup.connections.was_permission_given()), (is_lost, false), "a new token lacks it too");
+
+    setup.answers(|_| None);
+    assert_eq!((look().reason, state()), (Some(StatusReason::NotCheckedYet), is_lost), "given, and not read yet");
+    assert!(setup.connections.was_permission_given() && !setup.connections.was_permission_given(), "the loop hears it once");
 }
 
 #[test]

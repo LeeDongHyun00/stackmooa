@@ -2,7 +2,9 @@
 .connect { height: 100%; }
 /* What is read here is read once and slowly, so it is larger than on the home screen, and what is pressed is easier to hit. */
 .connect, .drawer:has(.connect-spots) { --font-body: 400 1rem/1.5; --font-label: 600 1rem/1.4; --font-small: 500 1rem/1.4; }
-.connect { font: var(--font-body) var(--font-family); }
+/* The pages in place of the own map. Their only button is the one of the home screen. */
+.own-unknown { height: 100%; --font-body: 400 1rem/1.5; --font-small: 500 1rem/1.4; }
+.connect, .own-unknown { font: var(--font-body) var(--font-family); }
 @media (min-width: 1100px) { .connect { --layout-lead: 30rem; --layout-lead-pad: 1rem; --font-sentence: 800 2rem/1.25; } }
 .connect .button { padding-inline: .875rem; }
 :is(.connect, .drawer:has(.connect-spots)) .button, .connect .choice span { min-height: 2.75rem; }

@@ -28,6 +28,10 @@ const SITE_PROJECT: &str = "vercel.project";
 pub struct Looks {
     pub attempt_ms: Option<i64>,
     pub success_ms: Option<i64>,
+    /// When an earlier key read it last. It proves nothing about this key, but what was read once and can't be read now was lost.
+    pub earlier_ms: Option<i64>,
+    /// An earlier key tried it, and this one has not yet.
+    pub is_swapped: bool,
     pub failures: u32,
     /// Why the last one failed
     pub reason: Option<StatusReason>,
@@ -43,7 +47,25 @@ impl Looks {
 
     #[must_use]
     pub fn failed(&self, at_ms: i64, reason: StatusReason, missing: Vec<String>) -> Self {
-        Self { attempt_ms: Some(at_ms), success_ms: self.success_ms, failures: self.failures.saturating_add(1), reason: Some(reason), missing }
+        Self {
+            attempt_ms: Some(at_ms),
+            success_ms: self.success_ms,
+            earlier_ms: self.earlier_ms,
+            failures: self.failures.saturating_add(1),
+            reason: Some(reason),
+            missing,
+            is_swapped: false,
+        }
+    }
+
+    /// The same collector with another key
+    #[must_use]
+    pub fn with_new_key(&self) -> Self {
+        Self { earlier_ms: self.last_read_ms(), is_swapped: self.is_swapped || self.attempt_ms.is_some(), ..Self::default() }
+    }
+
+    fn last_read_ms(&self) -> Option<i64> {
+        self.success_ms.or(self.earlier_ms)
     }
 
     /// Why nothing can be said now. None if the last reading still counts.
@@ -69,7 +91,8 @@ pub fn after(changed: &Collector, all: &[Read<'_>], absent: &BTreeMap<ItemId, St
         if parts.is_empty() {
             continue;
         }
-        let update = update_of(*item, &parts, absent.get(item).copied(), now_ms)?;
+        // Until the new key has tried all of it, what stood there before a swap stays. "Not checked yet" would end a problem as solved.
+        let Some(update) = update_of(*item, &parts, absent.get(item).copied(), now_ms)? else { continue };
         items.push(IngestItem::Coverage(CoverageUpdate { target: TargetId(format!("{place}@{alias}")), ..update }));
     }
     if changed.id == SITE_PROJECT {
@@ -96,7 +119,7 @@ fn not_built(item_id: ItemId, target: TargetId) -> CoverageUpdate {
     }
 }
 
-fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now_ms: i64) -> Result<CoverageUpdate, StoreError> {
+fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now_ms: i64) -> Result<Option<CoverageUpdate>, StoreError> {
     let time = |ms: Option<i64>| ms.map(iso).transpose();
     let base = CoverageUpdate {
         tag: CoverageTag,
@@ -106,32 +129,35 @@ fn update_of(item: ItemId, parts: &[Read<'_>], absent: Option<StatusReason>, now
         reading: None,
         reason: None,
         missing_permissions: None,
-        last_success_at: time(parts.iter().map(|(_, looks)| looks.success_ms).min().flatten())?,
+        last_success_at: time(parts.iter().map(|(_, looks)| looks.last_read_ms()).min().flatten())?,
         last_attempt_at: time(parts.iter().filter_map(|(_, looks)| looks.attempt_ms).max().or(Some(now_ms)))?,
         stale_after: None,
     };
     if let Some(reason) = absent {
-        return Ok(CoverageUpdate { capability: Capability::NotApplicable, reason: Some(reason), ..base });
+        return Ok(Some(CoverageUpdate { capability: Capability::NotApplicable, reason: Some(reason), ..base }));
     }
     let Some(first) = parts.iter().find_map(|(_, looks)| looks.trouble()) else {
         let end = parts.iter().filter_map(|(collector, looks)| good_until(collector, looks)).min();
         let is_over = end.is_none_or(|end| end <= now_ms);
         let (reading, reason) = if is_over { (Reading::Unavailable, Some(StatusReason::NotCheckedYet)) } else { (Reading::Ok, None) };
-        return Ok(CoverageUpdate { reading: Some(reading), reason, stale_after: time(end)?, ..base });
+        return Ok(Some(CoverageUpdate { reading: Some(reading), reason, stale_after: time(end)?, ..base }));
     };
     if first == StatusReason::NotCheckedYet && parts.iter().any(|(collector, _)| collector.id == NOT_BUILT) {
-        return Ok(not_built(item, base.target));
+        return Ok(Some(not_built(item, base.target)));
+    }
+    if parts.iter().any(|(_, looks)| looks.is_swapped) {
+        return Ok(None);
     }
     if first == StatusReason::MissingPermission {
-        // What this key could read before is being watched and was lost. Only what it could never read waits to be set up.
-        let is_lost = parts.iter().any(|(_, looks)| looks.trouble() == Some(first) && looks.success_ms.is_some());
+        // What was read before is being watched and was lost, also if a new key lacks it. Only what was never read waits to be set up.
+        let is_lost = parts.iter().any(|(_, looks)| looks.trouble() == Some(first) && looks.last_read_ms().is_some());
         let (capability, reading) = if is_lost { (Capability::On, Some(Reading::Unavailable)) } else { (Capability::NeedsSetup, None) };
         let mut names: Vec<String> = parts.iter().flat_map(|(_, looks)| looks.missing.clone()).collect();
         names.sort();
         names.dedup();
-        return Ok(CoverageUpdate { capability, reading, reason: Some(first), missing_permissions: Some(names), ..base });
+        return Ok(Some(CoverageUpdate { capability, reading, reason: Some(first), missing_permissions: Some(names), ..base }));
     }
-    Ok(CoverageUpdate { reading: Some(Reading::Unavailable), reason: Some(first), ..base })
+    Ok(Some(CoverageUpdate { reading: Some(Reading::Unavailable), reason: Some(first), ..base }))
 }
 
 /// Whether what was read still counts. It doesn't after a failure that is sure, with another key, or once it has grown old.
@@ -206,6 +232,21 @@ mod tests {
             assert_eq!(state(&update), (capability, reading, Some(StatusReason::MissingPermission)));
             assert_eq!(update.missing_permissions, Some(vec!["Logs".to_owned()]));
         }
+    }
+
+    #[test]
+    fn a_new_key_changes_nothing_until_it_has_tried_every_part() {
+        let after = |parts: &[(&str, Looks)]| {
+            let all: Vec<Read<'_>> = parts.iter().map(|(id, looks)| (crate::connect::collector(id).unwrap(), looks)).collect();
+            after(all[0].0, &all, &BTreeMap::new(), "r2", NOW).unwrap().len()
+        };
+        let well = Looks::went_well(NOW);
+        let never_read = Looks::default().failed(NOW, StatusReason::MissingPermission, vec![]);
+        for before in [&well, &never_read] {
+            assert_eq!(after(&[("supabase.project", well.clone()), ("supabase.health", before.with_new_key().with_new_key())]), 0);
+        }
+        assert_eq!(after(&[("supabase.project", well.clone()), ("supabase.health", Looks::default().with_new_key())]), 1, "nobody ever asks for it");
+        assert_eq!(after(&[("supabase.project", well.clone()), ("supabase.health", well)]), 1);
     }
 
     #[test]

@@ -67,13 +67,14 @@ test("on the pages of connecting text is large, what is pressed is easy to hit, 
   const faults: string[] = [];
   await page.size(1280, 800);
   await page.open("connect=start&bar=on");
-  const states = await page.run(() => [...document.querySelectorAll<HTMLSelectElement>(".preview-bar select")].map((one) => [...one.options].map((option) => option.value)).find((all) => all.includes("paste-busy"))!.filter((one) => one !== "none" && !one.startsWith("own-")));
+  const states = await page.run(() => [...document.querySelectorAll<HTMLSelectElement>(".preview-bar select")].map((one) => [...one.options].map((option) => option.value)).find((all) => all.includes("paste-busy"))!.filter((one) => !["none", "own-map"].includes(one)));
+  assert.ok(states.includes("own-late"));
   for (const state of states) for (const locale of LOCALES) {
-    await page.open(`connect=${state}&locale=${locale}&bar=off`);
+    await page.open(`connect=${state}&demo=open-table&step=2&locale=${locale}&bar=off`);
     await settle();
     const found = await page.run(() => {
       const hasText = (one: Element): boolean => [...one.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "");
-      const small = [...document.querySelectorAll(".connect *")].filter((one) => hasText(one) && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => `small: ${one.textContent!.slice(0, 30)}`);
+      const small = [...document.querySelectorAll(".connect *, .own-unknown :not(.button, .button *)")].filter((one) => hasText(one) && parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => `small: ${one.textContent!.slice(0, 30)}`);
       const low = [...document.querySelectorAll(".connect .button, .connect input:not([type=radio]), .connect label:has(input[type=radio])")].filter((one) => one.getBoundingClientRect().height < 44).map((one) => `low: ${one.textContent}`);
       return [...small, ...low];
     });

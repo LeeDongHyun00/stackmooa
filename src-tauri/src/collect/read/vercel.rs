@@ -179,7 +179,8 @@ fn status(asked: &Asked<'_>, domain: &str, value: Option<Scalar>) -> Result<Inge
 pub fn functions(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let lambdas = match field(asked, answer, "lambdas") {
         Some(lambdas) => lambdas.as_array().ok_or(Unread::Shape("lambdas"))?.as_slice(),
-        None => &[],
+        // A deployment without them still says which one it is.
+        None => text(asked, answer, "id").map(|_| &[][..])?,
     };
     let mut count = 0;
     for lambda in lambdas {

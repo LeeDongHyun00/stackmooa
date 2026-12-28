@@ -40,6 +40,8 @@ pub fn projects(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
 /// The state of the project, and an event when it is another one than the last time
 pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let status = status(asked, answer)?;
+    // Every project has one. Something on the way that answers with a word called "status" has not.
+    let region = text(asked, answer, "region")?;
     let group = items::group(asked.alias);
     let mut found = vec![items::fact("supabase.project_status", group.clone(), Some(Scalar::Text(status.clone())), asked.as_of_ms)?];
     if asked.memory.get("status").and_then(Value::as_str).is_some_and(|before| before != status) {
@@ -47,7 +49,7 @@ pub fn project(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         let words = items::message("event.project.status_changed", BTreeMap::from([("status".to_owned(), MessageParam::Term(status.clone()))]));
         found.push(items::event(EventKind::ProjectStatusChanged, source, group, asked.as_of_ms, words)?);
     }
-    Ok(Found { items: found, memory: json!({ "status": status, "region": field(asked, answer, "region") }), ..Found::default() })
+    Ok(Found { items: found, memory: json!({ "status": status, "region": region }), ..Found::default() })
 }
 
 fn status(asked: &Asked<'_>, value: &Value) -> Result<String, Unread> {
