@@ -1,7 +1,7 @@
 # new-map: submission 2
 
-- **Branch:** `feat/new-map`, **commit** `eecfa9b9e254df51a18125464ce39f7fc92f3582`, on `feat/home-facts` (`46cdf96`). Pull request: https://github.com/LeeDongHyun00/stackmooa/pull/38
-- **GitHub:** no run had appeared when this was written, not finished when this was written.
+- **Branch:** `feat/new-map`, **commit** `0d5ad03c1765a2f77cbce5bb11b25fd9e5d44132`, with `feat/home-facts` (`705e7f1`) merged in; only the generated design pages conflicted, and they were made again. Pull request: https://github.com/LeeDongHyun00/stackmooa/pull/38
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52264541574, not finished when this was written.
 - **To see it:** `/town.html?demo=normal&case=functions`. Cases (`src/features/town/cases.ts`): `shared`, `functions`, `users`, `both`, `two`, `data`, `uncounted`, `edge`, `starting`; `edge` with `demo=all-places`.
 
 ## What stopped it
@@ -15,7 +15,7 @@
 Done: an uncounted road has its "?" and comes before a counted one on the same piece; the long sentence breaks into lines and is in the name of the button; only the own piece is painted; `isAsUsual` is respected; "there is no count by the minute for this place" is true of both kinds; a place that can't be read says so when pointed at; arrows rest where nobody came; the plan is tested with the line for "?"; names keep room for the dot.
 Found on the way: a failure on the road from the users to Edge Functions had no cross. It has one now.
 
-Checks: types, lint, 39 tests of the map. 360 pictures as before and 216 of the new cases measured in a headless browser: no text on another, cut or below 16 px, no button below 44 px.
+Checks: types, lint, 39 tests of the map. 368 pictures of all demos and fixtures and 216 of the new cases measured in a headless browser: no text on another, cut or below 16 px, no button below 44 px.
 
 ## Not checked, and known weaknesses
 
