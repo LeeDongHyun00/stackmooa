@@ -1,9 +1,13 @@
 # collect-read: submission 3
 
 - **Piece:** `collect-read`, the parsers for Supabase. Builder: connect. Risk: high, because it decides what is a zero.
-- **Branch:** `feat/collect-read`, **commit** `d0ac4ab8ab88de27e493388b77da532cce97fcef`. It stands on `main` at `ffe18fc`.
+- **Branch:** `feat/collect-read`, **commit** `561e57cfdd2e498b152ab1a46fe1f222367e8b7a`. It holds `main` at `cf79693`.
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/27
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52129358552 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52129358558. Still running when this was written.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199646196 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199646179. Still running when this was written.
+
+## A newer commit since this paper was first sent
+
+The Rust code of this piece is the same as in `d0ac4ab`. `main` was taken in, without a conflict. Three deliberate faults were dropped from `scripts/stage1/mutants.ts`, a file of `judge`, who was told: "a failed check of the app is a user's failure", "there are more failures than requests" and "a minute with only the app's check has a time". They aimed at code that went when nothing was subtracted from the gateway log any more. In the runs of the commit named before (`d0ac4ab`) the normal checks were green, and three of the eight parts with deliberate faults failed because of this.
 
 ## What changed since submission 2
 

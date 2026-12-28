@@ -1,9 +1,13 @@
 # collect-vercel: submission 3
 
 - **Piece:** `collect-vercel`. Builder: connect. Risk: middle.
-- **Branch:** `feat/collect-vercel`, **commit** `5827d6779cc34f0a10953271af232c345acb6c51`. It stands on `collect-supabase` (`a4f5d6b`, submission 3).
+- **Branch:** `feat/collect-vercel`, **commit** `0f4bbfc3d30b4b0be6ed814152fd782eb693a5b5`. It stands on `collect-supabase` (`70c24c9`, submission 3).
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/29
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130908677 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130908667. Still running when this was written; nothing more is pushed to this branch until they are through.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199957990 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199957970. Still running when this was written; nothing more is pushed to this branch until they are through.
+
+## A newer commit since this paper was first sent
+
+Nothing of this piece itself changed. `main` and the newer `collect-supabase` were taken in. The runs of the commit named before (`5827d67`) had the same three failed parts as `collect-read`, for the same reason.
 
 ## What changed since submission 2
 

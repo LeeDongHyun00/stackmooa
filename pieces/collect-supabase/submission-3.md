@@ -1,9 +1,15 @@
 # collect-supabase: submission 3
 
 - **Piece:** `collect-supabase`, the loop that reads Supabase. Builder: connect. Risk: high.
-- **Branch:** `feat/collect-supabase`, **commit** `a4f5d6ba557d1476b442aaed2ef4faa9b9fc2940`. It stands on `collect-read` (`d0ac4ab`, submission 3).
+- **Branch:** `feat/collect-supabase`, **commit** `70c24c96f8a59cb0b44c5485ad8966463ee9d2ba`. It stands on `collect-read` (`561e57c`, submission 3).
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/28
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130388605 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52130388598. Still running when this was written; nothing more is pushed to this branch until they are through.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199792583 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52199792531. Still running when this was written; nothing more is pushed to this branch until they are through.
+
+## A newer commit since this paper was first sent
+
+`main` and the newer `collect-read` were taken in. Three deliberate faults were dropped from `scripts/stage1/mutants.ts`, a file of `judge`, who was told: "a failed check of the app is a user's failure", "there are more failures than requests" and "a minute with only the app's check has a time". They aimed at code that went when nothing was subtracted from the gateway log any more. In the runs of the commit named before (`a4f5d6b`) the normal checks were green, and three of the eight parts with deliberate faults failed because of this.
+
+One repair is new, from a comment on a pull request. When a look at the health had to be repeated before an answer came, only one request was counted as the app's own, and the others looked like visitors. Now all that may have got through count; those that were refused or never had a connection don't. Tests: `a_look_that_had_to_be_repeated_is_no_visitor_either` in `collect/tests.rs`, `an_answer_says_how_many_tries_before_it_may_have_got_through` in `net/tests.rs`, `only_what_may_have_got_through_counts_as_carried_out` in `net/run.rs`.
 
 ## What changed since submission 2
 
