@@ -164,7 +164,20 @@ fn a_flood_of_names_fills_nothing_up() {
     let ask = Try::of(LIFE).cells(T, 60, 30);
     assert!(matches!(ask.read(&json!({ "result": rows(0, 1001) })), Err(Unread::Shape(_))));
     let life = (0..4).fold(Life::default(), |life, part| look(json_of(&life), (0, 30), &rows(part * 200, 200)));
-    assert_eq!(life.acts.len(), 500);
+    assert_eq!((life.acts.len(), life.cut_to_ms), (500, Some(T + 30 * MIN)));
+}
+
+#[test]
+fn what_there_is_no_room_for_is_said_to_be_missing() {
+    let rows = |kind: &str, part: usize| (0..100).map(|index| row(kind, &format!("f{part}x{index}"), 1, &[(20, 1)])).collect::<Vec<_>>();
+    let saved = look(Value::Null, (0, 30), &[row("saved", "orders", 1, &[(1, 1)])]);
+    let full = |kind: &str| (0..5).fold(saved.clone(), |life, part| look(json_of(&life), (15 + i64::try_from(part).unwrap(), 10), &rows(kind, part)));
+    let calls = full("called");
+    assert_eq!((calls.acts.len(), cells(&calls, Kind::Saved, "orders")), (500, vec![(1, 1)]), "a call makes room for a save");
+    assert_eq!(calls.cut_to_ms, Some(T + 20 * MIN + 7001));
+    let changes = full("changed");
+    assert_eq!((changes.acts.len(), changes.cut_to_ms), (500, Some(T + MIN + 7001)));
+    assert!(cells(&changes, Kind::Saved, "orders").is_empty());
 }
 
 #[test]

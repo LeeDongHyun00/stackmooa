@@ -55,7 +55,7 @@ const SIDE_WORDS: [&str; 14] =
 #[serde(rename_all = "camelCase", default)]
 pub struct Life {
     pub acts: Vec<Act>,
-    /// Up to when some may be missing, because the list was as long as it can be
+    /// Up to when some may be missing, because the list was as long as it can be or there was no room for all
     pub cut_to_ms: Option<i64>,
     /// The table the app shows, unless the person chose one
     pub pick: Option<Pick>,
@@ -202,9 +202,12 @@ impl Life {
 
     fn tidied(self, now_ms: i64, open: &[(i64, i64)]) -> Self {
         let mut kept: Vec<Act> = self.acts.into_iter().filter(|act| now_ms - act.last_ms < ACTS_KEPT_MS).collect();
-        kept.sort_by_key(|act| std::cmp::Reverse(act.last_ms));
+        // Calls are never shown, so they make room first.
+        kept.sort_by_key(|act| (act.kind == Kind::Called, std::cmp::Reverse(act.last_ms)));
+        // What there is no room for is missing from now on, and that has to be said.
+        let dropped_to_ms = kept.iter().skip(MOST_ACTS).map(|act| act.last_ms + 1).max();
         let acts = kept.into_iter().take(MOST_ACTS).map(|act| act.folded(now_ms, open)).collect();
-        Self { acts, ..self }
+        Self { acts, cut_to_ms: self.cut_to_ms.max(dropped_to_ms), ..self }
     }
 
     /// Chooses the table to show, once a whole day is known. The choice stands for days, so the screen doesn't change its mind.
