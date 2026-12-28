@@ -22,6 +22,7 @@
     "allow-demo-control",
     "allow-demo-stop",
     "allow-home-subscribe",
+    "allow-life-today",
     "allow-target-detail",
     "allow-finding-fold",
     "allow-intent-answer",
