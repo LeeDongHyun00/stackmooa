@@ -47,14 +47,7 @@ fn hurried() -> Collector {
 }
 
 fn values() -> Values {
-    let pairs = [
-        ("ref", REF),
-        ("functionId", "0b0e7c5e-1111-4222-8333-444455556666"),
-        ("projectId", "prj_made_up"),
-        ("from", "ABC234"),
-        ("deploymentId", "dpl_made_up"),
-        ("organization", "my-org"),
-    ];
+    let pairs = [("ref", REF), ("projectId", "prj_made_up"), ("from", "ABC234"), ("deploymentId", "dpl_made_up"), ("organization", "my-org")];
     pairs.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
 }
 
@@ -92,7 +85,7 @@ impl Setup {
 
     fn call<'a>(&'a self, collector: &'a Collector) -> Call<'a> {
         let is_logs = matches!(collector.request, CollectorRequest::Logs { .. });
-        let span = is_logs.then_some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS });
+        let span = is_logs.then_some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS, step_sec: 60 });
         Call { collector, values: &self.values, share: Share::Detail, span, next_run_ms: self.next_run_ms }
     }
 
@@ -143,7 +136,7 @@ fn authorization(seen: &Seen) -> Option<&str> {
 fn sends_get_with_the_token_and_gives_back_the_body() {
     let server = Server::answering(200, "[1]");
     let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
-    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec() });
+    assert_eq!(answer, Answer { status: 200, body: b"[1]".to_vec(), date_ms: None, earlier: 0 });
     let seen = &server.seen()[0];
     assert_eq!((seen.method.as_str(), seen.target.as_str()), ("GET", "/v1/projects"));
     assert_eq!(authorization(seen), Some(format!("Bearer {TOKEN}").as_str()));
@@ -178,28 +171,43 @@ fn a_log_question_carries_its_sql_its_step_and_its_span() {
     let server = Server::answering(200, "{}");
     let setup = Setup::online(&server);
     let edge = collector("supabase.logs.edge");
-    let asked = |share| {
-        setup.send(&Call { share, ..setup.call(&edge) }, Token::Supabase(&setup.token)).unwrap();
+    let asked = |share, step_sec| {
+        let span = Some(Span { start_ms: START_MS - HOUR_MS, end_ms: START_MS, step_sec });
+        setup.send(&Call { share, span, ..setup.call(&edge) }, Token::Supabase(&setup.token)).unwrap();
         let target = server.seen().pop().unwrap().target;
         let url = reqwest::Url::parse(&format!("http://x{target}")).unwrap();
         assert_eq!(url.path(), format!("/v1/projects/{REF}/analytics/endpoints/logs"));
         url.query_pairs().into_owned().collect::<Values>()
     };
-    let query = asked(Share::Pulse);
+    let query = asked(Share::Pulse, 60);
     let CollectorRequest::Logs { sql, .. } = &edge.request else { panic!() };
     assert_eq!(query["sql"], sql.replace("{step}", "60"));
     assert_eq!((query["iso_timestamp_start"].as_str(), query["iso_timestamp_end"].as_str()), ("2026-12-23T23:00:00Z", "2026-12-24T00:00:00Z"));
     assert_eq!(query.len(), 3);
-    let step = edge.backfill.as_ref().unwrap().step_sec;
-    assert_eq!(asked(Share::Backfill)["sql"], sql.replace("{step}", &step.to_string()));
+    for step in [60, 300] {
+        assert_eq!(asked(Share::Backfill, step)["sql"], sql.replace("{step}", &step.to_string()), "the past is read in the cells that were asked for");
+    }
+}
+
+#[test]
+fn an_answer_that_says_no_tells_the_time_as_well() {
+    let server = Server::start(|_, _| reply(403, &[("date", "Thu, 24 Dec 2026 01:00:00 GMT")], b"{}"));
+    let setup = Setup::online(&server);
+    let date_ms = crate::budget::Heard { date: Some("Thu, 24 Dec 2026 01:00:00 GMT".to_owned()), ..Default::default() }.date_ms().unwrap();
+    let failed = setup.fail(&collector("supabase.projects"));
+    let ahead_ms = setup.gate.clock().now().wall_ms - date_ms;
+    assert!(failed.ahead_ms.is_some_and(|ahead| (ahead - ahead_ms).abs() < 60_000), "{:?}", failed.ahead_ms);
+    let silent = Setup::online(&Server::start(|_, _| reply(403, &[], b"{}")));
+    assert_eq!(silent.fail(&collector("supabase.projects")).ahead_ms, None);
 }
 
 #[test]
 fn a_backfill_uses_the_query_the_file_has_for_the_past() {
     let server = Server::answering(200, "{}");
     let setup = Setup::online(&server);
-    let with_query = collectors().into_iter().find(|one| one.backfill.as_ref().is_some_and(|backfill| backfill.query.is_some())).unwrap();
-    setup.send(&Call { share: Share::Backfill, ..setup.call(&with_query) }, Token::Supabase(&setup.token)).unwrap();
+    let mut daily = collector("supabase.usage_daily");
+    daily.backfill.as_mut().unwrap().query = Some([("interval".to_owned(), "1day".to_owned())].into());
+    setup.send(&Call { share: Share::Backfill, ..setup.call(&daily) }, Token::Supabase(&setup.token)).unwrap();
     assert!(server.seen()[0].target.contains("interval=1day"), "{}", server.seen()[0].target);
     let without = collector("supabase.projects");
     let call = Call { share: Share::Backfill, ..setup.call(&without) };
@@ -303,7 +311,6 @@ fn neither_a_path_nor_a_value_can_change_the_address() {
         ("ref", "ABCDEFGHIJKLMNOPQRST"),
         ("ref", "abc"),
         ("ref", ""),
-        ("functionId", "0b0e7c5e"),
         ("projectId", ""),
         ("projectId", ".."),
         ("projectId", "a/b"),
@@ -369,10 +376,15 @@ fn a_log_question_without_a_fitting_span_is_not_sent() {
     let CollectorRequest::Logs { max_span_sec, .. } = edge.request else { panic!() };
     let longest = i64::from(max_span_sec) * 1000;
     let ask = |span| setup.send(&Call { span, ..setup.call(&edge) }, Token::Supabase(&setup.token));
-    let of = |length_ms| Some(Span { start_ms: START_MS, end_ms: START_MS + length_ms });
-    for span in
-        [None, of(0), of(-1), of(longest + 1), Some(Span { start_ms: i64::MIN, end_ms: i64::MAX }), Some(Span { start_ms: i64::MAX - 1, end_ms: i64::MAX })]
-    {
+    let of = |length_ms| Some(Span { start_ms: START_MS, end_ms: START_MS + length_ms, step_sec: 60 });
+    for span in [
+        None,
+        of(0),
+        of(-1),
+        of(longest + 1),
+        Some(Span { start_ms: i64::MIN, end_ms: i64::MAX, step_sec: 60 }),
+        Some(Span { start_ms: i64::MAX - 1, end_ms: i64::MAX, step_sec: 60 }),
+    ] {
         assert_eq!(refused(ask(span)), Refusal::BadSpan, "{span:?}");
     }
     assert_eq!(server.count(), 0);
@@ -706,6 +718,16 @@ fn repeats_twice_after_two_and_eight_seconds() {
     let failed = setup.fail(&collector("supabase.projects"));
     assert_eq!((failed.reason, failed.status, failed.tries), (StatusReason::ProviderError, Some(503), 3));
     assert_eq!((server.count(), setup.clock.slept()), (3, vec![2000, 8000]));
+}
+
+#[test]
+fn an_answer_says_how_many_tries_before_it_may_have_got_through() {
+    let cut = |status: u16| Reply::Raw(format!("HTTP/1.1 {status} X\r\ncontent-length: 100\r\n\r\nhalf").into_bytes());
+    for (status, earlier) in [(503, 2), (200, 2), (403, 0)] {
+        let server = Server::start(move |number, _| if number < 2 { cut(status) } else { reply(200, &[], b"[1]") });
+        let answer = Setup::online(&server).ask(&collector("supabase.projects")).unwrap();
+        assert_eq!((answer.earlier, server.count()), (earlier, 3), "{status}");
+    }
 }
 
 /// The limits of a route are checked against `tries`, so nobody may ask more often than that.

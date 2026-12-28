@@ -2,6 +2,7 @@ mod ai;
 mod app;
 mod autostart;
 pub mod budget;
+pub mod collect;
 mod commands;
 mod connect;
 pub mod contracts;

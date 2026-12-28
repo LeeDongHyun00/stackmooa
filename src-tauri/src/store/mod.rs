@@ -40,7 +40,7 @@ mod vocabulary;
 
 pub use awake::OffTime;
 pub use cells::Labels;
-pub use convert::{iso, millis};
+pub use convert::{iso, millis, name_of};
 pub use full::GivenUp;
 pub use map::FlowMap;
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};

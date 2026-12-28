@@ -41,6 +41,11 @@ fn place(item: &ItemEntry) -> Result<(Provider, String), AppError> {
     Ok((if provider == "vercel" { Provider::Vercel } else { Provider::Supabase }, name.to_owned()))
 }
 
+/// Which provider has the answer for an item, and the first half of the target it is noted at
+pub fn place_of(item: ItemId) -> Option<(Provider, String)> {
+    place(registry().ok()?.items.iter().find(|one| one.id == item)?).ok()
+}
+
 /// The projects that can be read at all
 fn connected(store: &Store, service_id: &str) -> Result<Vec<StoredProject>, AppError> {
     if store.service()?.is_none_or(|service| service.id != service_id) {
