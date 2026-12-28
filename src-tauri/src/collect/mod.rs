@@ -6,6 +6,10 @@
 mod counts;
 mod coverage;
 mod hands;
+mod heard;
+pub mod life;
+#[cfg(test)]
+mod life_tests;
 mod picture;
 mod press;
 pub mod read;
