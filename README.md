@@ -77,6 +77,7 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | **judge** | `scripts/stage1/`; in `docs/stage1/`: `rules/`, `registry/`, `demo/`, `02-data-format.md`, `03-rules.md`, `08-demo-scenarios.md`, `09-traceability.md`; in `src-tauri/`: `migrations/`, `src/rules/` and `src/probe/` (both new), `src/store/`, `src/home/`, `src/texts.rs`, `src/texts/`, `src/contracts/{rules,registry,screen,demo}.rs`, `src/commands/{home,findings}.rs` and new command files that only read records (timeline, charts, one finding) |
 | **connect** | everything else: `src/`, the rest of `src-tauri/`, `docs/`, `scripts/`, `.github/` and the root |
 
+- **For `own-details` alone, connect writes in judge's corner:** `src/commands/{home,findings}.rs`, and the new files `src/home/card.rs` and `src/home/trend.rs` with their tests. What they need from the rest of `src/home/` they call, and don't change.
 - **Lists that both need:** `src-tauri/src/lib.rs`, `src/command_names.rs`, `src/commands/mod.rs`, `capabilities/main.json` with `permissions/`, `Cargo.toml` with its lock, `locales/ko.json`, `locales/en.json`, `registry/promises.json`. Add your own lines, change nobody else's, reorder nothing.
 - `docs/stage1/contracts/` is written by `npm run contracts`. Whoever changes a contract commits what it writes.
 - Whoever needs something from the other side asks its builder directly. If a change of a contract breaks code of the other side, tell its builder first, change only what the compiler or a failing test asks for, and name it in the submission.
@@ -96,7 +97,9 @@ A file has one owner, a branch has one builder. Nobody else writes there. The di
 | `connect-screens` | the way from the first screen to the own home screen; connections and permissions later on; "it only watches while it is on" | connect | visible | `connect-keys`, `old-data-file` |
 | `judge-rust` | conditions, states and findings in Rust | judge | high | `model-faults` |
 | `collect-supabase` | the timetable; answers, logs and status pages become records | connect | high | `connect-keys`, the measured facts |
-| `home-rust` | the home picture, an opened place, the timeline and the charts from the records | judge | high | `judge-rust` |
+| `home-rust` | the home picture and the timeline from the records. "We read again" is said only with proof: what the problem was about has been read since | judge | high | `judge-rust` |
+| `own-map` | the loop asks for a new picture; the own map in the window, and what the window says while there is none; how far one is while connecting | connect | visible, high | `home-rust` |
+| `own-details` | an opened place of the own service with its numbers, lists and charts; folding, and answering "this is intended" | connect | high | `home-rust` |
 | `collect-vercel` | project, domains, deployments, rollback, planned jobs | connect | middle | `collect-supabase` |
 | **the first real picture** | the owner's own service in the app (chapter 7) | coordinator | | all above |
 | `own-site` | the site from outside: answer, certificate, name, files that should not be public | judge | high | |
