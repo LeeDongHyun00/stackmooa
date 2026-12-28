@@ -14,7 +14,7 @@ Judged by AI (Claude Opus 5.6): two reviewers, alone, and the verifier with made
    - Seen: the disk of the database is 97 % full and 99 % of the connections are used. The database is `ok`, `clear` and stands among the fine places. `db-6.disk-filling`, which would call this critical, is off.
    - The list of blind spots has nothing about a filling disk, connections, exposed tables and security advice, a slow site or database, certificates, or fewer and more requests. `blind.database_error_codes` even suggests that query timeouts, deadlocks and a full disk are told.
    - Needed: every rule that is not in `IN_USE` belongs to a blind spot, and a test that ties the two lists together. Switching a rule on is as good.
-3. **After the clock was set back during an outage, nothing is judged any more.** Must-keep point 18 and promise 3. Only in the app.
+3. **After the clock was set back during an outage, nothing is judged any more.** Must-keep point 17. Only in the app.
    - Seen, with 5 and with 20 minutes: the functions can't be read from 12:00, the clock goes back before 12:00, one judgement, and the next one comes when the outage is over. Every `judge` from then on fails: `UNIQUE constraint failed: unread_time.service_id, unread_time.target_id, unread_time.from_ms`. Read: until the entry is a day old, also after a restart.
    - Seen on the way: while the clock is back, the timeline says that the time "was filled in", for a stretch that ends before it begins. Nothing was read. The model says it, too.
    - Why: `remember_unread` closes the entry at a time before its start, `overlaps` then misses it, and `write_unread` inserts the same key twice.
