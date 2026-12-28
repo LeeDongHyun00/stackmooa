@@ -40,6 +40,8 @@ type Place = (usize, i64);
 type SeriesOf = (String, String, String);
 /// The series that are asked about, and the moment.
 type NewestAt = (Vec<Place>, i64);
+/// One series, the first and the number of the lengths, and the two moments.
+type RowsOf = (Vec<Place>, Option<i64>, usize, i64, i64);
 
 /// A series and its number in every place that has it. Later places win.
 pub struct Series {
@@ -52,6 +54,7 @@ pub struct Series {
 pub struct Known {
     series: RefCell<HashMap<SeriesOf, Rc<[Series]>>>,
     newest: RefCell<HashMap<NewestAt, Option<Cell>>>,
+    rows: RefCell<HashMap<RowsOf, Rc<[Cell]>>>,
 }
 
 /// The series a question is about.
@@ -176,20 +179,32 @@ impl Snapshot<'_> {
     pub(super) fn rows(&self, asked: &Asked<'_>, steps: &[i64], from: i64, to: i64) -> Result<Vec<Cell>, StoreError> {
         let mut result = Vec::new();
         for series in &asked.series {
-            let mut merged = BTreeMap::new();
-            for (place, id) in &series.places {
-                for step in steps {
-                    let (low, high) = if asked.is_count { (from, to.saturating_sub(*step)) } else { (from.saturating_add(*step), to) };
-                    read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
-                }
+            let key = (series.places.clone(), steps.first().copied(), steps.len(), from, to);
+            if let Some(known) = self.known.rows.borrow().get(&key) {
+                result.extend_from_slice(known);
+                continue;
             }
-            result.extend(merged.into_iter().map(|((step, at), Row { value, peak, known })| {
-                let from = if asked.is_count { at } else { at - step };
-                Cell { from, to: from + step, step, value, peak, known }
-            }));
+            let found = self.find_rows(series, asked.is_count, steps, (from, to))?;
+            result.extend_from_slice(&found);
+            self.known.rows.borrow_mut().insert(key, found.into());
         }
         result.sort_by_key(|cell| cell.to);
         Ok(result)
+    }
+
+    fn find_rows(&self, series: &Series, is_count: bool, steps: &[i64], (from, to): (i64, i64)) -> Result<Vec<Cell>, StoreError> {
+        let mut merged = BTreeMap::new();
+        for (place, id) in &series.places {
+            for step in steps {
+                let (low, high) = if is_count { (from, to.saturating_sub(*step)) } else { (from.saturating_add(*step), to) };
+                read_rows(self.place(*place)?, (*id, *step), (low, high), &mut merged)?;
+            }
+        }
+        let cell = |((step, at), Row { value, peak, known }): ((i64, i64), Row)| {
+            let from = if is_count { at } else { at - step };
+            Cell { from, to: from + step, step, value, peak, known }
+        };
+        Ok(merged.into_iter().map(cell).collect())
     }
 }
 

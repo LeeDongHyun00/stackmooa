@@ -3,6 +3,7 @@
 //!
 //! Where they differ one of the two is wrong. Find out which, and never change this test to fit.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
@@ -205,7 +206,7 @@ fn fill(store: &Store) {
 fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> {
     let dir = TempDir::new();
     let path = dir.path().join("model.db");
-    let mut store = Store::open(&path).unwrap();
+    let mut store = Store::open(&path).unwrap().without_waiting_for_the_disk();
     crate::store::add_test_service(&store, SERVICE);
     let start: States = case.states.iter().map(|(id, told)| (id.clone(), entry_of(told.as_ref().unwrap()))).collect();
     if !start.is_empty() {
@@ -213,6 +214,8 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
     }
     let mut told: BTreeMap<&String, &Value> = BTreeMap::new();
     let mut known: BTreeMap<String, (Entry, Value)> = BTreeMap::new();
+    // What the store should have. If it lost them, the judgement below notices.
+    let mut last_acks = Acks::new();
     for (index, step) in case.steps.iter().enumerate() {
         let now = ms(step.now);
         match halfway {
@@ -220,13 +223,13 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             Halfway::Nothing => {}
             Halfway::Closed => {
                 drop(store);
-                store = Store::open(&path).unwrap();
+                store = Store::open(&path).unwrap().without_waiting_for_the_disk();
             }
             Halfway::Full => fill(&store),
         }
         step.batches.iter().for_each(|items| give(&store, items, now));
         let acks = acks_of(&step.acks);
-        if store.read(|view| view.remembered(SERVICE)).unwrap().acks != acks {
+        if last_acks != acks {
             remember(&store, |before| Judged { acks, ..before });
         }
         let answers = answers_of(&step.answers);
@@ -272,18 +275,22 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
         if kept != acks_of(&step.kept) {
             return wrong(format!("the answers {kept:?} stay, in the model {:?}", step.kept.keys()));
         }
+        last_acks = kept;
     }
     Ok(case.steps.len())
 }
 
 fn compare(source: &str, least: usize) {
     let (rules, cases) = ask_the_model(source);
+    // The longest first, so that none is left over at the end for one thread alone.
+    let mut order: Vec<usize> = (0..cases.len()).collect();
+    order.sort_by_key(|index| Reverse(cases[*index].steps.len()));
     let next = AtomicUsize::new(0);
     let work = || {
         let mut results = Vec::new();
         loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(case) = cases.get(index) else { return results };
+            let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) else { return results };
+            let case = &cases[index];
             let halfway = [Halfway::Closed, Halfway::Full, Halfway::Nothing][index % 3];
             results.push(play(&rules, case, halfway));
         }

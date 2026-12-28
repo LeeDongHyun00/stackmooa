@@ -209,6 +209,13 @@ impl Store {
         })
     }
 
+    /// 디스크에 내려갈 때까지 기다리지 않는다. 견주기만 하고 버리는 파일을 위한 것이다. 다시 열면 원래대로다.
+    #[cfg(test)]
+    pub fn without_waiting_for_the_disk(self) -> Self {
+        self.with(|connection| Ok(connection.pragma_update(None, "synchronous", "OFF")?)).unwrap();
+        self
+    }
+
     /// 디스크가 가득 찬 것처럼 만든다. 더 쓰면 `Full`이 난다.
     #[cfg(test)]
     pub fn fill_up(&self) {

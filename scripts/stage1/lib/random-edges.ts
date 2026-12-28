@@ -9,6 +9,7 @@ import { canFold, fold, keepAcks, tick, visibleFindings, type Acks, type EngineS
 import { loadDemos } from "./load.ts";
 import { END, pick, rowsOf, sceneOf, START, worldAt } from "./random-scene.ts";
 import { deploy, design, randomFrom, SITE, stamp, timeOf, worldOf, type Row, type Traffic } from "./scenes.ts";
+import { mapOf } from "./map.ts";
 import { addItems, EMPTY, seconds, type World } from "./world.ts";
 
 type Random = () => number;
@@ -22,7 +23,7 @@ const LISTS: [set: string, target: string][] = design.rules.flatMap((rule) =>
   Object.values(rule.values).flatMap((value) => ("objects" in value ? [[value.objects, rule.scope.kinds[0]!] as [string, string]] : [])));
 
 /** Requests and failures whose share or count lies right on a limit of the rules, in pieces of a few minutes. */
-const ROWS: Row[] = ([[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 0, 2], [3, 3, 0], [4, 0, 0], [5, 1, 0], [10, 0, 2], [10, 1, 0], [10, 2, 5], [20, 1, 0], [20, 4, 4], [25, 0, 5], [50, 1, 0], [50, 10, 10], [100, 2, 0], [100, 5, 20]] as const)
+const ROWS: Row[] = ([[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 0, 2], [3, 3, 0], [4, 0, 0], [5, 1, 0], [10, 0, 2], [10, 1, 0], [10, 2, 5], [20, 1, 0], [20, 4, 4], [25, 0, 5], [50, 1, 0], [50, 10, 10], [100, 2, 0], [100, 5, 20], [150, 3, 0], [9, 6, 0]] as const)
   .map(([requests, errors, clientErrors]) => ({ requests, errors, clientErrors }));
 const PIECES = [1, 2, 5, 10, 30, 60, 240];
 
@@ -52,6 +53,17 @@ function limitWorld(random: Random): World {
   return worldOf({ from: START, to: END, functions: load(), api: load(), auth: load(), isUp: () => random() < 0.8, more: [...deploys, ...byTheHour(random)] });
 }
 
+/** Two services in one: each provider has two projects, and no project may be judged by what was read of the other. */
+function besides(one: World, other: World): World {
+  const second = JSON.parse(JSON.stringify(other).replaceAll("@r1", "@s1").replaceAll("@r2", "@s2")) as World;
+  const isOwn = ({ target }: { target: string }): boolean => target !== NODE.client;
+  const memory = { ...one.memory, ...second.memory };
+  return {
+    memory, topology: mapOf(memory), series: [...one.series, ...second.series.filter(isOwn)], events: [...one.events, ...second.events.filter(isOwn)],
+    facts: [...one.facts, ...second.facts.filter(isOwn)], objects: [...one.objects, ...second.objects], coverage: [...one.coverage, ...second.coverage.filter(isOwn)],
+  };
+}
+
 /** Every time that means something, moved by every limit. */
 function edgesOf(state: EngineState, rules: Rule[]): number[] {
   return Object.entries(state).flatMap(([id, entry]) => {
@@ -74,7 +86,8 @@ function nextTime(random: Random, now: number, state: EngineState, rules: Rule[]
 
 function listOf(random: Random, world: World, now: number): ObjectSet[] {
   const [set, kind] = pick(random, LISTS);
-  const target = world.topology.nodes.find((node) => node.kind === kind)?.id ?? world.topology.groups.find((group) => `${group.provider}.project` === kind)?.id ?? world.topology.groups.at(-1)?.id;
+  const places = world.topology.nodes.filter((node) => node.kind === kind);
+  const target = (places.length ? pick(random, places).id : undefined) ?? world.topology.groups.find((group) => `${group.provider}.project` === kind)?.id ?? world.topology.groups.at(-1)?.id;
   if (!target) return [];
   const objects = ["a", "b", "c", "d"].filter(() => random() < 0.5)
     .map((key): InventoryObject => ({ key, groupKey: pick(random, ["g", "h"]), level: pick(random, LEVELS), label: `public.${key}` }));
@@ -108,6 +121,7 @@ export function playEdges(seed: number): void {
   const isDemo = random() < 0.25;
   const steps: IngestItem[] = demo.steps.flatMap((step) => step.ingest);
   let world = isDemo ? addItems(EMPTY, steps) : random() < 0.65 ? limitWorld(random) : worldAt(scene, rowsOf(scene, ofScene), 0);
+  if (!isDemo && random() < 0.3) world = besides(world, limitWorld(random));
   let now = isDemo ? seconds(demo.steps[0]!.asOf) - 300 : timeOf(START + 60);
   let [state, acks, answers, given]: [EngineState, Acks, Answers, ReturnType<typeof rulesOf>] = [{}, {}, {}, { rules: design.rules, rulesOff: [] }];
   let runningSince: number | undefined;
@@ -122,7 +136,7 @@ export function playEdges(seed: number): void {
     state = tick(input, state, now);
     acks = keepAcks(acks, state, now);
     const shown = visibleFindings(input, state).filter(canFold);
-    if (shown.length && random() < 0.08) state = fold(state, pick(random, shown).id, random() < 0.8, now);
+    if (shown.length && random() < 0.2) state = fold(state, pick(random, shown).id, random() < 0.8, now);
     now = nextTime(random, now, state, given.rules);
   }
 }
