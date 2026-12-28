@@ -143,8 +143,26 @@ impl<R: Runtime> Keeper<R> {
         if tone.contains("critical") {
             screen.headline.tone = crate::contracts::screen::Tone::Critical;
         }
-        if let Some(hour) = screen.glance.hour.as_mut() {
-            hour.requests = vec![Some(35 * hour.step_sec / 60)];
+        // The minutes go on with the clock of this PC. In a trouble the last eleven fail.
+        let minute = time::OffsetDateTime::now_utc().unix_timestamp() / 60;
+        let at = |minute: i64| {
+            let at = time::OffsetDateTime::from_unix_timestamp(minute * 60).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+            crate::contracts::common::IsoTime(at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default())
+        };
+        let cells = || (minute - 60..minute).map(|one| Some(30 + u32::try_from(one % 11).unwrap_or(0)));
+        let is_failing = tone.contains("critical");
+        if let Some(place) = screen.nodes.first().map(|node| node.id.clone()) {
+            screen.glance.ring = Some(place.clone());
+            screen.glance.hours = vec![crate::contracts::screen::CountedHour {
+                place,
+                start: at(minute - 60),
+                step_sec: 60,
+                requests: cells().collect(),
+                failed: (0..60).map(|index| Some(if is_failing && index >= 49 { 9 } else { 0 })).collect(),
+                read_to: at(minute),
+                usual_per_minute: Some(35.0),
+                is_as_usual: true,
+            }];
         }
         News::Picture(Box::new(screen))
     }

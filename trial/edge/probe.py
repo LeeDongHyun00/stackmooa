@@ -63,7 +63,7 @@ def stop(): app.kill(); app.wait(); time.sleep(1)
 
 size = (u.GetSystemMetrics(0), u.GetSystemMetrics(1))
 free = W.RECT(); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
-def corner(): return free.right - 14, free.bottom - 14
+def corner(): return free.right - 18, free.bottom - 18
 
 def clear():
     for _ in range(4):
@@ -129,11 +129,11 @@ def run():
     mouse((r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(.5); down(); time.sleep(.1)
     for i in range(20): mouse(r[0] + 28 - i * (r[0] - 60) / 19, r[1] - i * 15); time.sleep(.02)
     time.sleep(.1); held = rect(h); check("follows the mouse as a ring", held[2] - held[0] == 56, held); up()
-    check("jumps to the side", until(lambda: rect(h)[0] == 14), rect(h)); left = rect(h); mouse(500, 200); time.sleep(.3)
+    check("jumps to the side", until(lambda: rect(h)[0] == 18), rect(h)); left = rect(h); mouse(500, 200); time.sleep(.3)
     check("a drag opens no window", not main_window()); shot("4-left")
     stop(); check("there again after a restart", start()); time.sleep(1.5); h = edge()
     check("at the same place", rect(h) == left, (rect(h), left))
-    mouse(left[0] + 28, left[1] + 28); time.sleep(.8); check("grows to the right here", rect(h)[0] == 14 and rect(h)[2] > 100, rect(h))
+    mouse(left[0] + 28, left[1] + 28); time.sleep(.8); check("grows to the right here", rect(h)[0] == 18 and rect(h)[2] > 100, rect(h))
     ImageGrab.grab(bbox=(0, left[1] - 60, 500, left[1] + 120)).save(OUT / "5-line-left.png"); mouse(500, 200)
 
     # Switch
@@ -174,7 +174,7 @@ def run():
 
     # Explorer started again
     subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(3)
-    subprocess.Popen(["explorer.exe"]); time.sleep(6); clear(); check("there after Explorer started again", visible() and rect(h)[0] == 14, rect(h))
+    subprocess.Popen(["explorer.exe"]); time.sleep(6); clear(); check("there after Explorer started again", visible() and rect(h)[0] == 18, rect(h))
     u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0)
 
     # Press
@@ -198,7 +198,8 @@ def run():
         check("the demo reaches the small window and is called one", until(lambda: words().startswith("Demo data"), 5), ascii(words()))
     except Exception: check("demo", False, traceback.format_exc())
     if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
-    check("the large window closes", until(lambda: not main_window()))
+    check("the large window closes", until(lambda: not main_window())); time.sleep(2)
+    check("closing it leaves the ring", visible() and rect(h) == left, (visible(), rect(h), left))
     try:
         root = uia.ElementFromHandle(h); button = root.FindFirst(4, uia.CreatePropertyCondition(30003, 50000))
         button.GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
@@ -214,7 +215,7 @@ def run():
         u.SystemParametersInfoW(0x9F, step, None, 1); time.sleep(3); x = ctypes.c_uint()
         ctypes.windll.shcore.GetDpiForMonitor(u.MonitorFromPoint(W.POINT(1, 1), 1), 0, ctypes.byref(x), ctypes.byref(x)); scale = x.value / 96
         if scale in done: continue
-        done.add(scale); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0); want, gap = round(56 * scale + 1e-6), round(14 * scale + 1e-6)
+        done.add(scale); u.SystemParametersInfoW(48, 0, ctypes.byref(free), 0); want, gap = round(56 * scale + 1e-6), round(18 * scale + 1e-6)
         def right(): r = rect(h); return abs(r[2] - r[0] - want) <= 1 and abs(free.right - gap - r[2]) <= 1 and abs(free.bottom - gap - r[3]) <= 1
         t0 = time.time(); check(f"right at {round(scale * 100)} % without a restart", until(right, 8), (rect(h), want, (free.right, free.bottom), round(time.time() - t0, 1)))
         r = rect(h); mouse(r[0] + want // 2, r[1] + want // 2); time.sleep(.8); r = rect(h); ImageGrab.grab(bbox=(r[0] - 20, r[1] - 20, r[2] + 20, r[3] + 20)).save(OUT / f"8-scale-{round(scale * 100)}.png"); mouse(500, 10); time.sleep(.5)
@@ -241,18 +242,21 @@ def live():
     def small(name): r = rect(h); ImageGrab.grab(bbox=(r[0] - 20, r[1] - 20, r[2] + 20, r[3] + 20)).save(OUT / name); return ImageGrab.grab(bbox=r).tobytes()
     print("animations of Windows were on:", animations()); animations(False); time.sleep(7); looks = set()
     for _ in range(8): looks.add(small("9-still.png")); time.sleep(1.5)
-    check("LIVE without animations in Windows the hand stands still", len(looks) == 1, len(looks))
+    check("LIVE without animations a new minute simply stands there", len(looks) <= 2, len(looks))
     animations(True); time.sleep(7)
     p = psutil.Process(app.pid); a = p.cpu_times(); t = time.time(); looks = set()
-    while time.time() - t < 40: looks.add(small("9-fine.png")); time.sleep(2)
+    while time.time() - t < 125: looks.add(small("9-fine.png")); time.sleep(.5)
     b = p.cpu_times(); cost = (b.user + b.system - a.user - a.system) / (time.time() - t) * 100
-    check("LIVE the hand moves", len(looks) > 5, len(looks)); check("LIVE cost with 35 requests a minute, % of a core", cost < 0.5, round(cost, 3)); print("memory", p.memory_info().private / 1e6)
+    check("LIVE the ring changes with each minute and stands in between", 3 <= len(looks) <= 12, len(looks)); check("LIVE cost with a picture every second, % of a core", cost < 0.5, round(cost, 3)); print("memory", p.memory_info().private / 1e6)
     flag.write_text("critical"); check("LIVE a trouble opens the line by itself", until(lambda: rect(h)[2] - rect(h)[0] > 100, 5)); time.sleep(1); small("10-trouble.png")
     r = rect(h); mouse(r[2] - 28, r[3] - 28); time.sleep(.5); mouse(500, 10); check("LIVE read once it closes", until(lambda: rect(h)[2] - rect(h)[0] < 100, 3))
     time.sleep(3); check("LIVE and stays closed", rect(h)[2] - rect(h)[0] < 100)
+    ImageGrab.grab(bbox=rect(h)).save(OUT / "10-trouble-ring.png"); flag.unlink(); t = time.time()
+    lost = until(lambda: rect(h)[2] - rect(h)[0] > 100, 270); said = ascii(words()); small("11-lost.png")
+    check("LIVE a trouble that nobody can see any more says so after about four minutes", lost and 225 < time.time() - t < 265, (round(time.time() - t), said))
     flag.write_text("calm"); check("LIVE fine again", until(lambda: words() == fine, 5)); flag.unlink(); t = time.time()
     time.sleep(160); check("LIVE fine for a while", words() == fine)
-    gone = until(lambda: words() != fine, 40); check("LIVE takes fine back by itself", gone, (round(time.time() - t), ascii(words()))); small("11-old.png")
+    gone = until(lambda: words() != fine, 40); check("LIVE takes fine back by itself", gone, (round(time.time() - t), ascii(words()))); small("12-old.png")
 
 try: run(); live()
 except Exception: check("the probe itself", False, traceback.format_exc())
