@@ -63,6 +63,8 @@ fn hand_over(app: &AppHandle) -> Any {
     window.set_focus()?;
     window.eval("shown()")?;
     note(&format!("handover, painted in sight: {}", page_said(app, "large shown", Duration::from_secs(5))));
+    // Windows 11 fades a window in for about 200 ms. The page has long painted by then, but nobody sees it yet.
+    std::thread::sleep(Duration::from_millis(300));
     if let Some(ring) = &*state.native.lock().map_err(|_| "lock")? { ring.card(false, false); }
     Ok(())
 }
