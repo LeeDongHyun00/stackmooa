@@ -818,6 +818,22 @@ fn what_was_read_becomes_the_picture_of_the_own_service() {
     assert!(picture::make(&world.store, "another", known, world.now.wall_ms).is_err());
 }
 
+#[test]
+fn the_list_of_what_is_watched_goes_by_the_clock_it_was_written_with() {
+    let mut world = World::new(|_, _| None);
+    world.runs(MINUTE_MS);
+    let app = tauri::test::mock_app();
+    app.manage(AppState::new(world.dir.path().join("a.db")));
+    app.manage(RightNow::default());
+    let reading = || {
+        let rows = crate::commands::coverage::coverage_list(app.state(), app.state(), SERVICE.to_owned());
+        tauri::async_runtime::block_on(rows).unwrap().into_iter().find(|row| row.item_id == ItemId::Sb4).unwrap().reading
+    };
+    assert_eq!(reading(), Some(Reading::Unavailable), "by the clock of this PC it is long over");
+    app.state::<RightNow>().set(Known { ahead_ms: crate::state::now_ms() - world.time(), is_starting: false });
+    assert_eq!(reading(), Some(Reading::Ok));
+}
+
 /// One turn of the loop, and the one after it, which finds the picture finished
 fn makes(picture: &mut Picture, app: &tauri::AppHandle<tauri::test::MockRuntime>, world: &World) {
     tauri::async_runtime::block_on(async {

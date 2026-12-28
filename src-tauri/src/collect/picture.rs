@@ -10,6 +10,7 @@ use crate::budget::Moment;
 use crate::contracts::screen::HomeSnapshot;
 use crate::demo;
 use crate::home::{self, Feed, JudgeError};
+use crate::state::now_ms;
 use crate::store::Store;
 
 /// The window calls a picture old that stays the same for three minutes. This leaves room for one that takes long.
@@ -45,6 +46,11 @@ impl RightNow {
 
     pub fn known(&self) -> Known {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Now, on the clock of the provider. Whoever asks the records what is still good has to ask with this one, for they were written by it.
+    pub fn time_ms(&self) -> i64 {
+        now_ms().saturating_sub(self.known().ahead_ms)
     }
 }
 
