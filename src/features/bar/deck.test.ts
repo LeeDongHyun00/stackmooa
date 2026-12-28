@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { deckOf, type Offer } from "./deck.ts";
 import { back, look, MAP, type State, type Where } from "./where.ts";
 
-const QUESTION: Where = { view: "question", about: "q", from: MAP };
+const QUESTION: Where = { view: "question", about: { id: "q", startedAt: "" }, from: MAP };
 const offer = (part: Partial<Offer> = {}): Offer => ({ where: MAP, state: "calm", isDemo: false, hasDocs: false, question: null, asking: null, ...part });
 const fillOf = (part: Partial<Offer>) => deckOf(offer(part)).fill?.deed ?? null;
 const deedsOf = (part: Partial<Offer>) => deckOf(offer(part)).items.map((one) => one.deed);
@@ -20,12 +20,12 @@ describe("the filled button", () => {
   });
 
   test("the text for an AI is copied, in the demo too", () => {
-    const where = look(MAP, "ai", "x");
+    const where = look(MAP, "ai", QUESTION.about);
     expect([fillOf({ where }), fillOf({ where, isDemo: true })]).toEqual(["copy", "copy"]);
   });
 
   test("nothing is offered twice", () => {
-    for (const state of ["calm", "trouble", "unread", "question"] as const) for (const where of [MAP, QUESTION, look(MAP, "today"), look(QUESTION, "ai", "q")]) for (const isDemo of [true, false]) for (const question of [null, { left: 1, answered: 1 }, { left: 0, answered: 2 }]) {
+    for (const state of ["calm", "trouble", "unread", "question"] as const) for (const where of [MAP, QUESTION, look(MAP, "today"), look(QUESTION, "ai", QUESTION.about)]) for (const isDemo of [true, false]) for (const question of [null, { left: 1, answered: 1 }, { left: 0, answered: 2 }]) {
       const { fill, items, tail } = deckOf(offer({ where, state, isDemo, question, hasDocs: true, asking: "open" }));
       const deeds = [...(fill ? [fill] : []), ...items, ...tail].map((one) => one.deed);
       expect(deeds).toEqual([...new Set(deeds)]);

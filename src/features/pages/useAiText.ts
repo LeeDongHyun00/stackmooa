@@ -28,7 +28,11 @@ export function useAiText(about: FindingRef | null, question: string): AiText {
     const [ref, asked] = JSON.parse(wanted) as [FindingRef, string];
     const keep = (preview: AiPreview | null, error: AppError | null): void => { if (isOn) setWritten({ of: wanted, preview, error }); };
     call("ai_preview", { ...ref, question: asked, logSampleIds: [] }).then((preview) => keep(preview, null), (error: unknown) => keep(null, toAppError(error)));
-    return () => { isOn = false; };
+    return () => {
+      isOn = false;
+      // Whoever comes back to the page has not copied anything yet.
+      setTold(null);
+    };
   }, [wanted]);
   const now = written?.of === wanted ? written : null;
   const copy = (): void => {

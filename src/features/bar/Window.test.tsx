@@ -52,7 +52,7 @@ describe("a trouble", () => {
     const row = container.querySelector(".nw-rows")!.textContent!;
     expect(row).toMatch(/over 10 minutes24% · 30 of 124 requests · Before the deploy .* 0%/);
     await user.click(press("View as table"));
-    expect(screen.getByRole("table").textContent).toContain("24% (over 10 minutes) · 30 of 124 requests");
+    expect(screen.getByRole("table").textContent).toMatch(/24% \(over 10 minutes\) · 30 of 124 requestsBefore the deploy .* 0%/);
   });
 
   test("the text for an AI is shown first, and what is shown is copied", async () => {
@@ -66,7 +66,32 @@ describe("a trouble", () => {
     expect(await screen.findByText("Copied")).toBeTruthy();
     expect(asked.filter((one) => one.name === "ai_preview")).toHaveLength(1);
     await user.click(press("Back to the map"));
+    await user.click(press("Copy for AI"));
     expect(screen.queryByText("Copied")).toBeNull();
+  });
+
+  test("the text stays when its problem ends while it is read, and can only be copied once it is there", async () => {
+    answer(quiet);
+    const { user, next } = show(at("deploy-regression", 4));
+    await user.click(press("Copy for AI"));
+    await screen.findByText("the text for an AI");
+    next(at("deploy-regression", 1));
+    await user.click(press("Copy"));
+    expect(await screen.findByText("Copied")).toBeTruthy();
+    cleanup();
+    answer({ ...quiet, ai_preview: () => new Promise<never>(() => undefined) });
+    const waiting = show(at("deploy-regression", 4));
+    await waiting.user.click(press("Copy for AI"));
+    expect(press("Copy").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  test("that arrives is read out, and a pressed button that goes with it leaves the focus at the title", async () => {
+    answer(quiet);
+    const { next, container } = show(at("deploy-regression", 1));
+    act(() => container.querySelector<HTMLElement>("[data-look='fill']")!.focus());
+    next(at("deploy-regression", 4));
+    await vi.waitFor(() => expect(screen.getAllByText(/^More errors|errors/i).length).toBeGreaterThan(1));
+    expect(container.contains(document.activeElement)).toBe(true);
   });
 
   test("without a clipboard the text is marked, so that it can be copied by hand", async () => {
@@ -149,6 +174,8 @@ describe("a question", () => {
     await user.click(press("No"));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(title()).toMatch(/coupons/);
+    await user.click(press("View as table"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   test("is not on the way when it was withdrawn", async () => {
@@ -157,6 +184,15 @@ describe("a question", () => {
     await user.click(press("No"));
     next(at("open-table", 1));
     expect(title()).toBe("Things look fine right now");
+    expect(press("What happened today").dataset["look"]).toBe("fill");
+  });
+
+  test("Undo that is gone leaves the focus inside, so that Esc still works", async () => {
+    answer({ ...quiet, intent_answer: () => open.findings[0]! });
+    const { user, next } = show(saying(open, ["unsure"]));
+    await user.click(press("Undo"));
+    next(open);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 });
 

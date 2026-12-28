@@ -1,10 +1,20 @@
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
-import { useSpeech } from "../../i18n/texts.ts";
+import { type Speech, useSpeech } from "../../i18n/texts.ts";
 import { type PlaceContent, placesOf } from "../flow/places.ts";
 import { isBlind, type RoadContent, roadsOf } from "../flow/roads.ts";
+import { numberOf } from "../lead/answer.ts";
 import { StateMark } from "../state/StateMark.tsx";
 
+/** The value before the trouble of a road, by the same function as in the words */
+function beforeOf(snapshot: HomeSnapshot, road: string, speech: Speech): string | null {
+  const problem = snapshot.flows.find((one) => one.edge === road)?.problem;
+  const finding = snapshot.findings.find((one) => one.id === problem?.findingId && one.status === "open");
+  const before = finding && numberOf(snapshot, finding, speech)?.compare;
+  return before ? `${before.label} ${before.value}` : null;
+}
+
 interface PlaceRowsProps {
+  snapshot: HomeSnapshot;
   place: PlaceContent;
   /** The roads that lead here. Their numbers are never added up: nobody counted the sum. */
   roads: RoadContent[];
@@ -12,12 +22,14 @@ interface PlaceRowsProps {
   onPlace?: ((id: string) => void) | undefined;
 }
 
-function PlaceRows({ place, roads, onPlace }: PlaceRowsProps) {
-  const { t, nameOf } = useSpeech();
+function PlaceRows({ snapshot, place, roads, onPlace }: PlaceRowsProps) {
+  const speech = useSpeech();
+  const { t, nameOf } = speech;
   const { id, name, mark, tone, word, summary, reason, hasTodo } = place;
   const span = Math.max(1, roads.length);
+  const small = (text: string | null) => text && <small>{text}</small>;
   const cells = (road: RoadContent | undefined) => road ? (
-    <><td>{nameOf(road.from)}{road.assumed && <small>{road.assumed}</small>}</td><td>{road.volume}</td><td data-tone={road.sign === "failing" ? "critical" : undefined}>{road.failed}{road.failedWhere && <small>{road.failedWhere}</small>}</td><td data-tone={road.sign === "slow" ? "warning" : undefined}>{road.latency}</td></>
+    <><td>{nameOf(road.from)}{road.assumed && <small>{road.assumed}</small>}</td><td>{road.volume}</td><td data-tone={road.sign === "failing" ? "critical" : undefined}>{road.failed}{small(road.failedWhere)}{road.sign === "failing" && small(beforeOf(snapshot, road.id, speech))}</td><td data-tone={road.sign === "slow" ? "warning" : undefined}>{road.latency}{road.sign === "slow" && small(beforeOf(snapshot, road.id, speech))}</td></>
   ) : <td colSpan={4}>{t("home.road_unknown")}</td>;
   return (
     <tbody>
@@ -46,7 +58,7 @@ export function TablePage({ snapshot, onPlace }: { snapshot: HomeSnapshot; onPla
       <section className="nw-table" tabIndex={0} aria-labelledby="nw-table">
         <table aria-labelledby="nw-table">
           <thead><tr>{(["page.place", "ui.now", "page.asks", "flow.column.volume", "flow.column.failed", "flow.column.latency"] as const).map((one) => <th key={one} scope="col">{t(one)}</th>)}</tr></thead>
-          {placesOf(snapshot, isBlind(snapshot), speech).filter((one) => one.kind !== "client").map((one) => <PlaceRows key={one.id} place={one} roads={roads.filter((road) => road.to === one.id)} onPlace={onPlace} />)}
+          {placesOf(snapshot, isBlind(snapshot), speech).filter((one) => one.kind !== "client").map((one) => <PlaceRows key={one.id} snapshot={snapshot} place={one} roads={roads.filter((road) => road.to === one.id)} onPlace={onPlace} />)}
         </table>
       </section>
       {unused.length > 0 && <p className="nw-soft">{t("home.unused")}: {unused.map((one) => nameOf(one.id)).join(", ")}</p>}

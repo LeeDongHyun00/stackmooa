@@ -12,6 +12,8 @@ interface BarProps {
   /** The question that the three answers belong to */
   asked: Finding | null;
   isBusy: boolean;
+  /** There is nothing to copy yet. */
+  isWriting: boolean;
   onDo: (deed: Deed) => void;
   onAnswer: (answer: Answer) => void;
   /** What was just done, or why it was refused */
@@ -22,7 +24,7 @@ const LOOKS: ReadonlySet<Deed> = new Set(["today", "table", "guide"]);
 const WAITING: ReadonlySet<Room> = new Set(["slim", "rare", "more"]);
 
 /** The one row for pressing. It never moves, and the filled button stands first. */
-export function Bar({ deck: { hasAnswers, fill, items, tail }, view, asked, isBusy, onDo, onAnswer, children }: BarProps) {
+export function Bar({ deck: { hasAnswers, fill, items, tail }, view, asked, isBusy, isWriting, onDo, onAnswer, children }: BarProps) {
   const { t } = useSpeech();
   const more = useRef<HTMLDetailsElement>(null);
   const run = (deed: Deed): void => {
@@ -33,7 +35,7 @@ export function Bar({ deck: { hasAnswers, fill, items, tail }, view, asked, isBu
     onDo(deed);
   };
   const button = ({ deed, text, room }: Item, look: "fill" | "plain" = "plain") => (
-    <button key={deed} type="button" className="nw-button" data-focus={deed} data-look={look} data-bare={LOOKS.has(deed) || deed === "undo" || deed === "settings"} data-room={room} aria-pressed={LOOKS.has(deed) ? view === deed : undefined} aria-disabled={deed === "undo" && isBusy ? true : undefined} onClick={() => run(deed)}>
+    <button key={deed} type="button" className="nw-button" data-focus={deed} data-look={look} data-bare={LOOKS.has(deed) || deed === "undo" || deed === "settings"} data-room={room} aria-pressed={LOOKS.has(deed) ? view === deed : undefined} aria-disabled={(deed === "undo" && isBusy) || (deed === "copy" && isWriting) ? true : undefined} onClick={() => run(deed)}>
       {t(text)}{deed === "docs" && <Icon name="out" />}
     </button>
   );

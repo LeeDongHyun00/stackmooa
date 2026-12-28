@@ -40,9 +40,10 @@ function todayWords({ isWhole }: SignsOfLife, act: Act, { t }: Speech): string {
 const wordsOf = (life: SignsOfLife, asOf: string, act: Act, speech: Speech): string => sentences(todayWords(life, act, speech), lastWords(life, asOf, act, speech));
 
 /** Without a save by a person or a visitor: what can be said instead */
-function withoutSaves({ saves }: SignsOfLife, { t, show }: Speech): string {
+function withoutSaves({ saves, acts }: SignsOfLife, { t, show }: Speech): string {
   switch (saves.kind) {
-    case "seen": return t("life.other_tables");
+    // What a server saved was seen, too. That is no table that people saved into.
+    case "seen": return t(acts.some((one) => one.kind === "saved" && (one.count ?? 0) > 0 && !one.isByServer) ? "life.other_tables" : "life.by_server");
     case "only_changes": return sentences(t("life.only_changes"), saves.callsFunctions ? t("life.by_functions") : null);
     case "only_functions": return t("life.only_functions");
     case "written_elsewhere": return t("life.written_elsewhere", { when: { type: "text", value: show({ type: "time", value: saves.lastAt }) } });

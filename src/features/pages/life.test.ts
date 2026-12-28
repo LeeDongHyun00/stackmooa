@@ -32,6 +32,12 @@ describe("rows about people", () => {
     expect(rows([SEEN, ...others])).toHaveLength(1);
   });
 
+  test("saves that only a server made are no saves into other tables", () => {
+    const noTable = { table: null };
+    expect(rows([{ ...SEEN, isByServer: true }], noTable)[0]!.text).toMatch(/made by a server/);
+    expect(rows([SEEN], noTable)[0]!.text).toBe("Saves to other tables were seen");
+  });
+
   test("the last one is only called the last where nothing after it can be missing", () => {
     expect(saved({})).toMatch(/^41 today\. The last one was /);
     expect(saved({ isLastKnown: false })).toMatch(/The last one we saw was .* We can't tell if there were later ones/);

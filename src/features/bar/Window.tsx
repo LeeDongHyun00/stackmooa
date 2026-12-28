@@ -1,13 +1,13 @@
 import "./look.css";
 import "./window.css";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { SignsOfLife } from "../../../docs/stage1/contracts/ipc.ts";
 import type { Finding, HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { DemoBadge } from "../../components/DemoBadge.tsx";
 import { Symbol } from "../../design/Logo.tsx";
+import { Announcer } from "../../screens/Announcer.tsx";
 import { SpeechContext, useSpeech, withNames } from "../../i18n/texts.ts";
 import { Refused } from "../lead/Refused.tsx";
-import { keyOf, refOf } from "../lead/findings.ts";
 import { AiPage } from "../pages/AiPage.tsx";
 import { GuidePage } from "../pages/GuidePage.tsx";
 import { TablePage } from "../pages/TablePage.tsx";
@@ -20,7 +20,7 @@ import { QuestionWords } from "../words/QuestionWords.tsx";
 import { Bar } from "./Bar.tsx";
 import { deckOf, type Deed } from "./deck.ts";
 import { useDeeds } from "./useDeeds.ts";
-import { askAbout, back, look, MAP, questionOn, standingOf, type Where } from "./where.ts";
+import { askAbout, back, look, MAP, questionOn, settled, standingOf, type Where } from "./where.ts";
 
 interface WindowProps {
   serviceId: string;
@@ -37,17 +37,17 @@ interface WindowProps {
 /** What the ground says about how serious it is */
 const TONES = { calm: "calm", change: "calm", unknown: "unread", starting: "unread", warning: "warn", critical: "bad" } as const;
 
-/** What was pressed may be gone with the page before. Then the title of the new one is the place to go on. */
-function useFocusKept(page: string): { root: React.RefObject<HTMLDivElement | null> } {
+interface FocusKept { root: RefObject<HTMLDivElement | null>; onFocus: (event: FocusEvent) => void }
+
+/** What had the focus may be gone with the next page or the next picture. Then the title is the place to go on. */
+function useFocusKept(view: string): FocusKept {
   const root = useRef<HTMLDivElement>(null);
-  const before = useRef(page);
+  const last = useRef<Element | null>(null);
+  useEffect(() => { root.current?.querySelector("main")?.scrollTo(0, 0); }, [view]);
   useEffect(() => {
-    if (before.current === page) return;
-    before.current = page;
-    root.current?.querySelector("main")?.scrollTo(0, 0);
-    if (document.activeElement === document.body) root.current?.querySelector("h1")?.focus();
-  }, [page]);
-  return { root };
+    if (document.activeElement === document.body && last.current?.isConnected === false) root.current?.querySelector("h1")?.focus();
+  });
+  return { root, onFocus: ({ target }) => { last.current = target; } };
 }
 
 function Page({ where, asked, ai, ...shared }: Omit<WindowProps, "name" | "onConnect" | "onSettings"> & { where: Where; asked: Finding | null; ai: ReturnType<typeof useAiText> }): ReactNode {
@@ -59,7 +59,6 @@ function Page({ where, asked, ai, ...shared }: Omit<WindowProps, "name" | "onCon
     case "guide": return <GuidePage snapshot={snapshot} />;
     case "watching": return <WatchingPage serviceId={serviceId} snapshot={snapshot} />;
     case "ai": return <AiPage ai={ai} />;
-    // The question was withdrawn while it stood here.
     case "question": case "map": return <HomeWords snapshot={snapshot} />;
   }
 }
@@ -67,31 +66,35 @@ function Page({ where, asked, ai, ...shared }: Omit<WindowProps, "name" | "onCon
 /** The words, the pages and the bar of the new window. The map comes with `new-home`. */
 export function Window({ serviceId, snapshot, name, life, onConnect, onSettings, onPlace }: WindowProps) {
   const speech = useSpeech();
-  const { groups, nodes, findings, mode } = snapshot;
+  const { groups, nodes, mode } = snapshot;
   const named = useMemo(() => withNames(speech, [...groups, ...nodes]), [speech, groups, nodes]);
-  const [where, setWhere] = useState<Where>(MAP);
+  const [held, setWhere] = useState<Where>(MAP);
+  const where = settled(snapshot, held);
+  const { root, onFocus } = useFocusKept(where.view);
+  const [ranOn, setRanOn] = useState<string | null>(null);
   const { command, onAnswer, onDocs } = useDeeds(serviceId, named);
   const monitor = monitorContent(snapshot, named);
   const standing = standingOf(snapshot, monitor.isBlind);
   const asked = questionOn(snapshot, standing, where);
   const subject = asked ?? standing.lead;
-  const written = where.view === "ai" ? (findings.find((one) => keyOf(one) === where.about) ?? null) : null;
-  const ai = useAiText(written && refOf(serviceId, written), named.t("preview.ask"));
+  // The text stays while one reads it, also when its problem has just ended.
+  const about = where.view === "ai" ? where.about : null;
+  const ai = useAiText(about && { serviceId, findingId: about.id, openedAt: about.startedAt }, named.t("preview.ask"));
   const answered = asked?.question?.subjects.filter((one) => one.answer !== null).length ?? 0;
   const deck = deckOf({
     where, state: standing.state, isDemo: mode === "demo", hasDocs: subject !== null && subject.docs.length > 0 && (asked !== null || where.view === "map"),
     question: asked?.question ? { left: asked.question.subjects.length - answered, answered } : null,
     asking: standing.asking?.is ?? null,
   });
-  // The answers go when the last one was given.
-  const { root } = useFocusKept(`${where.view} ${deck.hasAnswers}`);
+  // Why something was refused is only said where it was pressed.
+  const here = asked ? `${asked.id} ${answered}` : where.view;
   const deeds: Record<Deed, () => void> = {
     today: () => setWhere(look(where, "today")), table: () => setWhere(look(where, "table")), guide: () => setWhere(look(where, "guide")), watching: () => setWhere(look(where, "watching")),
-    ai: () => { if (subject) setWhere(look(where, "ai", keyOf(subject))); },
+    ai: () => { if (subject) setWhere(look(where, "ai", { id: subject.id, startedAt: subject.startedAt })); },
     copy: ai.copy, back: () => setWhere(back(where)),
-    docs: () => { if (subject) onDocs(subject); },
+    docs: () => { setRanOn(here); if (subject) onDocs(subject); },
     question: () => { if (standing.asking) setWhere(askAbout(standing.asking.finding)); },
-    undo: () => { if (asked) onAnswer(asked, null); },
+    undo: () => { setRanOn(here); if (asked) onAnswer(asked, null); },
     connect: onConnect, settings: onSettings,
   };
   const onKey = (event: KeyboardEvent): void => {
@@ -106,20 +109,22 @@ export function Window({ serviceId, snapshot, name, life, onConnect, onSettings,
     <SpeechContext value={named}>
       {/* The key goes back one step. Nothing here is pressed. */}
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
-      <div className="nw" ref={root} data-tone={TONES[snapshot.headline.tone]} onKeyDown={onKey}>
+      <div className="nw" ref={root} data-tone={TONES[snapshot.headline.tone]} onKeyDown={onKey} onFocus={onFocus}>
+        <Announcer snapshot={snapshot} />
         <header className="nw-top">
           <Symbol /><b>{name}</b>{mode === "demo" && <DemoBadge />}
           <button type="button" className="nw-seen" aria-pressed={where.view === "watching"} onClick={deeds.watching}>{[monitor.when, monitor.blind ?? monitor.off].filter(Boolean).join(" · ")}</button>
         </header>
         <main><Page where={where} asked={asked} ai={ai} serviceId={serviceId} snapshot={snapshot} life={life} {...(onPlace && { onPlace })} /></main>
-        <Bar deck={deck} view={where.view} asked={asked} isBusy={command.isBusy} onDo={(deed) => deeds[deed]()} onAnswer={(answer) => {
+        <Bar deck={deck} view={where.view} asked={asked} isBusy={command.isBusy} isWriting={ai.preview === null} onDo={(deed) => deeds[deed]()} onAnswer={(answer) => {
           if (!asked) return;
           // The question stays until one goes back, so that the answer can be taken back.
           if (where.view === "map") setWhere(askAbout(asked));
+          setRanOn(here);
           onAnswer(asked, answer);
         }}>
           {ai.told && where.view === "ai" && <p>{named.t(ai.told)}</p>}
-          <Refused error={command.error} />
+          <Refused error={ranOn === here ? command.error : null} />
         </Bar>
       </div>
     </SpeechContext>
