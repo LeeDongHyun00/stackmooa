@@ -40,7 +40,7 @@ No losing votes. The reasons were nearly the same everywhere: the draft says wha
 
 All were called minor. "True" means seen in the picture.
 
-1. **Opened place: "not known whether the deployment is the cause" is gone,** while the ring points at "3:01 deployment" where the red begins. The deployment's name is gone too. True, 6 jurors. That sentence must stand wherever the deployment does.
+1. **Opened place: "not known whether the deployment is the cause" is gone,** while the ring points at "3:01 deployment" where the red begins. The deployment's name is gone too. True, 7 jurors. That sentence must stand wherever the deployment does.
 2. **Open table: the second table has no name,** only "first of 2". True, 8.
 3. **Open table: no way to the AI, the official page, the day or the table.** True, 8. That it doesn't say how to close the table is right (point 5).
 4. **Open table: the Data API looks healthy.** Today's app marks both. True, 4. Which of the two is right follows from the model, not from the look.
@@ -50,13 +50,13 @@ All were called minor. "True" means seen in the picture.
 8. **Opened place: the ring is hard to read.** "Now" beside "an hour ago", no legend, all red marks alike however many failed. True, 8.
 9. Opened place: no link to the deployment or its log, which today's app has. True, 5. "요청도 줄었어요": nothing else was said to fall. True, 2.
 10. Rings under the places aren't explained and pass for decoration. True, 8. On the plates their ticks reach only 2.2 to 1 in dark and 2.3 to 1 in light (measured).
-11. The `?` between storage and database stands there without a word, also on a calm day. True, 8.
+11. The `?` between storage and database stands there without a word, also on a calm day. True, 7.
 12. Red cross between users and site without a word, while the text says the site opens. True, 3.
 13. Calm: nothing says that all six places were checked, and healthy places have no sign. True, 4.
-14. Calm: the token runs out in six days, but not what stops then. True, 8. "오늘 있었던 일" says it.
+14. Calm: the token runs out in six days, but not what stops then. True, 7. "오늘 있었던 일" says it.
 15. "1시간 알림 끄기" doesn't say whether only this trouble or everything is silent. True, 1. That it stands beside the main button: taste, 3.
 16. At 960 x 640 the official page is missing. True, 1.
-17. Two buttons with only a sign. True, 4. They have a name when pointed at.
+17. Two buttons with only a sign. True, 3. They have a name when pointed at.
 - **Taste, or chosen on purpose:** the alarm colour on the whole ground (all 8 say the broken place stands out less), no numbers on the roads (8), "구석에 두기" as the strongest button (6), empty room (2).
 - **False:** the names of rows and areas are too pale in dark. Measured at 7.3 to 1 or more.
 
