@@ -246,12 +246,16 @@ impl Window {
         }
         if !self.is_seen.replace(true) {
             self.wnd.hwnd().ShowWindow(co::SW::SHOWNOACTIVATE);
-            // Meanwhile another window may have become the highest one.
-            let stay = co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE;
-            let placed = self.wnd.hwnd().SetWindowPos(w::HwndPlace::Place(co::HWND_PLACE::TOPMOST), w::POINT::default(), w::SIZE::default(), stay);
-            note("the place above all windows", placed);
+            self.raise();
         }
         true
+    }
+
+    /// Meanwhile another window may have become the highest one.
+    pub fn raise(&self) {
+        let stay = co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE;
+        let placed = self.wnd.hwnd().SetWindowPos(w::HwndPlace::Place(co::HWND_PLACE::TOPMOST), w::POINT::default(), w::SIZE::default(), stay);
+        note("the place above all windows", placed);
     }
 
     /// For those who don't see the picture
@@ -285,7 +289,8 @@ pub fn front() -> Option<Front> {
     let (_, process) = front.GetWindowThreadProcessId();
     Some(Front {
         area,
-        is_ours: process == w::GetCurrentProcessId(),
+        // The tray menu needs a window in front too. Nobody sees that one.
+        is_ours: process == w::GetCurrentProcessId() && front.IsWindowVisible(),
         is_desktop: front.GetClassName().is_ok_and(|class| SHELL.contains(&class.as_str())),
         is_maximized: front.IsZoomed(),
         has_title: front.style().has(co::WS::CAPTION),
