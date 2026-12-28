@@ -63,6 +63,21 @@ test("on every page of connecting nothing is wider than its place, and the butto
   assert.deepEqual([...new Set(faults)], []);
 });
 
+test("what was wrong in an old picture is in sight without scrolling, and the picture itself is gone", async () => {
+  const faults: string[] = [];
+  for (const { demo, step } of scenes()) for (const locale of LOCALES) {
+    await page.open(`connect=own-late&demo=${demo}&step=${step}&locale=${locale}&bar=off`);
+    await page.size(960, 640);
+    await settle();
+    const found = await page.run(() => [
+      ...[...document.querySelectorAll(".lead, .connect-aside")].filter((one) => one.scrollHeight > one.clientHeight + 1 || one.scrollWidth > one.clientWidth + 1).map((one) => `${one.className} has to be scrolled`),
+      ...(document.querySelector(".stage, .home") ? ["the map stays"] : []),
+    ]);
+    faults.push(...[...found, ...page.errors()].map((one) => `${demo} ${step} ${locale}: ${one}`));
+  }
+  assert.deepEqual(faults, []);
+});
+
 test("whatever is opened fits, and fades only while something follows", async () => {
   const faults: string[] = [];
   const lasts = new Map(scenes().map((one) => [one.demo, one]));

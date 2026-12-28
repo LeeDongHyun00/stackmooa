@@ -60,6 +60,7 @@
 
 .connect-spots { display: grid; gap: var(--space-3); }
 .connect-spots li { padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.connect-spots li:last-child { padding-bottom: 0; border: 0; }
 .connections { display: grid; gap: var(--space-4); padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .connections h3 { margin: 0; }
 .connections ul { display: grid; gap: var(--space-4); }
