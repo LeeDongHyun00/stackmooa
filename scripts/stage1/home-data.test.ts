@@ -340,7 +340,7 @@ test("one failure is told, also where there are too few requests to judge", () =
 // ── What the first review made happen ───────────────────────────────
 
 const REASONS_THAT_ARE_NO_LOST_READ: StatusReason[] = ["app_was_off", "pc_sleep", "retention_expired", "stream_gap", "log_line_limit", "low_traffic", "warming_up", "no_history",
-  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy", "not_checked_yet"];
+  "learning_baseline", "requests_stopped", "no_rule", "rule_off", "site_blocks_probe", "no_domain", "no_functions", "no_edge_functions", "plan_not_free", "plan_free", "plan_unknown", "no_recent_deploy", "not_checked_yet", "not_built"];
 const allUnread = (world: World, reason: StatusReason, at: number, only: string[] | null = null): World => addItems(world, world.coverage
   .filter((row) => row.capability === "on" && (!only || only.includes(row.itemId)))
   .map(({ since: _, ...row }) => ({ ...row, reading: "unavailable" as const, reason, lastSuccessAt: stamp(at - 1), lastAttemptAt: stamp(at) })));
@@ -349,7 +349,7 @@ test("every reason a read can be lost for keeps the problem about lost reads ope
   const lost = STATUS_REASONS.filter((reason) => !REASONS_THAT_ARE_NO_LOST_READ.includes(reason)).toSorted();
   const listed = (id: string, name: string) => (design.rules.find((rule) => rule.id === id)!.values[name] as { coverage: StatusReason[] }).coverage.toSorted();
   for (const id of ["a-6.reconnect", "a-6.no-data", "a-6.permission-lost"]) assert.deepEqual(listed(id, "blocked"), lost, id);
-  const elsewhere = ["missing_permission", "token_expired", "token_invalid", "network_down"];
+  const elsewhere = ["missing_permission", "token_expired", "token_invalid", "network_down", "not_connected"];
   for (const name of ["since", "items"]) assert.deepEqual(listed("a-6.no-data", name), lost.filter((reason) => !elsewhere.includes(reason)), name);
 });
 
@@ -587,6 +587,15 @@ test("an item that needs two collectors is as good as the worse of them", () => 
   const denied = answered(5, { capability: "needs_setup", reading: null, reason: "missing_permission", missingPermissions: ["Read-only mode"], lastSuccessAt: null });
   const locked = disk({ "supabase.disk": answered(5), "supabase.readonly": denied });
   assert.deepEqual([locked.capability, locked.reading, locked.missingPermissions, locked.lastSuccessAt], ["needs_setup", null, ["Read-only mode"], null]);
+});
+
+test("whoever takes the connection away is not told that the app reads again", () => {
+  for (const [reason, rule] of [["provider_error", "a-6.no-data"], ["token_invalid", "a-6.reconnect"], ["missing_permission", "a-6.permission-lost"]] as const) {
+    const lost = play(allUnread(steady(), reason, 0), 0, 45);
+    assert.ok(lost.moments.at(-1)!.open.includes(rule), rule);
+    const after = play(allUnread(steady(), "not_connected", 46), 46, 90, { before: lost.state, log: lost.log });
+    assert.deepEqual(after.moments.flatMap((one) => one.closed), [], rule);
+  }
 });
 
 test("an item that does not apply is not called unread", () => {

@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ServiceSummary } from "../../../docs/stage1/contracts/ipc.ts";
 import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { Notice } from "../../components/Notice.tsx";
-import { useHome } from "../../hooks/useHome.ts";
+import { type HomeState, useHome } from "../../hooks/useHome.ts";
 import { useRescueFocus } from "../../hooks/useRescueFocus.ts";
 import { useSpeech, withNames } from "../../i18n/texts.ts";
 import { Frame } from "../../screens/Frame.tsx";
@@ -23,52 +23,66 @@ function aged(snapshot: HomeSnapshot, ageMs: number): HomeSnapshot {
   return { ...snapshot, monitor: { ...monitor, lastCheckedAt: new Date(Date.parse(monitor.lastCheckedAt) - ageMs).toISOString() } };
 }
 
+type Page = "map" | "waiting" | "failed" | "late";
+
 /** Reads out that nothing is known any more, and what is known again. While the map stands, it speaks for itself. */
-function Spoken({ isLate, headline }: { isLate: boolean; headline: string }) {
+function Spoken({ page, headline }: { page: Page; headline: string }) {
   const { t } = useSpeech();
-  const wasLate = useRef(isLate);
+  const before = useRef(page);
   const [words, setWords] = useState("");
   useEffect(() => {
-    if (wasLate.current === isLate) return;
-    wasLate.current = isLate;
-    setWords(isLate ? t("connect.home.late") : headline);
-  }, [isLate, headline, t]);
+    if (before.current === page) return;
+    before.current = page;
+    setWords(page === "map" ? headline : t(`connect.home.${page}`));
+  }, [page, headline, t]);
   return <output className="for-ears">{words}</output>;
 }
 
-/** What an old picture still tells: when somebody last looked, and what was wrong then. That something was fine is not said again. */
+// What an old picture still tells: when somebody last looked, and what was wrong then. That something was fine is not said again.
+
 function LastSeen({ snapshot }: { snapshot: HomeSnapshot }) {
+  const { t } = useSpeech();
+  const { lastCheckedAt } = snapshot.monitor;
+  const checkedSec = lastCheckedAt === null ? null : Math.round((Date.parse(snapshot.asOf) - Date.parse(lastCheckedAt)) / 1000);
+  return checkedSec !== null && <p className="connect-body">{t("ui.last_checked", { duration: { type: "duration", value: checkedSec } })}</p>;
+}
+
+/** Beside the text, where nothing else is and nothing has to be scrolled */
+function WasWrong({ snapshot }: { snapshot: HomeSnapshot }) {
   const speech = useSpeech();
   const { say } = withNames(speech, [...snapshot.groups, ...snapshot.nodes]);
-  const { lastCheckedAt } = snapshot.monitor;
   const wrong = snapshot.findings.filter((one) => one.status === "open" && one.severity !== "info");
-  const checkedSec = lastCheckedAt === null ? null : Math.round((Date.parse(snapshot.asOf) - Date.parse(lastCheckedAt)) / 1000);
-  return (
-    <div className="connect-body">
-      {checkedSec !== null && <p>{speech.t("ui.last_checked", { duration: { type: "duration", value: checkedSec } })}</p>}
-      {wrong.length > 0 && <Notice tone="unknown" title={speech.t("connect.home.late_known")}><ul className="connect-spots connect-facts">{wrong.map((one) => <li key={one.id}>{say(one.title)}</li>)}</ul></Notice>}
+  return wrong.length > 0 && (
+    <div className="connect-aside">
+      <Notice tone="unknown" title={speech.t("connect.home.late_known")}><ul className="connect-spots connect-facts">{wrong.map((one) => <li key={one.id}>{say(one.title)}</li>)}</ul></Notice>
     </div>
   );
 }
 
 /** The map of the person's own service. Until the first picture is here, and when no new one comes any more, it says that nothing is known. */
-export function LiveHome({ service, tools, notices, focusMain }: LiveHomeProps) {
+export function LiveHome(props: LiveHomeProps) {
+  return <LiveView {...props} state={useHome(props.service.id)} />;
+}
+
+/** The same without Rust, so that the preview can show every state */
+export function LiveView({ service, tools, notices, focusMain, state: { update, error, isLate, ageMs } }: LiveHomeProps & { state: Omit<HomeState, "askAgain"> }) {
   const { t, say } = useSpeech();
-  const { update, error, isLate, ageMs } = useHome(service.id);
   const snapshot = useMemo(() => update && aged(update.snapshot, ageMs), [update, ageMs]);
   const isKnown = snapshot !== null && !isLate;
   // The map and the page that waits are two screens: what had the focus is gone with the one before.
   useRescueFocus(isKnown, focusMain);
   useRescueFocus(!isKnown, focusMain);
-  const page = isLate ? "late" : error ? "failed" : "waiting";
+  const without = isLate ? "late" : error ? "failed" : "waiting";
   return (
     <>
-      <Spoken isLate={isLate} headline={snapshot ? say(snapshot.headline.message) : ""} />
+      <Spoken page={isKnown ? "map" : without} headline={snapshot ? say(snapshot.headline.message) : ""} />
       {isKnown ? <Home serviceId={service.id} snapshot={snapshot} name={service.name} tools={tools} notices={notices} /> : (
-        <Frame tone="unknown" headline={t(`connect.home.${page}`)} detail={t(`connect.home.${page}_body`)} tools={tools}>
-          {snapshot && <LastSeen snapshot={snapshot} />}
-          <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
-        </Frame>
+        <div className="own-unknown">
+          <Frame tone="unknown" headline={t(`connect.home.${without}`)} detail={t(`connect.home.${without}_body`)} tools={tools} aside={snapshot && <WasWrong snapshot={snapshot} />}>
+            {snapshot && <LastSeen snapshot={snapshot} />}
+            <div className="notices" aria-live="polite">{error && error.code !== "not_found" && <Notice tone="unknown" title={say(error.message)} />}{notices}</div>
+          </Frame>
+        </div>
       )}
     </>
   );

@@ -105,14 +105,14 @@
       "auth": "none",
       "permissions": [],
       "budget": "status_pages",
-      "request": { "kind": "http", "host": "vercel_status", "path": "/api/v2/summary.json" },
+      "request": { "kind": "http", "host": "vercel_status", "path": "/api/v2/incidents.json" },
       "schedule": { "phase": "second", "visibleSec": 300, "hiddenSec": 600 },
       "timeoutSec": 10, "tries": 1,
       "parser": "statuspage_incidents",
-      "fields": { "rows": "incidents", "id": "id", "title": "name", "impact": "impact", "startedAt": "created_at", "endedAt": "resolved_at" },
+      "fields": { "rows": "incidents", "id": "id", "title": "name", "impact": "impact", "components": "components", "startedAt": "created_at", "endedAt": "resolved_at" },
       "outputs": { "events": ["provider.incident"] },
       "stability": "undocumented",
-      "evidence": { "level": "measured", "note": "0단계에서 200. 감시 항목은 아니고 내 쪽 문제와 Vercel 장애를 가르는 데 쓴다(A-11)" }
+      "evidence": { "level": "measured", "note": "200. 끝난 사고와 끝난 때도 온다. 사이트와 관계없는 부분(대시보드, 로그 등)만의 사고는 넘긴다. 감시 항목은 아니고 내 쪽 문제와 Vercel 장애를 가르는 데 쓴다(A-11)" }
     }
   ]
 }

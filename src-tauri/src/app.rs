@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime};
 
+use crate::collect::{RightNow, keep_reading};
 use crate::connect::{Connections, keep_house};
 use crate::demo::Demo;
 use crate::home::Feed;
@@ -44,6 +45,7 @@ fn set_up<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .manage(Visits::default())
         .manage(Updates::default())
         .manage(Feed::default())
+        .manage(RightNow::default())
         .manage(Demo::default())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(tauri_plugin_notification::init())
@@ -126,6 +128,7 @@ fn start<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
     tauri::async_runtime::spawn(updates::watch(app.clone(), starts_hidden));
     tauri::async_runtime::spawn(keep_house(app.clone()));
+    tauri::async_runtime::spawn(keep_reading(app.clone()));
     Ok(())
 }
 

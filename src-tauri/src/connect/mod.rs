@@ -10,12 +10,14 @@ mod house;
 mod keys;
 mod pair;
 mod projects;
+mod reading;
 mod services;
 mod settings;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -27,10 +29,16 @@ use crate::net::Net;
 use crate::secrets::{Held, SecretError, Vault, random_id};
 use crate::store::{Store, Stored};
 
-pub use coverage::{blind_spots, rows as coverage_rows};
+#[cfg(test)]
+pub use calls::collector;
+pub use calls::{collectors, status_pages};
+#[cfg(test)]
+pub use coverage::{Found as Permissions, known_items, note as note_permissions};
+pub use coverage::{blind_spots, place_of, read_by, rows as coverage_rows};
 pub use house::keep_house;
 pub use keys::list as connections;
 use projects::List;
+pub use reading::{Missed, Question, Reply};
 pub use settings::{get as get_settings, set as set_settings};
 
 /// What the limits have to remember over a restart
@@ -49,6 +57,8 @@ pub struct Connections {
     way_out: Mutex<Option<WayOut>>,
     /// Saving, swapping and removing go one after the other, however quickly somebody presses.
     changing: tokio::sync::Mutex<()>,
+    /// "Look again" found a permission that was missing, and the loop has not heard of it yet.
+    is_permission_given: AtomicBool,
     times: Times,
 }
 
@@ -87,6 +97,7 @@ impl Connections {
             vault: Mutex::default(),
             way_out: Mutex::default(),
             changing: tokio::sync::Mutex::default(),
+            is_permission_given: AtomicBool::default(),
             times: TIMES,
         }
     }

@@ -1,5 +1,6 @@
 //! What this key lets the app watch, item by item. Which permission is missing is known here; whether something is fine never is.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use super::calls::{collectors, no_answer, not_read, silence};
@@ -39,6 +40,21 @@ fn place(item: &ItemEntry) -> Result<(Provider, String), AppError> {
     let kind = kind.as_str().unwrap_or_default().trim_start_matches("group.");
     let (provider, name) = kind.split_once('.').unwrap_or((kind, kind));
     Ok((if provider == "vercel" { Provider::Vercel } else { Provider::Supabase }, name.to_owned()))
+}
+
+/// Which provider has the answer for an item, and the first half of the target it is noted at
+pub fn place_of(item: ItemId) -> Option<(Provider, String)> {
+    place(registry().ok()?.items.iter().find(|one| one.id == item)?).ok()
+}
+
+/// The collectors that decide whether an item was read, in the order in which they say why not
+pub fn read_by(item: ItemId) -> &'static [String] {
+    registry().ok().and_then(|all| all.items.iter().find(|one| one.id == item)).map_or(&[], |one| one.read_by.as_slice())
+}
+
+#[cfg(test)]
+pub fn known_items() -> Vec<ItemId> {
+    registry().unwrap().items.iter().map(|item| item.id).collect()
 }
 
 /// The projects that can be read at all
@@ -102,8 +118,13 @@ pub struct Found {
     pub is_new_key: bool,
 }
 
+/// Whether the item was read before, so that a missing permission was lost and not just never given
+fn is_watched(row: &CoverageRow) -> bool {
+    row.capability == Capability::On && (row.last_success_at.is_some() || row.reason == Some(StatusReason::MissingPermission))
+}
+
 /// Notes which items can't be watched because a permission isn't there. An item that lacks nothing any more goes back to
-/// "not checked yet"; only a collector can say that it was read.
+/// "not checked yet"; only a collector can say that it was read. One that was lost stays so until then, for a problem is open about it.
 pub fn note(store: &Store, service_id: &str, provider: Provider, found: &Found, now_ms: i64) -> Result<(), AppError> {
     let mut items = Vec::new();
     for row in rows(store, service_id, now_ms)? {
@@ -115,7 +136,8 @@ pub fn note(store: &Store, service_id: &str, provider: Provider, found: &Found, 
         let still = |name: &String| !found.is_new_key && row.missing_permissions.contains(name) && !found.given.contains(name);
         let lacks: Vec<String> = needed(row.item_id).into_iter().filter(|name| found.missing.contains(name) || still(name)).collect();
         if !lacks.is_empty() {
-            items.push(update(row, Capability::NeedsSetup, None, StatusReason::MissingPermission, Some(lacks), now_ms)?);
+            let (capability, reading) = if is_watched(&row) { (Capability::On, Some(Reading::Unavailable)) } else { (Capability::NeedsSetup, None) };
+            items.push(update(row, capability, reading, StatusReason::MissingPermission, Some(lacks), now_ms)?);
         } else if was_missing {
             items.push(update(row, Capability::On, Some(Reading::Unavailable), StatusReason::NotCheckedYet, None, now_ms)?);
         }
@@ -151,9 +173,15 @@ fn update(
     }))
 }
 
-/// The permissions of all collectors that bring something for an item. Half of an item is not the item.
+/// What to tell whoever has just given these permissions. The records say so once it was read.
+fn without(row: CoverageRow, given: &[String]) -> CoverageRow {
+    let is_given = row.reason == Some(StatusReason::MissingPermission) && row.missing_permissions.iter().all(|name| given.contains(name));
+    if is_given && !row.missing_permissions.is_empty() { not_yet(row.item_id, row.target) } else { row }
+}
+
+/// The permissions of all collectors that decide about an item. Half of an item is not the item.
 fn needed(item: ItemId) -> Vec<String> {
-    let mut names: Vec<String> = collectors().iter().filter(|one| one.items.contains(&item)).flat_map(|one| one.permissions.clone()).collect();
+    let mut names: Vec<String> = collectors().iter().filter(|one| read_by(item).contains(&one.id)).flat_map(|one| one.permissions.clone()).collect();
     names.sort();
     names.dedup();
     names
@@ -203,6 +231,7 @@ impl Connections {
         // Whoever has just added a permission waits for the answer about that one, not for all the others.
         let wanted = if missing.is_empty() { items.iter().flat_map(|item| needed(*item)).collect() } else { missing.clone() };
         let mut unheard = None;
+        let mut now_given = Vec::new();
         for project in connected(store, service_id)? {
             let probes = probes_for(project.provider, items, &wanted)?;
             if probes.is_empty() {
@@ -227,11 +256,20 @@ impl Connections {
             }
             let found = Found { missing: answer.missing, given: answer.given, is_new_key: false };
             note(store, service_id, project.provider, &found, now_ms)?;
+            now_given.extend(found.given);
             unheard = unheard.or(why);
+        }
+        if missing.iter().any(|name| now_given.contains(name)) {
+            self.is_permission_given.store(true, Ordering::Relaxed);
         }
         if let Some(error) = unheard {
             return Err(error);
         }
-        Ok(here(rows(store, service_id, now_ms)?))
+        Ok(here(rows(store, service_id, now_ms)?).into_iter().map(|row| without(row, &now_given)).collect())
+    }
+
+    /// Whether "Look again" found a permission that was missing. True once, for the loop that reads.
+    pub fn was_permission_given(&self) -> bool {
+        self.is_permission_given.swap(false, Ordering::Relaxed)
     }
 }
