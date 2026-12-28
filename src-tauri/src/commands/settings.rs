@@ -10,7 +10,12 @@ use crate::{autostart, menu, settings, tray, window};
 
 /// 자동 실행은 운영체제의 설정에서도 끌 수 있어 실제 상태를 보여 준다.
 pub fn with_real_autostart<R: Runtime>(app: &AppHandle<R>, settings: Settings) -> Settings {
-    Settings { autostart: autostart::is_on(app), ..settings }
+    // The same for the small window: it may have failed to start, and on macOS there is none.
+    #[cfg(windows)]
+    let has_edge = edge::is_there();
+    #[cfg(not(windows))]
+    let has_edge = false;
+    Settings { autostart: autostart::is_on(app), edge_window: settings.edge_window && has_edge, ..settings }
 }
 
 #[tauri::command]
@@ -31,7 +36,13 @@ pub async fn settings_set<R: Runtime>(app: AppHandle<R>, state: State<'_, AppSta
 /// 값은 이미 저장했다. 트레이나 창에 바로 보이지 못해도 다시 켜면 맞으므로, 저장하지 못했다고 답하지 않고 로그에만 적는다.
 fn show_change<R: Runtime>(app: &AppHandle<R>, change: &SettingsChange, now: &Settings) {
     #[cfg(windows)]
-    edge::follow_settings();
+    {
+        edge::follow_settings();
+        // Whoever switches it on wants to see it, also after it has ended.
+        if change.edge_window == Some(true) {
+            edge::start(app);
+        }
+    }
     if change.locale.is_some()
         && let Err(error) = tray::set_locale(app, now.locale).and_then(|()| menu::set_locale(app, now.locale))
     {
