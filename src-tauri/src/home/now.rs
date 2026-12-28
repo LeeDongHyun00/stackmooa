@@ -1,4 +1,4 @@
-//! What the small window may say. It repeats the headline of the home screen, and it takes "fine" back as soon as nobody can know it any more.
+//! What may be said about right now, wherever it is said: in the small window, and later in the tray. It repeats the headline of the home screen, and it takes "fine" back as soon as nobody can know it any more.
 
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -228,7 +228,7 @@ mod tests {
     fn without_the_internet_it_is_not_fine() {
         assert_eq!(after(|screen, _| screen.states[0].reason = Some(StatusReason::NetworkDown)), State::Unknown);
         assert_eq!(after(|screen, _| screen.monitor.counts.unavailable = 1), State::Unknown);
-        let unread = UnreadPlace { place: NodeId("site".to_owned()), reason: StatusReason::Timeout };
+        let unread = UnreadPlace { place: NodeId("site".to_owned()), reason: StatusReason::Timeout, since: None };
         assert_eq!(after(|screen, _| screen.glance.unread.push(unread)), State::Unknown);
     }
 

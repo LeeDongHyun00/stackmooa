@@ -8,6 +8,7 @@ pub mod common;
 pub mod demo;
 pub mod ingest;
 pub mod ipc;
+pub mod life;
 pub mod registry;
 pub mod rules;
 pub mod screen;

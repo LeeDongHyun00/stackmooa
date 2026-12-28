@@ -8,6 +8,10 @@ mod glance;
 mod headline;
 mod judge;
 mod monitor;
+mod news;
+// Only the small window asks so far, and it is there on Windows only.
+#[cfg(windows)]
+pub mod now;
 mod roads;
 mod say;
 mod seen;

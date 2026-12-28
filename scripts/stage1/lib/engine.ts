@@ -93,10 +93,21 @@ type Level = Rule["levels"][number];
 /** hits: 조건이 참인 단계. 열린 뒤 holdWhen만 참이면 비어 있다. */
 interface Judgement { verdict: Verdict; reason: StatusReason | null; hits: Level[]; values: Values; learning: boolean }
 
+const isAboutEvents = ({ values = {} }: Rule): boolean => Object.values(values).length > 0 && Object.values(values).every((def) => "event" in def);
+
+/**
+ * What can't be read is not judged. One thing is told all the same: an event that was seen before the reading broke off, like a failed deployment.
+ * It did happen. Once told, it is "could not be confirmed" like any other problem.
+ */
 function judge(context: RuleContext, open: boolean): Judgement {
-  const { rule } = context;
   const blocked = blockedBy(context);
-  if (blocked) return { ...blocked, hits: [], values: {}, learning: false };
+  if (!blocked) return weigh(context, open);
+  const seen = blocked.verdict === "unavailable" && !open && isAboutEvents(context.rule) ? weigh(context, open) : null;
+  return seen?.verdict === "firing" ? seen : { ...blocked, hits: [], values: {}, learning: false };
+}
+
+function weigh(context: RuleContext, open: boolean): Judgement {
+  const { rule } = context;
   const { values, learning } = readValues(context);
   const reasonFor = (verdict: Verdict): StatusReason | null => {
     if (verdict === "insufficient") return "low_traffic";

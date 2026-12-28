@@ -1,16 +1,19 @@
 //! The small window at the edge of the screen. It is drawn here and has no web page, so that it costs next to nothing and never takes the keyboard.
 //!
-//! `truth` says how it is, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
+//! `home::now` says how it is, `ring` how the last hour was, `told` what is new, `size` how large it is, `place` where, and `draw` paints it. `small` puts them together. None of them knows a window.
 //! `native` is the window, and this file joins it to the app.
 #![cfg(windows)]
 
 mod draw;
+mod life;
 mod native;
 mod place;
+mod ring;
+mod sign;
 mod size;
 mod small;
 mod stage;
-mod truth;
+mod told;
 mod values;
 mod voice;
 mod wishes;
@@ -20,8 +23,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager, Runtime};
+use time::UtcOffset;
 
 use self::draw::Pen;
+use self::life::Life;
 use self::native::{Heard, Owner, Window};
 use self::place::{Area, Screen};
 use self::size::Happened;
@@ -36,16 +41,24 @@ use crate::window;
 const SELDOM: u32 = 5;
 
 static HAS_NEW_SETTINGS: AtomicBool = AtomicBool::new(false);
+static LIFE: Life = Life::new();
 
 /// The next look, within a second, reads the settings again.
 pub fn follow_settings() {
     HAS_NEW_SETTINGS.store(true, Ordering::Relaxed);
 }
 
-/// Without the small window the app goes on. The tray is still there.
+/// False if it could not start or has ended, whatever the settings say
+pub fn is_there() -> bool {
+    LIFE.is_on()
+}
+
+/// Does nothing if it is there already. Without the small window the app goes on. The tray is still there.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    let Some(living) = LIFE.begin() else { return };
     let app = app.clone();
     let opened = std::thread::Builder::new().name("edge".to_owned()).spawn(move || {
+        let _living = living;
         let Some(keeper) = Keeper::new(app) else { return };
         let app = keeper.app.clone();
         if let Err(error) = native::run(Box::new(keeper), Box::new(move || open(&app))) {
@@ -118,6 +131,7 @@ impl<R: Runtime> Keeper<R> {
         let around = Around {
             now_ms: now_ms(),
             steady_ms: self.steady_ms(),
+            ahead_min: ahead_min(),
             news: self.news(),
             wishes: self.known.wishes,
             screens: self.screens.lock().unwrap_or_else(PoisonError::into_inner).clone(),
@@ -183,6 +197,11 @@ impl<R: Runtime> Owner for Keeper<R> {
         }
         self.show(window);
     }
+}
+
+/// How far the clock of this PC is ahead of UTC
+fn ahead_min() -> i64 {
+    i64::from(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC).whole_minutes())
 }
 
 fn open<R: Runtime>(app: &AppHandle<R>) {

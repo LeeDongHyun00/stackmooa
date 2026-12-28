@@ -64,6 +64,25 @@ function stageErrors(theme: "light" | "dark", fields: string[]): string[] {
   }));
 }
 
+/** The new map: words and signs on its five grounds, ticks and arrows on its roads and plates */
+function townPairs(): [string, string, number][] {
+  const onGround: [string, number][] = [["ink", 4.5], ["soft", 4.5], ["bad", 4.5], ["trip", 3], ["guess", 3], ["slow", 3]];
+  const onRoad = ["tick", "tick-old", "failed", "unread", "trip"];
+  const shared = new Set(["tick", "slow"]);
+  const nameOf = (tone: string, one: string): string => (one === "ink" ? one : shared.has(one) ? `town-${one}` : `town-${tone}-${one}`);
+  return [
+    ...["calm", "change", "warning", "critical", "unknown"].flatMap((tone): [string, string, number][] => [
+      ...["ground", "field"].flatMap((back) => onGround.map(([top, least]): [string, string, number] => [nameOf(tone, top), nameOf(tone, back), least])),
+      // The edges of a road show which one the keyboard is on.
+      ...["ground", "field", "road"].map((back): [string, string, number] => ["focus", nameOf(tone, back), 3]),
+      ...onRoad.map((top): [string, string, number] => [nameOf(tone, top), nameOf(tone, "road"), 3]),
+    ]),
+    ["town-crack", "town-paint-failing", 3], ["town-slow", "town-paint-slow", 3],
+    ["town-on-critical", "town-plate-critical", 3], ["town-on-critical-old", "town-plate-critical", 3], ["town-on-critical-failed", "town-plate-critical", 3],
+    ["town-on-warning", "town-plate-warning", 3], ["town-on-warning-failed", "town-plate-warning", 3], ["town-on-unknown", "town-plate-unknown", 3],
+  ];
+}
+
 /** 카드의 1분 막대는 글자색을 이만큼 섞어 칠한다(cards.css의 .minutes .all). */
 const BAR_ALPHA = "85";
 
@@ -76,6 +95,7 @@ function colorErrors(): string[] {
     ["on-brand", "brand", 4.5], ["brand", "surface", 4.5], ["brand", "sheet", 4.5], ["sheet", "ink", 4.5],
     ...["surface", "sheet"].flatMap((back) => ["ok", "info", "warning", "critical", "unknown", "water"].map((mark): [string, string, number] => [mark, back, 3])),
     ...fields.flatMap((back): [string, string, number][] => [["water", back, 3], ["critical", back, 4.5], ["brand", back, 4.5], ...["ok", "info", "warning", "unknown"].map((mark): [string, string, number] => [mark, back, 3])]),
+    ...townPairs(),
   ];
   const plain = (theme: "light" | "dark"): string[] => pairs.flatMap(([text, back, least]) => {
     const ratio = contrast(tokens.color[theme][text]!, tokens.color[theme][back]!);

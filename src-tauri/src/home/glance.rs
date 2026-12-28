@@ -4,10 +4,10 @@
 use super::Home;
 use super::flow::{Decided, rounded, whole};
 use super::seen::{HOUR, MINUTE};
-use crate::contracts::common::{NodeId, StatusReason, TargetId, Verdict};
+use crate::contracts::common::{MessageParam, NodeId, StatusReason, TargetId, Verdict};
 use crate::contracts::ingest::{FlowNode, NodeKind, Presence};
 use crate::contracts::rules::{TargetKind, UsualPick};
-use crate::contracts::screen::{Finding, FindingStatus, Glance, Health, PlaceHour, TargetState, UnreadPlace};
+use crate::contracts::screen::{CountedHour, Finding, FindingStatus, Glance, Headline, HeadlineLink, Health, PlaceHour, TargetState, UnreadPlace};
 use crate::rules::{Context, Value, World, evaluate, query, seconds};
 use crate::store::{StoreError, iso};
 
@@ -33,6 +33,35 @@ fn node_id(target: &TargetId) -> NodeId {
     NodeId(target.0.clone())
 }
 
+/// The places that can have counts. The same list as `http.requests` has in vocabulary.json.
+pub const fn is_counted(kind: NodeKind) -> bool {
+    match kind {
+        NodeKind::VercelFunctions
+        | NodeKind::SupabaseDataApi
+        | NodeKind::SupabaseAuth
+        | NodeKind::SupabaseStorage
+        | NodeKind::SupabaseRealtime
+        | NodeKind::SupabaseEdgeFunctions => true,
+        NodeKind::Client | NodeKind::VercelSite | NodeKind::SupabaseDatabase => false,
+    }
+}
+
+/// The places a headline speaks of: those of its problem, or the one it names.
+fn spoken_of(headline: &Headline, findings: &[Finding]) -> Vec<String> {
+    let linked: Vec<String> = match &headline.link {
+        Some(HeadlineLink::Finding { id, opened_at }) => {
+            let found = findings.iter().find(|one| one.id == *id && one.started_at == *opened_at);
+            found.into_iter().flat_map(|one| &one.targets).map(|target| target.0.clone()).collect()
+        }
+        Some(HeadlineLink::Time { target, .. }) => vec![target.0.clone()],
+        None => Vec::new(),
+    };
+    let said = [Some(&headline.message), headline.detail.as_ref()];
+    let params = said.into_iter().flatten().filter_map(|message| message.params.as_ref()).flat_map(|params| params.values());
+    let named = params.filter_map(|param| if let MessageParam::Node(node) = param { Some(node.0.clone()) } else { None });
+    linked.into_iter().chain(named).collect()
+}
+
 impl Home<'_> {
     /// The visitors are on the map too, but no rule decides about them.
     fn is_place(&self, target: &str) -> bool {
@@ -46,13 +75,20 @@ impl Home<'_> {
         states.iter().filter(is_watched).collect()
     }
 
-    pub fn unread_places(&self, states: &[TargetState]) -> Vec<UnreadPlace> {
+    pub fn unread_places(&self, states: &[TargetState]) -> Result<Vec<UnreadPlace>, StoreError> {
         let is_unread = |state: &&TargetState| {
             state.verdict == Verdict::Unavailable
                 && self.is_place(&state.target.0)
                 && (self.is_unknown_place(&state.target.0) || !is_only_undecided(state.reason))
         };
-        let told = |state: &TargetState| UnreadPlace { place: node_id(&state.target), reason: state.reason.unwrap_or(StatusReason::NotCheckedYet) };
+        let since = |target: &str| self.roads.node(target).and_then(|node| self.unread_since(target, TargetKind::Node(node.kind)));
+        let told = |state: &TargetState| {
+            Ok(UnreadPlace {
+                place: node_id(&state.target),
+                reason: state.reason.unwrap_or(StatusReason::NotCheckedYet),
+                since: since(&state.target.0).map(iso).transpose()?,
+            })
+        };
         states.iter().filter(is_unread).map(told).collect()
     }
 
@@ -95,15 +131,57 @@ impl Home<'_> {
     /// The values of a span cell by cell. None where not all of a cell was read.
     fn cells_of(&self, metric: &str, target: &str, start: i64, step: i64) -> Result<Vec<Option<u32>>, StoreError> {
         let asked = query(metric, target, None);
-        let cell = |index: i64| {
-            let found = self.world.view.known_sum(self.world.service, &asked, start + index * step, start + (index + 1) * step)?;
-            Ok((found.known_ms >= step).then(|| whole(found.sum)))
-        };
-        (0..HOUR / step).map(cell).collect()
+        let found = self.world.view.known_sums(self.world.service, &asked, start, step, HOUR / step)?;
+        Ok(found.iter().map(|one| (one.known_ms >= step).then(|| whole(one.sum))).collect())
     }
 
-    fn hour_of(&self, findings: &[Finding]) -> Result<Option<PlaceHour>, StoreError> {
-        let Some(node) = self.hour_place() else { return Ok(None) };
+    /// The hour up to now. What nobody read stays None; `read_to` tells what can still come.
+    fn counted_hour(&self, findings: &[Finding], node: &FlowNode) -> Result<Option<CountedHour>, StoreError> {
+        let (view, service, target, now) = (self.world.view, self.world.service, node.id.0.as_str(), self.world.now);
+        let asked = query("http.requests", target, None);
+        let Some(read_to) = view.last_end(service, &asked, now)? else { return Ok(None) };
+        // The cells can't be cut, so all are as long as the longest. The last one holds now.
+        let step = view.longest_step(service, &asked, now - HOUR, now)?.unwrap_or(MINUTE).clamp(MINUTE, HOUR);
+        let count = (HOUR / step).max(2);
+        let start = (now.div_euclid(step) + i64::from(now.rem_euclid(step) > 0) - count) * step;
+        let cells_of = |metric: &str| -> Result<Vec<Option<u32>>, StoreError> {
+            let found = view.known_sums(service, &query(metric, target, None), start, step, count)?;
+            let ends = (1..=count).map(|index| start + index * step);
+            Ok(found.iter().zip(ends).map(|(one, end)| (end <= read_to && one.known_ms >= step).then(|| whole(one.sum))).collect())
+        };
+        let requests = cells_of("http.requests")?;
+        let failed = cells_of("http.server_errors")?.into_iter().zip(&requests).map(|(failed, requests)| requests.and(failed)).collect();
+        let usual = self.hour_of(findings, node)?;
+        Ok(Some(CountedHour {
+            place: node.id.clone(),
+            start: iso(start)?,
+            step_sec: u32::try_from(step / 1000).unwrap_or(u32::MAX),
+            requests,
+            failed,
+            read_to: iso(read_to)?,
+            usual_per_minute: usual.as_ref().and_then(|hour| hour.usual_per_minute),
+            is_as_usual: usual.is_some_and(|hour| hour.is_as_usual),
+        }))
+    }
+
+    fn hours_of(&self, findings: &[Finding]) -> Result<Vec<CountedHour>, StoreError> {
+        let counted = self.world.map.nodes.iter().filter(|node| node.presence == Presence::Present && is_counted(node.kind));
+        counted.filter_map(|node| self.counted_hour(findings, node).transpose()).collect()
+    }
+
+    fn ring_of(&self, hours: &[CountedHour], headline: &Headline, findings: &[Finding]) -> Option<NodeId> {
+        let has_hour = |id: &str| hours.iter().map(|hour| &hour.place).find(|place| place.0 == id);
+        let in_order = HOUR_OF.into_iter().flat_map(|kind| self.roads.nodes.iter().filter(move |node| node.kind == kind));
+        spoken_of(headline, findings)
+            .iter()
+            .find_map(|id| has_hour(id))
+            .or_else(|| self.hour_place().and_then(|node| has_hour(&node.id.0)))
+            .or_else(|| in_order.map(|node| node.id.0.as_str()).find_map(has_hour))
+            .or_else(|| hours.first().map(|hour| &hour.place))
+            .cloned()
+    }
+
+    fn hour_of(&self, findings: &[Finding], node: &FlowNode) -> Result<Option<PlaceHour>, StoreError> {
         let (view, service, target) = (self.world.view, self.world.service, node.id.0.as_str());
         let asked = query("http.requests", target, None);
         let newest = view.read_until(service, &asked, self.world.now)?;
@@ -134,7 +212,7 @@ impl Home<'_> {
         }))
     }
 
-    pub fn glance_of(&self, decided: Decided<'_>) -> Result<Glance, StoreError> {
+    pub fn glance_of(&self, decided: Decided<'_>, headline: &Headline) -> Result<Glance, StoreError> {
         let watched = self.watched_places(decided.states);
         let (mut fine, mut opens) = (Vec::new(), Vec::new());
         for state in watched.iter().filter(|state| is_fine(state)) {
@@ -147,6 +225,9 @@ impl Home<'_> {
             if only_opens { opens.push(node_id(&state.target)) } else { fine.push(node_id(&state.target)) }
         }
         let count = u32::try_from(watched.len()).unwrap_or(u32::MAX);
-        Ok(Glance { watched: count, fine, opens, unread: self.unread_places(decided.states), hour: self.hour_of(decided.findings)? })
+        let hour = self.hour_place().map(|node| self.hour_of(decided.findings, node)).transpose()?.flatten();
+        let hours = self.hours_of(decided.findings)?;
+        let ring = self.ring_of(&hours, headline, decided.findings);
+        Ok(Glance { watched: count, fine, opens, unread: self.unread_places(decided.states)?, hour, hours, ring })
     }
 }

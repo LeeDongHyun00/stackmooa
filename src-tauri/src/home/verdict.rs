@@ -130,6 +130,13 @@ impl Home<'_> {
         (!is_fine).then(|| row.reason.unwrap_or(StatusReason::NotCheckedYet))
     }
 
+    /// When the item that speaks for a place was last read, if it can't be read now. None if it never was, or if that item is not what is missing.
+    pub fn unread_since(&self, target: &str, kind: TargetKind) -> Option<i64> {
+        self.unreadable(target, kind)?;
+        let main = self.registry.items.iter().find(|item| item.main_for.contains(&kind))?;
+        self.world.rows_near(main.id, target).first()?.success_ms
+    }
+
     /// Nobody could tell yet whether this place exists.
     pub fn is_unknown_place(&self, target: &str) -> bool {
         self.roads.node(target).is_some_and(|node| node.presence == Presence::Unknown)

@@ -1,7 +1,7 @@
 // 감시 상태(H-4, C-7): 마지막 확인, 감시 범위의 개수, 평소를 배우는 날. 노드 카드의 감시 항목 줄도 여기서 만든다.
 
 import type { StatusReason, Verdict } from "../../../docs/stage1/contracts/common.ts";
-import type { CoverageCounts, CoverageRow, MonitorStatus } from "../../../docs/stage1/contracts/screen.ts";
+import type { CoverageCounts, CoverageRow, MonitorStatus, ProviderCheck } from "../../../docs/stage1/contracts/screen.ts";
 import type { ItemRegistry } from "../../../docs/stage1/contracts/registry.ts";
 import type { Rule } from "../../../docs/stage1/contracts/rules.ts";
 import { objectsDef } from "./conditions.ts";
@@ -47,11 +47,24 @@ export function learningDaysLeft(input: MonitorInput): number | null {
   return left > 0 ? left : null;
 }
 
+/** The place the app looks at by itself. Its answer is none of a provider. */
+const OWN_LOOK = "vercel.site";
+
+/** When each provider last answered, by the item it answered the longest ago */
+function providersOf({ registry, world }: MonitorInput): ProviderCheck[] {
+  const { groups, nodes } = world.topology;
+  const items = registry.items.filter((item) => item.mainFor.some((kind) => kind !== OWN_LOOK)).map((item) => item.id as string);
+  return [...new Set(groups.map((group) => group.provider))].map((provider) => {
+    const isIts = (target: string) => groups.some((group) => group.provider === provider && (group.id === target || nodes.some((node) => node.id === target && node.groupId === group.id)));
+    return { provider, lastCheckedAt: lastCheckedAt({ ...world, coverage: world.coverage.filter((row) => isIts(row.target)) }, items) };
+  });
+}
+
 export function monitorOf(input: MonitorInput): MonitorStatus {
   const main = input.registry.items.filter((item) => item.mainFor.length > 0).map((item) => item.id);
   return {
     lastCheckedAt: lastCheckedAt(input.world, main), offGap: null, clockSkewSec: null, brokenChannels: [],
-    learningDaysLeft: learningDaysLeft(input), counts: countsOf(input.world, input.now),
+    learningDaysLeft: learningDaysLeft(input), counts: countsOf(input.world, input.now), providers: providersOf(input),
   };
 }
 
