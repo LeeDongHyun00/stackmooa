@@ -40,6 +40,8 @@ export interface Settings {
   motion: Motion;
   autostart: boolean;
   osNotifications: boolean;
+  /** The small window at the edge of the screen. There is none on macOS yet. */
+  edgeWindow: boolean;
 }
 
 /** 바꿀 칸만 적는다. */
@@ -49,6 +51,7 @@ export interface SettingsChange {
   motion?: Motion;
   autostart?: boolean;
   osNotifications?: boolean;
+  edgeWindow?: boolean;
 }
 
 /** 서비스마다 따로 두는 설정(IN-1) */

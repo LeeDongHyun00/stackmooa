@@ -6,22 +6,14 @@ use super::place::Spot;
 use super::small::Wishes;
 use crate::contracts::ipc::{Motion, Theme};
 use crate::state::AppState;
-use crate::store::Stored;
 
-const IS_ON: &str = "edge_window";
 const SPOT: &str = "edge_window_spot";
 
-pub fn wishes<R: Runtime>(app: &AppHandle<R>) -> Wishes {
-    let state = app.state::<AppState>();
-    let settings = state.settings_or_default();
-    // A wish that can't be read may have been "off".
-    let is_on = state.store().and_then(|store| store.stored(IS_ON)).is_ok_and(|wish| match wish {
-        Stored::Never => true,
-        Stored::Unclear => false,
-        Stored::Value(wish) => wish,
-    });
-    Wishes {
-        is_on,
+/// None if they can't be read now. What was known before still counts then.
+pub fn wishes<R: Runtime>(app: &AppHandle<R>) -> Option<Wishes> {
+    let settings = app.state::<AppState>().settings().inspect_err(|error| log::warn!("the small window can't read the settings: {error}")).ok()?;
+    Some(Wishes {
+        is_on: settings.edge_window,
         locale: settings.locale,
         is_dark: match settings.theme {
             Theme::System => is_windows_dark(),
@@ -29,11 +21,12 @@ pub fn wishes<R: Runtime>(app: &AppHandle<R>) -> Wishes {
             Theme::Dark => true,
         },
         is_still: settings.motion == Motion::Reduced || is_windows_still(),
-    }
+    })
 }
 
 pub fn spot<R: Runtime>(app: &AppHandle<R>) -> Spot {
-    app.state::<AppState>().store().and_then(|store| store.setting(SPOT)).ok().flatten().unwrap_or_default()
+    let kept = app.state::<AppState>().store().and_then(|store| store.setting(SPOT));
+    kept.inspect_err(|error| log::warn!("the small window doesn't know its place: {error}")).ok().flatten().unwrap_or_default()
 }
 
 pub fn keep_spot<R: Runtime>(app: &AppHandle<R>, spot: &Spot) {
