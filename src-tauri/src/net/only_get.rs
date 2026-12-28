@@ -11,6 +11,8 @@ const SENDER: &str = "net/http.rs";
 const UPDATES: &str = "updates/mod.rs";
 /// Needs only the type for addresses, which can't send anything.
 const ADDRESS: &str = "net/address.rs";
+/// Open the user's own site, without a token and only at addresses they checked themselves. `probe/tests.rs` reads their source.
+const PROBE: [&str; 2] = ["probe/wire.rs", "probe/certificate.rs"];
 
 /// Everything in reqwest that sends something else, sends a body, or takes back what `builder` decided
 const NEVER: &[&str] = &[
@@ -201,10 +203,10 @@ fn source(path: &str) -> Source {
 #[test]
 fn leaves_out_what_only_tests_have_and_nothing_else() {
     let paths: Vec<String> = sources().into_iter().map(|source| source.path).collect();
-    for built in ["lib.rs", "net/mod.rs", SENDER, ADDRESS, UPDATES, "budget/gate.rs", "store/mod.rs"] {
+    for built in ["lib.rs", "net/mod.rs", SENDER, ADDRESS, UPDATES, PROBE[0], PROBE[1], "budget/gate.rs", "store/mod.rs"] {
         assert!(paths.iter().any(|path| path == built), "{built}");
     }
-    for test in ["net/tests.rs", "net/fake.rs", "net/only_get.rs", "budget/tests.rs", "testing.rs"] {
+    for test in ["probe/tests.rs", "net/tests.rs", "net/fake.rs", "net/only_get.rs", "budget/tests.rs", "testing.rs"] {
         assert!(!paths.iter().any(|path| path == test), "{test}");
     }
     // The doors to other hosts
@@ -218,7 +220,7 @@ fn only_one_file_talks_to_the_providers() {
     for source in sources() {
         let allowed = [SENDER, UPDATES, ADDRESS].contains(&source.path.as_str());
         assert!(allowed || !source.has("reqwest"), "{} uses reqwest", source.path);
-        for &way in OTHER_WAYS {
+        for &way in OTHER_WAYS.iter().filter(|_| !PROBE.contains(&source.path.as_str())) {
             // The choice of the crypto module and the type of an error
             let known = ["rustls : : crypto : : ring : : default_provider ( )", "rustls : : Error"].map(|code| source.count(code)).iter().sum::<usize>();
             let is_provider_choice = way == "rustls" && source.path == SENDER && source.count("rustls") == known;

@@ -919,7 +919,7 @@
   "reason.requests_stopped": "Requests suddenly stopped",
   "reason.retention_expired": "The records are past their retention period",
   "reason.rule_off": "You turned this alert off",
-  "reason.site_blocks_probe": "The site is blocking this app's checks",
+  "reason.site_blocks_probe": "This app can't see what a visitor sees there",
   "reason.stream_gap": "The log connection was down",
   "reason.timeout": "No answer",
   "reason.token_expired": "The token has expired",

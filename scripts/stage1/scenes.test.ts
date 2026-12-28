@@ -366,9 +366,9 @@ test("10-3 스테이징이 살아 있어도 운영이 죽으면 순서와 상관
 });
 
 test("10-3 로그인 벽과 봇 차단은 장애도 정상도 아니다", () => {
-  for (const status of [401, 403, 429]) assert.deepEqual(openingOf({ status }), { ok: null, reason: "site_blocks_probe" });
-  assert.equal(openingOf({ status: 200, headers: { "x-vercel-mitigated": "challenge" } }).ok, null);
-  assert.deepEqual([openingOf({ status: 204 }).ok, openingOf({ status: 307 }).ok, openingOf({ status: 404 }).ok, openingOf({ status: 500 }).ok], [1, 1, 0, 0]);
+  for (const status of [401, 403, 429, 307]) assert.deepEqual(openingOf({ status }), { ok: null, reason: "site_blocks_probe" });
+  for (const name of ["x-vercel-mitigated", "cf-mitigated", "x-amzn-waf-action"]) assert.equal(openingOf({ status: 200, headers: { [name]: "challenge" } }).ok, null);
+  assert.deepEqual([openingOf({ status: 204 }).ok, openingOf({ status: 304 }).ok, openingOf({ status: 404 }).ok, openingOf({ status: 500 }).ok], [1, 1, 0, 0]);
   assert.deepEqual(openingOf({ status: 200, hasKeyword: false }), { ok: 0, failure: "keyword" });
   const { moments } = play(blocked(steadyWorld(), ["IN-1"], "site_blocks_probe"), 0, 60);
   assert.deepEqual([calmAt(moments), told(moments)], [[], []]);
