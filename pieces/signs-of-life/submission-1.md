@@ -1,9 +1,9 @@
 # signs-of-life: submission 1
 
 - **Piece:** `signs-of-life`. Builder: connect. Risk: high.
-- **Branch:** `feat/signs-of-life` from `main` (`ee2c522`), **commit** `156b7d7`
+- **Branch:** `feat/signs-of-life` from `main` (`ee2c522`), **commit** `4542247`
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/34
-- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52244435279 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52244434955. Queued when this was written.
+- **GitHub:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52245741903 and https://github.com/LeeDongHyun00/stackmooa/actions/runs/52245741981. Queued when this was written. In the run of the commit before (`156b7d7`) the measuring of the screens failed once: the reload connection of the dev server was refused in the middle of it.
 - About 900 changed lines without the test files.
 
 Records and contract only: no words, no screen. No migration: everything is kept with the collector.
@@ -27,21 +27,20 @@ L = `src-tauri/src/collect/life_tests.rs` (own server, whole way), R = `src-taur
 
 ## Changed in judge's files
 
-`src-tauri/src/store/setup_tests.rs`: one new field, because the compiler asks for it.
+`src-tauri/src/store/setup_tests.rs`: one new field, because the compiler asks for it. With judge's yes also the text `rule.sb-5.login-failures.impact` in both languages and the note of `auth.login_failures` in `registry/vocabulary.json`; the design pages are built again from them.
 
 ## Run here
 
-291 Rust tests of the touched parts, clippy, fmt, the check of the stage 1 papers. The type check of the window ran before the last field of the contract (`isByServer`) was added. The complete run is on GitHub.
+291 Rust tests of the touched parts, clippy, fmt, the check of the stage 1 papers. The type check of the window. The Rust tests and clippy ran on `156b7d7`; since then only texts changed. The complete run is on GitHub.
 
 ## Not checked
 
 - Nothing was asked of a real service. Of all kinds only a sign-in with an ID token, refreshed tokens and calls were ever seen in a real log. The collector is marked `assumed`.
-- How a refused sign-in looks in the log.
+- How a refused sign-in looks in the log. The shape of such a line is **assumed**: none was seen yet. The rule stays off until stage 5, with its level and `notify` as they were.
 
 ## Known weaknesses
 
 - **"Now" and midnight come from the clock of the PC.** If it is wrong by more than some minutes, `life_today` says "not known" for too long, or takes an old reading for a new one. `own-map` brings the clock of the provider to the commands. Whichever of the two lands second uses it here.
-- The rule for refused sign-ins still says "Someone may be guessing passwords". The text is judge's; new words were proposed.
 - The counter also rises for a code that was sent and not used, and for a job that calls the data API through `pg_net`, which the question leaves out. The contract names the first, not the second.
 - The question lets a few names out that only the app then turns into "(other)", such as an id in capital letters.
 - A part of the past that failed is told as "not read yet", without the reason.
