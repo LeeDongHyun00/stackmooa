@@ -1,5 +1,5 @@
 //! The model in scripts/stage1/lib/engine.ts is the answer key. Every step it plays is played here again, through the store,
-//! and after every step the states and the findings that are shown have to be the same, field by field.
+//! and after every step the states, the findings that are shown and the whole home screen have to be the same, field by field.
 //!
 //! Where they differ one of the two is wrong. Find out which, and never change this test to fit.
 
@@ -18,7 +18,8 @@ use crate::contracts::common::{IsoTime, Severity};
 use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSource, ObjectLevel, SourceKind};
 use crate::contracts::rules::Rule;
 use crate::contracts::screen::Answer;
-use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, States, Store, iso, millis};
+use crate::home::{ALL_OF_IT, Moment, look};
+use crate::store::{Ack, Acks, Entry, Incoming, IntentAnswer, IntentAnswers, Judged, Remembered, States, Store, iso, millis};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
@@ -65,6 +66,8 @@ struct Step {
     states: BTreeMap<String, Option<Value>>,
     kept: BTreeMap<String, ToldAck>,
     visible: Vec<String>,
+    /// The parts of the home screen that changed.
+    home: BTreeMap<String, Value>,
 }
 
 struct Case {
@@ -81,6 +84,13 @@ fn ms(seconds: f64) -> i64 {
 #[expect(clippy::cast_precision_loss, reason = "times of the cases")]
 fn sec(millis: i64) -> f64 {
     millis as f64 / 1000.0
+}
+
+/// The demo shop is in Korea, as in the model.
+fn day_start_of(now: i64) -> i64 {
+    const DAY: i64 = 86_400_000;
+    const AHEAD: i64 = 9 * 3_600_000;
+    (now + AHEAD).div_euclid(DAY) * DAY - AHEAD
 }
 
 fn acks_of(told: &BTreeMap<String, ToldAck>) -> Acks {
@@ -180,7 +190,12 @@ fn give(store: &Store, items: &[IngestItem], now: i64) {
 }
 
 fn remember(store: &Store, change: impl FnOnce(Judged) -> Judged) {
-    store.judge(SERVICE, NEVER, |_, before| Ok((change(Judged { states: before.states.clone(), acks: before.acks.clone() }), ()))).unwrap();
+    store
+        .judge(SERVICE, NEVER, |_, before| {
+            let Remembered { states, acks, steps, unread, .. } = before.clone();
+            Ok((change(Judged { states, acks, steps, unread }), ()))
+        })
+        .unwrap();
 }
 
 /// What happens halfway through a case. It must not change anything.
@@ -213,6 +228,7 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
     }
     let mut told: BTreeMap<&String, &Value> = BTreeMap::new();
     let mut known: BTreeMap<String, (Entry, Value)> = BTreeMap::new();
+    let mut told_home: BTreeMap<&String, &Value> = BTreeMap::new();
     for (index, step) in case.steps.iter().enumerate() {
         let now = ms(step.now);
         match halfway {
@@ -237,10 +253,12 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
             let input = Input { world: &world, rules: &chosen, rules_off: &step.rules_off, answers: &answers, acks: &before.acks };
             let states = tick(&input, &before.states)?;
             let shown: Vec<String> = visible(&input, &states)?.into_iter().map(|finding| finding.id).collect();
-            let acks = super::acks::keep(&before.acks, &states, now)?;
-            Ok((Judged { states: states.clone(), acks: acks.clone() }, (states, acks, shown)))
+            let moment = Moment { now, day_start: day_start_of(now), starting: false };
+            let (home, judged) = look(&input, &states, before, moment, ALL_OF_IT)?;
+            let kept = judged.acks.clone();
+            Ok((judged, (states, kept, shown, home)))
         });
-        let ((states, kept, shown), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
+        let ((states, kept, shown, home), _) = judged.map_err(|error| format!("{}, step {index}: {error}", case.name))?;
         for (id, entry) in &step.states {
             match entry {
                 Some(entry) => told.insert(id, entry),
@@ -271,6 +289,13 @@ fn play(rules: &[Rule], case: &Case, halfway: Halfway) -> Result<usize, String> 
         }
         if kept != acks_of(&step.kept) {
             return wrong(format!("the answers {kept:?} stay, in the model {:?}", step.kept.keys()));
+        }
+        told_home.extend(&step.home);
+        let home = serde_json::to_value(home).unwrap();
+        for (part, told) in &told_home {
+            if let Some(difference) = difference(&home[part.as_str()], told, "") {
+                return wrong(format!("{part}{difference}\n    here {}\n    model {told}", home[part.as_str()]));
+            }
         }
     }
     Ok(case.steps.len())

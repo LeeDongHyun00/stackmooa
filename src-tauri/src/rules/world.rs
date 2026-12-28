@@ -37,7 +37,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn group_of(&self, id: &str) -> Option<&str> {
+    pub fn group_of(&self, id: &str) -> Option<&str> {
         self.map.nodes.iter().find(|node| node.id.0 == id)?.group_id.as_ref().map(|group| group.0.as_str())
     }
 

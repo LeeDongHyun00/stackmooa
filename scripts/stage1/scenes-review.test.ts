@@ -849,6 +849,13 @@ test("the timeline shows when a place could not be read, once per outage", () =>
   assert.deepEqual(unreadEntries(now.input).map((one) => [one.message.key, one.endAt]), [["event.unread_now", null]]);
 });
 
+test("an hour that is not over yet does not hide that a place can't be read", () => {
+  // Its value will come at minute 60. The demo data has it already, the app can't.
+  const hour: IngestItem = { type: "metric", metric: "http.requests", target: DATA_API, start: stamp(0), stepSec: 3600, values: [1080], quality: "measured" };
+  const { input } = screenAt(blocked(steadyWorld({ api: cut(traffic(1080), 30, 400), more: [hour] }), ["SB-4"], "timeout", 30), 0, 40);
+  assert.deepEqual(unreadEntries(input).map((one) => [one.message.key, seconds(one.at), one.endAt]), [["event.unread_now", timeOf(30), null]]);
+});
+
 test("the timeline tells what was filled in later from what never was", () => {
   // Both places stop at minute 20. At minute 36 they can be read again, and the logs of some of them are read back.
   const during = steadyWorld({ functions: cut(traffic(720), 20, 400), api: cut(traffic(1080), 20, 400) });

@@ -77,6 +77,27 @@ fn mark(connection: &Connection, awake: &[Awake]) -> Result<(), StoreError> {
 }
 
 impl Snapshot<'_> {
+    /// Since when the app has been running without a break. A short restart is none.
+    pub fn running_since(&self, now: i64) -> Result<Option<i64>, StoreError> {
+        let mut query = self.small().prepare_cached("SELECT started_ms, alive_ms FROM monitor_run WHERE started_ms <= ?1 ORDER BY id DESC LIMIT 100")?;
+        let stored = query.query_map(params![now], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<Vec<(i64, i64)>, _>>()?;
+        let awake = self.awake.iter().rev().filter(|awake| awake.since <= now).map(|awake| (awake.since, awake.last));
+        let mut runs = awake.chain(stored);
+        let Some((first, _)) = runs.next() else { return Ok(None) };
+        Ok(Some(
+            runs.take_while({
+                let mut since = first;
+                move |(started, alive)| {
+                    let is_joined = since - alive <= SILENCE;
+                    since = since.min(*started);
+                    is_joined
+                }
+            })
+            .map(|(started, _)| started)
+            .fold(first, i64::min),
+        ))
+    }
+
     /// When the app was off between two moments, oldest first. Before its first start there is nothing to say.
     pub fn off_times(&self, from: i64, to: i64, now: i64) -> Result<Vec<OffTime>, StoreError> {
         let mut query = self.small().prepare_cached("SELECT started_ms, alive_ms FROM monitor_run WHERE started_ms <= ?1 ORDER BY id DESC")?;

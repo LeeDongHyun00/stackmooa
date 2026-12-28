@@ -43,9 +43,9 @@ mod vocabulary;
 
 pub use awake::OffTime;
 pub use cells::Labels;
-pub use convert::{iso, millis};
+pub use convert::{iso, millis, name_of};
 pub use full::GivenUp;
-pub use map::FlowMap;
+pub use map::{FlowMap, roads};
 pub use metrics::{Answer, KnownSum, MIN_KNOWN_RATIO, MetricQuery, ShareQuery, Span, Why};
 pub use objects::{ObjectNow, ObjectsNow};
 pub use removal::SecretRefs;
@@ -54,7 +54,7 @@ pub use samples::LogSample;
 pub use settings::Stored;
 pub use setup::{NewProject, StoredConnection, StoredProject};
 pub use snapshot::{CoverageNow, FactNow, Snapshot};
-pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, id_of, parts_of, time};
+pub use states::{Ack, Acks, Entry, IntentAnswer, IntentAnswers, Judged, Remembered, States, Step, Steps, Told, Unread, id_of, parts_of, time};
 pub use take_in::{Incoming, Progress, Skipped, TakeInError, TakenIn};
 
 use std::fs;
@@ -72,11 +72,12 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 /// 준비해 둔 문장을 다시 쓴다. 기본값인 16개로는 한 번의 판단에서 쓰는 문장이 서로 밀려난다.
 const STATEMENTS: usize = 64;
 
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_disconnected_projects.sql"),
     include_str!("../../migrations/0003_map.sql"),
     include_str!("../../migrations/0004_judging.sql"),
+    include_str!("../../migrations/0005_home.sql"),
 ];
 
 /// 앞에서부터 차례로 적용한다. 배포한 줄은 고치거나 지우지 않고, 뒤에 더하기만 한다.

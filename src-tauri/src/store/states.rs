@@ -5,12 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use super::convert::{from_json, from_name, json_of, millis, name_of};
 use super::full::GivenUp;
 use super::snapshot::Snapshot;
 use super::{Store, StoreError, locked};
-use crate::contracts::common::{Severity, StatusReason, Verdict};
+use crate::contracts::common::{IsoTime, Message, Severity, StatusReason, Verdict};
 use crate::contracts::ingest::ObjectLevel;
 use crate::contracts::screen;
 
@@ -58,20 +59,52 @@ pub struct IntentAnswer {
 /// By the name of the list and the key of the object.
 pub type IntentAnswers = BTreeMap<(String, String), IntentAnswer>;
 
+/// The title and the numbers of one moment. They are kept together so that they never contradict each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub title: Message,
+    pub evidence: Vec<screen::Evidence>,
+}
+
+/// What a problem said when it opened, or when it got worse.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub at: IsoTime,
+    pub severity: Severity,
+    pub title: Message,
+    /// What was said when it was at its worst at this severity. A finished problem is remembered by it.
+    pub worst: Told,
+}
+
+/// By the id of the finding and when it first opened: the same problem can come back later.
+pub type Steps = BTreeMap<(String, i64), Vec<Step>>;
+
+/// A time in which one place could not be read. `to` is None while it still can't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub target: String,
+    pub from: i64,
+    pub to: Option<i64>,
+}
+
 /// Everything about one service that is not measured.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Remembered {
     pub states: States,
     pub acks: Acks,
+    pub steps: Steps,
+    pub unread: Vec<Unread>,
     pub answers: IntentAnswers,
     pub rules_off: BTreeSet<String>,
 }
 
 /// The parts of a judgement that change with it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Judged {
     pub states: States,
     pub acks: Acks,
+    pub steps: Steps,
+    pub unread: Vec<Unread>,
 }
 
 impl Store {
@@ -101,6 +134,8 @@ impl Snapshot<'_> {
         Ok(Remembered {
             states: read_states(connection, service)?,
             acks: read_acks(connection, service)?,
+            steps: read_steps(connection, service)?,
+            unread: read_unread(connection, service)?,
             answers: read_answers(connection, service)?,
             rules_off: read_rules_off(connection, service)?,
         })
@@ -142,6 +177,27 @@ fn read_acks(connection: &Connection, service: &str) -> Result<Acks, StoreError>
         acks.insert(row.get(0)?, Ack { severity: from_name(row.get(1)?)?, measure: row.get(2)?, at: row.get(3)? });
     }
     Ok(acks)
+}
+
+/// Only of the problems that a state points to. Those of older ones stay in the table for the history.
+fn read_steps(connection: &Connection, service: &str) -> Result<Steps, StoreError> {
+    let mut query = connection.prepare_cached(
+        "SELECT f.id, f.opened_ms, f.steps_json FROM rule_state s JOIN finding f ON f.service_id = s.service_id AND f.opened_ms = s.opened_ms
+             AND f.id = s.rule_id || '|' || s.target_id || CASE s.group_key WHEN '' THEN '' ELSE '|' || s.group_key END
+         WHERE s.service_id = ?1 AND f.steps_json <> '[]'",
+    )?;
+    let mut rows = query.query([service])?;
+    let mut steps = Steps::new();
+    while let Some(row) = rows.next()? {
+        steps.insert((row.get(0)?, row.get(1)?), from_json(&row.get::<_, String>(2)?)?);
+    }
+    Ok(steps)
+}
+
+fn read_unread(connection: &Connection, service: &str) -> Result<Vec<Unread>, StoreError> {
+    let mut query = connection.prepare_cached("SELECT target_id, from_ms, to_ms FROM unread_time WHERE service_id = ?1 ORDER BY from_ms, target_id")?;
+    let rows = query.query_map([service], |row| Ok(Unread { target: row.get(0)?, from: row.get(1)?, to: row.get(2)? }))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn read_answers(connection: &Connection, service: &str) -> Result<IntentAnswers, StoreError> {
@@ -210,7 +266,34 @@ fn write_judged(connection: &Connection, service: &str, before: &Remembered, aft
             )?
             .execute(params![service, id, name_of(&ack.severity)?, ack.measure, ack.at])?;
     }
+    for (key @ (id, opened), steps) in &after.steps {
+        if before.steps.get(key) != Some(steps) {
+            transaction.prepare_cached("UPDATE finding SET steps_json = ?4 WHERE service_id = ?1 AND id = ?2 AND opened_ms = ?3")?.execute(params![
+                service,
+                id,
+                opened,
+                json_of(steps)?
+            ])?;
+        }
+    }
+    write_unread(&transaction, service, &before.unread, &after.unread)?;
     Ok(transaction.commit()?)
+}
+
+fn write_unread(connection: &Connection, service: &str, before: &[Unread], after: &[Unread]) -> Result<(), StoreError> {
+    for gone in before.iter().filter(|one| !after.contains(one)) {
+        connection.prepare_cached("DELETE FROM unread_time WHERE service_id = ?1 AND target_id = ?2 AND from_ms = ?3")?.execute(params![
+            service,
+            gone.target,
+            gone.from
+        ])?;
+    }
+    for new in after.iter().filter(|one| !before.contains(one)) {
+        connection
+            .prepare_cached("INSERT INTO unread_time (service_id, target_id, from_ms, to_ms) VALUES (?1, ?2, ?3, ?4)")?
+            .execute(params![service, new.target, new.from, new.to])?;
+    }
+    Ok(())
 }
 
 fn parts(id: &str) -> Result<(&str, &str, Option<&str>), StoreError> {

@@ -21,7 +21,7 @@ const TICK_SEC = 60;
 const DAY_SEC = 86400;
 /** The demo shop is in Korea. The app takes the time zone of the PC. */
 const UTC_OFFSET_SEC = 9 * 3600;
-const dayStartOf = (now: number): number => Math.floor((now + UTC_OFFSET_SEC) / DAY_SEC) * DAY_SEC - UTC_OFFSET_SEC;
+export const dayStartOf = (now: number): number => Math.floor((now + UTC_OFFSET_SEC) / DAY_SEC) * DAY_SEC - UTC_OFFSET_SEC;
 /** 첫 단계의 자료는 이미 몇 분 지켜본 상태에서 시작한다. */
 const WARM_UP_SEC = 600;
 

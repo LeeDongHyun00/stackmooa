@@ -16,7 +16,8 @@ use super::vocabulary::Kind;
 /// The cells the usual value is made of.
 pub const USUAL_STEP: i64 = 30 * MINUTE;
 pub const FIVE_MINUTES: i64 = 5 * MINUTE;
-const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, USUAL_STEP, HOUR, DAY];
+/// Every length a cell can have.
+pub const STEPS: [i64; 5] = [MINUTE, FIVE_MINUTES, USUAL_STEP, HOUR, DAY];
 
 /// The labels that divide a metric, for example `sqlstate`.
 pub type Labels = BTreeMap<String, String>;
@@ -73,6 +74,10 @@ pub fn part<'a>(all: &'a [Series], kind: &Kind, dims: &Labels) -> Asked<'a> {
     let has_all = |series: &Series| dims.iter().all(|(name, value)| series.dims.get(name) == Some(value));
     let has_no_split = |series: &Series| kind.splits.iter().all(|name| dims.contains_key(name) || !series.dims.contains_key(name));
     Asked { series: all.iter().filter(|series| has_all(series) && has_no_split(series)).collect(), is_count: kind.is_count }
+}
+
+pub fn every<'a>(all: &'a [Series], kind: &Kind) -> Asked<'a> {
+    Asked { series: all.iter().collect(), is_count: kind.is_count }
 }
 
 pub fn labelled<'a>(all: &'a [Series], kind: &Kind, dims: &Labels) -> Asked<'a> {

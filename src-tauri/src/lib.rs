@@ -9,7 +9,7 @@ mod demo;
 mod dialog;
 mod errors;
 mod events;
-mod home;
+pub mod home;
 mod link;
 mod logs;
 mod menu;

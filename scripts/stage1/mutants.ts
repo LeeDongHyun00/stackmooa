@@ -129,6 +129,7 @@ const MUTANTS: Mutant[] = [
   { name: "a failure needs ten requests to be told", file: "docs/stage1/rules/traffic.json", from: '{ "all": [{"value": "errorsTen", "gte": 1}, {"any": [{"value": "errorsTen", "gte": 3},', to: '{ "all": [{"value": "errorsTen", "gte": 100}, {"any": [{"value": "errorsTen", "gte": 3},' },
   { name: "few requests hide the things to take care of", file: `${LIB}home.ts`, from: "new Set([\"few_requests\", ", to: "new Set([" },
   { name: "a few failures hide the things to take care of", file: `${LIB}home.ts`, from: "\"failing_few_where\", \"failing_where\"", to: "\"failing_where\"" },
+  { name: "a value that is not there yet counts as read", file: `${LIB}unread.ts`, from: "const end = readUpTo(input, WATCHED[kind]!, id);", to: "const end = now;" },
   { name: "a late log is called an outage", file: `${LIB}unread.ts`, from: "last.to < now && unreadable(input, id, kind)", to: "last.to < now && (unreadable(input, id, kind) || true)" },
   { name: "a place nothing was read from is called quiet", file: `${LIB}home.ts`, from: "if (readSec === 0) return UNREAD;", to: "if (readSec < 0) return UNREAD;" },
   { name: "a hole in the readings hides that the app was closed", file: `${LIB}home.ts`, from: "gapMessage(input) ?? partlyUnread(input) ??", to: "partlyUnread(input) ?? gapMessage(input) ??" },

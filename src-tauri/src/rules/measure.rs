@@ -1,4 +1,4 @@
-//! How long one judgement takes with thirty days of records: every metric at every place that can have it, everything readable, much failing.
+//! How long one judgement and its home screen take with thirty days of records: every metric at every place that can have it, everything readable, much failing.
 //!
 //! `cargo test --release --lib rules::measure -- --ignored --nocapture`
 
@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Input, World, all, in_use, keep, tick, visible};
+use super::{Input, World, all, in_use, tick};
 use crate::contracts::ingest::IngestBatch;
 use crate::contracts::registry::{MetricEntry, MetricKind, Vocabulary};
 use crate::contracts::rules::{Rule, TargetKind};
-use crate::store::{Incoming, Judged, Store, add_test_service, iso};
+use crate::home::{Moment, look};
+use crate::store::{Incoming, Store, add_test_service, iso};
 use crate::testing::TempDir;
 
 const SERVICE: &str = "service-1";
@@ -105,18 +106,17 @@ fn targets(store: &Store, kinds: &[TargetKind]) -> Vec<String> {
 fn judge(store: &Store, rules: &[&Rule], now: i64) -> (Duration, usize) {
     let start = Instant::now();
     let off = BTreeSet::new();
-    let ((states, _), _) = store
+    let (open, _) = store
         .judge(SERVICE, now, |view, before| {
             let world = World::read(view, SERVICE, now, None)?;
             let input = Input { world: &world, rules, rules_off: &off, answers: &before.answers, acks: &before.acks };
             let states = tick(&input, &before.states)?;
-            let shown = visible(&input, &states)?.len();
-            let acks = keep(&before.acks, &states, now)?;
-            let count = states.values().filter(|entry| entry.finding.is_some()).count();
-            Ok((Judged { states, acks }, (count, shown)))
+            let moment = Moment { now, day_start: NOON - DAY / 2, starting: false };
+            let (home, judged) = look(&input, &states, before, moment, 7 * DAY)?;
+            Ok((judged, home.findings.len()))
         })
         .unwrap();
-    (start.elapsed(), states)
+    (start.elapsed(), open)
 }
 
 #[test]
