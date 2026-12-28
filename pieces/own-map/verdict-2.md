@@ -33,7 +33,7 @@ Looked at again: these two, with a test that reads the timeline after a swapped 
 
 - **Taking the connection away is no recovery any more**, after 45 minutes of each of seven kinds of trouble (tried). Every item says "Not connected".
 - Quitting right after the removal, or a key refused before it: noted at the next start, also for the public status pages (tried).
-- The 157 tests of the collectors pass here.
+- The 156 tests of the collectors pass here.
 - The steps for both tokens need no scrolling at 1280×800, in both languages (measured). No error of the pages in the console.
 - Nothing about keys in the new log lines (read).
 
