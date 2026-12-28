@@ -1296,13 +1296,14 @@
   "guide.tick_gap": "A hollow tick is a time we couldn't check",
   "guide.tick_deploy": "The triangle points at a deploy",
   "guide.tick_none": "Without ticks, requests can't be counted there",
-  "guide.no_arrows": "Without arrows, there were no requests or we can't tell how many",
+  "guide.no_arrows": "Without arrows, we can't tell how many requests went this way",
   "guide.ok": "Fine when we last checked, moments ago",
   "guide.critical": "Critical. Look at it now",
   "guide.exposed": "It stands open for others to get in",
   "guide.warning": "Warning. It isn't as usual",
   "guide.undecided": "It was read, but we can't tell yet",
   "guide.unknown": "Unknown. It can't be read right now",
+  "guide.tick_quiet": "A dot is a minute we checked in which no request came",
   "life.title": "What people did",
   "life.saved": "Saves",
   "life.saved_in": "Saves to {table}",
@@ -1343,6 +1344,7 @@
   "question.if_answered": "Your answer",
   "question.next": "We'll ask about it next",
   "question.open_table": "Anyone can change the table {name}",
+  "question.keeps": "If it's on purpose, we only ask again when something new appears or it gets worse. Otherwise we keep telling you.",
   "words.unsure": "Not known yet",
   "words.works": "Still",
   "words.unread": "Can't read",
@@ -1352,5 +1354,8 @@
   "words.last_whole": "Last read in full",
   "words.never_whole": "never",
   "words.just_now": "just now",
-  "words.deploy": "Deployment"
+  "words.deploy": "Deployment",
+  "words.hour": "Requests of the last hour, and those that failed",
+  "words.usual": "Usual",
+  "words.learning": "Still learning. After {days} more we can compare with the usual"
 }

@@ -5,8 +5,8 @@ import { type SignKind, signShapes } from "../flow/signs.ts";
 import type { MarkKind } from "../state/placeState.ts";
 import { StateMark } from "../state/StateMark.tsx";
 
-type Tick = "more" | "failed" | "gap" | "deploy" | "none";
-const TICKS: [Tick, TextKey][] = [["more", "guide.tick"], ["failed", "guide.tick_failed"], ["gap", "guide.tick_gap"], ["deploy", "guide.tick_deploy"], ["none", "guide.tick_none"]];
+type Tick = "quiet" | "more" | "failed" | "gap" | "deploy" | "none";
+const TICKS: [Tick, TextKey][] = [["more", "guide.tick"], ["quiet", "guide.tick_quiet"], ["failed", "guide.tick_failed"], ["gap", "guide.tick_gap"], ["deploy", "guide.tick_deploy"], ["none", "guide.tick_none"]];
 const ROADS: [SignKind | "none" | "unsure", TextKey][] = [["ok", "home.guide_answer"], ["failing", "home.guide_failed"], ["slow", "home.guide_slow"], ["lasting", "home.guide_open"], ["none", "guide.no_arrows"], ["unknown", "home.guide_unknown"], ["unsure", "home.guide_maybe"]];
 const MARKS: [MarkKind, TextKey][] = [["ok", "guide.ok"], ["critical", "guide.critical"], ["exposed", "guide.exposed"], ["warning", "guide.warning"], ["undecided", "guide.undecided"], ["unknown", "guide.unknown"]];
 const AT = [4, 14, 24, 34, 44, 54];
@@ -14,6 +14,7 @@ const AT = [4, 14, 24, 34, 44, 54];
 /** Six minutes of a ring, laid flat */
 function TickSample({ kind }: { kind: Tick }) {
   const tick = (x: number, i: number): ReactNode => {
+    if (kind === "quiet" && i !== 1 && i !== 4) return <path key={x} data-look="dot" d={`M${x} 16h.01`} />;
     if (kind === "gap" && i > 1 && i < 5) return <rect key={x} data-look="gap" x={x - 2} y={8} width={4} height={16} rx={1} />;
     const isLong = kind === "more" && (i === 3 || i === 4);
     const isFailed = kind === "failed" && (i === 2 || i === 3);

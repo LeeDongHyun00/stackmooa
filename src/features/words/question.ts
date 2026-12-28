@@ -49,7 +49,7 @@ export function questionContent(finding: Finding, { t, say }: Speech): QuestionC
       ...about, ...others,
       { name: t("ui.impact"), text: say(finding.impact) },
       ...(isOfficial(finding) ? [{ name: t("ui.evidence"), text: t("ui.official_result") }] : []),
-      { name: t("question.if_answered"), text: t("ui.local_only") },
+      { name: t("question.if_answered"), text: `${t("question.keeps")} ${t("ui.local_only")}` },
     ],
     now, last: lastOf(answered, isEach), answered: answered.length,
   };

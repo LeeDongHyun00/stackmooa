@@ -37,12 +37,13 @@ export function readRow({ monitor: { providers }, asOf }: HomeSnapshot, { t }: S
 }
 
 /** What a calm day rests on: what people did, and the last deployment, which may also be an earlier one again. Nothing is said about what came after it. */
-export function calmRows({ timeline, asOf }: HomeSnapshot, life: SignsOfLife | null, speech: Speech): Row[] {
+export function calmRows({ timeline, asOf, monitor: { learningDaysLeft } }: HomeSnapshot, life: SignsOfLife | null, speech: Speech): Row[] {
   const { t, say } = speech;
   const [last] = timeline.filter((one) => one.kind === "deployment.live").toSorted((one, other) => Date.parse(other.at) - Date.parse(one.at));
   return [
     ...(life ? lifeRows(life, asOf, speech) : []),
     ...(last ? [{ name: t("words.deploy"), text: `${whenWords(last.at, asOf, speech)} · ${say(last.message)}` }] : []),
+    ...(learningDaysLeft ? [{ name: t("words.usual"), text: t("words.learning", { days: { type: "days", value: learningDaysLeft } }) }] : []),
   ];
 }
 

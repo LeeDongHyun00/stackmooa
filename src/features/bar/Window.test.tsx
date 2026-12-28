@@ -49,8 +49,8 @@ describe("a trouble", () => {
   test("has the same number, period and value before it on the map and in the table", async () => {
     answer(quiet);
     const { user, container } = show(at("deploy-regression", 4));
-    const row = container.querySelector(".nw-rows")!.textContent!;
-    expect(row).toMatch(/over 10 minutes24% · 30 of 124 requests · Before the deploy .* 0%/);
+    const row = container.querySelector(".nw-now")!.textContent!;
+    expect(row).toMatch(/^24%.*over 10 minutes · 30 of 124 requestsBefore the deploy .* 0%/);
     await user.click(press("View as table"));
     expect(screen.getByRole("table").textContent).toMatch(/24% \(over 10 minutes\) · 30 of 124 requestsBefore the deploy .* 0%/);
   });
