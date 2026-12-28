@@ -182,7 +182,36 @@ def run():
     u.SystemParametersInfoW(0x9F, 0, None, 1)
     check("the app still runs", app.poll() is None)
 
-try: run()
+def live():
+    """The own service: fine, a trouble, fine again, and then nobody reads any more."""
+    global uia, A
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as A
+    uia = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
+    flag = pathlib.Path("tone").resolve(); flag.write_text("calm"); os.environ["EDGE_TRIAL"] = str(flag)
+    stop(); start(); time.sleep(1); h = edge()
+    def words(): return uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).CurrentName
+    def demo(): return main_window() and uia.ElementFromHandle(main_window()[0]).FindFirst(4, uia.CreatePropertyCondition(30005, "Look around with demo data"))
+    uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30003, 50000)).GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
+    until(demo, 40); demo().GetCurrentPattern(10000).QueryInterface(A.IUIAutomationInvokePattern).Invoke()
+    fine = "Things look fine right now"
+    check("LIVE says fine", until(lambda: words() == fine, 20), ascii(words()))
+    if main_window(): u.PostMessageW(main_window()[0], 0x10, 0, 0)
+    until(lambda: not main_window()); mouse(500, 10); time.sleep(3)
+    def small(name): r = rect(h); ImageGrab.grab(bbox=(r[0] - 20, r[1] - 20, r[2] + 20, r[3] + 20)).save(OUT / name); return ImageGrab.grab(bbox=r).tobytes()
+    p = psutil.Process(app.pid); a = p.cpu_times(); t = time.time(); looks = set()
+    while time.time() - t < 40: looks.add(small("9-fine.png")); time.sleep(2)
+    b = p.cpu_times(); cost = (b.user + b.system - a.user - a.system) / (time.time() - t) * 100
+    check("LIVE the hand moves", len(looks) > 5, len(looks)); check("LIVE cost with 35 requests a minute, % of a core", cost < 0.5, round(cost, 3)); print("memory", p.memory_info().private / 1e6)
+    flag.write_text("critical"); check("LIVE a trouble opens the line by itself", until(lambda: rect(h)[2] - rect(h)[0] > 100, 5)); time.sleep(1); small("10-trouble.png")
+    r = rect(h); mouse(r[2] - 28, r[3] - 28); time.sleep(.5); mouse(500, 10); check("LIVE read once it closes", until(lambda: rect(h)[2] - rect(h)[0] < 100, 3))
+    time.sleep(3); check("LIVE and stays closed", rect(h)[2] - rect(h)[0] < 100)
+    flag.write_text("calm"); check("LIVE fine again", until(lambda: words() == fine, 5)); flag.unlink(); t = time.time()
+    time.sleep(160); check("LIVE fine for a while", words() == fine)
+    gone = until(lambda: words() != fine, 40); check("LIVE takes fine back by itself", gone, (round(time.time() - t), ascii(words()))); small("11-old.png")
+
+try: run(); live()
 except Exception: check("the probe itself", False, traceback.format_exc())
 finally:
     try: stop()

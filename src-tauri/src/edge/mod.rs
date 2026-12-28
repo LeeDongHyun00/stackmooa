@@ -122,7 +122,26 @@ impl<R: Runtime> Keeper<R> {
         self.small.look(around);
     }
 
+    /// TRIAL: the picture of the demo as if it were the own service, read just now with 35 requests a minute, until the file is gone.
     fn news(&mut self) -> News {
+        let Some(file) = std::env::var_os("EDGE_TRIAL") else { return self.real_news() };
+        let Some(newest) = self.app.state::<Feed>().newest() else { return News::NoPicture };
+        let Ok(tone) = std::fs::read_to_string(file) else { return News::Same };
+        let mut screen = newest.snapshot;
+        let now = crate::contracts::common::IsoTime(time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default());
+        screen.mode = crate::contracts::ingest::SourceKind::Live;
+        screen.as_of = now.clone();
+        screen.monitor.last_checked_at = Some(now);
+        if tone.contains("critical") {
+            screen.headline.tone = crate::contracts::screen::Tone::Critical;
+        }
+        if let Some(hour) = screen.glance.hour.as_mut() {
+            hour.requests = vec![Some(35 * hour.step_sec / 60)];
+        }
+        News::Picture(Box::new(screen))
+    }
+
+    fn real_news(&mut self) -> News {
         let feed = self.app.state::<Feed>();
         let number = feed.picture();
         if number.is_some() && number == self.picture {
