@@ -89,6 +89,15 @@ impl Feed {
         line.screen.take_if(|screen| screen.service_id == service_id);
     }
 
+    /// The number of the last screen, without copying it. None if there is no screen.
+    pub fn picture(&self) -> Option<u32> {
+        self.line().screen.as_ref().map(|screen| screen.last.picture)
+    }
+
+    pub fn newest(&self) -> Option<HomeUpdate> {
+        self.line().screen.as_ref().map(|screen| screen.last.clone())
+    }
+
     fn line(&self) -> MutexGuard<'_, Line> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -309,6 +318,17 @@ mod tests {
         assert_eq!(window.seen(), times(&[1, 3, 4]));
         std::thread::sleep(EVERY + EVERY / 4);
         assert_eq!(window.seen(), times(&[1, 3, 4]), "the older screen that waited does not come after it");
+    }
+
+    #[test]
+    fn tells_the_newest_screen_to_somebody_who_asks() {
+        let feed = Feed::default();
+        assert_eq!((feed.picture(), feed.newest()), (None, None));
+        feed.publish("demo", at(1));
+        let number = feed.publish("demo", at(2));
+        assert_eq!((feed.picture(), feed.newest()), (Some(number), Some(HomeUpdate { picture: number, snapshot: at(2) })));
+        feed.forget("demo");
+        assert_eq!((feed.picture(), feed.newest()), (None, None));
     }
 
     #[test]
