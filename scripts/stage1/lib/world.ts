@@ -3,10 +3,10 @@
 
 import type { Vocabulary } from "../../../docs/stage1/contracts/registry.ts";
 import type {
-  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet,
+  CoverageUpdate, FactUpdate, IngestItem, MetricSeries, MonitorEvent, ObjectSet, Provider,
 } from "../../../docs/stage1/contracts/ingest.ts";
 import type { Aggregation, TargetKind } from "../../../docs/stage1/contracts/rules.ts";
-import { isMapOld, mapOf, remembered as rememberedSeen, type FlowMap, type MapMemory } from "./map.ts";
+import { isMapOld, mapOf, remembered as rememberedSeen, withProject, type FlowMap, type MapMemory } from "./map.ts";
 import { placeEvents } from "./place-events.ts";
 
 export const MIN_KNOWN_RATIO = 0.8;
@@ -80,6 +80,12 @@ function withSince(old: CoverageState[], rows: CoverageUpdate[]): CoverageState[
   });
 }
 
+/** The user connected this project. Nothing was read of it. */
+export function connected(world: World, id: string, provider: Provider): World {
+  const memory = withProject(world.memory, id, provider);
+  return { ...world, memory, topology: mapOf(memory) };
+}
+
 export function addItems(world: World, items: IngestItem[]): World {
   const pick = <T extends IngestItem["type"]>(type: T) =>
     items.filter((item): item is Extract<IngestItem, { type: T }> => item.type === type);
@@ -121,6 +127,20 @@ export function nearest(world: World, from: string, candidates: string[]): strin
   const groupOf = (id: string) => world.topology.nodes.find((node) => node.id === id)?.groupId ?? id;
   const near = candidates.filter((one) => groupOf(one) === groupOf(from));
   return near.length ? near : candidates;
+}
+
+/**
+ * The rows about one item that count for this place: of its own project, or, if the item belongs to another provider, all of that one's projects.
+ * What was read of a second project of the same provider says nothing about this one.
+ */
+export function rowsNear(world: World, itemId: string, target: string): CoverageState[] {
+  const groupOf = (id: string) => world.topology.nodes.find((node) => node.id === id)?.groupId ?? id;
+  const providerOf = (id: string) => world.topology.groups.find((group) => group.id === groupOf(id))?.provider;
+  const all = world.coverage.filter((row) => row.itemId === itemId);
+  const own = all.filter((row) => groupOf(row.target) === groupOf(target));
+  if (own.length) return own;
+  const mine = providerOf(target);
+  return all.filter((row) => mine === undefined || providerOf(row.target) !== mine);
 }
 
 // ── 지표 ─────────────────────────────────────────────────

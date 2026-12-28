@@ -3,14 +3,15 @@
 use std::collections::BTreeSet;
 
 use super::engine::{Input, REOPEN, is_off};
-use crate::contracts::common::Severity;
+use crate::contracts::common::{Severity, Verdict};
 use crate::contracts::screen::FindingStatus;
-use crate::store::{Ack, Acks, States, StoreError, time};
+use crate::store::{Ack, Acks, FlowMap, States, StoreError, parts_of, time};
 
 /// Worse means this many times the value at the time of the answer.
 const WORSE_TIMES: f64 = 2.0;
 /// What already failed half of the time can't double. This much more, with only half of the successes left, counts as worse too.
 const WORSE_POINTS: f64 = 0.2;
+const ROUNDING: f64 = 1e-9;
 /// Below this share of failures at the time of the answer the place counts as one that always fails a little, and the answer stays after the end.
 const CHRONIC_BELOW: f64 = 0.1;
 /// Two rules that look at the same failures: an answer to one also counts for the other.
@@ -49,7 +50,8 @@ fn has_worsened(measure: f64, before: f64) -> bool {
     if before <= 0.0 {
         return false;
     }
-    measure >= WORSE_TIMES * before || (measure <= 1.0 && measure > before + WORSE_POINTS && 1.0 - measure < (1.0 - before) / WORSE_TIMES)
+    // The last digit of a share depends on who worked it out.
+    measure * (1.0 + ROUNDING) >= WORSE_TIMES * before || (measure <= 1.0 && measure > before + WORSE_POINTS && 1.0 - measure < (1.0 - before) / WORSE_TIMES)
 }
 
 /// When it was answered. None if it got worse since then.
@@ -60,7 +62,7 @@ pub fn acknowledged_at(ack: Option<&Ack>, severity: Severity, measure: Option<f6
 }
 
 /// The answers that still count after a judgement. Those of a problem that got worse or ended an hour ago go, or the next failure would stay silent.
-pub fn keep(acks: &Acks, states: &States, now: i64) -> Result<Acks, StoreError> {
+pub fn keep(acks: &Acks, states: &States, now: i64, map: &FlowMap) -> Result<Acks, StoreError> {
     let mut going = BTreeSet::new();
     let mut dropped = BTreeSet::new();
     for (id, entry) in states {
@@ -75,6 +77,14 @@ pub fn keep(acks: &Acks, states: &States, now: i64) -> Result<Acks, StoreError> 
         }
     }
     let is_chronic = |ack: &Ack| ack.measure.is_some_and(|measure| measure < CHRONIC_BELOW);
-    let stays = |id: &String, ack: &Ack| !dropped.contains(id) && (going.contains(id) || is_chronic(ack));
+    // An answer about something that was not judged yet still counts: after starting over with a new file nothing was read at first.
+    let is_open_question = |id: &str| match states.get(id) {
+        Some(entry) => entry.finding.is_none() && !matches!(entry.verdict, Verdict::Clear | Verdict::NotApplicable),
+        None => {
+            let project = parts_of(id).and_then(|(_, target, _)| target.split_once('@')).map(|(_, project)| project);
+            !map.groups.iter().any(|group| project.is_none_or(|project| group.id.0.split_once('@').is_some_and(|(_, its)| its == project)))
+        }
+    };
+    let stays = |id: &String, ack: &Ack| !dropped.contains(id) && (going.contains(id) || is_chronic(ack) || is_open_question(id));
     Ok(acks.iter().filter(|(id, ack)| stays(id, ack)).map(|(id, ack)| (id.clone(), *ack)).collect())
 }

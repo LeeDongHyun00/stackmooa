@@ -50,10 +50,14 @@ impl Seen {
 impl World<'_> {
     /// Counted back from what was read, not from now. Where a provider gives one value an hour, five minutes would hold none of it,
     /// and nothing would look like "no failures".
-    pub fn seen(&self, target: &str, window: i64, now: i64) -> Result<Seen, StoreError> {
+    pub fn span_of(&self, target: &str, window: i64, now: i64) -> Result<(i64, i64), StoreError> {
         let requests = query("http.requests", target, None);
         let end = self.view.read_until(self.service, &requests, now)?;
-        let from = end - window.max(self.view.step_of(self.service, &requests, now)?.unwrap_or_default());
+        Ok((end - window.max(self.view.step_of(self.service, &requests, now)?.unwrap_or_default()), end))
+    }
+
+    pub fn seen(&self, target: &str, window: i64, now: i64) -> Result<Seen, StoreError> {
+        let (from, end) = self.span_of(target, window, now)?;
         let sum = |metric: &str| Ok::<_, StoreError>(self.view.known_sum(self.service, &query(metric, target, None), from, end)?.sum);
         Ok(Seen { requests: sum("http.requests")?, server_errors: sum("http.server_errors")?, client_errors: sum("http.client_errors")? })
     }
