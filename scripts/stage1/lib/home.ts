@@ -325,6 +325,8 @@ function quietHeadline(input: HomeInput, states: TargetState[], open: Finding[],
   const unread = blind.map((state) => blindHeadline(input, state)).find((one) => one.message.key !== "headline.undecided");
   if (unread?.message.key === "headline.offline") return unread;
   if (old) return unsureHeadline("headline.unconfirmed", old.title, linkTo(old));
+  // 아직 어느 프로젝트도 읽지 못했다. 볼 곳이 하나도 없는 것은 모두 괜찮은 것이 아니다.
+  if (!input.world.topology.groups.length) return unsureHeadline("headline.undecided", { key: "reason.not_checked_yet" });
   const visible = visibleHeadline(input, states, open, later);
   if (unread) return visible && isOnlyWalled(input, blind) ? visible : (partlyFine(input, states, open) ?? unread);
   if (blind[0]) return blindHeadline(input, blind.find((state) => state.reason !== "warming_up" && state.reason !== "not_checked_yet") ?? blind[0]);

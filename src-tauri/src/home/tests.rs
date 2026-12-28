@@ -44,7 +44,7 @@ fn screen(store: &Store, now: i64) -> HomeSnapshot {
 
 /// A project whose functions were called.
 fn project(now: i64) -> Value {
-    json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel", "label": "shop" }, "asOf": iso(now).unwrap(),
+    json!({ "type": "topology", "collector": "vercel.deployment_detail", "group": { "id": "vercel@r1", "provider": "vercel", "label": { "text": "shop" } }, "asOf": iso(now).unwrap(),
         "complete": true, "places": [{ "kind": "vercel.functions", "firstSeenAt": iso(NOON - DAY).unwrap(), "lastSeenAt": iso(now).unwrap() }], "calls": [] })
 }
 
@@ -84,7 +84,8 @@ fn what_nobody_read_yet_is_never_called_fine() {
     assert_eq!(home.headline.tone, Tone::Unknown);
     assert!(home.findings.is_empty());
     assert!(!home.states.is_empty());
-    for place in home.states {
+    // The users are on the map from the start, and nobody watches them.
+    for place in home.states.into_iter().filter(|state| state.target.0 != "client") {
         assert_eq!(serde_json::to_value(place.health).unwrap(), "unknown", "{:?}", place.target);
         assert!(place.reason.is_some(), "{:?} doesn't say why", place.target);
     }

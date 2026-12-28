@@ -135,7 +135,7 @@ fn the_steps_of_a_problem_are_kept_with_the_problem_they_belong_to() {
     let store = new_store(&dir);
     let finding = |opened: i64| {
         let (time, plain) = (iso(opened).unwrap(), json!({ "key": "rule.a.title" }));
-        let value = json!({ "id": FAILING, "ruleId": "a-10.failing-now", "source": "A-10", "nature": "incident", "severity": "warning", "peakSeverity": "warning",
+        let value = json!({ "id": FAILING, "ruleId": "a-10.failing-now", "source": "AP-4", "nature": "incident", "severity": "warning", "peakSeverity": "warning",
             "confidence": "confirmed", "status": "open", "targets": ["functions@r1"], "title": plain, "recovery": null, "impact": plain, "doubt": null, "evidence": [],
             "docs": [], "question": null, "relatedEventIds": [], "startedAt": time, "beganAt": null, "updatedAt": time, "resolvedAt": null, "foldedAt": null,
             "unconfirmedSince": null, "acknowledgedAt": null, "reopened": 0 });

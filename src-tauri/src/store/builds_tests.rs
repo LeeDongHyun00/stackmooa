@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
 use super::backup::row_counts;
+use super::trouble_tests::damage;
 use super::{STEPS, SecretRefs, Store, Waiting, latest_version, migrations, rescue, step};
 use crate::testing::TempDir;
 
@@ -103,6 +104,9 @@ fn a_file_of_the_build_of_12_25_is_opened_with_everything_in_it() {
     let after = contents(&path);
     // Of the map only what the user set stays. The rest is made anew from what was read, and so are the states of the rules.
     let is_map = |row: &&String| row.starts_with("node: ") || row.starts_with("edge: ");
+    // A problem also got a list of its steps, which is empty.
+    let before: Vec<String> =
+        before.into_iter().map(|row| if row.starts_with("finding: ") { row.replace("Null]", "Null, Text(\"[]\")]") } else { row }).collect();
     let lost: Vec<_> =
         before.iter().filter(|row| !is_map(row) && !row.starts_with("resource:") && !row.starts_with("rule_state:") && !after.contains(row)).collect();
     assert!(lost.is_empty(), "{lost:?}");
@@ -175,12 +179,8 @@ fn moved_places_and_hidden_roads_go_along_when_the_user_starts_over() {
     drop(Store::open(&path).unwrap());
     let set = what_the_user_set_on_the_map(&path);
     assert_eq!(set.len(), 2);
-    let broken = Connection::open(&path).unwrap();
-    // A row of the history that breaks a rule of its table: the file is broken, and everything in it can be read.
-    broken
-        .execute_batch("PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = 99999 WHERE name = 'log_sample'; PRAGMA writable_schema = OFF;")
-        .unwrap();
-    drop(broken);
+    damage(&path, "log_sample");
+    assert!(Store::open(&path).is_err());
 
     let (store, _) = Store::start_over(&Waiting::default(), &path, 1).unwrap();
 

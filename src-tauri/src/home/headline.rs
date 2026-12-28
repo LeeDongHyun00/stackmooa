@@ -277,6 +277,10 @@ impl Home<'_> {
         if let Some(old) = looked.open.iter().find(|one| is_alarm(one) && one.unconfirmed_since.is_some()) {
             return Ok(Headline { link: Some(link_to(old)), ..unsure("headline.unconfirmed", old.title.clone()) });
         }
+        // No project was read yet. That there is no place to look at doesn't mean that all of them are fine.
+        if self.world.map.groups.is_empty() {
+            return Ok(unsure(UNDECIDED, plain("reason.not_checked_yet")));
+        }
         let visible = self.visible_headline(looked)?;
         if let Some(unread) = self.unread_headline(looked, visible.as_ref(), &blind)? {
             return Ok(unread);

@@ -278,6 +278,7 @@ const MUTANTS: Mutant[] = [
   { name: "between two hourly values nothing came", file: `${LIB}world.ts`, from: "return newest && !isStale(newest, now) ? newest.to : now;", to: "return newest && now - newest.to <= STALE_FLOOR_SEC ? newest.to : now;" },
   { name: "five minutes of an hourly value are empty", file: `${LIB}seen.ts`, from: "Math.max(windowSec, stepOf(world, vocabulary, requestsOf(target), now) ?? 0)", to: "windowSec" },
   { name: "failures wait until everything is collected", file: `${LIB}home.ts`, from: "  const trouble = troubleOf(input, target);\n  if (trouble) return ofLastHour(", to: "  if (judged.reason === \"warming_up\") return { key: \"summary.warming_up\" };\n  const trouble = troubleOf(input, target);\n  if (trouble) return ofLastHour(" },
+  { name: "a service nobody read yet is fine", file: `${LIB}home.ts`, from: "if (!input.world.topology.groups.length) return", to: "if (input.world.topology.groups.length < 0) return" },
   { name: "a look from the future is believed", file: `${LIB}map.ts`, from: "isForgotten(read) || isAhead(read) ||", to: "isForgotten(read) ||" },
   { name: "no functions is believed although nobody can read the project", file: `${LIB}map.ts`, from: "isForgotten(read) || isAhead(read) ||", to: "(!absentWhile && isForgotten(read)) || isAhead(read) ||" },
   { name: "no functions is believed after the next deployment", file: `${LIB}map.ts`, from: "at > read && now - at > LOOK_SEC", to: "at - read > now" },

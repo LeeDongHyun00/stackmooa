@@ -17,7 +17,7 @@ import { fact, NODE, SUPABASE } from "./lib/demo-data.ts";
 import { placeholders, type Texts } from "./lib/format.ts";
 import { listed } from "./lib/from-provider.ts";
 import { glanceOf } from "./lib/glance.ts";
-import { statesOf } from "./lib/home.ts";
+import { headlineOf, statesOf } from "./lib/home.ts";
 import { jsonFiles, loadDemos, readJson, STAGE1 } from "./lib/load.ts";
 import { readingOf, type Answer } from "./lib/reading.ts";
 import { replay } from "./lib/replay.ts";
@@ -32,6 +32,12 @@ const stateOf = (moment: Moment, target: string) => {
   return [summary.key, health, verdict, reason];
 };
 const last = (world: World, to = 60): Moment => play(world, 0, to).moments.at(-1)!;
+
+test("a service of which nothing was read yet is not called fine", () => {
+  const input = { ...design, texts: design.texts.ko, rulesOff: [], acks: {}, world: EMPTY, now: timeOf(0) };
+  const { tone, message } = headlineOf(input, [], statesOf(input, [], {}));
+  assert.deepEqual([tone, message.key], ["unknown", "headline.undecided"]);
+});
 
 // ── Verdicts ────────────────────────────────────────────────────────
 
