@@ -3,9 +3,9 @@
 - **Piece:** `edge-window`, the small window with its states and places. Builder: corner. Risk: high.
 - **Branch:** `feat/edge-window` from `main` (`ee2c522`), **commit** `06af3d5`
 - **Pull request:** https://github.com/LeeDongHyun00/stackmooa/pull/36
-- **GitHub, complete run:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52256309067
+- **GitHub, complete run:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52256309067, passed
 - **GitHub, the real app:** https://github.com/LeeDongHyun00/stackmooa/actions/runs/52258211373. 51 checks each on Windows Server 2025 and Windows 11, with pictures. It runs from `trial/edge-real` (`42c4afc`), which is never merged: this commit plus the probe `trial/edge/probe.py`, a log line, and a demo picture passed off as an own service.
-- About 1,600 lines of program and 700 of tests. New packages: `winsafe`, `ab_glyph`, `accesskit`, `accesskit_windows`; `png` for tests.
+- About 1,800 lines of program and 850 of tests. New packages: `winsafe`, `ab_glyph`, `accesskit`, `accesskit_windows`; `png` for tests.
 
 **The switch is off.** The colours and stored pictures are a first draft; the final look comes with `edge-ring`.
 
