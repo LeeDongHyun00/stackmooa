@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use time::{OffsetDateTime, UtcOffset};
 
 use super::coverage::{Looks, is_good};
-use super::read::life::{Act, Kind, Life, STEP_MS};
+use super::read::life::{Act, Kind, Life, STEP_MS, remembered};
 use super::read::{Written, target, written};
 use super::spans::Reach;
 use super::watch::{AUTH, Kept, LIFE, METRICS};
@@ -19,23 +19,25 @@ use crate::store::{Answer, Labels, MetricQuery, Span, Store, StoreError, iso};
 
 const DAY_MS: i64 = 24 * 60 * 60_000;
 
-/// None if the service has no Supabase project. `day_start`: when today began where this PC is
+/// None if no Supabase project is connected to the service. `day_start`: when today began where this PC is
 pub fn today(store: &Store, service_id: &str, now_ms: i64, day_start: i64) -> Result<Option<SignsOfLife>, AppError> {
     let settings = store.service_settings(service_id)?.ok_or_else(errors::not_found)?;
     let projects = store.projects(service_id)?;
-    let Some(project) = projects.iter().find(|project| project.provider == Provider::Supabase) else { return Ok(None) };
-    let connection = store.connections()?.into_iter().find(|one| Some(&one.id) == project.connection_id.as_ref());
-    let refused = match connection.as_ref().map(|one| one.status) {
-        Some(ConnectionStatus::Ok) => None,
-        Some(ConnectionStatus::Expired) => Some(StatusReason::TokenExpired),
-        Some(ConnectionStatus::Invalid) | None => Some(StatusReason::TokenInvalid),
+    let connections = store.connections()?;
+    // A project whose connection was taken away stays in the records, but nobody watches it any more.
+    let watched = projects.iter().filter(|project| project.provider == Provider::Supabase);
+    let mut watched = watched.filter_map(|project| Some((project, connections.iter().find(|one| Some(&one.id) == project.connection_id.as_ref())?)));
+    let Some((project, connection)) = watched.next() else { return Ok(None) };
+    let refused = match connection.status {
+        ConnectionStatus::Ok => None,
+        ConnectionStatus::Expired => Some(StatusReason::TokenExpired),
+        ConnectionStatus::Invalid => Some(StatusReason::TokenInvalid),
     };
     // What another key could read says nothing about this one, but what was seen stays seen.
     let kept = |id: &str| -> Result<Kept, StoreError> {
         let progress = store.read(|view| view.progress(service_id, id, &format!("supabase@{}", project.alias)))?;
         let mut kept: Kept = progress.and_then(|one| serde_json::from_value(one.cursor).ok()).unwrap_or_default();
-        let is_same_key = connection.as_ref().is_some_and(|one| one.secret_ref == kept.key);
-        if !is_same_key {
+        if connection.secret_ref != kept.key {
             kept.looks = Looks::default();
         }
         Ok(kept)
@@ -43,12 +45,13 @@ pub fn today(store: &Store, service_id: &str, now_ms: i64, day_start: i64) -> Re
     let (life, metrics) = (kept(LIFE)?, kept(METRICS)?);
     let trouble = refused.or_else(|| trouble_of(LIFE, &life.looks, now_ms));
     let is_counted = refused.is_none() && trouble_of(METRICS, &metrics.looks, now_ms).is_none();
-    let seen: Life = serde_json::from_value(life.memory).unwrap_or_default();
-    let logs = Logs { store, service_id, alias: &project.alias, seen: &seen, reach: &life.reach, auth: kept(AUTH)?.reach };
+    // Without what was seen, that it was read says nothing.
+    let (seen, reach) = remembered(&life.memory).map_or_else(Default::default, |seen| (seen, life.reach));
+    let logs = Logs { store, service_id, alias: &project.alias, seen: &seen, reach: &reach, auth: kept(AUTH)?.reach };
     let written = written(&metrics.memory);
     let elsewhere = logs.unexplained(&written, day_start)?;
     let day = Day { start: day_start, trouble, written, is_counted, elsewhere };
-    Ok(Some(day.signs(&seen, &life.reach, settings.saves_table)?))
+    Ok(Some(day.signs(&seen, &reach, settings.saves_table)?))
 }
 
 /// What can explain that the counter of written rows rose
@@ -62,7 +65,7 @@ struct Logs<'a> {
 }
 
 impl Logs<'_> {
-    /// When rows were last written today although nobody signed in, stayed signed in, made an account or uploaded around that time
+    /// When rows were last written today although the log shows nothing around that time that could have done it
     fn unexplained(&self, written: &Written, day_start: i64) -> Result<Option<i64>, StoreError> {
         for (from, to) in written.rises.iter().rev().filter(|(from, _)| *from >= day_start) {
             // The counter can tell a little later than the log, and the log knows no more than its steps.
@@ -75,7 +78,8 @@ impl Logs<'_> {
     }
 
     fn is_quiet(&self, (from, to): (i64, i64)) -> Result<bool, StoreError> {
-        let moves = |act: &Act| act.kind.moves_the_counter() && act.cells.range(from..to).next().is_some();
+        // Whatever it was: a save just before midnight can move the counter just after it.
+        let moves = |act: &Act| act.cells.range(from..to).next().is_some();
         let is_read = self.reach.has(from, to) && self.auth.has(from, to);
         if !is_read || self.seen.acts.iter().any(moves) {
             return Ok(false);
@@ -104,6 +108,13 @@ struct Day {
     elsewhere: Option<i64>,
 }
 
+#[derive(Clone, Copy)]
+struct Known {
+    /// All of today was read, and the log can be asked now.
+    is_today: bool,
+    sure_from: Option<i64>,
+}
+
 impl Day {
     fn signs(&self, life: &Life, reach: &Reach, chosen: Option<String>) -> Result<SignsOfLife, StoreError> {
         let is_whole = reach.is_whole_since(self.start);
@@ -111,7 +122,10 @@ impl Day {
         let is_known = is_whole && !some_missing && self.trouble.is_none();
         let calls = life.acts.iter().any(|act| act.kind == Kind::Called && act.cells.range(self.start..).next().is_some());
         let shown = life.acts.iter().filter_map(|act| Some((act.kind.shown()?, act)));
-        let mut acts = shown.map(|(kind, act)| self.act(kind, act, is_known)).collect::<Result<Vec<_>, _>>()?;
+        // From here on nothing of an act can be missing.
+        let sure_from = reach.whole_since_ms().map(|since| since.max(life.cut_to_ms.unwrap_or(since)));
+        let known = Known { is_today: is_known, sure_from };
+        let mut acts = shown.map(|(kind, act)| self.act(kind, act, known)).collect::<Result<Vec<_>, _>>()?;
         acts.sort_by(|a, b| (a.kind, b.count, &a.name).cmp(&(b.kind, a.count, &b.name)));
         let table = chosen.map(|name| LifeTable { name, is_chosen: true });
         Ok(SignsOfLife {
@@ -125,7 +139,7 @@ impl Day {
         })
     }
 
-    fn act(&self, kind: LifeKind, act: &Act, is_known: bool) -> Result<LifeAct, StoreError> {
+    fn act(&self, kind: LifeKind, act: &Act, known: Known) -> Result<LifeAct, StoreError> {
         let steps = act.cells.range(self.start..).fold(BTreeMap::new(), |mut all, (at, count)| {
             let sum: &mut u32 = all.entry(at.div_euclid(STEP_MS) * STEP_MS).or_default();
             *sum = sum.saturating_add(*count);
@@ -136,9 +150,10 @@ impl Day {
         Ok(LifeAct {
             kind,
             name: act.name.clone(),
-            count: (count > 0 || is_known).then_some(count),
+            count: (count > 0 || known.is_today).then_some(count),
             last_at: iso(act.last_ms)?,
-            is_by_server: act.is_by_server(),
+            is_last_known: known.sure_from.is_some_and(|from| from <= act.last_ms),
+            is_by_server: act.is_by_server(self.start),
             steps,
         })
     }
@@ -157,7 +172,7 @@ impl Day {
             return Ok(SavesToday::Unknown { reason });
         }
         if has(&[LifeKind::Changed, LifeKind::Removed]) {
-            return Ok(SavesToday::OnlyChanges);
+            return Ok(SavesToday::OnlyChanges { calls_functions: calls });
         }
         if calls {
             return Ok(SavesToday::OnlyFunctions);

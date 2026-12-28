@@ -34,7 +34,7 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// Longer than the longest day, the one on which the clocks go back
 const CELLS_KEPT_MS: i64 = 30 * HOUR_MS;
-/// Nobody asks about older minutes again one by one, so five of them become one cell. That keeps the records small.
+/// Five older minutes become one cell. That keeps the records small.
 const IN_MINUTES_MS: i64 = HOUR_MS;
 /// So long it is remembered when something happened last.
 const ACTS_KEPT_MS: i64 = 30 * DAY_MS;
@@ -87,11 +87,6 @@ impl Kind {
             Self::Upload => Some(LifeKind::Upload),
         }
     }
-
-    /// Whether the database writes rows of its own for it, for a session or a file for example
-    pub fn moves_the_counter(self) -> bool {
-        matches!(self, Self::SignIn | Self::NewAccount | Self::Upload)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +110,11 @@ pub struct Pick {
     at_ms: i64,
 }
 
+/// None if it was written in another shape. Then nothing is known of the time it was about either.
+pub fn remembered(memory: &Value) -> Option<Life> {
+    if memory.is_null() { Some(Life::default()) } else { serde_json::from_value(memory.clone()).ok() }
+}
+
 pub fn acts(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
     let cells = asked.cells.ok_or(Unread::Shape("cells"))?;
     let rows = answer.get("result").and_then(Value::as_array).ok_or(Unread::Shape("result"))?;
@@ -126,8 +126,8 @@ pub fn acts(asked: &Asked<'_>, answer: &Value) -> Result<Found, Unread> {
         return Err(Unread::Elsewhere);
     }
     let heard = heard.into_iter().filter(|act| !act.cells.is_empty() && (act.kind, act.name.as_str()) != (Kind::NewAccount, BY_PHONE)).collect();
-    let before: Life = serde_json::from_value(asked.memory.clone()).unwrap_or_default();
-    let life = before.with(heard, cells, rows.len() >= MOST_ROWS).tidied(asked.as_of_ms).picked(asked.is_whole, asked.as_of_ms);
+    let before = remembered(asked.memory).unwrap_or_default();
+    let life = before.with(heard, cells, rows.len() >= MOST_ROWS).tidied(asked.as_of_ms, asked.open).picked(asked.is_whole, asked.as_of_ms);
     let memory = serde_json::to_value(life).map_err(|_| Unread::Shape("life"))?;
     Ok(Found { memory, ..Found::default() })
 }
@@ -200,10 +200,10 @@ impl Life {
         Self { acts, cut_to_ms, ..self }
     }
 
-    fn tidied(self, now_ms: i64) -> Self {
+    fn tidied(self, now_ms: i64, open: &[(i64, i64)]) -> Self {
         let mut kept: Vec<Act> = self.acts.into_iter().filter(|act| now_ms - act.last_ms < ACTS_KEPT_MS).collect();
         kept.sort_by_key(|act| std::cmp::Reverse(act.last_ms));
-        let acts = kept.into_iter().take(MOST_ACTS).map(|act| act.folded(now_ms)).collect();
+        let acts = kept.into_iter().take(MOST_ACTS).map(|act| act.folded(now_ms, open)).collect();
         Self { acts, ..self }
     }
 
@@ -239,19 +239,25 @@ impl Act {
         Self { cells, last_ms: self.last_ms.max(more.last_ms), people, by_people_ms: self.by_people_ms.max(more.by_people_ms), ..self }
     }
 
-    fn folded(self, now_ms: i64) -> Self {
-        let old = (now_ms - IN_MINUTES_MS).div_euclid(STEP_MS) * STEP_MS;
+    /// Five old minutes become one cell, unless one of them will be asked about again: a cell can't be replaced in part.
+    fn folded(self, now_ms: i64, open: &[(i64, i64)]) -> Self {
+        let step_of = |at: i64| {
+            let step = at.div_euclid(STEP_MS) * STEP_MS;
+            let is_done = step + STEP_MS <= now_ms - IN_MINUTES_MS && open.iter().all(|(from, to)| step + STEP_MS <= *from || *to <= step);
+            if is_done { step } else { at }
+        };
         let cells = self.cells.into_iter().filter(|(at, _)| now_ms - at < CELLS_KEPT_MS).fold(BTreeMap::new(), |mut all, (at, count)| {
-            let sum: &mut u32 = all.entry(if at < old { at.div_euclid(STEP_MS) * STEP_MS } else { at }).or_default();
+            let sum: &mut u32 = all.entry(step_of(at)).or_default();
             *sum = sum.saturating_add(count);
             all
         });
         Self { cells, ..self }
     }
 
-    /// Only a server with its own key did it, and no person or visitor.
-    pub fn is_by_server(&self) -> bool {
-        matches!(self.kind, Kind::Saved | Kind::Changed | Kind::Removed) && self.by_people_ms.is_none()
+    /// Only a server with its own key did it today, and no person or visitor. If none was today, the day before the last one counts.
+    pub fn is_by_server(&self, day_start: i64) -> bool {
+        let since = if self.last_ms >= day_start { day_start } else { self.last_ms - DAY_MS };
+        matches!(self.kind, Kind::Saved | Kind::Changed | Kind::Removed) && self.by_people_ms.is_none_or(|at| at < since)
     }
 
     fn steps(&self) -> BTreeSet<i64> {

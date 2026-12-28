@@ -115,7 +115,7 @@ commands! {
 
     /// 부르면 저장된 마지막 화면을 바로 보내고, 바뀔 때마다 전체를 다시 보낸다(1초에 한 번까지).
     : home_subscribe { serviceId: String, updates: Channel<HomeUpdate> } -> ();
-    /// What people did today: saves by table, sign-ins, new accounts, uploads. null without a Supabase project.
+    /// What people did today: saves by table, sign-ins, new accounts, uploads. null if no Supabase project is connected.
     /// Names of tables stay on this PC: to an AI they go only after the preview.
     : life_today { serviceId: String } -> Option<SignsOfLife>;
     : target_detail { serviceId: String, target: TargetId } -> TargetDetail;

@@ -87,7 +87,8 @@ impl Reach {
         let mut from_ms = self.from_ms;
         let missing = oldest.map(|oldest| {
             let all: Vec<Part> = self.missing.iter().copied().chain(self.gap_before(cells, oldest)).collect();
-            if self.up_to_ms.is_none() || all.iter().any(|part| part.from_ms < oldest) {
+            // An older version didn't note since when it reads. What it left out within the look back is in `missing`.
+            if from_ms.is_none() || all.iter().any(|part| part.from_ms < oldest) {
                 from_ms = Some(oldest);
             }
             all.into_iter().map(|part| Part { from_ms: part.from_ms.max(oldest), ..part }).filter(|part| part.from_ms < part.to_ms).collect()
@@ -163,10 +164,20 @@ impl Reach {
         self.up_to_ms
     }
 
+    /// Since when everything was read, without a gap
+    pub fn whole_since_ms(&self) -> Option<i64> {
+        self.missing.iter().map(|part| part.to_ms).chain(self.from_ms).max().filter(|_| self.from_ms.is_some())
+    }
+
     /// Whether everything from then on was read
     pub fn is_whole_since(&self, from_ms: i64) -> bool {
-        let is_begun = self.from_ms.is_some_and(|from| from <= from_ms) && self.up_to_ms.is_some_and(|up_to| up_to > from_ms);
-        is_begun && self.missing.iter().all(|part| part.to_ms <= from_ms)
+        self.whole_since_ms().is_some_and(|since| since <= from_ms) && self.up_to_ms.is_some_and(|up_to| up_to > from_ms)
+    }
+
+    /// What will be asked about, also what is asked about again. The minutes in it can still change one by one.
+    pub fn open(&self) -> Vec<(i64, i64)> {
+        let newest = self.up_to_ms.map(|up_to| (up_to - AGAIN_MS, i64::MAX));
+        self.missing.iter().map(|part| (part.from_ms, part.to_ms)).chain(newest).collect()
     }
 
     /// Whether all of this stretch was read
@@ -349,6 +360,18 @@ mod tests {
         let slept = NOW + 30 * HOUR;
         let (slept, _) = all_of_the_past(next.read_recent(next.recent(slept).unwrap(), slept, Some(&PLAN)), slept);
         assert!(slept.is_whole_since(NOW + 7 * HOUR) && !slept.is_whole_since(NOW), "the night was longer than the look back");
+    }
+
+    #[test]
+    fn what_an_older_version_wrote_counts_from_the_look_back_on() {
+        let (reach, _) = after_first(NOW);
+        let (reach, _) = all_of_the_past(reach, NOW);
+        let mut old = serde_json::to_value(&reach).unwrap();
+        old.as_object_mut().unwrap().remove("fromMs");
+        let old: Reach = serde_json::from_value(old).unwrap();
+        assert!(!old.has(NOW - 3 * HOUR, NOW - 2 * HOUR), "until something is read nobody knows");
+        let next = old.read_recent(old.recent(NOW + MINUTE_MS).unwrap(), NOW + MINUTE_MS, Some(&PLAN));
+        assert!(next.has(NOW - 3 * HOUR, NOW - 2 * HOUR) && !next.has(NOW - 25 * HOUR, NOW - 2 * HOUR));
     }
 
     #[test]

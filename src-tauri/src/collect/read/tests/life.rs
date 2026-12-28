@@ -168,6 +168,23 @@ fn a_flood_of_names_fills_nothing_up() {
 }
 
 #[test]
+fn minutes_that_will_be_asked_about_again_stay_minutes() {
+    let first = look(Value::Null, (0, 30), &[row("saved", "orders", 1, &[(1, 2), (3, 1), (7, 4), (12, 1)])]);
+    let ask = Try { open: vec![(T + 8 * MIN, T + 10 * MIN)], ..Try::of(LIFE).at(T + 90 * MIN).cells(T + 85 * MIN, 60, 5).memory(json_of(&first)) };
+    let later: Life = serde_json::from_value(ask.read(&json!({"result": []})).unwrap().memory).unwrap();
+    assert_eq!(cells(&later, Kind::Saved, "orders"), [(0, 3), (7, 4), (10, 1)], "the step from 5 to 10 is still open in part");
+}
+
+#[test]
+fn a_table_only_a_server_writes_to_now_says_so_although_a_person_did_before() {
+    let first = look(Value::Null, (0, 30), &[row("saved", "orders", 1, &[(1, 1)])]);
+    let later = look(json_of(&first), (2 * 1440, 30), &[row("saved", "orders", 0, &[(2 * 1440 + 5, 1)])]);
+    let is_by_server = |life: &Life, day: i64| life.acts[0].is_by_server(T + day * 1440 * MIN);
+    assert!(!is_by_server(&first, 0) && is_by_server(&later, 2), "today only a server did");
+    assert!(is_by_server(&later, 3) && !is_by_server(&later, 0), "without one today the day before the last one counts");
+}
+
+#[test]
 fn old_minutes_become_steps_and_no_count_is_lost() {
     let first = look(Value::Null, (0, 30), &[row("saved", "orders", 1, &[(1, 2), (3, 1), (7, 4)])]);
     let later = look(json_of(&first), (85, 5), &[row("saved", "orders", 1, &[(86, 1)])]);

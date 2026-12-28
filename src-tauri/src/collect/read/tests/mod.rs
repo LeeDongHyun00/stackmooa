@@ -29,13 +29,14 @@ pub struct Try {
     pub as_of_ms: i64,
     pub cells: Option<Cells>,
     pub is_whole: bool,
+    pub open: Vec<(i64, i64)>,
     pub own: OwnChecks,
     pub memory: Value,
 }
 
 impl Try {
     pub fn of(id: &'static str) -> Self {
-        Self { id, as_of_ms: T + HOUR, cells: None, is_whole: true, own: OwnChecks::default(), memory: Value::Null }
+        Self { id, as_of_ms: T + HOUR, cells: None, is_whole: true, open: Vec::new(), own: OwnChecks::default(), memory: Value::Null }
     }
 
     pub fn cells(self, from_ms: i64, step_sec: u32, count: usize) -> Self {
@@ -60,6 +61,7 @@ impl Try {
             as_of_ms: self.as_of_ms,
             cells: self.cells,
             is_whole: self.is_whole,
+            open: &self.open,
             own: &self.own,
             memory: &self.memory,
         }

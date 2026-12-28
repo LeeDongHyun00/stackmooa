@@ -283,6 +283,9 @@ impl Job {
         // Written by an older version, or never: it starts anew.
         let kept: Kept = serde_json::from_value(progress.cursor.clone()).unwrap_or_default();
         let is_same_key = kept.key == key;
+        // What can't be read any more is read anew, or a full day would look like a quiet one.
+        let is_lost = collector.id == LIFE && read::life::remembered(&kept.memory).is_none();
+        let kept = if is_lost { Kept { memory: Value::Null, reach: Reach::default(), ..kept } } else { kept };
         let kept = if is_same_key { kept } else { Kept { key: key.to_owned(), looks: Looks::default(), ..kept } };
         let is_rare = |pause: &i64| is_same_key && *pause >= RARE_MS && progress.failures == 0;
         let rests = longest_pause(&collector.schedule).filter(is_rare).map(|pause_ms| Rest { until_ms: progress.next_ms, pause_ms });
@@ -423,6 +426,7 @@ impl Book {
         let kept = self.jobs.get(collector.id.as_str()).map(|job| &job.kept);
         let after =
             |kept: &Kept, cells| if is_past { kept.reach.read_past(cells) } else { kept.reach.read_recent(cells, now.wall_ms, collector.backfill.as_ref()) };
+        let reach = cells.and_then(|cells| Some(after(kept?, cells)));
         let asked = Asked {
             collector,
             provider: self.project.provider,
@@ -431,7 +435,8 @@ impl Book {
             region: region_of(self.memory(PROJECT)),
             as_of_ms: now.wall_ms,
             cells: cells.or_else(|| counted_cells(&collector.id, (given_ms, now.wall_ms))),
-            is_whole: cells.is_none_or(|cells| kept.is_some_and(|kept| after(kept, cells).is_whole())),
+            is_whole: cells.is_none() || reach.as_ref().is_some_and(Reach::is_whole),
+            open: &reach.as_ref().map(Reach::open).unwrap_or_default(),
             own: &own_checks(self.memory(HEALTH)),
             memory: kept.map_or(&Value::Null, |kept| &kept.memory),
         };

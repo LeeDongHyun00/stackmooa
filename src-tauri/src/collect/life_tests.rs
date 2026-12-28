@@ -10,8 +10,9 @@ use super::tests::{SERVICE, START, World, miss, say};
 use super::*;
 use crate::budget::Share;
 use crate::contracts::common::StatusReason;
-use crate::contracts::ipc::{LifeKind, SavesToday, ServiceSettings, SignsOfLife};
-use crate::store::{iso, millis};
+use crate::contracts::ingest::Provider;
+use crate::contracts::ipc::{ConnectionStatus, ExpirySource, LifeKind, SavesToday, ServiceSettings, SignsOfLife};
+use crate::store::{NewProject, StoredConnection, iso, millis};
 
 const LIFE: &str = "supabase.logs.life";
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -199,7 +200,8 @@ fn five_cases_are_told_apart() {
     let at = START - HOUR_MS;
     assert_eq!(after(&[(at, "saved", "orders"), (at, "called", "f")], &[]), SavesToday::Seen);
     assert_eq!(after(&[(at, "called", "f")], &[5, 6]), SavesToday::OnlyFunctions);
-    assert_eq!(after(&[(at, "changed", "orders"), (at, "called", "f")], &[]), SavesToday::OnlyChanges);
+    assert_eq!(after(&[(at, "changed", "orders"), (at, "called", "f")], &[]), SavesToday::OnlyChanges { calls_functions: true });
+    assert_eq!(after(&[(at, "changed", "orders")], &[]), SavesToday::OnlyChanges { calls_functions: false });
     assert!(matches!(after(&[(at, "sign_in", "password")], &[5, 6, 6]), SavesToday::WrittenElsewhere { last_at } if millis(&last_at) > Some(START)));
     assert!(matches!(after(&[], &[5, 5]), SavesToday::NoneSeen { counter_from: Some(from) } if millis(&from) >= Some(START)));
     assert!(
@@ -336,7 +338,7 @@ fn another_key_says_nothing_until_it_was_used() {
 
 #[test]
 fn a_service_without_supabase_has_none() {
-    let world = World::of(crate::contracts::ingest::Provider::Vercel, |_, _| None);
+    let world = World::of(Provider::Vercel, |_, _| None);
     assert_eq!(today(&world.store, SERVICE, START, START), Ok(None));
 }
 
@@ -394,4 +396,123 @@ fn looking_again_and_again_does_not_ask_what_just_failed() {
         }
     }
     assert_eq!(asked(&world), 1);
+}
+
+#[test]
+fn after_a_change_of_project_only_the_new_one_counts() {
+    let service = Service::of(&[(START - HOUR_MS, "saved", "orders")]);
+    let mut world = service.world();
+    world.runs(15 * MINUTE_MS);
+    assert!(world.store.remove_connection("key").unwrap());
+    assert_eq!(today(&world.store, SERVICE, world.time(), START), Ok(None), "nobody watches it any more");
+
+    *service.acts.borrow_mut() = vec![(START - HOUR_MS, "saved", "notes")];
+    let connection = StoredConnection {
+        id: "key-2".to_owned(),
+        provider: Provider::Supabase,
+        secret_ref: "secret-2".to_owned(),
+        status: ConnectionStatus::Ok,
+        expires_ms: None,
+        expiry_source: ExpirySource::User,
+        created_ms: START,
+    };
+    world.store.add_connection(&connection, &[]).unwrap();
+    let project = NewProject {
+        id: "project-2".to_owned(),
+        connection_id: "key-2".to_owned(),
+        provider: Provider::Supabase,
+        provider_id: "another".to_owned(),
+        name: "Notes".to_owned(),
+        region: None,
+        organization: None,
+    };
+    assert!(world.store.add_project(SERVICE, &project).unwrap());
+    world.runs(15 * MINUTE_MS);
+    let signs = signs(&world, START - 8 * HOUR_MS);
+    assert_eq!((&signs.saves, signs.acts.len(), count(&signs, LifeKind::Saved, "notes")), (&SavesToday::Seen, 1, Some(1)));
+    assert_eq!(signs.table.unwrap().name, "notes");
+}
+
+/// A save every minute, and the app sleeps, starts again or gets no answer for a while.
+#[test]
+fn whatever_happens_in_between_every_save_counts_once() {
+    let (day, mut chance) = (START - 8 * HOUR_MS, 7_u64);
+    let mut dice = |sides: u64| {
+        chance = chance.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        i64::try_from((chance >> 33) % sides).unwrap()
+    };
+    for run in 0..12 {
+        let all: Vec<Act> = (0..30 * 60).map(|minute| (day - HOUR_MS + minute * MINUTE_MS + 30_000, "saved", "orders")).collect();
+        let service = Service::of(&all);
+        let is_failing = Rc::new(RefCell::new(false));
+        let (inner, fails) = (service.clone(), Rc::clone(&is_failing));
+        let mut world = World::new(move |order, _| match order.question.collector.id.as_str() {
+            LIFE if *fails.borrow() => miss(StatusReason::Timeout, None),
+            LIFE => say(&json!({ "result": inner.rows(order) })),
+            _ => None,
+        });
+        world.runs(15 * MINUTE_MS);
+        for _ in 0..3 {
+            match dice(3) {
+                0 => world.passes((40 + dice(200)) * MINUTE_MS),
+                1 => {
+                    world.passes((1 + dice(120)) * MINUTE_MS);
+                    world.restart();
+                }
+                _ => {
+                    *is_failing.borrow_mut() = true;
+                    world.runs((30 + dice(60)) * MINUTE_MS);
+                    *is_failing.borrow_mut() = false;
+                }
+            }
+            // Sometimes the next thing happens before everything was read again.
+            world.runs((1 + dice(12)) * MINUTE_MS);
+        }
+        world.runs(2 * HOUR_MS);
+        let signs = signs(&world, day);
+        assert!(signs.is_whole && signs.acts[0].is_last_known, "run {run}");
+        let read_to = millis(signs.read_to.as_ref().unwrap()).unwrap();
+        assert_eq!(i64::from(count(&signs, LifeKind::Saved, "orders").unwrap()), (read_to - day) / MINUTE_MS, "run {run}");
+    }
+}
+
+#[test]
+fn a_last_one_is_only_the_last_if_all_after_it_was_read() {
+    let service = Service::of(&[(START - HOUR_MS, "saved", "orders")]);
+    let mut world = service.world();
+    world.runs(15 * MINUTE_MS);
+    assert!(signs(&world, START - 8 * HOUR_MS).acts[0].is_last_known);
+    service.acts.borrow_mut().push((START + 20 * HOUR_MS, "saved", "orders"));
+    world.passes(63 * HOUR_MS);
+    world.runs(20 * MINUTE_MS);
+    let after = signs(&world, START + 60 * HOUR_MS);
+    assert_eq!((after.is_whole, millis(&after.acts[0].last_at), after.acts[0].count), (true, Some(START - HOUR_MS), Some(0)));
+    assert!(!after.acts[0].is_last_known, "nobody read the days in between");
+}
+
+#[test]
+fn a_save_before_midnight_is_not_written_elsewhere_after_it() {
+    let service = Service::default();
+    let mut world = service.world();
+    service.counts(5);
+    world.runs(15 * MINUTE_MS);
+    let midnight = world.time();
+    service.acts.borrow_mut().push((midnight - 10_000, "saved", "orders"));
+    world.runs(MINUTE_MS);
+    service.counts(6);
+    world.runs(20 * MINUTE_MS);
+    let saves = signs(&world, midnight).saves;
+    assert!(matches!(saves, SavesToday::NoneSeen { counter_from: Some(_) }), "{saves:?}");
+}
+
+#[test]
+fn what_can_not_be_read_any_more_is_no_quiet_day() {
+    let mut world = Service::of(&[(START - HOUR_MS, "saved", "orders")]).world();
+    world.runs(15 * MINUTE_MS);
+    world.sql("UPDATE collector_state SET cursor_json = json_set(cursor_json, '$.memory.acts[0].kind', 'made_up') WHERE collector_id = 'supabase.logs.life'");
+    let lost = signs(&world, START - 8 * HOUR_MS);
+    assert_eq!((lost.saves, lost.is_whole), (SavesToday::Unknown { reason: StatusReason::NotCheckedYet }, false));
+    world.restart();
+    world.runs(15 * MINUTE_MS);
+    assert_eq!(signs(&world, START - 8 * HOUR_MS).saves, SavesToday::Seen, "the day is read anew");
 }

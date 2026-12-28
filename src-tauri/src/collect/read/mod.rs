@@ -46,6 +46,8 @@ pub struct Asked<'a> {
     pub cells: Option<Cells>,
     /// The whole look-back was read without a gap, so whoever is not in it was not there.
     pub is_whole: bool,
+    /// What of the log is still to be read after this answer, or will be asked about again
+    pub open: &'a [(i64, i64)],
     /// The requests the app itself made
     pub own: &'a OwnChecks,
     /// What this collector remembers from the last time. Null at the beginning.
