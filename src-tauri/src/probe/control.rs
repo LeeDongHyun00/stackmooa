@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use super::wire::{Stop, Target, Wire};
-use crate::budget::{Gate, Heard, Moment, Owner, Place, STATUS_PAGES, Share};
+use crate::budget::{Gate, Moment, Owner, Place, STATUS_PAGES, Share};
 
 const LIMIT: Duration = Duration::from_secs(5);
 const PATH: &str = "/api/v2/status.json";
@@ -44,7 +44,7 @@ async fn ask(wire: &Wire, gate: &Gate, now_ms: i64) -> Option<bool> {
         let Ok(pass) = gate.try_pass(&place, share) else { continue };
         match wire.get(&Target { host, path: PATH }, 0, LIMIT, now_ms).await.end {
             Ok(reply) => {
-                gate.heard(&place, pass, &Heard { status: reply.status, ..Heard::default() });
+                gate.heard(&place, pass, &reply.heard());
                 return Some(true);
             }
             // A filter in the network says nothing about the internet behind it.

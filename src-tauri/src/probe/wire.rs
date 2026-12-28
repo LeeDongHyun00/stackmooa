@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_ENCODING, HOST, HeaderMap, HeaderName, LOCATION, RANGE, SERVER, USER_AGENT};
+use hyper::header::{
+    ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_ENCODING, DATE, HOST, HeaderMap, HeaderName, LOCATION, RANGE, RETRY_AFTER, SERVER, USER_AGENT,
+};
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
@@ -25,6 +27,7 @@ use tokio_rustls::client::TlsStream;
 use super::NoProbe;
 use super::certificate::{Judge, Shown};
 use super::public::is_public;
+use crate::budget::Heard;
 
 const AGENT: &str = concat!("StackMooa/", env!("CARGO_PKG_VERSION"));
 const PROXY_HEADERS: [&str; 8] = ["via", "cf-ray", "x-amz-cf-id", "x-served-by", "x-cache", "x-akamai-transformed", "x-sucuri-id", "x-iinfo"];
@@ -84,6 +87,16 @@ pub struct Reply {
     pub body: Zeroizing<Vec<u8>>,
     /// The body came to its end within what was wanted.
     pub is_whole: bool,
+    /// How long to leave the site alone, in seconds or as a date. The date of the server goes with it, for the clock of this PC may be wrong.
+    pub retry_after: Option<String>,
+    pub date: Option<String>,
+}
+
+impl Reply {
+    /// What the limits have to know
+    pub fn heard(&self) -> Heard {
+        Heard { status: self.status, retry_after: self.retry_after.clone(), date: self.date.clone(), reset: None }
+    }
 }
 
 /// One try, with everything that was seen on the way, also if it ended early
@@ -265,6 +278,8 @@ async fn read(response: Response<Incoming>, most: usize, until: tokio::time::Ins
         is_packed: text(CONTENT_ENCODING).is_some_and(|how| !how.trim().is_empty() && !how.trim().eq_ignore_ascii_case("identity")),
         body,
         is_whole,
+        retry_after: text(RETRY_AFTER).map(str::to_owned),
+        date: text(DATE).map(str::to_owned),
     }
 }
 

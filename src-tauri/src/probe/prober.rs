@@ -9,7 +9,7 @@ use super::files::{self, FILES, File, MOST_BYTES};
 use super::site::{self, Failure, Next, Opening, Seen};
 use super::wire::{Look, Phases, Reply, Stop, Target, Wire};
 use super::{NoProbe, SITE};
-use crate::budget::{Gate, Heard, Moment, Owner, Pass, Place, Share};
+use crate::budget::{Gate, Moment, Owner, Pass, Place, Share};
 use crate::contracts::common::StatusReason;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -173,7 +173,7 @@ impl Prober {
     /// A site that says "too many" is asked less often, like a provider.
     fn tell(&self, place: &Place, pass: Pass, look: &Look) {
         if let Ok(reply) = &look.end {
-            self.gate.heard(place, pass, &Heard { status: reply.status, ..Heard::default() });
+            self.gate.heard(place, pass, &reply.heard());
         }
     }
 }
