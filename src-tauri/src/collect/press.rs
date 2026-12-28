@@ -34,7 +34,9 @@ fn press<R: Runtime>(app: &AppHandle<R>, store: &Store, which: &FindingRef, writ
     let right_now = app.state::<RightNow>();
     let _turn = right_now.turn();
     let (finding, picture) = pressed(store, which, right_now.known(), now_ms(), write)?;
-    picture::publish(app, store, &which.service_id, |feed| feed.publish_now(&which.service_id, picture));
+    if let Some(picture) = picture {
+        picture::publish(app, store, &which.service_id, |feed| feed.publish_now(&which.service_id, picture));
+    }
     Ok(finding)
 }
 
@@ -67,24 +69,38 @@ fn set_of(finding: &Finding) -> Result<Option<&'static str>, StoreError> {
     Ok(rules::all()?.iter().find(|rule| rule.id == finding.rule_id).and_then(home::set_of))
 }
 
-/// Writes what was pressed, and gives the problem and the picture as they look after it.
+/// Writes what was pressed, and gives the problem and the picture as they look after it. Once it is written nothing that fails is told as an
+/// error, or the person would think that it doesn't count. Without a picture the next one shows it, within a minute.
 fn pressed(
     store: &Store,
     which: &FindingRef,
     known: Known,
     wall_ms: i64,
     write: impl FnOnce(i64) -> Result<(), AppError>,
-) -> Result<(Finding, HomeSnapshot), AppError> {
+) -> Result<(Finding, Option<HomeSnapshot>), AppError> {
     if store.service()?.is_none_or(|service| service.id != which.service_id) {
         return Err(errors::not_found());
     }
+    let before = remembered(store, which)?;
     write(known.moment(wall_ms).now)?;
-    let written = with_answers(store, &which.service_id, vec![remembered(store, which)?])?;
-    let picture = picture::make(store, &which.service_id, known, wall_ms).map_err(told)?.home;
-    let shown = picture.findings.iter().find(|finding| is_it(finding, which)).cloned();
+    let written = as_written(store, which);
+    let picture = picture::make(store, &which.service_id, known, wall_ms).inspect_err(|error| log::error!("no picture after a press: {error}")).ok();
+    let shown = picture.as_ref().and_then(|judged| judged.home.findings.iter().find(|finding| is_it(finding, which)).cloned());
     // It may be gone from the picture in this very moment, for example behind another one. The press was written all the same.
-    let finding = shown.or_else(|| written.into_iter().next()).ok_or_else(errors::internal)?;
-    Ok((finding, picture))
+    let finding = shown.or_else(|| as_written(store, which)).or(written).unwrap_or(before);
+    Ok((finding, picture.map(|judged| judged.home)))
+}
+
+/// The problem as it is written down, with all answers there are
+fn as_written(store: &Store, which: &FindingRef) -> Option<Finding> {
+    let read = || -> Result<Option<Finding>, StoreError> {
+        let before = store.read(|view| view.remembered(&which.service_id))?;
+        found(&before, which).map(|finding| answered(finding, &before.answers)).transpose()
+    };
+    read().unwrap_or_else(|error| {
+        log::error!("a problem could not be read after a press: {error}");
+        None
+    })
 }
 
 /// The time tells apart findings that share an id.
@@ -178,6 +194,7 @@ mod tests {
     use tauri::test::mock_app;
 
     use super::*;
+    use crate::contracts::common::ItemId;
     use crate::contracts::demo::{DemoStep, DemoTouched};
     use crate::contracts::ingest::{CoverageUpdate, IngestBatch, IngestItem, IngestSource, ObjectLevel, SourceKind};
     use crate::contracts::ipc::ErrorCode;
@@ -381,7 +398,11 @@ mod tests {
         let played = Played::of("open-table", 1);
         let which = played.which(|finding| finding.question.is_some());
         let keys = [played.step.expected.findings[0].question.as_ref().unwrap().subjects[0].key.clone()];
-        let press = |answer, now| pressed(&played.store, &which, SURE, now, |now| write_answer(&played.store, &which, &keys, answer, now)).unwrap();
+        let press = |answer, now| {
+            pressed(&played.store, &which, SURE, now, |now| write_answer(&played.store, &which, &keys, answer, now))
+                .map(|(finding, picture)| (finding, picture.unwrap()))
+                .unwrap()
+        };
         let answers = || played.store.read(|view| view.remembered(SERVICE)).unwrap().answers.len();
         let is_shown = |picture: &HomeSnapshot| picture.findings.iter().any(|one| is_it(one, &which));
 
@@ -394,6 +415,33 @@ mod tests {
         assert!(is_it(&finding, &which) && !is_shown(&picture));
         assert_eq!(finding.question.unwrap().subjects[0].answer, None);
         assert_eq!(answers(), 0);
+    }
+
+    #[test]
+    fn the_problem_as_written_holds_the_answer_before_anybody_judged_again() {
+        let played = Played::of("open-table", 1);
+        let which = played.which(|finding| finding.question.is_some());
+        let key = as_written(&played.store, &which).unwrap().question.unwrap().subjects[0].key.clone();
+        write_answer(&played.store, &which, &[key], Some(Answer::Intended), played.now).unwrap();
+        let subject = as_written(&played.store, &which).unwrap().question.unwrap().subjects[0].clone();
+        assert_eq!((subject.answer, subject.answered_at), (Some(Answer::Intended), iso(played.now).ok()));
+    }
+
+    #[test]
+    fn an_empty_list_that_was_only_read_in_part_is_not_known() {
+        let played = Played::of("pause-risk", 0);
+        let place = "database@r2";
+        for (is_complete, expected) in [(true, (Some(0), Verdict::Clear)), (false, (None, Verdict::Unavailable))] {
+            let now = played.now + if is_complete { MINUTE } else { 2 * MINUTE + 2 * 24 * 60 * MINUTE };
+            let list = json!({ "type": "objects", "set": "advisor.security", "target": "supabase@r2", "complete": is_complete, "asOf": iso(now).unwrap(), "objects": [] });
+            let read = json!({ "type": "coverage", "itemId": "SB-3", "target": "supabase@r2", "capability": "on", "reading": "ok", "reason": null, "lastSuccessAt": iso(now).unwrap(), "lastAttemptAt": iso(now).unwrap(), "staleAfter": iso(now + 60 * MINUTE).unwrap() });
+            give(&played.store, vec![serde_json::from_value(list).unwrap(), serde_json::from_value(read).unwrap()], now);
+            let review: Vec<&Rule> = every_rule().into_iter().filter(|rule| rule.id == "sb-3.review").collect();
+            let card = home::open(&played.store, SERVICE, &review, SURE.moment(now), place).unwrap().unwrap();
+            let groups = card.lists.iter().find(|list| list.set == "advisor.security").unwrap().groups.as_ref().map(Vec::len);
+            let verdict = card.coverage.iter().find(|row| row.item_id == ItemId::Sb3).unwrap().verdict;
+            assert_eq!((groups, verdict), expected, "read in full: {is_complete}");
+        }
     }
 
     fn give(store: &Store, items: Vec<IngestItem>, now: i64) {

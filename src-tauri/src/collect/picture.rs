@@ -1,6 +1,7 @@
 //! The picture of the own service: when a new one is made, and for which moment. What is in it is worked out by `home::judge`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager, Runtime};
@@ -182,9 +183,16 @@ impl Picture {
     }
 }
 
+fn after(wall_ms: i64, waited: Duration) -> i64 {
+    wall_ms.saturating_add(i64::try_from(waited.as_millis()).unwrap_or(i64::MAX))
+}
+
 fn show<R: Runtime>(app: &AppHandle<R>, store: &Store, service_id: &str, wall_ms: i64) -> bool {
     let right_now = app.state::<RightNow>();
+    let asked = Instant::now();
     let _turn = right_now.turn();
+    // A press that came first is judged later than this was asked for. The picture after it must not say an earlier time.
+    let wall_ms = after(wall_ms, asked.elapsed());
     let judged = match make(store, service_id, right_now.known(), wall_ms) {
         Ok(judged) => judged,
         Err(JudgeError::UnknownService) => {
@@ -217,6 +225,11 @@ mod tests {
     const HOUR: i64 = 60 * 60_000;
     /// 2026-12-24 00:00 UTC
     const DAY: i64 = 1_798_070_400_000;
+
+    #[test]
+    fn a_picture_that_waited_for_a_press_says_no_earlier_time_than_that_one() {
+        assert_eq!((after(DAY, Duration::from_millis(700)), after(DAY, Duration::ZERO), after(DAY, Duration::MAX)), (DAY + 700, DAY, i64::MAX));
+    }
 
     #[test]
     fn the_day_begins_at_midnight_where_the_pc_is() {
