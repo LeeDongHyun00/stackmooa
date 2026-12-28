@@ -110,14 +110,14 @@ def run():
     ImageGrab.grab(bbox=(0, left[1] - 60, 500, left[1] + 120)).save(OUT / "5-line-left.png"); mouse(500, 200)
 
     # Switch
-    setting("edge_window", False); check("switched off it goes", until(lambda: not visible()))
+    check("still seen", visible()); setting("edge_window", False); check("switched off it goes", until(lambda: not visible()))
     setting("edge_window", True); check("switched on it comes", until(visible))
 
     # Full screen
     full = tkinter.Toplevel(typed); full.overrideredirect(True); full.geometry(f"{size[0]}x{size[1]}+0+0"); full.configure(bg="black"); full.update(); full.focus_force(); full.update()
     own = u.GetAncestor(full.winfo_id(), 2); u.SetForegroundWindow(own)
     def gone(): full.update(); return not visible()
-    check("steps aside for full screen", until(gone), u.GetForegroundWindow() == own); full.destroy(); typed.update()
+    check("seen before full screen", visible()); check("steps aside for full screen", until(gone), u.GetForegroundWindow() == own); full.destroy(); typed.update()
     def back(): typed.update(); return visible()
     check("comes back", until(back))
 
@@ -144,7 +144,7 @@ except Exception: check("the probe itself", False, traceback.format_exc())
 finally:
     try: stop()
     except Exception: pass
-logs = list((DB.parent).rglob("*.log")) + list(pathlib.Path(os.environ["APPDATA"]).glob("io.github.stackmooa*/**/*.log"))
-for log in logs: print("---", log.name, log.read_text("utf-8", "replace")[-3000:].encode("ascii", "backslashreplace").decode())
+for log in [p for p in DB.parent.rglob("*") if p.is_file() and "EBWebView" not in p.parts and p.suffix != ".db"] + list((pathlib.Path(os.environ["LOCALAPPDATA"]) / "StackMooa").rglob("*.log*")):
+    if log.suffix in (".log", ".txt", ".old"): print("---", log.name, log.read_text("utf-8", "replace")[:6000].encode("ascii", "backslashreplace").decode())
 (OUT / "results.json").write_text(json.dumps(results, indent=1))
 sys.exit(any(not ok for ok, *_ in results))
