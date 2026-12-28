@@ -130,7 +130,7 @@ describe("without a problem", () => {
     const text = container.querySelector("main")!.textContent!;
     expect(text.match(/No answer/g)).toHaveLength(1);
     expect(text).toMatch(/Still.*Functions/);
-    expect(text).toMatch(/whether anything is broken/);
+    expect(text).toMatch(/whether those places are broken/);
   });
 
   test("a calm day says how many places were checked", () => {
@@ -214,6 +214,16 @@ describe("a question", () => {
 });
 
 describe("the pages", () => {
+  test("what happened on an earlier day stands under its date, not under today", async () => {
+    answer(quiet);
+    const base = at("normal", 3);
+    const old = { ...base.timeline[0]!, id: "old", at: "2026-12-10T06:00:00Z" };
+    const { user } = show({ ...base, timeline: [old] });
+    await user.click(press("What happened today"));
+    expect(screen.getByText("Nothing yet")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "December 10" }).nextElementSibling?.textContent).toMatch(/:00/);
+  });
+
   test("Esc closes the menu first and then goes back one step", async () => {
     answer(quiet);
     const { user, container } = show(at("normal", 1));

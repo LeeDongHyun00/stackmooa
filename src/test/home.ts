@@ -43,12 +43,10 @@ export function homeOf({ asOf, expected }: DemoStep): HomeSnapshot {
 /** The same picture as if Rust had made it now for the own service. An old one would not count as known. */
 export function liveNow(step: DemoStep): HomeSnapshot {
   const picture = homeOf(step);
-  const { monitor, glance } = picture;
+  const { monitor } = picture;
   const now = Date.now();
-  const moved = (at: string | null): string | null => at && new Date(now - Date.parse(picture.asOf) + Date.parse(at)).toISOString();
-  const providers = monitor.providers.map((one) => ({ ...one, lastCheckedAt: moved(one.lastCheckedAt) }));
-  const unread = glance.unread.map((one) => ({ ...one, since: moved(one.since) }));
-  return { ...picture, mode: "live", asOf: new Date(now).toISOString(), glance: { ...glance, unread }, monitor: { ...monitor, lastCheckedAt: moved(monitor.lastCheckedAt), providers } };
+  const lastCheckedAt = monitor.lastCheckedAt && new Date(now - Date.parse(picture.asOf) + Date.parse(monitor.lastCheckedAt)).toISOString();
+  return { ...picture, mode: "live", asOf: new Date(now).toISOString(), monitor: { ...monitor, lastCheckedAt } };
 }
 
 /** 데모에 아직 자료가 없는 돌은 undefined */

@@ -3,7 +3,7 @@ import type { HomeSnapshot } from "../../../docs/stage1/contracts/screen.ts";
 import { useSpeech } from "../../i18n/texts.ts";
 import { answerOf, type ProblemContent, worksOf } from "../lead/answer.ts";
 import { StateMark } from "../state/StateMark.tsx";
-import { answeredRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
+import { readRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
 import { type Row, Rows } from "./Rows.tsx";
 
 /** So many further problems have a row of their own. The others are counted. */
@@ -37,7 +37,7 @@ export function HomeWords({ snapshot, life }: { snapshot: HomeSnapshot; life: Si
     // What nobody knows comes before what is fine.
     ...unread,
     ...(works ? [{ name: t("words.works"), text: works }] : []),
-    ...(unread.length > 0 ? answeredRow(snapshot, speech) : []),
+    ...(unread.length > 0 ? readRow(snapshot, speech) : []),
     ...(tone === "calm" ? calmRows(snapshot, life, speech) : []),
     ...others.slice(0, MOST).map(furtherRow),
   ];

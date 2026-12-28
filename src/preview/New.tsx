@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { DEMO_SERVICE_ID, type DemoStep } from "../../docs/stage1/contracts/demo.ts";
 import type { SignsOfLife } from "../../docs/stage1/contracts/life.ts";
-import type { Finding } from "../../docs/stage1/contracts/screen.ts";
+import type { Finding, HomeSnapshot } from "../../docs/stage1/contracts/screen.ts";
 import { Window } from "../features/bar/Window.tsx";
-import { homeOf, liveNow } from "../test/home.ts";
+import { homeOf } from "../test/home.ts";
 import { type Answered, hearAnswers } from "./rust.ts";
 
 export type NewState = "new-demo" | "new-own" | "new-people";
@@ -35,7 +35,8 @@ function answeredBy(finding: Finding, all: Answered[], asOf: string): Finding {
 
 /** The new window without its map. An answer to a question comes back as in the app: with the next picture. */
 export function New({ state, step, name }: { state: NewState; step: DemoStep; name: string }) {
-  const first = useMemo(() => (state === "new-demo" ? homeOf(step) : liveNow(step)), [state, step]);
+  // Everything in the window is told from the time of the picture. So an old one looks as it did then.
+  const first = useMemo((): HomeSnapshot => ({ ...homeOf(step), mode: state === "new-demo" ? "demo" : "live" }), [state, step]);
   const [answers, setAnswers] = useState<Answered[]>([]);
   useEffect(() => hearAnswers((one) => setAnswers((before) => [...before, one])), []);
   const snapshot = { ...first, findings: first.findings.map((one) => answeredBy(one, answers, first.asOf)) };

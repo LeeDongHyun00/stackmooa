@@ -3,7 +3,7 @@ import type { Finding, HomeSnapshot, UnreadPlace } from "../../../docs/stage1/co
 import { speechFor, withNames } from "../../i18n/texts.ts";
 import { homeOf, stepOf, TESTED } from "../../test/home.ts";
 import { problemContent } from "../lead/answer.ts";
-import { answeredRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
+import { readRow, calmRows, furtherRow, unreadRows } from "./facts.ts";
 
 const at = (demo: string, step: number): HomeSnapshot => homeOf(stepOf(demo, step - 1));
 const speechOf = (snapshot: HomeSnapshot, locale: "ko" | "en" = "en") => withNames(speechFor(locale), [...snapshot.groups, ...snapshot.nodes]);
@@ -16,14 +16,14 @@ const unreadOf = (change: (one: UnreadPlace, i: number) => UnreadPlace) => {
 describe("places that can't be read", () => {
   test("share a row when they say the same, with the reason and since when", () => {
     const [row, meaning, ...more] = unreadOf((one) => one);
-    expect(row).toMatch(/^Data API, .*No answer\. Unknown since .*6:59/);
-    expect(meaning).toBe("We can't tell yet whether anything is broken");
+    expect(row).toMatch(/^Data API, .*No answer\. Unknown since \d+:59/);
+    expect(meaning).toBe("We can't tell yet whether those places are broken");
     expect(more).toEqual([]);
   });
 
-  test("nobody invents since when, and an old time says how long ago it was", () => {
+  test("nobody invents since when, and an earlier day is named", () => {
     expect(unreadOf((one) => ({ ...one, since: null }))[0]).toMatch(/No answer$/);
-    expect(unreadOf((one, i) => (i === 0 ? { ...one, since: "2026-12-10T10:00:00Z" } : one))[0]).toMatch(/^Data API\. No answer\. Last read \d+ days? ago$/);
+    expect(unreadOf((one, i) => (i === 0 ? { ...one, since: "2026-12-10T10:00:00Z" } : one))[0]).toMatch(/^Data API\. No answer\. Unknown since December 10, \d+:00.[AP]M$/);
   });
 
   test("every scene with one says so, and no other does", () => {
@@ -36,22 +36,24 @@ describe("places that can't be read", () => {
   });
 });
 
-describe("the last answer of each provider", () => {
+describe("when each provider was last read in full", () => {
   test("is told for each of them, and one that was never read whole says so", () => {
-    expect(answeredRow(lost, speechOf(lost))[0]?.text).toMatch(/^Vercel 10 seconds ago · Supabase 5 minutes/);
+    expect(readRow(lost, speechOf(lost))[0]?.text).toMatch(/^Vercel 10 seconds ago · Supabase 5 minutes/);
     const unknown = at("places-unknown", 1);
-    expect(answeredRow(unknown, speechOf(unknown))[0]?.text).toMatch(/^Vercel not fully read yet · /);
+    expect(readRow(unknown, speechOf(unknown))[0]?.text).toMatch(/^Vercel never · /);
     const now = { ...lost, monitor: { ...lost.monitor, providers: [{ provider: "vercel" as const, lastCheckedAt: lost.asOf }] } };
-    expect(answeredRow(now, speechOf(now))[0]?.text).toBe("Vercel just now");
-    expect(answeredRow({ ...lost, monitor: { ...lost.monitor, providers: [] } }, speechOf(lost))).toEqual([]);
+    expect(readRow(now, speechOf(now))[0]?.text).toBe("Vercel just now");
+    expect(readRow({ ...lost, monitor: { ...lost.monitor, providers: [] } }, speechOf(lost))).toEqual([]);
   });
 });
 
-test("a calm day names its last deployment, and does not say what came of it", () => {
+test("a calm day names its last deployment, with its day if that is not today, and calls a rollback one", () => {
   const calm = at("normal", 3);
-  const times = [...calm.timeline, { ...calm.timeline.find((one) => one.kind === "deployment.live")!, at: "2026-12-15T01:00:00Z" }];
-  expect(calmRows({ ...calm, timeline: times.toReversed() }, null, speechOf(calm))).toEqual([{ name: "Deployment", text: expect.stringMatching(/^A new deployment went live at .*:01/) }]);
-  expect(calmRows({ ...calm, timeline: [] }, null, speechOf(calm))).toEqual([]);
+  const live = calm.timeline.find((one) => one.kind === "deployment.live")!;
+  const textOf = (timeline: HomeSnapshot["timeline"]) => calmRows({ ...calm, timeline }, null, speechOf(calm)).map((one) => one.text);
+  expect(textOf([{ ...live, at: "2026-12-14T06:00:00Z" }, live])).toEqual([expect.stringMatching(/^\d+:01.[AP]M · A new deploy went live$/)]);
+  expect(textOf([{ ...live, at: "2026-12-10T06:00:00Z", message: { key: "event.deployment.rolled_back" } }])).toEqual([expect.stringMatching(/^December 10, \d+:00.[AP]M · Rolled back to an earlier deploy$/)]);
+  expect(textOf([])).toEqual([]);
 });
 
 test("a token that ends says what ends with it. Other problems keep to their title", () => {
