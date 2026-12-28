@@ -218,6 +218,13 @@ mod tests {
     }
 
     #[test]
+    fn a_provider_that_does_not_answer_is_not_fine_even_if_the_headline_is_calm() {
+        for reason in [StatusReason::BlockedOnTheWay, StatusReason::ProviderError, StatusReason::Timeout] {
+            assert_eq!(after(|screen, _| screen.states[0].reason = Some(reason)), State::Unknown, "{reason:?}");
+        }
+    }
+
+    #[test]
     fn without_the_internet_it_is_not_fine() {
         assert_eq!(after(|screen, _| screen.states[0].reason = Some(StatusReason::NetworkDown)), State::Unknown);
         assert_eq!(after(|screen, _| screen.monitor.counts.unavailable = 1), State::Unknown);
