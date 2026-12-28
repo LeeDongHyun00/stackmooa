@@ -207,6 +207,13 @@ test("it is over after ten good checks in a row, not after nine", () => {
   assert.equal(moments.find((one) => one.minute === 24)!.findings.find((one) => one.ruleId === FLAPPING)!.recovery?.key, "rule.in-1.site-flapping.resolved");
 });
 
+test("with a check missing among the ten the problem closes, but nobody says that all is well", () => {
+  const { moments } = play(steadyWorld({ isUp: (minute) => ![5, 9, 13].includes(minute), isOn: (minute) => minute !== 17 }), 0, 40);
+  assert.equal(flappingAt(moments).at(-1), 23);
+  const closed = moments.find((one) => one.minute === 24)!.findings.find((one) => one.ruleId === FLAPPING)!;
+  assert.deepEqual([closed.status, closed.recovery], ["resolved", null]);
+});
+
 test("checks made while this PC was offline are not counted", () => {
   const isOn = (minute: number) => minute < 0 || minute % 5 !== 0;
   const { moments } = play(steadyWorld({ isOn, isUp: (minute) => minute < 0 || minute % 5 !== 0 }), 0, 60);

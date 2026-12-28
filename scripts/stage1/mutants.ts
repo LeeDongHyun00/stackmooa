@@ -276,6 +276,7 @@ const MUTANTS: Mutant[] = [
   { name: "the end of a problem that a new deploy repaired is kept quiet", file: `${LIB}engine.ts`, from: "isJustSplit(context, values) ? \"insufficient\" : known", to: "isJustSplit(context, values) ? known : known" },
   { name: "failed checks count longer than ten minutes", file: "docs/stage1/rules/external.json", from: '"metric": "probe.ok", "agg": "misses", "windowSec": 600, "minKnown": 0.3', to: '"metric": "probe.ok", "agg": "misses", "windowSec": 900, "minKnown": 0.3' },
   { name: "checks without the internet of this PC blame the site", file: "docs/stage1/rules/external.json", from: '"probe.ok", "agg": "misses", "windowSec": 600 },\n        "online": { "metric": "probe.control_ok", "agg": "last"', to: '"probe.ok", "agg": "misses", "windowSec": 600 },\n        "online": { "metric": "probe.control_ok", "agg": "max"' },
+  { name: "a minute that is not over yet was read", file: `${LIB}unread.ts`, from: "Math.min(span.to, readUpTo(input, metric, target))", to: "span.to" },
   { name: "a key of ours comes before the service", file: `${LIB}engine.ts`, from: "finding.source === \"A-6\" ? 1 : 0", to: "0" },
   { name: "the checks of an outage come back as a second problem", file: `${LIB}engine.ts`, from: "missesIn(input, finding).length && !missedSince", to: "missesIn(input, finding).length < 0 && !missedSince" },
   { name: "failures after an outage stay hidden", file: `${LIB}engine.ts`, from: "!missedSince(input, state, finding, coverEnd)", to: "!missedSince(input, state, finding, Infinity)" },

@@ -26,7 +26,7 @@ import { readingOf, type Answer } from "./lib/reading.ts";
 import { momentsOf, replay, shownAt } from "./lib/replay.ts";
 import { answers, collectedAt, count, DATA_API, DATABASE, deploy, design, FUNCTIONS, http, play, quiet, stamp, STORAGE, timeOf, traffic, worldOf, type Moment, type Setup, type Traffic } from "./lib/scenes.ts";
 import { seen } from "./lib/seen.ts";
-import { rememberUnread, unreadEntries, type Unread } from "./lib/unread.ts";
+import { lastHour, rememberUnread, unreadEntries, type Unread } from "./lib/unread.ts";
 import { addItems, connected, EMPTY, readMetric, readObjects, readShareBefore, seconds, type World } from "./lib/world.ts";
 
 const REALTIME = NODE.realtime;
@@ -876,4 +876,11 @@ test("an old answer cannot hide behind a collector that does not decide", () => 
   const without = (id: string, readBy: string[]) => checkRegistry({ ...design, registry: { ...design.registry, items: design.registry.items.map((one) => (one.id === id ? { ...one, readBy } : one)) } });
   assert.deepEqual(checkRegistry(design), []);
   for (const [id, readBy] of [["DB-6", ["supabase.disk"]], ["OP-1", ["vercel.project"]], ["SB-4", []], ["SB-4", ["supabase.metrics"]]] as const) assert.notDeepEqual(without(id, [...readBy]), [], id);
+});
+
+test("a minute that is not over yet was not read, also where the values come back after a silence", () => {
+  const isSilent = (minute: number) => minute < 60;
+  const world = worldOf({ from: -240, to: 120, functions: (minute) => (isSilent(minute) ? null : { requests: 1, errors: 0 }) });
+  const readAt = (sec: number) => lastHour({ world, vocabulary: design.vocabulary, now: timeOf(60) + sec }, "http.requests", FUNCTIONS).readSec;
+  assert.deepEqual([readAt(0), readAt(59), readAt(60), readAt(125)], [0, 0, 60, 120]);
 });
