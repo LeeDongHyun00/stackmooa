@@ -90,6 +90,16 @@ test("an item nobody said anything about is not fine, and another project's read
   assert.equal(deployments(besides(start, silent), inSecond(NODE.site)).verdict, "unavailable");
 });
 
+test("an answered outage of one site is no answer to the new failures of another", () => {
+  const isDown = (minute: number) => minute < 0;
+  const health = [fact("probe.has_health_url", NODE.site, true, timeOf(-240)),
+    { type: "metric", metric: "probe.health_ok", target: NODE.site, start: stamp(-239), stepSec: 60, values: Array.from({ length: 359 }, (_, i) => (i - 239 >= 0 ? 0 : 1)), quality: "measured" } as IngestItem];
+  const site = (isUp: (minute: number) => boolean, more: IngestItem[] = []): World => worldOf({ from: -240, to: 120, functions: traffic(720), api: traffic(1080), auth: traffic(180), isUp, more });
+  const { moments } = play(besides(site(isDown), site((minute) => minute < 60 || minute % 3 !== 0, health)), 0, 100, { acknowledgeAt: 20 });
+  assert.equal(moments[50]!.headlineKey, "headline.acknowledged");
+  assert.deepEqual([...new Set(moments.filter((one) => one.minute >= 75).map((one) => one.headlineKey))], ["headline.site_failing"]);
+});
+
 // ── Right on the second ─────────────────────────────────────────────
 
 test("an outage of a provider that ends now has ended", () => {
