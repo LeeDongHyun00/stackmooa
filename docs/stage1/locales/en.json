@@ -1109,6 +1109,8 @@
   "settings.autostart_note": "Opens quietly without a window when you sign in to this computer.",
   "settings.autostart_turned_off": "It's turned off in the system settings, so it couldn't be turned on",
   "settings.check_update": "Check for updates",
+  "settings.edge_window": "Small window at the edge of the screen",
+  "settings.edge_window_note": "Shows how things are even while the main window is closed. Drag it to any edge you like.",
   "settings.language": "Language",
   "settings.language.en": "English",
   "settings.language.ko": "한국어",
