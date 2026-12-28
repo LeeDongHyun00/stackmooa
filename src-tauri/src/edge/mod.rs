@@ -203,7 +203,7 @@ impl<R: Runtime> Owner for Keeper<R> {
         self.show(window);
         if heard != Heard::Frame {
             let front = native::front();
-            log::info!("TRIAL {heard:?} looks {} on {} screens {:?} front {front:?} seen {:?}", self.looks, self.wishes.is_on, self.screens.lock().map(|s| s.clone()), self.seen.as_ref().map(|s| (s.area, s.shown.state)));
+            log::info!("TRIAL {heard:?} looks {} on {} screens {:?} front {front:?}", self.looks, self.known.wishes.is_on, self.screens.lock().map(|s| s.clone()));
         }
     }
 }
